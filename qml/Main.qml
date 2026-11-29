@@ -282,7 +282,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 currentIndex: win.section
                 // (A pane resized: saved a moment after the drag.)
-                MailView { id: mailView; store: store; onAccountsRequested: sourcesDialog.open(); onPanesChanged: if (win.keepState && win.restored) geometrySave.restart() }
+                MailView { id: mailView; store: store; onAccountsRequested: win.openAccounts("add"); onStorageRequested: sourcesDialog.open(); onPanesChanged: if (win.keepState && win.restored) geometrySave.restart() }
                 CalendarView { id: calendarView; store: store; onPanesChanged: if (win.keepState && win.restored) geometrySave.restart() }
                 ContactsView { id: contactsView; store: store; onComposeRequested: function(p) { win.section = 0; mailView.reopen(p) }; onPanesChanged: if (win.keepState && win.restored) geometrySave.restart() }
             }
@@ -385,12 +385,13 @@ ApplicationWindow {
                 { id: "about", text: "About Almanac", icon: "help-about", shortcut: "Shift+F1" },
                 { separator: true },
                 { id: "settings", text: "Settings…", icon: "configure", shortcut: "Ctrl+," },
-                { id: "accounts", text: "Accounts…", icon: "system-users", shortcut: "Ctrl+Alt+A" },
-                { id: "signIn", text: "Sign-in Setup (Google, Microsoft, Yahoo, AOL)…", icon: "dialog-password", shortcut: "Ctrl+Alt+G" },
+                // (With hearth's Settings › Accounts, accounts and sign-in are set up there.)
+                { id: "accounts", text: store.accountsService ? "Open Settings › Accounts…" : "Accounts…", icon: "system-users", shortcut: "Ctrl+Alt+A" },
+                store.accountsService ? null : { id: "signIn", text: "Sign-in Setup (Google, Microsoft, Yahoo, AOL)…", icon: "dialog-password", shortcut: "Ctrl+Alt+G" },
                 { id: "setupGuide", text: "Setup Guide", icon: "help-contents", shortcut: "Ctrl+F1" },
                 { separator: true },
                 { id: "quit", text: "Quit Almanac", icon: "application-exit", shortcut: "Ctrl+Q" }
-            ] },
+            ].filter(function(x) { return x !== null }) },
             { title: "File", icon: "folder-open", items: [
                 { id: "newMessage", text: "New Message", icon: "mail-message-new", shortcut: "Ctrl+N" },
                 { id: "newEvent", text: "New Event", icon: "appointment-new", shortcut: "Ctrl+Shift+E" },
@@ -544,6 +545,35 @@ ApplicationWindow {
             ] }
         ]
     }
+    // Accounts: hearth's Settings › Accounts when it's there (store.openAccounts),
+    // else Almanac's own dialog (accountsFallback). mode: "", "add", "add-other",
+    // "mail:<provider>", a sign-in provider, or "account:<id>".
+    function openAccounts(mode) { store.openAccounts(mode || "") }
+    function ownAccountsDialog(mode) {
+        sourcesDialog.open()
+        if (mode === "add") sourcesDialog.chooseProvider()
+        else if (mode === "add-other") sourcesDialog.newAccount()
+        else if (mode.indexOf("mail:") === 0) sourcesDialog.pickProvider(mode.slice(5))
+        else if (mode !== "" && mode.indexOf("account:") !== 0) sourcesDialog.startOAuth(mode)
+    }
+    Connections {
+        target: store
+        function onAccountsFallbackChanged() { if (store.accountsFallback !== "") win.ownAccountsDialog(store.accountsFallback.split("\n")[0]) }
+        function onAccountsGoneChanged() { win.askGone() }
+    }
+    // An account removed in Settings › Accounts: its downloaded mail removed
+    // here too only when asked to.
+    Confirm { id: goneConfirm }
+    function askGone() {
+        var gone = JSON.parse(store.accountsGone || "[]")
+        if (gone.length === 0 || goneConfirm.opened) return
+        var g = gone[0]
+        goneConfirm.ask("“" + g.name + "” was removed in Settings › Accounts",
+                        "Remove it from Almanac too, with the mail, events and contacts downloaded for it? Keep leaves it here as Almanac's own account.",
+                        "Remove", function() { store.forgetGoneAccount(g.id, true) },
+                        "Keep", function() { store.forgetGoneAccount(g.id, false) })
+    }
+
     function menuAction(id) {
         var cut = id.indexOf("#")
         if (cut > 0) id = id.slice(0, cut)
@@ -552,8 +582,8 @@ ApplicationWindow {
         switch (id.indexOf(":") > 0 ? id.slice(0, id.indexOf(":")) : id) {
         case "about": aboutPopup.open(); break
         case "settings": settingsDialog.open(); break
-        case "accounts": sourcesDialog.open(); break
-        case "signIn": signInSetup.openFor("google", false); break
+        case "accounts": win.openAccounts(""); break
+        case "signIn": if (store.accountsService) win.openAccounts(""); else signInSetup.openFor("google", false); break
         case "setupGuide": store.onboarded = false; break
         case "quit": Qt.quit(); break
         case "newMessage": win.section = 0; mailView.newMessage(); break

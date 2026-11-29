@@ -51,7 +51,8 @@ Rectangle {
                     text: "Sign In Again"
                     primary: true
                     enabled: act.store.signingIn === ""
-                    onClicked: act.store.signInWith(modelData.provider, modelData.clientId, modelData.clientSecret, modelData.tenant)
+                    // (Through Settings › Accounts for its accounts; Almanac's own sign-in otherwise.)
+                    onClicked: if (!act.store.signInAgain(modelData.id)) act.store.signInWith(modelData.provider, modelData.clientId, modelData.clientSecret, modelData.tenant)
                 }
             }
         }

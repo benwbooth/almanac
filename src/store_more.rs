@@ -884,6 +884,7 @@ impl qobject::Store {
             ..Default::default()
         };
         store.as_mut().db_mut().upsert_live(acct.clone());
+        store.as_mut().push_to_service(acct.clone(), Some(si.refresh_token.clone()));
         store.as_mut().set_status_text(QString::from(format!("Signed in as {}. Getting mail, calendars and contacts…", si.email).as_str()));
         store.as_mut().changed();
         store.start_jobs(vec![], vec![acct]);
@@ -1001,9 +1002,9 @@ impl qobject::Store {
             json!({"available": false, "canSign": false, "missing": to})
         };
         if !crate::pgp::available() {
-            return q(&json!({"gpg": false, "canSign": false, "missing": to, "smime": smime}));
+            return json!({"gpg": false, "canSign": false, "missing": to, "smime": smime});
         }
-        q(&json!({"gpg": true, "canSign": !me.is_empty() && crate::pgp::can_sign(&me), "missing": crate::pgp::missing_keys(&to), "smime": smime}))
+        json!({"gpg": true, "canSign": !me.is_empty() && crate::pgp::can_sign(&me), "missing": crate::pgp::missing_keys(&to), "smime": smime})
     }
 
     // ------------------------------------------------- junk
@@ -1342,6 +1343,20 @@ impl qobject::Store {
         let s = &self.db.settings;
         let connected = |k: &str| crate::live::password(k).is_some_and(|p| !p.is_empty());
         let client = |p: &str| crate::oauth::builtin_client(p).map(|(id, _)| id).unwrap_or_default();
+        // From Settings › Accounts when it's there.
+        if crate::accounts::is_on() {
+            let has = |k: &str| self.service_storage(k).is_some();
+            let nc = self.service_storage("nextcloud").unwrap_or(Value::Null);
+            let str_of = |k: &str| nc.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            return q(&json!({
+                "store": if s.cloud_store.is_empty() { "account" } else { &s.cloud_store },
+                "dropbox": {"connected": has("dropbox"), "clientId": "service"},
+                "box": {"connected": has("box"), "clientId": "service"},
+                "nextcloud": {"connected": has("nextcloud"), "server": str_of("server"), "user": str_of("user")},
+                "port": crate::oauth::STORAGE_PORT,
+                "service": true,
+            }));
+        }
         q(&json!({
             "store": if s.cloud_store.is_empty() { "account" } else { &s.cloud_store },
             "dropbox": {"connected": connected("storage-dropbox:refresh"), "clientId": client(crate::oauth::DROPBOX)},
@@ -1353,6 +1368,10 @@ impl qobject::Store {
 
     pub(super) fn cloud_connect(&self, provider: &QString, a: &QString, b: &QString) {
         let (provider, a, b) = (provider.to_string(), a.to_string().trim().to_string(), b.to_string().trim().to_string());
+        // Signed in by Settings › Accounts (and kept there) when it's there.
+        if crate::accounts::is_on() {
+            return self.cloud_connect_service(provider, a);
+        }
         let thread = self.qt_thread();
         let t2 = thread.clone();
         std::thread::spawn(move || {
@@ -1392,6 +1411,15 @@ impl qobject::Store {
 
     pub(super) fn cloud_disconnect(mut self: Pin<&mut Self>, provider: &QString) {
         let provider = provider.to_string();
+        // (Settings › Accounts keeps the sign-in, for other apps too: only not used here now.)
+        if crate::accounts::is_on() {
+            if self.db.settings.cloud_store == provider {
+                self.as_mut().db_mut().settings.cloud_store = "account".into();
+            }
+            self.as_mut().set_status_text(QString::from("Not used for big attachments now (remove the account in Settings › Accounts to sign it out)."));
+            self.changed();
+            return;
+        }
         let key = if provider == "nextcloud" { "storage-nextcloud:password".to_string() } else { format!("storage-{provider}:refresh") };
         crate::live::forget_password(&key);
         crate::oauth::forget_tokens(&format!("storage-{provider}"));
@@ -1440,6 +1468,11 @@ impl qobject::Store {
         let choice = self.db.settings.cloud_store.clone();
         let (nc_server, nc_user) = (self.db.settings.cloud_nextcloud_server.clone(), self.db.settings.cloud_nextcloud_user.clone());
         let a = self.db.live_account(&account.to_string()).cloned();
+        // The storage account in Settings › Accounts (its id, and Nextcloud's server and user).
+        let service = self.service_storage(&choice).map(|r| {
+            let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            (s("id"), s("server"), s("user"))
+        });
         if a.is_none() && !["dropbox", "box", "nextcloud"].contains(&choice.as_str()) {
             report(&thread, &path, json!({"state": "error", "name": name, "size": size, "error": "Big attachments can be sent as links from Google and Microsoft accounts, or through Dropbox, Box or Nextcloud (Settings › Mail)"}));
             return;
@@ -1448,14 +1481,22 @@ impl qobject::Store {
         std::thread::spawn(move || {
             let result = (|| {
                 // The service chosen in Settings › Mail, or the account's own.
-                let store: Box<dyn crate::cloudfiles::CloudStore + Send> = match choice.as_str() {
-                    "dropbox" | "box" => {
+                let store: Box<dyn crate::cloudfiles::CloudStore + Send> = match (choice.as_str(), service) {
+                    ("dropbox" | "box", Some((id, _, _))) => {
+                        let token = crate::accounts::token(&id, crate::oauth::Resource::Drive)?;
+                        if choice == "box" { Box::new(crate::cloudfiles::BoxCom::new(token)) } else { Box::new(crate::cloudfiles::Dropbox::new(token)) }
+                    }
+                    ("nextcloud", Some((id, server, user))) => {
+                        let pass = crate::accounts::password(&id)?;
+                        Box::new(crate::cloudfiles::Nextcloud { server, user, app_password: pass })
+                    }
+                    ("dropbox" | "box", _) => {
                         let (id, secret) = crate::oauth::builtin_client(&choice).ok_or("Connect it again in Settings › Mail")?;
                         let token = crate::oauth::access_token(&format!("storage-{choice}"), &choice, &id, &secret, "", crate::oauth::Resource::Data)
                             .map_err(|_| format!("Almanac isn't signed in to {} any more: Connect it again in Settings › Mail", if choice == "box" { "Box" } else { "Dropbox" }))?;
                         if choice == "box" { Box::new(crate::cloudfiles::BoxCom::new(token)) } else { Box::new(crate::cloudfiles::Dropbox::new(token)) }
                     }
-                    "nextcloud" => {
+                    ("nextcloud", _) => {
                         let pass = crate::live::password("storage-nextcloud:password").filter(|p| !p.is_empty()).ok_or("Connect Nextcloud again in Settings › Mail")?;
                         Box::new(crate::cloudfiles::Nextcloud { server: nc_server, user: nc_user, app_password: pass })
                     }

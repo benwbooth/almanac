@@ -70,6 +70,10 @@ pub struct LiveAccount {
     /// empty to find it by Autodiscover; mail is sent through it too)
     #[serde(default)]
     pub incoming: String,
+    /// The account's id in Settings › Accounts (hearth's accounts service),
+    /// whose sign-in and password it uses; "" for Almanac's own accounts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hearth: String,
 }
 
 impl LiveAccount {
@@ -85,6 +89,14 @@ impl LiveAccount {
 pub fn token(a: &LiveAccount, r: crate::oauth::Resource) -> Result<String, String> {
     if crate::offline() {
         return Err("offline (ALMANAC_OFFLINE)".into());
+    }
+    if !a.hearth.is_empty() {
+        if crate::accounts::wait_on() {
+            return crate::accounts::token(&a.hearth, r);
+        }
+        if a.id.starts_with(crate::accounts::HS_PREFIX) {
+            return Err(crate::accounts::NOT_RUNNING.into());
+        }
     }
     crate::oauth::access_token(&a.id, &a.provider, &a.client_id, &a.client_secret, &a.tenant, r)
 }
@@ -229,6 +241,15 @@ pub fn forget_password(id: &str) {
 }
 
 pub fn need_password(a: &LiveAccount) -> Result<String, String> {
+    // From Settings › Accounts when it's there (Almanac's own copy otherwise).
+    if !a.hearth.is_empty() {
+        if crate::accounts::wait_on() {
+            return crate::accounts::password(&a.hearth);
+        }
+        if a.id.starts_with(crate::accounts::HS_PREFIX) {
+            return Err(crate::accounts::NOT_RUNNING.into());
+        }
+    }
     password(&a.id).ok_or_else(|| format!("{}: password missing, sign in again in Accounts", a.name))
 }
 

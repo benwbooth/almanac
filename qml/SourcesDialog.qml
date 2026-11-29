@@ -192,7 +192,7 @@ Popup {
                                 text: "Sign In Again"
                                 tip: "Sign in with " + (modelData.provider === "google" ? "Google" : "Microsoft") + " again (to allow new permissions, or after being signed out)"
                                 enabled: !store.busy
-                                onClicked: store.signInWith(modelData.provider, modelData.clientId, modelData.clientSecret, modelData.tenant)
+                                onClicked: if (!store.signInAgain(modelData.id)) store.signInWith(modelData.provider, modelData.clientId, modelData.clientSecret, modelData.tenant)
                             }
                             ToolButtonX { text: "Settings"; onClicked: dlg.editAccount(modelData) }
                         }

@@ -12,12 +12,8 @@ Rectangle {
     property var sources: { store.revision; return visible ? JSON.parse(store.sources()) : [] }
     color: Theme.window
 
-    function openAccounts(mode) {
-        accountsDialog.open()
-        if (mode === "add") accountsDialog.chooseProvider()
-        else if (mode === "add-other") accountsDialog.newAccount()
-        else if (mode) accountsDialog.startOAuth(mode)
-    }
+    // (Settings › Accounts when it's there; Almanac's own Accounts otherwise.)
+    function openAccounts(mode) { store.openAccounts(mode) }
 
     component Choice: Rectangle {
         id: choice
@@ -90,6 +86,14 @@ Rectangle {
             }
 
             Text { text: "1.  Add your accounts"; font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.text; Layout.topMargin: 10 }
+            // hearth's Settings › Accounts: accounts set up there for every app come here by themselves.
+            Choice {
+                visible: guide.store.accountsService
+                icon: "people"; tint: "#5856d6"
+                title: "Open Settings › Accounts"
+                detail: "Set up your accounts once there, for every app: they show up here by themselves"
+                onPicked: guide.openAccounts("add")
+            }
             // Every provider Accounts offers (as Apple Mail's "Choose a Mail account
             // provider"), then any other.
             Repeater {
@@ -101,7 +105,7 @@ Rectangle {
                     tint: modelData.tint
                     title: modelData.name
                     detail: modelData.detail + (modelData.how === "oauth" ? " — sign in on " + modelData.name + "'s own page" : "")
-                    onPicked: { guide.accountsDialog.open(); guide.accountsDialog.pickProvider(modelData.id) }
+                    onPicked: guide.openAccounts("mail:" + modelData.id)
                 }
             }
             Choice {
@@ -155,7 +159,8 @@ Rectangle {
                 wrapMode: Text.WordWrap
                 color: Theme.secondary
                 font.pixelSize: 13
-                text: "• Passwords are kept in this computer's keychain.\n"
+                text: (guide.store.accountsService ? "• Accounts are set up once in Settings › Accounts, for every app; passwords are kept in this computer's keychain.\n"
+                                                    : "• Passwords are kept in this computer's keychain.\n")
                       + "• Many providers want an app password instead of your normal one; the account form says where to get it.\n"
                       + "• Switch between Mail, Calendar and Contacts at the top, or with Ctrl+1, 2, 3. The ☰ menu has every command and Settings.\n"
                       + "• No account? Everything also works on this computer only (\"On My Computer\")."

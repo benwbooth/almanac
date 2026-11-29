@@ -144,6 +144,8 @@ Item {
     onFocusSearch: { searchOpen = true; searchField.focusField() }
     function closeSearch() { searchField.text = ""; searchOpen = false; messageList.forceActiveFocus() }
     signal accountsRequested()
+    /// Cloud storage for big attachments (Almanac's own Accounts dialog).
+    signal storageRequested()
     property var prefs: { store.revision; return JSON.parse(store.settings()) }
     property bool hasAccounts: { store.revision; return JSON.parse(store.liveAccounts()).length > 0 }
     // The shown mailbox is on a mail server: older mail and server search apply.
@@ -926,7 +928,7 @@ Item {
         store.printHtml(current.subject, h)
     }
 
-    ComposeSheet { id: compose; store: mail.store; onSetupStorageRequested: mail.accountsRequested() }
+    ComposeSheet { id: compose; store: mail.store; onSetupStorageRequested: mail.storageRequested() }
 
     // Double-click: the message (its conversation) in a window of its own.
     // Opening one that's already open brings its window forward.

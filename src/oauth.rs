@@ -676,7 +676,7 @@ pub fn access_token(account_id: &str, provider: &str, client_id: &str, client_se
 /// provider refused its refresh token, or none is kept), so only signing in
 /// again fixes it.
 pub fn is_signed_out(error: &str) -> bool {
-    error.contains("invalid_grant") || error.contains("the sign-in has expired")
+    error.contains("invalid_grant") || error.contains("the sign-in has expired") || error.starts_with("Signed out")
 }
 
 /// Drop cached access tokens for an account (after signing in again).

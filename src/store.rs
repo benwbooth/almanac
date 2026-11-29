@@ -123,6 +123,14 @@ pub mod qobject {
         /// Attachments being uploaded to cloud storage, by file path:
         /// {path: {"state": "uploading"|"done"|"error", "sent", "total", "name", "size", "url", "provider", "error"}}.
         #[qproperty(QString, cloud_uploads_json, cxx_name = "cloudUploadsJson")]
+        /// Settings › Accounts (hearth's accounts service) is there: accounts
+        /// are set up in it, and the Accounts entry points open it.
+        #[qproperty(bool, accounts_service, cxx_name = "accountsService")]
+        /// Almanac's own Accounts dialog wanted (no Settings › Accounts, or it
+        /// couldn't open): "<mode>\n<n>", n going up each time.
+        #[qproperty(QString, accounts_fallback, cxx_name = "accountsFallback")]
+        /// Accounts removed in Settings › Accounts, to ask about: [{id, name, email}].
+        #[qproperty(QString, accounts_gone, cxx_name = "accountsGone")]
         type Store = super::StoreRust;
 
         // mail
@@ -290,6 +298,19 @@ pub mod qobject {
         fn save_live_account(self: Pin<&mut Store>, json: &QString, password: &QString);
         #[qinvokable]
         fn remove_live_account(self: Pin<&mut Store>, id: &QString);
+        /// Accounts: Settings › Accounts when it's there, else Almanac's own
+        /// dialog (see accountsFallback). `mode`: "", "add", "add-other", a
+        /// provider to sign in with, or "account:<id>".
+        #[qinvokable]
+        fn open_accounts(self: Pin<&mut Store>, mode: &QString);
+        /// Sign In Again through Settings › Accounts; false for Almanac's own
+        /// accounts (use signInWith).
+        #[qinvokable]
+        fn sign_in_again(self: Pin<&mut Store>, id: &QString) -> bool;
+        /// An account removed in Settings › Accounts: remove it here too (with
+        /// its downloaded mail), or keep it as Almanac's own.
+        #[qinvokable]
+        fn forget_gone_account(self: Pin<&mut Store>, id: &QString, remove: bool);
         #[qinvokable]
         fn senders(self: &Store) -> QString;
         #[qinvokable]
@@ -637,6 +658,8 @@ use serde_json::{json, Value};
 
 #[path = "store_more.rs"]
 pub(crate) mod more;
+#[path = "store_accounts.rs"]
+mod store_accounts;
 
 /// One delete or move, to undo: each message's folder before, and where it
 /// went on the server (to find it by Message-ID and move it back).
@@ -686,6 +709,18 @@ pub struct StoreRust {
     decrypted_json: QString,
     pgp_status_json: QString,
     cloud_uploads_json: QString,
+    accounts_service: bool,
+    accounts_fallback: QString,
+    accounts_gone: QString,
+    /// Settings › Accounts: its accounts as last read, and what's going on.
+    service_list: Vec<Value>,
+    accounts_watching: bool,
+    accounts_copying: bool,
+    accounts_reading: bool,
+    accounts_read_again: bool,
+    accounts_asks: i32,
+    /// Accounts removed in Settings already asked about (this run).
+    accounts_asked: Vec<String>,
     new_mail: i32,
     show_requests: i32,
     open_request: QString,
@@ -805,6 +840,16 @@ impl Default for StoreRust {
             decrypted_json: QString::from("{}"),
             pgp_status_json: QString::from("{}"),
             cloud_uploads_json: QString::from("{}"),
+            accounts_service: false,
+            accounts_fallback: QString::default(),
+            accounts_gone: QString::from("[]"),
+            service_list: Vec::new(),
+            accounts_watching: false,
+            accounts_copying: false,
+            accounts_reading: false,
+            accounts_read_again: false,
+            accounts_asks: 0,
+            accounts_asked: Vec::new(),
             new_mail: 0,
             show_requests: 0,
             open_request: QString::default(),
@@ -844,6 +889,8 @@ impl cxx_qt::Initialize for qobject::Store {
     fn initialize(mut self: Pin<&mut Self>) {
         let _timed = crate::Timed::new("initialize");
         if !self.persist {
+            // (Pictures: only whether Settings › Accounts is there, for the menus.)
+            self.as_mut().find_accounts_service(false);
             return;
         }
         // The mail still being read: the rest waits for it (saving before it's
@@ -867,6 +914,8 @@ impl cxx_qt::Initialize for qobject::Store {
             });
             return;
         }
+        // Accounts from Settings › Accounts (hearth) when it's there.
+        self.as_mut().find_accounts_service(true);
         // Started again while running: show this window.
         // (Or asked to open an event or the new-event editor: `almanac
         // --open-event` / `--new-event`, e.g. from the desktop's clock.)
@@ -1932,7 +1981,7 @@ impl qobject::Store {
             .filter(|a| !a.provider.is_empty() && crate::oauth::is_signed_out(&a.last_error))
             .map(|a| {
                 serde_json::json!({
-                    "id": a.id, "email": a.email, "provider": a.provider,
+                    "id": a.id, "email": a.email, "provider": a.provider, "hearth": a.hearth,
                     "clientId": a.client_id, "clientSecret": a.client_secret, "tenant": a.tenant,
                 })
             })
@@ -2009,6 +2058,7 @@ impl qobject::Store {
         let n = |k: &str, d: u16| v.get(k).and_then(|x| x.as_u64().or_else(|| x.as_str().and_then(|t| t.parse().ok()))).map(|x| x as u16).unwrap_or(d);
         let id = if s("id").is_empty() { format!("acct{}", chrono::Utc::now().timestamp_millis()) } else { s("id") };
         let email = s("email");
+        let hearth = self.db.live_account(&id).map(|a| a.hearth.clone()).unwrap_or_default();
         let acct = crate::live::LiveAccount {
             id: id.clone(),
             name: if s("name").is_empty() { email.clone() } else { s("name") },
@@ -2026,6 +2076,7 @@ impl qobject::Store {
                 "ews" => "ews".into(),
                 _ => String::new(),
             },
+            hearth,
             ..Default::default()
         };
         let pw = password.to_string();
@@ -2035,6 +2086,7 @@ impl qobject::Store {
             }
         }
         self.as_mut().db_mut().upsert_live(acct.clone());
+        self.as_mut().push_to_service(acct.clone(), Some(pw.clone()).filter(|p| !p.is_empty()));
         self.as_mut().changed();
         self.as_mut().set_status_text(QString::from(format!("Signing in to {}…", acct.email).as_str()));
         let check = acct.clone();
@@ -2050,6 +2102,7 @@ impl qobject::Store {
     fn remove_live_account(mut self: Pin<&mut Self>, id: &QString) {
         let _timed = crate::Timed::new("remove_live_account");
         let id = id.to_string();
+        self.remove_from_service(&id);
         crate::live::forget_password(&id);
         self.as_mut().db_mut().remove_live(&id);
         self.changed();

@@ -60,7 +60,7 @@ Popup {
                         }
                         MouseArea {
                             id: tabArea; anchors.fill: parent; hoverEnabled: true
-                            onClicked: { if (modelData[0] === "accounts") { dlg.close(); dlg.accountsDialog.open() } else dlg.tab = modelData[0] }
+                            onClicked: { if (modelData[0] === "accounts") { dlg.close(); dlg.store.openAccounts("") } else dlg.tab = modelData[0] }
                         }
                     }
                 }

@@ -425,6 +425,10 @@ pub struct Db {
     /// The setup guide has been finished (or skipped)
     #[serde(default)]
     pub onboarded: bool,
+    /// Almanac's accounts were copied into Settings › Accounts (hearth's
+    /// accounts service), once, when it was first there.
+    #[serde(default)]
+    pub hearth_migrated: bool,
     /// Version of how message formatting is kept (2: with the sender's styles)
     #[serde(default)]
     pub html_version: u32,
@@ -4468,6 +4472,7 @@ impl Db {
                         "smtpHost": a.smtp_host, "smtpPort": a.smtp_port, "caldavUrl": a.caldav_url,
                         "carddavUrl": a.carddav_url, "lastSync": a.last_sync, "lastError": a.last_error,
                         "provider": a.provider, "clientId": a.client_id, "clientSecret": a.client_secret, "tenant": a.tenant,
+                        "hearth": a.hearth,
                         // Google Drive allowed at the last sign-in: "yes", "no", or "" (not known).
                         "driveAccess": if a.provider == "google" { crate::oauth::load_extra(&format!("{}:drive", a.id)) } else { String::new() },
                         "messages": self.message_count(&src),
