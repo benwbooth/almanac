@@ -531,7 +531,10 @@ Item {
                  sideW: paneSizes.sideW, listW: paneSizes.listW, listH: paneSizes.listH,
                  selection: selection, selectionName: selectionName, selectedId: selectedId,
                  threaded: threaded, unreadOnly: unreadOnly, formatted: formatted, zoom: textZoom,
-                 listY: messageList.contentY, folded: foldedAccounts }
+                 listY: messageList.contentY, folded: foldedAccounts,
+                 // The open tabs (messages, pictures/PDFs) and which one was in front.
+                 tabs: tabs.map(function(t) { return t.attachment ? { id: t.id, att: t.att } : { id: t.id } }),
+                 tabIndex: tabIndex }
     }
     function restoreState(s) {
         if (!s) return
@@ -552,6 +555,18 @@ Item {
                 var found = JSON.parse(mail.store.message(id))
                 if (found && found.id !== undefined) mail.select(id, true)
                 Qt.callLater(function() { messageList.contentY = y })
+            })
+        }
+        if (s.tabs && s.tabs.length) {
+            var saved = s.tabs, front = s.tabIndex || 0
+            Qt.callLater(function() {
+                for (var i = 0; i < saved.length; i++) {
+                    var m = JSON.parse(mail.store.message(saved[i].id))
+                    if (!m || m.id === undefined) continue   // (deleted since)
+                    if (saved[i].att) mail.openAttachmentTab(saved[i].id, saved[i].att)
+                    else mail.openInTab(saved[i].id)
+                }
+                mail.tabIndex = Math.min(front, mail.tabs.length)
             })
         }
     }
