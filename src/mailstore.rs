@@ -1317,6 +1317,46 @@ pub fn junk_examples(junk_folders: &[String], inbox_folders: &[String], good: i6
     .unwrap_or_default()
 }
 
+/// A message as `signin_codes` reads it.
+pub struct RecentMessage {
+    pub date: i64,
+    pub from_name: String,
+    pub from_email: String,
+    pub subject: String,
+    pub body: String,
+    pub html: String,
+}
+
+/// Messages (any folder) that arrived at or after `since`, newest first.
+pub fn recent_messages(since: i64, limit: i64) -> Vec<RecentMessage> {
+    let path = db_path();
+    if !path.exists() {
+        return Vec::new();
+    }
+    with_conn(&path, |c| {
+        let mut st = c
+            .prepare(
+                "SELECT date, from_name, from_email, subject, body, html FROM messages
+                 WHERE date >= ?1 ORDER BY date DESC LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map(params![since, limit], |r| {
+                Ok(RecentMessage {
+                    date: r.get(0)?,
+                    from_name: r.get(1)?,
+                    from_email: r.get(2)?,
+                    subject: r.get(3)?,
+                    body: r.get(4)?,
+                    html: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(Result::ok).collect())
+    })
+    .unwrap_or_default()
+}
+
 pub fn text(id: i64) -> Option<(String, String, String)> {
     text_at(&db_path(), id)
 }

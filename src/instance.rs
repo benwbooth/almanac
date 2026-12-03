@@ -93,12 +93,37 @@ impl Instance {
     }
 }
 
+/// Sign-in codes for Latch (`signin_codes`): a well-known name, since Latch
+/// doesn't know this data folder's instance name. Only the Almanac that owns
+/// its data folder offers it (test copies don't take the name).
+#[cfg(target_os = "linux")]
+struct Codes;
+
+#[cfg(target_os = "linux")]
+#[zbus::interface(name = "org.craft.Almanac.Codes")]
+impl Codes {
+    /// The newest sign-in code in mail that arrived at or after `since`
+    /// (unix seconds), preferring mail from `host`'s site, as JSON
+    /// {code, from, subject, date}; "{}" when there's none yet.
+    #[zbus(name = "RecentCode")]
+    fn recent_code(&self, host: String, since: i64) -> String {
+        match crate::signin_codes::find(&host, since) {
+            Some(f) => serde_json::json!({ "code": f.code, "from": f.from, "subject": f.subject, "date": f.date }).to_string(),
+            None => "{}".into(),
+        }
+    }
+}
+
 /// Answers "Show" from a second start by calling `show`, and "Open" (an
 /// event, a new event) by calling `open` (from the running app).
 #[cfg(target_os = "linux")]
 pub fn serve(show: impl Fn() + Send + Sync + 'static, open: impl Fn(String) + Send + Sync + 'static) {
     if let Some(conn) = CONNECTION.lock().unwrap().as_ref() {
         let _ = conn.object_server().at("/Instance", Instance { show: Box::new(show), open: Box::new(open) });
+        if conn.object_server().at("/Codes", Codes).unwrap_or(false) {
+            let flags = zbus::fdo::RequestNameFlags::DoNotQueue.into();
+            let _ = conn.request_name_with_flags("org.craft.Almanac.Codes", flags);
+        }
     }
 }
 

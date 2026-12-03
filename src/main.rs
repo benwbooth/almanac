@@ -36,6 +36,7 @@ mod pop;
 mod richtext;
 mod darkcolours;
 mod spelling;
+mod signin_codes;
 mod sources;
 mod tz;
 pub mod rows;
