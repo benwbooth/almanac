@@ -1144,6 +1144,12 @@ impl qobject::Store {
             return;
         }
         let Some(generation) = self.as_mut().db_mut().guard_flags(id) else { return };
+        self.send_flags(generation, (acct, path, uid), op);
+    }
+
+    /// Sends a read/flag change to the server (guarded as `generation`).
+    fn send_flags(self: Pin<&mut Self>, generation: u64, target: (crate::live::LiveAccount, String, u32), op: crate::live::MailOp) {
+        let (acct, path, uid) = target;
         self.background(
             move || {
                 // Tried again a little later when it doesn't get through (a
@@ -1429,7 +1435,35 @@ impl qobject::Store {
             let target = self.db.live_message(id);
             self.as_mut().push_flags(id, target, crate::live::MailOp::Seen(read));
             self.changed();
+            return;
         }
+        // Not changed in memory, yet the database has it the other way: the
+        // message is taken for one waiting to be deleted (left out of memory but
+        // still tracked), so the change used to be dropped without a word and
+        // the message stayed unread however often it was opened. Changed in the
+        // database and on the server directly instead.
+        if !self.db.backed {
+            return;
+        }
+        let Some(m) = crate::mailstore::by_id(id).filter(|m| m.read != read) else { return };
+        eprintln!(
+            "almanac: marking message {id} {}: not changed in memory (in memory: {}, tracked: {}, as saved: {:?}); changed in the database",
+            if read { "read" } else { "unread" },
+            self.db.messages.iter().any(|x| x.id == id),
+            crate::mailstore::is_tracked(id),
+            crate::mailstore::saved_state(id).map(|s| s.1),
+        );
+        if m.uid > 0 {
+            crate::mailstore::update_flags(&m.source, &[(m.folder.clone(), m.uid, read, m.flagged, crate::data::NO_COLOR)]);
+        } else {
+            crate::mailstore::set_read_by_id(id, read);
+        }
+        if let Some(target) = self.db.live_target(&m) {
+            if let Some(generation) = self.as_mut().db_mut().guard_message(&m) {
+                self.as_mut().send_flags(generation, target, crate::live::MailOp::Seen(read));
+            }
+        }
+        self.changed();
     }
 
     fn toggle_flag(mut self: Pin<&mut Self>, id: i64) {

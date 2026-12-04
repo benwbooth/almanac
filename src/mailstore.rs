@@ -1951,6 +1951,18 @@ pub fn update_flags(source: &str, changes: &[(String, u32, bool, bool, u8)]) {
     });
 }
 
+/// One message marked read or unread in the database (by its id).
+pub fn set_read_by_id(id: i64, read: bool) {
+    let path = db_path();
+    if !path.exists() {
+        return;
+    }
+    let _ = with_conn(&path, |c| {
+        c.execute("UPDATE messages SET read = ?2 WHERE id = ?1 AND read <> ?2", params![id, read]).map_err(|e| e.to_string())?;
+        Ok(())
+    });
+}
+
 /// Messages gone from the server (or from a mailbox or account that's gone),
 /// for those not in memory: deleted from the database with their attachments.
 /// `which` picks them: (folder, uid) pairs of `source`, or every message of

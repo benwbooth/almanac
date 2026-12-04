@@ -3109,6 +3109,11 @@ impl Db {
     /// alone. Returns the change's number for `flag_pushed`.
     pub fn guard_flags(&mut self, id: i64) -> Option<u64> {
         let m = self.get(id)?;
+        self.guard_message(&m)
+    }
+
+    /// `guard_flags` for a message already in hand.
+    pub fn guard_message(&mut self, m: &Message) -> Option<u64> {
         if m.uid == 0 {
             return None;
         }
@@ -4412,7 +4417,11 @@ impl Db {
 
     /// For a message on a live account: (account, server folder, UID).
     pub fn live_message(&self, id: i64) -> Option<(crate::live::LiveAccount, String, u32)> {
-        let m = self.get(id)?;
+        self.live_target(&self.get(id)?)
+    }
+
+    /// Where a message lives on its server: account, folder path and UID.
+    pub fn live_target(&self, m: &Message) -> Option<(crate::live::LiveAccount, String, u32)> {
         let acct = self.live_for_source(&m.source)?;
         let path = self.folder(&m.folder)?.path.clone();
         Some((acct, path, m.uid))
