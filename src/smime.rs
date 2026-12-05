@@ -1,5 +1,6 @@
 //! S/MIME: signed and encrypted mail with X.509 certificates (what Apple
-//! Mail and Outlook use), through the `openssl` command (`cms`).
+//! Mail and Outlook use), through libcrypto in process (the `openssl`
+//! crate's CMS / PKCS#7 / PKCS#12; no `openssl` command).
 //!
 //! - Signatures are checked against the system's trusted certificate
 //!   authorities (the CA bundle the system keeps, from p11-kit/NSS's list);
@@ -9,13 +10,16 @@
 //!   by a certificate authority); its key is kept in Almanac's folder,
 //!   encrypted with that file's password, which Almanac asks for to sign or
 //!   to read encrypted mail (and remembers for 10 minutes).
-//! - Passwords go to openssl through a private file deleted at once, never on
-//!   its command line.
 
 use crate::pgp::{Check, Decrypted};
-use std::io::Write;
+use openssl::cms::{CMSOptions, CmsContentInfo};
+use openssl::nid::Nid;
+use openssl::pkcs7::{Pkcs7, Pkcs7Flags};
+use openssl::pkey::{PKey, Private};
+use openssl::stack::Stack;
+use openssl::x509::store::X509StoreBuilder;
+use openssl::x509::{X509, X509PurposeId, X509Ref};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// What kind of S/MIME a message is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,7 +69,8 @@ pub fn looks_encrypted(attachments: &[String]) -> bool {
 }
 
 pub fn available() -> bool {
-    Command::new("openssl").arg("version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    // (Built in: libcrypto is linked.)
+    true
 }
 
 /// The system's trusted certificate authorities.
@@ -95,141 +100,118 @@ fn safe(addr: &str) -> String {
     addr.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || "@.-_+".contains(c) { c } else { '_' }).collect()
 }
 
-/// A private scratch folder (removed when dropped).
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Option<Scratch> {
-        let d = std::env::temp_dir().join(format!(
-            "almanac-smime-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()
-        ));
-        std::fs::create_dir_all(&d).ok()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
-        }
-        Some(Scratch(d))
+/// Writes a private file (0600) with `bytes`.
+fn write_private(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
     }
-    fn file(&self, name: &str, bytes: &[u8]) -> Option<PathBuf> {
-        let p = self.0.join(name);
-        let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&p).ok()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
-        }
-        f.write_all(bytes).ok()?;
-        Some(p)
-    }
+    o.open(p)?.write_all(bytes)
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn read_cert(p: &Path) -> Option<X509> {
+    X509::from_pem(&std::fs::read(p).ok()?).ok()
 }
 
-/// openssl with `args`; (succeeded, stdout, stderr).
-fn openssl(args: &[&str]) -> Result<(bool, Vec<u8>, String), String> {
-    let out = Command::new("openssl").args(args).stdin(Stdio::null()).output().map_err(|e| format!("openssl isn't installed ({e})"))?;
-    Ok((out.status.success(), out.stdout, String::from_utf8_lossy(&out.stderr).to_string()))
+/// Every certificate in a PEM file (a chain).
+fn read_certs(p: &Path) -> Vec<X509> {
+    std::fs::read(p).ok().and_then(|b| X509::stack_from_pem(&b).ok()).unwrap_or_default()
 }
 
-fn path(p: &Path) -> &str {
-    p.to_str().unwrap_or("")
+fn entry(name: &openssl::x509::X509NameRef, nid: Nid) -> Option<String> {
+    name.entries_by_nid(nid).next().and_then(|e| e.data().as_utf8().ok()).map(|s| s.to_string())
 }
 
 /// A certificate's addresses (subject alternative names, else the subject's
 /// emailAddress), lower case.
-fn cert_emails(cert: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok((true, o, _)) = openssl(&["x509", "-in", path(cert), "-noout", "-email"]) {
-        out.extend(String::from_utf8_lossy(&o).lines().map(|l| l.trim().to_lowercase()).filter(|l| l.contains('@')));
-    }
+fn cert_emails(cert: &X509Ref) -> Vec<String> {
+    let mut out: Vec<String> = cert.subject_alt_names().map(|names| names.iter().filter_map(|n| n.email().map(|e| e.trim().to_lowercase())).collect()).unwrap_or_default();
     if out.is_empty() {
-        if let Ok((true, o, _)) = openssl(&["x509", "-in", path(cert), "-noout", "-subject", "-nameopt", "multiline"]) {
-            for l in String::from_utf8_lossy(&o).lines() {
-                if let Some(v) = l.trim().strip_prefix("emailAddress") {
-                    out.push(v.trim_start_matches([' ', '=']).trim().to_lowercase());
-                }
-            }
-        }
+        out.extend(cert.subject_name().entries_by_nid(Nid::PKCS9_EMAILADDRESS).filter_map(|e| e.data().as_utf8().ok()).map(|s| s.trim().to_lowercase()));
     }
+    out.retain(|e| e.contains('@'));
     out
 }
 
-/// A certificate's subject (its common name and address), fingerprint and end date.
-fn cert_info(cert: &Path) -> (String, String, String) {
-    let field = |args: &[&str]| openssl(args).ok().filter(|r| r.0).map(|r| String::from_utf8_lossy(&r.1).trim().to_string()).unwrap_or_default();
-    let subject = field(&["x509", "-in", path(cert), "-noout", "-subject", "-nameopt", "oneline"]);
-    let fpr = field(&["x509", "-in", path(cert), "-noout", "-fingerprint", "-sha256"]);
-    // (As a date: 2027-11-08.)
-    let end = field(&["x509", "-in", path(cert), "-noout", "-enddate", "-dateopt", "iso_8601"]);
-    let end = end.trim_start_matches("notAfter=").split(' ').next().unwrap_or("").to_string();
-    let cn = subject.trim_start_matches("subject=").split(',').find_map(|p| p.trim().strip_prefix("CN = ")).unwrap_or("").to_string();
-    (cn, fpr.rsplit('=').next().unwrap_or("").replace(':', ""), end)
+/// A certificate's common name, SHA-256 fingerprint (hex, upper case) and end date (2027-11-08).
+fn cert_info(cert: &X509Ref) -> (String, String, String) {
+    let cn = entry(cert.subject_name(), Nid::COMMONNAME).unwrap_or_default();
+    let fpr = cert.digest(openssl::hash::MessageDigest::sha256()).map(|d| d.iter().map(|b| format!("{b:02X}")).collect()).unwrap_or_default();
+    // ("Nov  8 12:00:00 2027 GMT")
+    let end = chrono::NaiveDateTime::parse_from_str(&cert.not_after().to_string(), "%b %e %H:%M:%S %Y GMT")
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    (cn, fpr, end)
+}
+
+fn cert_info_file(p: &Path) -> (String, String, String) {
+    read_cert(p).map(|c| cert_info(&c)).unwrap_or_default()
+}
+
+fn expired(cert: &X509Ref) -> bool {
+    openssl::asn1::Asn1Time::days_from_now(0).is_ok_and(|now| cert.not_after() < now)
+}
+
+/// Why libcrypto said no, in one line.
+fn why(e: &openssl::error::ErrorStack) -> String {
+    e.errors().first().map(|e| e.reason().unwrap_or("failed").to_string()).unwrap_or_else(|| "failed".into())
 }
 
 /// Checks an S/MIME signature (multipart/signed or opaque). None: not S/MIME signed.
 pub fn verify(raw: &[u8]) -> Option<Check> {
     kind(raw).filter(|k| *k != Kind::Encrypted)?;
     let err = |d: &str| Some(Check { state: "error".into(), trust: "unknown".into(), detail: d.into(), ..Default::default() });
-    let Some(dir) = Scratch::new() else { return err("No room for a scratch file") };
-    let Some(msg) = dir.file("msg.eml", raw) else { return err("No room for a scratch file") };
-    let signer = dir.0.join("signer.pem");
-    let base = ["cms", "-verify", "-inform", "SMIME", "-in", path(&msg), "-out", "/dev/null", "-signer", path(&signer)];
+    let (p7, content) = match Pkcs7::from_smime(raw) {
+        Ok(r) => r,
+        Err(e) => return err(&format!("The signature couldn't be read ({})", why(&e))),
+    };
+    let none = Stack::<X509>::new().ok()?;
+    let signer = p7.signers(&none, Pkcs7Flags::empty()).ok().and_then(|s| s.iter().next().map(|c| c.to_owned()));
     // Against the system's certificate authorities first; then, to tell a
     // signature that's wrong from one only not traced to a trusted authority,
     // without that.
+    let check = |store: &openssl::x509::store::X509StoreRef, flags: Pkcs7Flags| p7.verify(&none, store, content.as_deref(), None, flags);
     let mut trusted = false;
     let mut ok = false;
-    let mut expired = false;
     if let Some(ca) = ca_bundle() {
-        let mut a = base.to_vec();
-        a.extend(["-CAfile", path(&ca), "-purpose", "smimesign"]);
-        match openssl(&a) {
-            Ok((true, _, _)) => {
-                trusted = true;
-                ok = true;
-            }
-            Ok((false, _, e)) => expired = e.contains("expired"),
-            Err(_) => {}
+        let mut b = X509StoreBuilder::new().ok()?;
+        for c in read_certs(&ca) {
+            let _ = b.add_cert(c);
+        }
+        let _ = b.set_purpose(X509PurposeId::SMIME_SIGN);
+        let store = b.build();
+        if check(&store, Pkcs7Flags::empty()).is_ok() {
+            trusted = true;
+            ok = true;
         }
     }
     let mut detail = String::new();
     if !ok {
-        let mut a = base.to_vec();
-        a.push("-noverify");
-        match openssl(&a) {
-            Ok((true, _, _)) => {
+        let store = X509StoreBuilder::new().ok()?.build();
+        match check(&store, Pkcs7Flags::NOVERIFY) {
+            Ok(()) => {
                 ok = true;
                 detail = "The signer's certificate isn't from an authority this system trusts".into();
             }
-            Ok((false, _, e)) => detail = e.lines().find(|l| !l.trim().is_empty()).unwrap_or("").to_string(),
-            Err(e) => return err(&e),
+            Err(e) => detail = why(&e),
         }
     }
-    let (cn, fpr, _) = if signer.exists() { cert_info(&signer) } else { (String::new(), String::new(), String::new()) };
-    let issuer = if signer.exists() {
-        openssl(&["x509", "-in", path(&signer), "-noout", "-issuer", "-nameopt", "oneline"])
-            .ok()
-            .filter(|r| r.0)
-            .map(|r| String::from_utf8_lossy(&r.1).trim().trim_start_matches("issuer=").split(',').find_map(|p| p.trim().strip_prefix("CN = ").map(str::to_string)).unwrap_or_default())
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let (cn, fpr, _) = signer.as_ref().map(|c| cert_info(c)).unwrap_or_default();
+    let issuer = signer.as_ref().and_then(|c| entry(c.issuer_name(), Nid::COMMONNAME)).unwrap_or_default();
     if !issuer.is_empty() {
         detail = if detail.is_empty() { format!("Certificate issued by {issuer}") } else { format!("{detail}\nCertificate issued by {issuer}") };
     }
-    let emails = if signer.exists() { cert_emails(&signer) } else { Vec::new() };
+    let emails = signer.as_ref().map(|c| cert_emails(c)).unwrap_or_default();
     // Kept, to encrypt to this person later.
-    if ok && signer.exists() {
-        for e in &emails {
-            let _ = std::fs::copy(&signer, store_dir("others").join(format!("{}.pem", safe(e))));
+    if ok {
+        if let Some(pem) = signer.as_ref().and_then(|c| c.to_pem().ok()) {
+            for e in &emails {
+                let _ = std::fs::write(store_dir("others").join(format!("{}.pem", safe(e))), &pem);
+            }
         }
     }
     let who = match (cn.is_empty(), emails.first()) {
@@ -237,6 +219,7 @@ pub fn verify(raw: &[u8]) -> Option<Check> {
         (true, Some(e)) => e.clone(),
         _ => cn,
     };
+    let expired = !trusted && signer.as_ref().is_some_and(|c| expired(c));
     Some(Check {
         state: if ok && expired { "expired".into() } else if ok { "good".into() } else { "bad".into() },
         signer: who,
@@ -254,7 +237,7 @@ pub fn others_certificates() -> Vec<(String, String, String, String)> {
             let p = e.path();
             if p.extension().is_some_and(|x| x == "pem") {
                 let addr = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                let (cn, fpr, end) = cert_info(&p);
+                let (cn, fpr, end) = cert_info_file(&p);
                 out.push((addr, cn, fpr, end));
             }
         }
@@ -275,7 +258,7 @@ pub fn own_certificates() -> Vec<(String, String, String, String)> {
             let p = e.path();
             if p.extension().is_some_and(|x| x == "crt") {
                 let addr = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                let (cn, fpr, end) = cert_info(&p);
+                let (cn, fpr, end) = cert_info_file(&p);
                 out.push((addr, cn, fpr, end));
             }
         }
@@ -313,58 +296,49 @@ pub fn missing_certificates(addrs: &[String]) -> Vec<String> {
 /// Your certificate and key from a .p12 / .pfx file (its password kept as
 /// the key's). Returns the address(es) it's for.
 pub fn import_p12(file: &Path, password: &str) -> Result<Vec<String>, String> {
-    let dir = Scratch::new().ok_or("No room for a scratch file")?;
-    let pass = dir.file("pass", password.as_bytes()).ok_or("No room for a scratch file")?;
-    let passin = format!("file:{}", path(&pass));
-    let (crt, key, chain) = (dir.0.join("c.pem"), dir.0.join("k.pem"), dir.0.join("chain.pem"));
+    let der = std::fs::read(file).map_err(|e| e.to_string())?;
+    let unreadable = || "It couldn't be read as a certificate file (.p12 / .pfx)".to_string();
+    let p12 = openssl::pkcs12::Pkcs12::from_der(&der).map_err(|_| unreadable())?;
     // (Files from older tools use ciphers OpenSSL 3 keeps in its "legacy" set.)
-    let run = |extra: &[&str], legacy: bool| -> Result<(bool, Vec<u8>, String), String> {
-        let mut a: Vec<&str> = vec!["pkcs12", "-in", path(file), "-passin", &passin];
-        if legacy {
-            a.push("-legacy");
-        }
-        a.extend_from_slice(extra);
-        openssl(&a)
-    };
-    let mut legacy = false;
-    let (ok, _, e) = run(&["-nokeys", "-clcerts", "-out", path(&crt)], false)?;
-    if !ok {
-        let (ok2, _, e2) = run(&["-nokeys", "-clcerts", "-out", path(&crt)], true)?;
-        if !ok2 {
-            let why = format!("{e}{e2}");
-            return Err(if why.contains("mac verify") || why.contains("password") { "That password isn't right for this file".into() } else { "It couldn't be read as a certificate file (.p12 / .pfx)".into() });
-        }
-        legacy = true;
-    }
-    // (A file of its own: given the same one, openssl reads its second line for this.)
-    let pass_out = dir.file("pass_out", password.as_bytes()).ok_or("No room for a scratch file")?;
-    let passout = format!("file:{}", path(&pass_out));
-    let (ok, _, e) = run(&["-nocerts", "-out", path(&key), "-passout", &passout], legacy)?;
-    if !ok {
-        return Err(format!("The key couldn't be read: {}", e.lines().next().unwrap_or("")));
-    }
-    let _ = run(&["-nokeys", "-cacerts", "-out", path(&chain)], legacy);
-    let emails = cert_emails(&crt);
+    let parsed = p12.parse2(password).or_else(|e| {
+        legacy_provider();
+        p12.parse2(password).map_err(|_| e)
+    });
+    let parsed = parsed.map_err(|e| {
+        let w = format!("{e:?}").to_lowercase();
+        if w.contains("mac") || w.contains("password") || w.contains("decrypt") { "That password isn't right for this file".to_string() } else { unreadable() }
+    })?;
+    let cert = parsed.cert.ok_or_else(unreadable)?;
+    let key = parsed.pkey.ok_or("The file has no key")?;
+    let emails = cert_emails(&cert);
     if emails.is_empty() {
         return Err("This certificate isn't for an email address".into());
     }
+    let crt = cert.to_pem().map_err(|e| why(&e))?;
+    let key = key.private_key_to_pem_pkcs8_passphrase(openssl::symm::Cipher::aes_256_cbc(), password.as_bytes()).map_err(|e| why(&e))?;
+    let chain: Vec<u8> = parsed.ca.map(|s| s.iter().filter_map(|c| c.to_pem().ok()).flatten().collect()).unwrap_or_default();
     let mine = store_dir("mine");
     for e in &emails {
         // (Its password in the system keychain: no asking to sign or read.)
         let _ = crate::live::save_password(&format!("smime:{}", safe(e)), password);
         let a = safe(e);
-        std::fs::copy(&crt, mine.join(format!("{a}.crt"))).map_err(|e| e.to_string())?;
-        std::fs::copy(&key, mine.join(format!("{a}.key"))).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(mine.join(format!("{a}.key")), std::fs::Permissions::from_mode(0o600));
-        }
-        if chain.exists() && std::fs::metadata(&chain).map(|m| m.len() > 0).unwrap_or(false) {
-            let _ = std::fs::copy(&chain, mine.join(format!("{a}.chain.pem")));
+        std::fs::write(mine.join(format!("{a}.crt")), &crt).map_err(|e| e.to_string())?;
+        write_private(&mine.join(format!("{a}.key")), &key).map_err(|e| e.to_string())?;
+        if !chain.is_empty() {
+            let _ = std::fs::write(mine.join(format!("{a}.chain.pem")), &chain);
         }
     }
     Ok(emails)
+}
+
+/// OpenSSL 3's legacy ciphers (RC2, 3DES PKCS#12 files), loaded once.
+fn legacy_provider() {
+    static LOADED: std::sync::OnceLock<Option<(openssl::provider::Provider, openssl::provider::Provider)>> = std::sync::OnceLock::new();
+    LOADED.get_or_init(|| {
+        let legacy = openssl::provider::Provider::try_load(None, "legacy", true).ok()?;
+        let default = openssl::provider::Provider::try_load(None, "default", true).ok()?;
+        Some((legacy, default))
+    });
 }
 
 /// Removes your certificate for an address.
@@ -404,14 +378,15 @@ pub fn unlocked(addr: &str) -> bool {
 /// Checks the password for `addr`'s key and remembers it (10 minutes).
 pub fn unlock(addr: &str, password: &str) -> Result<(), String> {
     let (_, key, _) = own(addr).ok_or("No certificate of yours for that address")?;
-    let dir = Scratch::new().ok_or("No room for a scratch file")?;
-    let pass = dir.file("pass", password.as_bytes()).ok_or("No room for a scratch file")?;
-    let (ok, _, _) = openssl(&["pkey", "-in", path(&key), "-passin", &format!("file:{}", path(&pass)), "-noout"])?;
-    if !ok {
-        return Err(crate::pgp::BAD_PASSPHRASE.into());
-    }
+    load_key(&key, password)?;
     remember(addr, password);
     Ok(())
+}
+
+/// The key in `path`, decrypted with `password`.
+fn load_key(path: &Path, password: &str) -> Result<PKey<Private>, String> {
+    let pem = std::fs::read(path).map_err(|e| e.to_string())?;
+    PKey::private_key_from_pem_passphrase(&pem, password.as_bytes()).map_err(|_| crate::pgp::BAD_PASSPHRASE.to_string())
 }
 
 /// The password for `addr`'s key: given now (checked and remembered), or remembered.
@@ -431,37 +406,27 @@ fn password_for(addr: &str, given: Option<&str>) -> Result<String, String> {
 pub fn sign_detached(data: &[u8], signer: &str) -> Result<Vec<u8>, String> {
     let (crt, key, chain) = own(signer).ok_or("No certificate of yours to sign with")?;
     let password = password_for(signer, None)?;
-    let dir = Scratch::new().ok_or("No room for a scratch file")?;
-    let input = dir.file("in", data).ok_or("No room for a scratch file")?;
-    let pass = dir.file("pass", password.as_bytes()).ok_or("No room for a scratch file")?;
-    let passin = format!("file:{}", path(&pass));
-    let mut a = vec!["cms", "-sign", "-binary", "-md", "sha256", "-in", path(&input), "-signer", path(&crt), "-inkey", path(&key), "-passin", &passin, "-outform", "DER"];
-    if chain.exists() {
-        a.extend(["-certfile", path(&chain)]);
+    let key = load_key(&key, &password)?;
+    let cert = read_cert(&crt).ok_or("Your certificate couldn't be read")?;
+    let mut extra = Stack::<X509>::new().map_err(|e| why(&e))?;
+    for c in read_certs(&chain) {
+        let _ = extra.push(c);
     }
-    let (ok, out, e) = openssl(&a)?;
-    if !ok {
-        return Err(format!("Couldn't sign: {}", e.lines().next().unwrap_or("")));
-    }
-    Ok(out)
+    let cms = CmsContentInfo::sign(Some(&cert), Some(&key), Some(&extra), Some(data), CMSOptions::BINARY | CMSOptions::DETACHED)
+        .map_err(|e| format!("Couldn't sign: {}", why(&e)))?;
+    cms.to_der().map_err(|e| format!("Couldn't sign: {}", why(&e)))
 }
 
 /// `data` encrypted (DER, enveloped-data) to each recipient and to `me`.
 pub fn encrypt_to(data: &[u8], recipients: &[String], me: &str) -> Result<Vec<u8>, String> {
-    let mut certs = Vec::new();
+    let mut certs = Stack::<X509>::new().map_err(|e| why(&e))?;
     for r in recipients.iter().map(String::as_str).chain(std::iter::once(me)) {
-        certs.push(cert_for(r).ok_or_else(|| format!("No certificate to encrypt to {r}"))?);
+        let p = cert_for(r).ok_or_else(|| format!("No certificate to encrypt to {r}"))?;
+        certs.push(read_cert(&p).ok_or_else(|| format!("The certificate for {r} couldn't be read"))?).map_err(|e| why(&e))?;
     }
-    let dir = Scratch::new().ok_or("No room for a scratch file")?;
-    let input = dir.file("in", data).ok_or("No room for a scratch file")?;
-    let mut a: Vec<String> = ["cms", "-encrypt", "-binary", "-aes-256-cbc", "-in", path(&input), "-outform", "DER"].iter().map(|s| s.to_string()).collect();
-    a.extend(certs.iter().map(|c| path(c).to_string()));
-    let refs: Vec<&str> = a.iter().map(String::as_str).collect();
-    let (ok, out, e) = openssl(&refs)?;
-    if !ok {
-        return Err(format!("Couldn't encrypt: {}", e.lines().next().unwrap_or("")));
-    }
-    Ok(out)
+    let cms = CmsContentInfo::encrypt(&certs, data, openssl::symm::Cipher::aes_256_cbc(), CMSOptions::BINARY)
+        .map_err(|e| format!("Couldn't encrypt: {}", why(&e)))?;
+    cms.to_der().map_err(|e| format!("Couldn't encrypt: {}", why(&e)))
 }
 
 /// Decrypts an S/MIME encrypted message with your key (`passphrase`, or one
@@ -476,8 +441,10 @@ pub fn decrypt(raw: &[u8], passphrase: Option<&str>) -> Option<Decrypted> {
     if mine.is_empty() {
         return fail("No certificate of yours to read it with (Settings › Privacy › S/MIME)");
     }
-    let Some(dir) = Scratch::new() else { return fail("No room for a scratch file") };
-    let Some(msg) = dir.file("msg.eml", raw) else { return fail("No room for a scratch file") };
+    let cms = match CmsContentInfo::smime_read_cms(raw) {
+        Ok(c) => c,
+        Err(e) => return fail(&format!("The message couldn't be read ({})", why(&e))),
+    };
     let mut locked = false;
     for (addr, _, _, _) in &mine {
         let Some((crt, key, _)) = own(addr) else { continue };
@@ -491,11 +458,8 @@ pub fn decrypt(raw: &[u8], passphrase: Option<&str>) -> Option<Decrypted> {
                 continue;
             }
         };
-        let Some(pass) = dir.file("pass", password.as_bytes()) else { return fail("No room for a scratch file") };
-        let passin = format!("file:{}", path(&pass));
-        let r = openssl(&["cms", "-decrypt", "-inform", "SMIME", "-in", path(&msg), "-recip", path(&crt), "-inkey", path(&key), "-passin", &passin]);
-        let _ = std::fs::remove_file(&pass);
-        if let Ok((true, plain, _)) = r {
+        let (Ok(key), Some(cert)) = (load_key(&key, &password), read_cert(&crt)) else { continue };
+        if let Ok(plain) = cms.decrypt(&key, &cert) {
             let p = crate::mime::parse(&plain);
             let mut d = Decrypted { state: "ok".into(), body: p.body, html: p.html, ..Default::default() };
             d.attachments = p.attachments.into_iter().filter(|a| !a.eq_ignore_ascii_case("smime.p7s")).collect();
@@ -518,17 +482,67 @@ mod tests {
     /// (The tests share the data folder: one at a time.)
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// A private scratch folder (removed when dropped).
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new() -> TempDir {
+            let d = std::env::temp_dir().join(format!("almanac-smime-test-{}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            std::fs::create_dir_all(&d).unwrap();
+            TempDir(d)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
     /// A throwaway certificate authority and a certificate for `email` from it,
-    /// as a .p12 with `password`. Returns (p12, ca.pem).
-    fn make_p12(dir: &Path, email: &str, password: &str) -> (PathBuf, PathBuf) {
-        let p = |n: &str| dir.join(n);
-        let run = |a: &[&str]| assert!(Command::new("openssl").args(a).stderr(Stdio::null()).status().unwrap().success(), "{a:?}");
-        run(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path(&p("ca.key")), "-out", path(&p("ca.pem")), "-days", "2", "-subj", "/CN=Test CA"]);
-        run(&["req", "-newkey", "rsa:2048", "-nodes", "-keyout", path(&p("me.key")), "-out", path(&p("me.csr")), "-subj", &format!("/CN=Test Person/emailAddress={email}")]);
-        std::fs::write(p("ext"), format!("subjectAltName=email:{email}\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=emailProtection\n")).unwrap();
-        run(&["x509", "-req", "-in", path(&p("me.csr")), "-CA", path(&p("ca.pem")), "-CAkey", path(&p("ca.key")), "-CAcreateserial", "-out", path(&p("me.pem")), "-days", "2", "-extfile", path(&p("ext"))]);
-        run(&["pkcs12", "-export", "-inkey", path(&p("me.key")), "-in", path(&p("me.pem")), "-certfile", path(&p("ca.pem")), "-out", path(&p("me.p12")), "-passout", &format!("pass:{password}")]);
-        (p("me.p12"), p("ca.pem"))
+    /// as a .p12 with `password` (made in process). Returns the .p12.
+    fn make_p12(dir: &Path, email: &str, password: &str) -> PathBuf {
+        use openssl::asn1::Asn1Time;
+        use openssl::bn::BigNum;
+        use openssl::hash::MessageDigest;
+        use openssl::rsa::Rsa;
+        use openssl::x509::extension::{BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAlternativeName};
+        use openssl::x509::{X509Builder, X509NameBuilder};
+        let key = || PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let name = |cn: &str, mail: Option<&str>| {
+            let mut n = X509NameBuilder::new().unwrap();
+            n.append_entry_by_nid(Nid::COMMONNAME, cn).unwrap();
+            if let Some(m) = mail { n.append_entry_by_nid(Nid::PKCS9_EMAILADDRESS, m).unwrap(); }
+            n.build()
+        };
+        let base = |serial: u32, subject: &openssl::x509::X509NameRef, issuer: &openssl::x509::X509NameRef, pk: &PKey<Private>| {
+            let mut b = X509Builder::new().unwrap();
+            b.set_version(2).unwrap();
+            b.set_serial_number(&BigNum::from_u32(serial).unwrap().to_asn1_integer().unwrap()).unwrap();
+            b.set_subject_name(subject).unwrap();
+            b.set_issuer_name(issuer).unwrap();
+            b.set_pubkey(pk).unwrap();
+            b.set_not_before(&Asn1Time::days_from_now(0).unwrap()).unwrap();
+            b.set_not_after(&Asn1Time::days_from_now(2).unwrap()).unwrap();
+            b
+        };
+        let (ca_key, me_key) = (key(), key());
+        let ca_name = name("Test CA", None);
+        let mut ca = base(1, &ca_name, &ca_name, &ca_key);
+        ca.append_extension(BasicConstraints::new().critical().ca().build().unwrap()).unwrap();
+        ca.sign(&ca_key, MessageDigest::sha256()).unwrap();
+        let ca = ca.build();
+        let me_name = name("Test Person", Some(email));
+        let mut me = base(2, &me_name, ca.subject_name(), &me_key);
+        let san = SubjectAlternativeName::new().email(email).build(&me.x509v3_context(Some(&ca), None)).unwrap();
+        me.append_extension(san).unwrap();
+        me.append_extension(KeyUsage::new().digital_signature().key_encipherment().build().unwrap()).unwrap();
+        me.append_extension(ExtendedKeyUsage::new().email_protection().build().unwrap()).unwrap();
+        me.sign(&ca_key, MessageDigest::sha256()).unwrap();
+        let me = me.build();
+        let mut chain = Stack::new().unwrap();
+        chain.push(ca).unwrap();
+        let p12 = openssl::pkcs12::Pkcs12::builder().name("me").pkey(&me_key).cert(&me).ca(chain).build2(password).unwrap();
+        let out = dir.join("me.p12");
+        std::fs::write(&out, p12.to_der().unwrap()).unwrap();
+        out
     }
 
     #[test]
@@ -537,8 +551,8 @@ mod tests {
         if !available() {
             return;
         }
-        let dir = Scratch::new().unwrap();
-        let (p12, _) = make_p12(&dir.0, "me@example.org", "secret pw");
+        let dir = TempDir::new();
+        let p12 = make_p12(&dir.0, "me@example.org", "secret pw");
         assert_eq!(import_p12(&p12, "wrong").unwrap_err(), "That password isn't right for this file");
         assert_eq!(import_p12(&p12, "secret pw").unwrap(), vec!["me@example.org".to_string()]);
         assert!(can_sign("me@example.org"));
@@ -593,8 +607,8 @@ mod tests {
         if !available() {
             return;
         }
-        let dir = Scratch::new().unwrap();
-        let (p12, _) = make_p12(&dir.0, "signer@example.org", "pw2");
+        let dir = TempDir::new();
+        let p12 = make_p12(&dir.0, "signer@example.org", "pw2");
         import_p12(&p12, "pw2").expect("imported");
         let a = crate::live::LiveAccount { email: "signer@example.org".into(), name: "Test Signer".into(), ..Default::default() };
         let base = crate::live::OutMsg { to: "signer@example.org".into(), subject: "Plan".into(), body: "Meet at noon.".into(), html: "<p>Meet at <b>noon</b>.</p>".into(), smime: true, ..Default::default() };

@@ -129,7 +129,7 @@
             inherit cargoDeps;
             nativeBuildInputs = [ pkgs.pkg-config pkgs.qt6.wrapQtAppsHook qtEnv pkgs.rsync pkgs.mold pkgs.flock ];
             # NixOS 26.11's cargo hook sets RUSTONIG_SYSTEM_LIBONIG=1: provide oniguruma.
-            buildInputs = (qtFor pkgs) ++ [ pkgs.libGL pkgs.dbus pkgs.oniguruma ];
+            buildInputs = (qtFor pkgs) ++ [ pkgs.libGL pkgs.dbus pkgs.oniguruma pkgs.openssl ];
             # Qt's build hooks point QMAKE at qtbase alone; the build needs the
             # merged tree (it finds each module's files through it).
             preBuild = ''
@@ -180,7 +180,7 @@
         let qtEnv = qtEnvFor pkgs; in
         {
           default = pkgs.mkShell {
-            packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt pkgs.pkg-config qtEnv pkgs.libGL pkgs.dbus pkgs.watchexec ];
+            packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt pkgs.pkg-config qtEnv pkgs.libGL pkgs.dbus pkgs.openssl pkgs.watchexec ];
             QMAKE = "${qtEnv}/bin/qmake";
             # Link with this shell's compiler, whatever ~/.cargo/config.toml
             # names: a system clang links against the system's (older) glibc,
