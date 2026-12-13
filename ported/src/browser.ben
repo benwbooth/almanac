@@ -1,0 +1,719 @@
+## Auto-ported from browser.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## Browser-driven setup: Almanac starts Chrome, Brave, Chromium or Edge in a
+## window of its own (a separate profile, with the DevTools remote-debugging
+## port on) and clicks through the Google Cloud pages itself. The person only
+## signs in, ticks Google's terms boxes and approves access; whenever a click
+## can't be done automatically, a banner on the page says exactly what to do
+## and Almanac waits until it's done. Every step first checks whether it's
+## already done, so the whole thing can be run again safely.
+# use serde_json::{json,Value}
+# use std::io::{Read,Write}
+# use std::net::TcpStream
+# use std::path::{Path,PathBuf}
+# use std::sync::atomic::{AtomicBool,AtomicU64,Ordering}
+# use std::sync::{Arc,Mutex}
+# use std::time::{Duration,Instant}
+# rs:browser.rs:17
+def CANCEL -> AtomicBool
+  rs_compat.atomic_new false
+## Stops a running browser setup at its next check.
+# rs:browser.rs:20
+def cancel -> i64
+  CANCEL.store true 0
+
+# rs:browser.rs:24
+def STOPPED -> String
+  "Browser setup stopped."
+## A Chrome-family browser on this computer.
+# rs:browser.rs:30
+struct Installed
+  name: String
+  exe: Path
+  user_data: Option[Path]
+
+def Installed_default -> Installed
+  Installed
+    name: ""
+    exe: ""
+    user_data: None
+
+# --- impl Installed (rs:browser.rs:37) ---
+# rs:browser.rs:39
+def Installed_running self:Installed -> bool
+  _opt0 = self.user_data
+  if _opt0.is_none
+    return false
+  mut d = _opt0.unwrap
+  ((symlink_metadata (d.join "SingletonLock")).is_some or (d.join "lockfile").exists) or (port_file d).is_some
+
+# rs:browser.rs:46
+def home -> Path
+  (((var_os "HOME").or_else (fn () = var_os "USERPROFILE")) |> map Path).unwrap_or_default
+
+## Every Chrome-family browser found, open ones first.
+# rs:browser.rs:51
+def installed -> Array[Installed]
+  mut known = [["Google Chrome", ["google-chrome-stable", "google-chrome", "chrome"], ".config/google-chrome", "Google/Chrome", "Google/Chrome/User Data"], ["Brave", ["brave-browser", "brave"], ".config/BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser/User Data"], ["Chromium", ["chromium", "chromium-browser"], ".config/chromium", "Chromium", "Chromium/User Data"], ["Microsoft Edge", ["microsoft-edge", "microsoft-edge-stable", "msedge"], ".config/microsoft-edge", "Microsoft Edge", "Microsoft/Edge/User Data"], ["Vivaldi", ["vivaldi"], ".config/vivaldi", "Vivaldi", "Vivaldi/User Data"]]
+  mut out = []
+  for _for1 in known
+    mut name = _for1[0]
+    mut exes = _for1[1]
+    mut linux_dir = _for1[2]
+    mut mac_dir = _for1[3]
+    mut win_dir = _for1[4]
+    mut user_data = rs_compat.if_else (cfg_macro windows) ((var_os "LOCALAPPDATA") |> map (fn (b) = (Path b).join win_dir)) (rs_compat.if_else (cfg_macro (target_os = "macos")) (Some ((home.join "Library/Application Support").join mac_dir)) (Some (home.join linux_dir)))
+    mut exe = exes.find_map (fn (e) = crate_autoreg_find_tool e)
+    if exe.is_none and cfg_macro (target_os = "macos")
+      mut app = match_expr name
+      for base in [Path "/Applications", home.join "Applications"]
+        mut p = base.join "$app.app/Contents/MacOS/$app"
+        if p.is_file
+          exe = Some p
+          break
+    if exe.is_none and cfg_macro windows
+      mut file = match_expr name
+      if not file.is_empty
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+          _if2 = ((var_os var) |> map (fn (b) = (Path b).join file)) |> filter (fn (p) = p.is_file)
+          if _if2.is_some
+            mut p = _if2.unwrap
+            exe = Some p
+            break
+    _if3 = exe
+    if _if3.is_some
+      mut exe = _if3.unwrap
+      out.push (Installed { name: name, exe: exe, user_data: (user_data |> filter (fn (d) = d.is_dir)) })
+  out.sort_by_key (fn (b) = not b.running)
+  out
+
+## The browser Almanac would use: one that's open, else the first found.
+# rs:browser.rs:108
+def find_browser -> Option[Tuple[String, Path]]
+  installed.next |> map (fn (b) = [b.name, b.exe])
+
+# rs:browser.rs:112
+def profile_dir -> Path
+  crate_data_data_dir.join "setup-browser"
+
+# rs:browser.rs:116
+def downloads_dir -> Path
+  crate_data_data_dir.join "setup-browser-downloads"
+
+## The remote-control address a running browser has written down
+## (port, path), if it answers.
+# rs:browser.rs:122
+def port_file dir:Path -> Option[Tuple[i64, String]]
+  mut text = (read_to_string (dir.join "DevToolsActivePort")).ok?
+  mut lines = text.lines
+  mut port = lines.next?.trim.parse.ok?
+  mut path = (lines.next ?? "").trim
+  mut addr = r_from [[127, 0, 0, 1], port]
+  (TcpStream_connect_timeout addr (rs_compat.Duration_from_millis 400)).ok?
+  Some [port, path]
+
+# rs:browser.rs:132
+def browser_ws_url port:i64 path:String -> Result[String, String]
+  if path.starts_with "/devtools/browser/"
+    return Ok "ws://127.0.0.1:$port$path"
+  mut agent = ureq_Agent_new_with_config (ureq_Agent_config_builder.timeout_global (Some (rs_compat.Duration_from_secs 5))).build
+  mut resp = (agent.get "http://127.0.0.1:$port/json/version").call.map_err (fn (e) = e)?
+  mut v = (serde_json_from_str (resp.body_mut.read_to_string.map_err (fn (e) = e)?)).map_err (fn (e) = e)?
+  (v["webSocketDebuggerUrl"] |> map String_from).ok_or_else (fn () = "The browser didn't give its remote-control address.")
+
+## Starts the browser in a window of its own with a separate profile (or
+## reuses that window if it's still open). Returns (port, path).
+# rs:browser.rs:145
+def launch exe:Path profile:Path url:String headless:bool -> Result[Tuple[i64, String], String]
+  (create_dir_all profile).map_err (fn (e) = e)?
+  _if4 = port_file profile
+  if _if4.is_some
+    mut p = _if4.unwrap
+    return Ok p
+  remove_file (profile.join "DevToolsActivePort")
+  mut cmd = rs_compat.default_new exe
+  ((((cmd.arg "--remote-debugging-port=0").arg "--user-data-dir=${profile.display}").arg "--no-first-run").arg "--no-default-browser-check").arg "--new-window"
+  if headless
+    (cmd.arg "--headless=new").arg "--disable-gpu"
+  (((cmd.arg url).stdin null).stdout null).stderr null
+  cmd.spawn.map_err (fn (e) = "Couldn't start ${exe.display}: $e")?
+  mut until = rs_compat.now + rs_compat.Duration_from_secs 30
+  while rs_compat.now < until
+    _if5 = port_file profile
+    if _if5.is_some
+      mut p = _if5.unwrap
+      return Ok p
+    sleep (rs_compat.Duration_from_millis 200)
+  Err "The browser started but didn't open its remote-control port. Close all of its windows and try again."
+
+## Connects to the person's own, already-open browser. If remote control
+## isn't on yet, opens its switch page and waits for the person to turn it
+## on (and to press Allow).
+# rs:browser.rs:175
+def attach_own b:Installed progress:Any -> Result[Page, String]
+  mut dir = b.user_data.ok_or_else (fn () = "Couldn't find ${b.name}'s profile folder.")?
+  if (port_file dir).is_none
+    (((((rs_compat.default_new b.exe).arg "chrome://inspect/#remote-debugging").stdin null).stdout null).stderr null).spawn
+    progress "Your turn, in ${b.name}: on the page that just opened, tick “Allow remote debugging for this browser instance”. Almanac continues by itself."
+    mut until = rs_compat.now + rs_compat.Duration_from_secs (10 * 60)
+    while (port_file dir).is_none
+      check_cancel?
+      if rs_compat.now > until
+        return Err "Remote control wasn't turned on in ${b.name}. Try again, or use a separate window instead."
+      sleep (rs_compat.Duration_from_millis 700)
+  _tup6 = (port_file dir).ok_or "The browser closed."?
+  mut port = _tup6[0]
+  mut path = _tup6[1]
+  progress "Connecting to ${b.name}. If it asks “Allow remote debugging?”, press Allow."
+  Page_open_tab (browser_ws_url port path?)
+
+# rs:browser.rs:205
+struct Ws
+  s: TcpStream
+
+# rs:browser.rs:209
+def random_bytes -> Array[i64]
+  mut b = array_repeat 0 N
+  ring_rand_SystemRandom_new.fill b
+  b
+
+# --- impl Ws (rs:browser.rs:216) ---
+# rs:browser.rs:217
+def Ws_connect url:String -> Result[Ws, String]
+  mut rest = (url.rs_compat.str_strip_prefix "ws://").ok_or "not a ws:// address"?
+  _tup7 = ((rest.split_once "/") |> map (fn (h, p) = [h, "/$p"])) ?? [rest, "/"]
+  mut host = _tup7[0]
+  mut path = _tup7[1]
+  mut s = (TcpStream_connect host).map_err (fn (e) = e)?
+  (s.set_read_timeout (Some (rs_compat.Duration_from_secs 300))).ok
+  mut key = base64_engine_general_purpose_STANDARD.encode random_bytes
+  (s += "GET $path HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n").map_err (fn (e) = e)?
+  mut head = []
+  mut b = array_repeat 0 1
+  while not (head.ends_with "\r\n\r\n")
+    (s.read_exact b).map_err (fn (e) = e)?
+    head.push b[0]
+    if head.length > 16384
+      return Err "bad WebSocket reply"
+  mut head = String_from_utf8_lossy head
+  if not (head.starts_with "HTTP/1.1 101")
+    return Err ("The browser refused remote control: " + (head.lines.next ?? "") + "")
+  (s.set_read_timeout (Some (rs_compat.Duration_from_secs 90))).ok
+  Ok (Ws { s: s })
+
+# rs:browser.rs:245
+def Ws_send_frame inout self:Ws opcode:i64 data:Array[i64] -> Result[i64, String]
+  mut f = [0x80 | opcode]
+  mut n = data.length
+  if n < 126
+    f.push (0x80 | n)
+  elif n < 65536
+    f.push (0x80 | 126)
+    f.extend_from_slice (n).to_be_bytes
+  else
+    f.push (0x80 | 127)
+    f.extend_from_slice (n).to_be_bytes
+  mut mask = random_bytes
+  f.extend_from_slice mask
+  f.extend (data.enumerate |> map (fn (i, b) = b ^ mask[i % 4]))
+  (self.s.write_all f).map_err (fn (e) = e)
+
+# rs:browser.rs:263
+def Ws_send inout self:Ws text:String -> Result[i64, String]
+  self.send_frame 1 text
+
+# rs:browser.rs:267
+def Ws_recv inout self:Ws -> Result[String, String]
+  mut msg = []
+  while true
+    mut h = array_repeat 0 2
+    (self.s.read_exact h).map_err (fn (e) = e)?
+    mut fin = (h[0] & 0x80) != 0
+    mut opcode = h[0] & 0x0f
+    mut masked = (h[1] & 0x80) != 0
+    mut len = h[1] & 0x7f
+    if len == 126
+      mut l = array_repeat 0 2
+      (self.s.read_exact l).map_err (fn (e) = e)?
+      len = u16_from_be_bytes l
+    elif len == 127
+      mut l = array_repeat 0 8
+      (self.s.read_exact l).map_err (fn (e) = e)?
+      len = u64_from_be_bytes l
+    mut mask = array_repeat 0 4
+    if masked
+      (self.s.read_exact mask).map_err (fn (e) = e)?
+    mut data = array_repeat 0 len
+    (self.s.read_exact data).map_err (fn (e) = e)?
+    if masked
+      for _for8 in data.iter_mut.enumerate
+        mut i = _for8[0]
+        mut b = _for8[1]
+        b = b ^ mask[i % 4]
+    _m9 = opcode
+    match _m9
+      8 -> return Err "The browser window was closed."
+      9 -> self.send_frame 10 data?
+      10 ->
+        0
+      _ ->
+        msg.extend_from_slice data
+        if fin
+          return Ok (String_from_utf8_lossy msg).into_owned
+
+## Page helpers injected before every script: find things by their visible
+## text or label, click them, show Almanac's banner.
+# rs:browser.rs:315
+def HELPERS -> String
+  "window.__alm = window.__alm || (function () {\n  const A = {};\n  A.vis = e => { if (!e || !e.getBoundingClientRect) return false; const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };\n  A.all = sel => { const out = []; const walk = root => { root.querySelectorAll(sel).forEach(e => out.push(e)); root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) walk(e.shadowRoot); }); }; walk(document); return out; };\n  A.label = e => ((e.innerText || e.value || '') + ' ' + (e.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim();\n  A.clickables = 'button,a,[role=button],[role=option],[role=radio],[role=tab],[role=menuitem],[role=menuitemradio],[role=checkbox],[role=combobox],[role=listbox],mat-option,mat-radio-button,mat-select,cfc-select,label,li,input[type=submit]';\n  A.find = (re, sel) => { const rx = new RegExp(re, 'i'); let best = null; for (const e of A.all(sel || A.clickables)) { if (!A.vis(e)) continue; const t = A.label(e); if (!t || t.length > 140 || !rx.test(t)) continue; if (!best || t.length < best.t.length) best = { e: e, t: t }; } return best ? best.e : null; };\n  A.field = re => { const rx = new RegExp(re, 'i'); for (const e of A.all('input,textarea')) { if (!A.vis(e) || ['hidden', 'checkbox', 'radio', 'submit', 'button'].indexOf(e.type) >= 0) continue; const ff = e.closest('mat-form-field,.mat-mdc-form-field,cfc-form-field,label,[role=dialog]'); const forl = e.id ? document.querySelector('label[for=\"' + e.id + '\"]') : null; const lab = [e.getAttribute('aria-label'), e.placeholder, e.name, forl ? forl.innerText : '', ff ? ff.innerText : ''].join(' '); if (rx.test(lab)) return e; } return null; };\n  A.center = e => { e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: !!(e.disabled || e.getAttribute('aria-disabled') === 'true') }; };\n  A.mark = e => { A.all('[data-almanac-mark]').forEach(x => { x.style.outline = ''; x.removeAttribute('data-almanac-mark'); }); if (e) { e.setAttribute('data-almanac-mark', '1'); e.style.outline = '4px solid #ff9500'; e.style.outlineOffset = '3px'; } };\n  A.text = () => document.body ? document.body.innerText : '';\n  A.banner = (msg, warn) => { let b = document.getElementById('__almanac_banner'); if (!b) { b = document.createElement('div'); b.id = '__almanac_banner'; (document.body || document.documentElement).appendChild(b); } b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;width:min(760px,90vw);box-sizing:border-box;padding:14px 20px;border-radius:12px;font:600 16px/1.45 system-ui,sans-serif;color:#fff;box-shadow:0 8px 30px rgba(0,0,0,.35);pointer-events:none;white-space:pre-line;background:' + (warn ? '#b35400' : '#0a66d8'); b.textContent = 'Almanac: ' + msg; };\n  A.email = () => { for (const e of A.all('[aria-label]')) { const m = (e.getAttribute('aria-label') || '').match(/Google Account:[^(]*\\(([^()\\s]+@[^()\\s]+)\\)/); if (m) return m[1]; } return ''; };\n  return A;\n})()"
+# rs:browser.rs:331
+struct Page
+  ws: Ws
+  next: AtomicU64
+  session: String
+
+def Page_default -> Page
+  Page
+    session: ""
+
+# --- impl Page (rs:browser.rs:339) ---
+# rs:browser.rs:341
+def Page_open_tab browser_ws:String -> Result[Page, String]
+  mut page = Page { ws: (rs_compat.mutex_new (Ws_connect browser_ws?)), next: (rs_compat.atomic_new 1), session: "" }
+  mut t = page.call "Target.createTarget" (json_macro "about:blank")?
+  mut target = t["targetId"].ok_or "The browser didn't open a tab."?
+  mut a = page.call "Target.attachToTarget" (json_macro true)?
+  mut session = a["sessionId"].ok_or "Couldn't attach to the new tab."?
+  mut page = Arc_new (Page { session: session })
+  page.call "Page.enable" (json_macro 0)
+  page.call "Page.bringToFront" (json_macro 0)
+  Ok page
+
+# rs:browser.rs:353
+def Page_call self:Page method:String params:Value -> Result[Value, String]
+  mut id = self.next.fetch_add 1 0
+  mut msg = json_macro params
+  if not self.session.is_empty
+    msg["sessionId"] = Value_from self.session
+  mut ws = self.ws.lock.unwrap
+  ws.send msg?
+  while true
+    mut v = (serde_json_from_str ws.recv?) ?? Value.Null
+    if v["id"].as_u64 == Some id
+      _if10 = v.get "error"
+      if _if10.is_some
+        mut e = _if10.unwrap
+        return Err (e["message"] ?? "DevTools error")
+      return Ok v["result"]
+    if (v["method"] == "Target.detachedFromTarget") and (v["params"]["sessionId"] == Some self.session)
+      return Err "Almanac's browser tab was closed."
+
+# rs:browser.rs:376
+def Page_eval self:Page expr:String -> Result[Value, String]
+  mut r = self.call "Runtime.evaluate" (json_macro true)?
+  _if11 = r.get "exceptionDetails"
+  if _if11.is_some
+    mut d = _if11.unwrap
+    return Err ((d["exception"]["description"].r_or d["text"]) ?? "script error")
+  Ok r["result"]["value"]
+
+# rs:browser.rs:387
+def Page_eval_str self:Page expr:String -> String
+  ((self.eval expr).ok.and_then (fn (v) = v |> map String_from)).unwrap_or_default
+
+# rs:browser.rs:391
+def Page_url self:Page -> String
+  self.eval_str "location.href"
+
+# rs:browser.rs:395
+def Page_text self:Page -> String
+  self.eval_str "__alm.text()"
+
+# rs:browser.rs:399
+def Page_navigate self:Page url:String -> Result[i64, String]
+  self.call "Page.navigate" (json_macro url)?
+  mut until = rs_compat.now + rs_compat.Duration_from_secs 40
+  sleep (rs_compat.Duration_from_millis 600)
+  while rs_compat.now < until
+    check_cancel?
+    mut ready = (self.eval "document.readyState === 'complete' && document.body && document.body.innerText.length > 80").ok == Some (Value.Bool true)
+    if ready
+      break
+    sleep (rs_compat.Duration_from_millis 300)
+  sleep (rs_compat.Duration_from_millis 1500)
+  Ok 
+
+# rs:browser.rs:416
+def Page_banner self:Page msg:String warn:bool -> i64
+  self.eval "__alm.banner(${Value_from msg}, $warn)"
+
+# rs:browser.rs:420
+def Page_mouse_click self:Page x:f64 y:f64 -> Result[i64, String]
+  self.call "Input.dispatchMouseEvent" (json_macro y)?
+  self.call "Input.dispatchMouseEvent" (json_macro 1)?
+  self.call "Input.dispatchMouseEvent" (json_macro 1)?
+  Ok 
+
+# rs:browser.rs:429
+def Page_click self:Page re:String -> bool
+  self.click_in re ""
+
+# rs:browser.rs:433
+def Page_click_in self:Page re:String selector:String -> bool
+  mut sel = rs_compat.if_else selector.is_empty Value.Null (Value_from selector)
+  mut js = "(() => { const e = __alm.find(${Value_from re}, " + (rs_compat.if_else sel.is_null "undefined" sel) + "); if (!e) return null; __alm.mark(e); return __alm.center(e); })()"
+  _m12 = self.eval js
+  match _m12
+    Ok ->
+      mut v = _m12.unwrap
+      if v.is_object and (v["disabled"] != Value.Bool true)
+        sleep (rs_compat.Duration_from_millis 250)
+        mut v2 = (self.eval js) ?? v
+        (self.mouse_click (v2["x"].as_f64 ?? 0.0) (v2["y"].as_f64 ?? 0.0)).is_some
+    _ -> false
+
+# rs:browser.rs:451
+def Page_exists self:Page re:String -> bool
+  (self.eval "!!__alm.find(${Value_from re})").ok == Some (Value.Bool true)
+
+# rs:browser.rs:456
+def Page_fill self:Page re:String text:String -> bool
+  mut js = "(() => { const e = __alm.field(${Value_from re}); if (!e) return false; __alm.mark(e); e.scrollIntoView({block: 'center'}); e.focus(); if (e.select) e.select(); return true; })()"
+  if (self.eval js).ok != Some (Value.Bool true)
+    return false
+  self.call "Input.dispatchKeyEvent" (json_macro (rs_compat.if_else (cfg_macro (target_os = "macos")) 4 2))
+  self.call "Input.dispatchKeyEvent" (json_macro (rs_compat.if_else (cfg_macro (target_os = "macos")) 4 2))
+  (self.call "Input.insertText" (json_macro text)).is_some
+
+# rs:browser.rs:470
+def Page_tick_all self:Page -> i64
+  mut boxes = (self.eval "(() => __alm.all('input[type=checkbox],[role=checkbox]').filter(__alm.vis).filter(x => !(x.checked || x.getAttribute('aria-checked') === 'true')).map(x => __alm.center(x)))()") ?? Value.Null
+  for b in boxes.as_array.unwrap_or_default
+    self.mouse_click (b["x"].as_f64 ?? 0.0) (b["y"].as_f64 ?? 0.0)
+    sleep (rs_compat.Duration_from_millis 200)
+
+# rs:browser.rs:480
+def Page_press_enter self:Page -> i64
+  for t in ["keyDown", "keyUp"]
+    self.call "Input.dispatchKeyEvent" (json_macro (rs_compat.if_else (t == "keyDown") "\r" ""))
+
+# rs:browser.rs:490
+def Page_wait self:Page secs:i64 f:Any -> Result[bool, String]
+  mut until = rs_compat.now + rs_compat.Duration_from_secs secs
+  while true
+    check_cancel?
+    if f self
+      return Ok true
+    if rs_compat.now > until
+      return Ok false
+    sleep (rs_compat.Duration_from_millis 400)
+
+# rs:browser.rs:505
+def Page_click_when self:Page re:String secs:i64 -> Result[bool, String]
+  self.wait secs (fn (p) = p.click re)
+
+# rs:browser.rs:510
+def check_cancel -> Result[i64, String]
+  if CANCEL.load 0
+    Err STOPPED
+  else
+    Ok 
+
+## One setup step. If `done` is already true nothing happens. Otherwise
+## `act` tries to do it (once: some steps must not be repeated, such as
+## creating something); if that doesn't finish it, the page banner tells the
+## person what to do and Almanac waits for `done`.
+# rs:browser.rs:522
+def step page:Page progress:Any title:String manual:String done:Any act:Any -> Result[i64, String]
+  check_cancel?
+  if done page
+    progress "✓ $title (already done)"
+    return Ok 
+  progress "$title…"
+  page.banner "$title… (Almanac is doing this; please wait)" false
+  match act page
+    Err e ->
+      if (e == STOPPED) or e.contains "closed"
+        return Err e
+    _ -> 0
+  if page.wait 6 done?
+    progress "✓ $title"
+    return Ok 
+  progress "$title: waiting for you in the browser window"
+  mut until = rs_compat.now + rs_compat.Duration_from_secs (20 * 60)
+  while rs_compat.now < until
+    page.banner "Your turn: $manual\n(Almanac carries on by itself once it's done.)" true
+    if page.wait 2 done?
+      progress "✓ $title"
+      return Ok 
+  Err "“$title” wasn't finished in time. Run Set Up in Browser again; finished steps are skipped."
+
+# rs:browser.rs:553
+struct GoogleSetup
+  page: Page
+  project: String
+  email: String
+  client_id: String
+  client_secret: String
+
+def GoogleSetup_default -> GoogleSetup
+  GoogleSetup
+    project: ""
+    email: ""
+    client_id: ""
+    client_secret: ""
+
+# rs:browser.rs:561
+def console path:String project:String -> String
+  mut sep = rs_compat.if_else (path.contains "?") "&" "?"
+  "https://console.cloud.google.com/$path${sep}project=$project"
+
+# rs:browser.rs:566
+def find_client_in text:String -> Option[Array[String]]
+  mut id = (regex_Regex_new "\\b\\d{6,}-[a-z0-9]{10,}\\.apps\\.googleusercontent\\.com\\b").ok?.rs_compat.str_find text?
+  mut secret = (((regex_Regex_new "\\bGOCSPX-[A-Za-z0-9_\\-]{10,}").ok?.rs_compat.str_find text) |> map (fn (m) = m)).unwrap_or_default
+  Some [id, secret]
+
+# rs:browser.rs:572
+def find_client_download since:SystemTime -> Option[Array[String]]
+  for dir in [downloads_dir, home.join "Downloads"]
+    _if13 = find_client_download_in dir since
+    if _if13.is_some
+      mut found = _if13.unwrap
+      return Some found
+  None
+
+# rs:browser.rs:581
+def find_client_download_in dir:Path since:SystemTime -> Option[Array[String]]
+  for e in (read_dir dir).ok?.flatten
+    mut name = e.file_name.to_string_lossy
+    if not (name.starts_with "client_secret") or not (name.ends_with ".json")
+      continue
+    if ((e.metadata.and_then (fn (m) = m.modified)) |> map (fn (m) = m < since)) ?? true
+      continue
+    mut text = (read_to_string e.path).ok?
+    _if14 = crate_autoreg_extract_ids crate_oauth_GOOGLE text
+    if _if14.is_some
+      _tu15 = _if14.unwrap
+      mut id = _tu15[0]
+      mut secret = _tu15[1]
+      return Some [id, secret]
+  None
+
+## Runs the whole Google Cloud setup in the browser. `known_project` is a
+## project made before (reused if it still exists).
+# rs:browser.rs:600
+def setup_google known_project:String own_browser:bool progress:Any -> Result[GoogleSetup, String]
+  CANCEL.store false 0
+  mut b = installed.next.ok_or "No Chrome, Brave, Chromium or Edge found. Install one of them, or follow the step-by-step guide instead."?
+  mut page = rs_compat.if_else own_browser (attach_own b progress?) (Page_open_tab (browser_ws_url ((launch b.exe profile_dir "about:blank" false?)[0]) ((launch b.exe profile_dir "about:blank" false?)[1])?)?)
+  page.navigate "https://console.cloud.google.com/welcome"?
+  mut signed_in = fn (p) = p.url.starts_with "https://console.cloud.google.com/" and not (p.eval_str "__alm.email()").is_empty
+  step page progress "Sign in to Google" "sign in with the Google account you want to use in Almanac (type your password, and answer any “I'm not a robot” or 2-step check). Almanac does the rest." fn (p)
+    if p.exists "^Agree and continue\$"
+      p.tick_all
+      p.click "^Agree and continue\$"
+    signed_in p and not (p.exists "^Agree and continue\$") (fn (_) = Ok )?
+  mut email = page.eval_str "__alm.email()"
+  if email.is_empty
+    email = (page.eval_str "prompt('Almanac: which Gmail address will you use in Almanac?') || ''").trim
+  if email.is_empty
+    return Err "Almanac couldn't tell which Google account is signed in."
+  progress "Signed in as $email"
+  mut project = ""
+  if not known_project.is_empty
+    page.navigate (console "home/dashboard" known_project)?
+    mut t = page.text
+    if (not (t.contains "don't have permission") and not (t.contains "not found")) and not (t.contains "does not exist")
+      project = known_project
+  if project.is_empty
+    page.navigate "https://console.cloud.google.com/cloud-resource-manager"?
+    page.wait 15 (fn (p) = p.text.contains "Almanac" or p.exists "^Create project\$")
+    project = page.eval_str "(() => { for (const tr of __alm.all('tr')) { const cells = [...tr.querySelectorAll('td')].map(c => c.innerText.trim()); if (cells.some(c => /^Almanac\$/i.test(c))) { const id = cells.find(c => /^[a-z][a-z0-9-]{4,28}[a-z0-9]\$/.test(c) && c.toLowerCase() !== 'almanac'); if (id) return id; } } return ''; })()"
+  if project.is_empty
+    page.navigate "https://console.cloud.google.com/projectcreate"?
+    mut created = fn (p)
+      mut u = p.url
+      not (u.contains "projectcreate") and u.contains "project="
+    step page progress "Make the Almanac project" "type Almanac in the Project name box and press Create." created fn (p)
+      p.wait 20 (fn (p) = p.fill "Project name" "Almanac")?
+      sleep (rs_compat.Duration_from_millis 1500)
+      p.click_when "^Create\$" 10?
+      Ok ?
+    project = ((regex_Regex_new "[?&]project=([a-z][a-z0-9-]{4,28}[a-z0-9])").ok.and_then (fn (r) = (r.captures page.url) |> map (fn (c) = c[1]))).unwrap_or_default
+    if project.is_empty
+      return Err "The project was made but Almanac couldn't read its ID. Run Set Up in Browser again."
+    sleep (rs_compat.Duration_from_secs 8)
+  crate_oauth_save_extra "google_project" project
+  progress "Using project $project"
+  for _for16 in [["gmail.googleapis.com", "Gmail"], ["calendar-json.googleapis.com", "Google Calendar"], ["people.googleapis.com", "Google Contacts"], ["drive.googleapis.com", "Google Drive"]]
+    mut api = _for16[0]
+    mut label = _for16[1]
+    page.navigate (console "apis/library/$api" project)?
+    page.wait 15 (fn (p) = p.exists "^(Enable|Manage)\$" or p.text.contains "API Enabled")
+    step page progress "Turn on $label" "press the blue Enable button." (fn (p) = (p.url.contains "/apis/api/" or p.text.contains "API Enabled") or p.exists "^Manage\$") fn (p)
+      p.click_when "^Enable\$" 15?
+      p.wait 60 (fn (p) = (p.url.contains "/apis/api/" or p.text.contains "API Enabled") or p.exists "^Manage\$")?
+      Ok ?
+  page.navigate (console "auth/overview" project)?
+  page.wait 20 (fn (p) = (p.exists "^Get started\$" or p.text.contains "Create OAuth client") or p.text.contains "Metrics")
+  mut configured = fn (p) = (not (p.exists "^Get started\$") and not (p.text.contains "not configured yet")) and p.url.contains "/auth/"
+  mut em = email
+  step page progress "Give the app a name" "press Get started. App name: Almanac. Support email: your address. Next. Audience: External. Next. Contact email: your address. Next. Tick the box to agree to Google's policy, press Continue, then Create." configured fn (p)
+    p.click_when "^Get started\$" 10?
+    p.wait 15 (fn (p) = p.fill "App name" "Almanac")?
+    if p.click_when "User support email" 8?
+      sleep (rs_compat.Duration_from_millis 600)
+      p.click_in (regex_escape em) "[role=option],mat-option,li"
+    p.click_when "^Next\$" 8?
+    if p.click_when "^External" 10?
+      sleep (rs_compat.Duration_from_millis 400)
+    p.click_when "^Next\$" 8?
+    if p.wait 10 (fn (p) = p.fill "Email addresses|Contact" em)?
+      p.press_enter
+    p.click_when "^Next\$" 8?
+    mut agreed = fn (p) = (p.eval "(() => { const b = __alm.all('input[type=checkbox]').filter(__alm.vis); return b.length > 0 && b.every(x => x.checked); })()").ok == Some (Value.Bool true)
+    for _ in 0..3
+      if agreed p
+        break
+      p.tick_all
+      sleep (rs_compat.Duration_from_millis 500)
+    mut until = rs_compat.now + rs_compat.Duration_from_secs (15 * 60)
+    while not (agreed p) and (rs_compat.now < until)
+      check_cancel?
+      p.eval "__alm.mark(__alm.all('input[type=checkbox]').filter(__alm.vis)[0] || null)"
+      p.banner "Your turn: tick the box to agree to Google's User Data Policy. Almanac then carries on." true
+      sleep (rs_compat.Duration_from_millis 800)
+    p.click_when "^Continue\$" 8?
+    p.click_when "^Create\$" 10?
+    p.wait 30 configured?
+    Ok ?
+  page.navigate (console "auth/audience" project)?
+  page.wait 20 (fn (p) = p.text.contains "Test users" or p.text.contains "In production")
+  mut low = email.to_lower
+  mut listed = fn (p)
+    mut t = p.text.to_lower
+    t.contains "in production" or (((t.split "test users").nth 1) |> map (fn (rest) = rest.contains low)) ?? false
+  mut em = email
+  step page progress "Add you as a test user" "under Test users press + Add users, type $em, and press Save. Don't press Publish app." listed fn (p)
+    p.click_when "Add users" 10?
+    sleep (rs_compat.Duration_from_millis 800)
+    mut typed = p.wait 10 (fn (p) = (p.eval "(() => { const d = __alm.all('[role=dialog] input, mat-dialog-container input, .cdk-overlay-pane input').filter(__alm.vis)[0]; if (!d) return false; d.focus(); return true; })()").ok == Some (Value.Bool true))?
+    if typed
+      p.call "Input.insertText" (json_macro em)
+      p.press_enter
+      sleep (rs_compat.Duration_from_millis 500)
+      p.click_when "^Save\$" 8?
+      sleep (rs_compat.Duration_from_millis 2500)
+      p.navigate (console "auth/audience" project)?
+    Ok ?
+  if crate_oauth_load_extra "google_client_project" == project
+    _if17 = (crate_oauth_builtin_client crate_oauth_GOOGLE) |> filter (fn (_, s) = not s.is_empty)
+    if _if17.is_some
+      _tu18 = _if17.unwrap
+      mut id = _tu18[0]
+      mut secret = _tu18[1]
+      progress "✓ Create the sign-in key (already done)"
+      return Ok (GoogleSetup
+        page: page
+        project: project
+        email: email
+        client_id: id
+        client_secret: secret)
+  mut since = now
+  page.navigate (console "auth/clients/create" project)?
+  mut found = rs_compat.mutex_new None
+  mut have = fn (p)
+    if found.lock.unwrap.is_some
+      return true
+    mut got = ((find_client_in p.text) |> filter (fn (_, s) = not s.is_empty)).or_else (fn () = find_client_download since)
+    if got.is_some
+      found.lock.unwrap = got
+      return true
+    false
+  step page progress "Create the sign-in key" "Application type: Desktop app. Press Create. In the box that appears press Download JSON." have fn (p)
+    if p.click_when "Application type" 15?
+      sleep (rs_compat.Duration_from_millis 600)
+      p.click_when "^Desktop app\$" 8?
+    sleep (rs_compat.Duration_from_millis 500)
+    p.fill "^\\s*Name" "Almanac"
+    p.click_when "^Create\$" 10?
+    if not (p.wait 20 (fn (p) = ((find_client_in p.text) |> map (fn (_, s) = not s.is_empty)) ?? false)?)
+      p.click_when "Download JSON" 10?
+    Ok ?
+  _tup19 = found.into_inner.unwrap.ok_or "No sign-in key was found."?
+  mut client_id = _tup19[0]
+  mut client_secret = _tup19[1]
+  page.click "^OK\$"
+  crate_oauth_save_extra "google_client_project" project
+  Ok (GoogleSetup
+    page: page
+    project: project
+    email: email
+    client_id: client_id
+    client_secret: client_secret)
+
+## While Google's sign-in pages are open in Almanac's window, keep a banner
+## on them with what to press. Stops when `done` is set.
+# rs:browser.rs:845
+def coach_sign_in page:Page email:String done:AtomicBool -> i64
+  spawn fn ()
+    while not (done.load 0) and not (CANCEL.load 0)
+      mut t = page.text
+      mut msg = rs_compat.if_else (t.contains "hasn't verified this app" or t.contains "has not verified this app") "This is your own copy of Almanac, so Google warns it isn't verified; Almanac is going past that." (rs_compat.if_else ((t.contains "Select all" or t.contains "wants access") or t.contains "wants additional access") "Allowing access to mail, calendars and contacts…" (rs_compat.if_else (t.contains "Choose an account") "Choosing your account…" (rs_compat.if_else (t.contains "Signed in") "Done! Almanac is signed in. You can close this tab." (rs_compat.if_else (((t.contains "Enter your password" or t.contains "2-Step") or t.contains "Verify it") or t.contains "robot") "Your turn: sign in (password, 2-step check). Almanac carries on after." ""))))
+      if not msg.is_empty
+        page.banner msg (msg.starts_with "Your turn")
+      sleep (rs_compat.Duration_from_millis 1200)
+
+# --- mod tests (rs:browser.rs:880) ---
+# use super::*
+## Drives a real headless Chrome/Brave on a local page: finding by text,
+## typing, clicking, the banner, reading results back.
+# rs:browser.rs:886
+def drives_a_local_page -> i64
+  _opt20 = find_browser
+  if _opt20.is_none
+    print "no Chrome-family browser here; skipped"
+    return 0
+  _tu21 = _opt20.unwrap
+  mut exe = _tu21[1]
+  mut profile = temp_dir.join "almanac-cdp-test-$id"
+  _tup22 = match_expr (launch exe profile "about:blank" true)
+  mut port = _tup22[0]
+  mut path = _tup22[1]
+  mut page = (Page_open_tab (browser_ws_url port path).unwrap).unwrap
+  mut html = "<html><body><h1>Test form</h1>\n            <label for=n>Project name</label><input id=n value=\"My Project 123\">\n            <div role=combobox aria-label=\"Application type\" onclick=\"document.getElementById('opts').style.display='block'\">Choose…</div>\n            <div id=opts style=\"display:none\"><div role=option onclick=\"document.getElementById('t').textContent='desktop'\">Desktop app</div><div role=option>Web application</div></div>\n            <button onclick=\"document.getElementById('out').textContent = document.getElementById('n').value + '/' + document.getElementById('t').textContent\">Create</button>\n            <label><input type=checkbox id=agree> I agree</label>\n            <p id=t></p><p id=out></p>\n            <p>Lots of text so the page counts as loaded. Lots of text so the page counts as loaded. Lots of text so the page counts as loaded.</p>\n            </body></html>"
+  mut url = "data:text/html;base64,${base64_engine_general_purpose_STANDARD.encode html}"
+  (page.navigate url).unwrap
+  assert_macro (page.exists "^Create\$")
+  assert_macro (page.fill "Project name" "Almanac")
+  assert_macro (page.click "Application type")
+  assert_macro (page.click_when "^Desktop app\$" 5).unwrap
+  assert_macro (page.click "^Create\$")
+  assert_macro (page.wait 5 (fn (p) = p.text.contains "Almanac/desktop")).unwrap "page said: {}" page.text
+  page.tick_all
+  assert_eq_macro (page.eval "document.getElementById('agree').checked").unwrap (Value.Bool true) "tick_all ticks boxes"
+  page.banner "hello" false
+  assert_macro (page.text.contains "Almanac: hello")
+  mut browser = Page { ws: (rs_compat.mutex_new (Ws_connect (browser_ws_url port path).unwrap).unwrap), next: (rs_compat.atomic_new 1), session: "" }
+  browser.call "Browser.close" (json_macro 0)
+  for _ in 0..20
+    sleep (rs_compat.Duration_from_millis 300)
+    if (remove_dir_all profile).is_some and not profile.exists
+      break
+
+# rs:browser.rs:935
+def finds_client_ids_in_text -> i64
+  mut t = "OAuth client created\nClient ID\n123456789012-abcdefghijklmnop0123.apps.googleusercontent.com\nClient secret\nGOCSPX-AbCdEf_123456-xyz\nOK"
+  _tup23 = (find_client_in t).unwrap
+  mut id = _tup23[0]
+  mut s = _tup23[1]
+  assert_eq_macro id "123456789012-abcdefghijklmnop0123.apps.googleusercontent.com"
+  assert_eq_macro s "GOCSPX-AbCdEf_123456-xyz"
+

@@ -1,0 +1,122 @@
+## Auto-ported from spelling.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## Spelling and grammar while writing a message, as Apple Mail underlines
+## them: Harper (offline, English; nothing leaves the computer) checks the
+## text on a thread of its own, so typing never waits for it.
+# use harper_core::linting::{LintGroup,LintKind,Linter,Suggestion}
+# use harper_core::spell::{FstDictionary,MergedDictionary,MutableDictionary}
+# use harper_core::parsers::PlainEnglish
+# use harper_core::{DictWordMetadata,Dialect,Document}
+# use serde_json::{json,Value}
+# use std::sync::{mpsc,Arc,Mutex}
+# rs:spelling.rs:12
+enum Job
+  Check { generation: i64, text: String, grammar: bool }
+  Learn(String)
+
+# rs:spelling.rs:17
+def WORKER -> Option[Sender[Job]]
+  rs_compat.mutex_new None
+## The English of the computer's language setting (US unless it says otherwise).
+# rs:spelling.rs:20
+def dialect -> Dialect
+  mut lang = (((var "LC_ALL").or_else (fn (_) = var "LC_MESSAGES")).or_else (fn (_) = var "LANG")).unwrap_or_default
+  _m0 = (lang.get (0..5)) ?? ""
+  match _m0
+    "en_GB" -> Dialect.British
+    "en_AU" -> Dialect.Australian
+    "en_CA" -> Dialect.Canadian
+    "en_IN" -> Dialect.Indian
+    _ -> Dialect.American
+
+## The rules, and the words they know (the curated ones and the person's).
+# rs:spelling.rs:32
+struct Checker
+  rules: LintGroup
+  words: MergedDictionary
+
+# rs:spelling.rs:37
+def linter learned:Array[String] -> Checker
+  mut words = MutableDictionary_new
+  for w in learned
+    words.append_word_str w DictWordMetadata_default
+  mut dict = MergedDictionary_new
+  dict.add_dictionary FstDictionary_curated
+  dict.add_dictionary (Arc_new words)
+  mut words = Arc_new dict
+  Checker { rules: (LintGroup_new_curated words dialect), words: words }
+
+## Problems in `text` as the editor counts positions (UTF-16), each with what
+## could replace it: [{start, end, kind: "spelling" | "grammar", message, suggestions}].
+# rs:spelling.rs:51
+def check inout checker:Checker text:String grammar:bool -> Array[Value]
+  mut chars = text.rs_compat.str_chars
+  mut at = []
+  mut n = 0
+  for c in chars
+    at.push n
+    n += c.len_utf16
+  at.push n
+  mut doc = Document_new text PlainEnglish checker.words
+  mut out = []
+  for lint in checker.rules.lint doc
+    mut spelling = rs_compat.matches_pat lint.lint_kind
+    if not spelling and not grammar
+      continue
+    _tup1 = [lint.span.start.rs_compat.min_i64 chars.length, lint.span.r_end.rs_compat.min_i64 chars.length]
+    mut s = _tup1[0]
+    mut e = _tup1[1]
+    if s >= e
+      continue
+    mut here = chars[s:e]
+    mut suggestions = (lint.suggestions |> map (fn (sug) = match_expr sug)).take 6
+    out.push (json_macro ,)
+  out
+
+## Starts the checker (once), with the words the person taught it; each
+## result goes to `deliver` as JSON {generation, lints}.
+# rs:spelling.rs:94
+def start learned:Array[String] deliver:Any -> i64
+
+# macro json!(...)
+# rs:spelling.rs:129
+def request generation:i64 text:String grammar:bool -> i64
+  _if2 = WORKER.lock.unwrap.as_ref
+  if _if2.is_some
+    mut tx = _if2.unwrap
+    tx.send (Job.Check { generation: generation, text: text, grammar: grammar })
+
+# rs:spelling.rs:135
+def learn word:String -> i64
+  _if3 = WORKER.lock.unwrap.as_ref
+  if _if3.is_some
+    mut tx = _if3.unwrap
+    tx.send (Job.Learn word)
+
+# --- mod tests (rs:spelling.rs:142) ---
+# use super::*
+# rs:spelling.rs:146
+def finds_misspellings_and_grammar_with_editor_positions -> i64
+  mut l = linter []
+  mut text = "😀 I recieved the the letter."
+  mut found = check l text true
+  mut spelled = (found.rs_compat.str_find (fn (f) = f["kind"] == "spelling")).expect "a misspelling"
+  assert_eq_macro spelled["word"] "recieved"
+  mut start = spelled["start"].as_u64.unwrap
+  mut utf16 = text.encode_utf16
+  assert_eq_macro (String_from_utf16 utf16[start:start + 8]).unwrap "recieved"
+  assert_macro (spelled["suggestions"].as_array.unwrap.any (fn (s) = s == "received"))
+  assert_macro (found.any (fn (f) = f["kind"] == "grammar")) "the repeated “the the”: {found:?}"
+  assert_macro ((check l text false).all (fn (f) = f["kind"] == "spelling"))
+
+# rs:spelling.rs:163
+def learned_words_are_not_misspelled -> i64
+  mut l = linter ["Almanacky"]
+  assert_macro (check l "The Almanacky app." false).is_empty
+

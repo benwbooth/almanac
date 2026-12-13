@@ -1,0 +1,156 @@
+## Auto-ported from MessageTab.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:MessageTab.qml:7 (Item)
+ui.Box
+  id = t
+  mut store: Any = None
+  mut view: Any = None
+  mut selection: String = ""
+  mut messageId: Any = - 1
+  mut threaded: bool = true
+  # signal closeRequested()
+  # signal popOutRequested()
+  mut bare: bool = false
+  page: Any = tabPage
+  # signal composing()
+  messages: Any = { store.revision var list = threaded ? JSON.parse(store.thread(selection, messageId)) :[] if(!list.length) { var m = JSON.parse(store.message(messageId)) if(m and m.id != = undefined) list =[m] } return list }
+  current: Any = messages.length ? messages[messages.length - 1] : null
+  ids: Any = messages.map(function(m) { return m.id }
+  mut hadMessages: bool = false
+  onMessagesChanged = { if(messages.length) hadMessages = true else if(hadMessages) Qt.callLater(t.closeIfEmpty) }
+  # qml:MessageTab.qml:45
+  def closeIfEmpty -> Any
+    { if(!t.messages.length) t.closeRequested() }
+  # qml:MessageTab.qml:47
+  def act m:Any action:Any -> Any
+    { if(action == = "delete") { store.deleteMessages(JSON.stringify([m.id])); return } view.messageAction(m, action) composing() }
+  # qml:MessageTab.qml:52
+  def moveAll kind:Any -> Any
+    { if(kind == = "delete") store.deleteMessages(JSON.stringify(ids)) else for(var i = 0; i < ids.length; i + +) store.moveTo(ids[i], kind) }
+  # qml:MessageTab.qml:57 (ColumnLayout)
+  ui.Column
+    anchors.fill = parent
+    spacing = 0
+    # qml:MessageTab.qml:60 (Rectangle)
+    ui.Rect
+      visible = !t.bare
+      Layout.fillWidth = true
+      Layout.preferredHeight = 40
+      color = Theme.window
+      # qml:MessageTab.qml:65 (RowLayout)
+      ui.Row
+        anchors.fill = parent
+        anchors.leftMargin = 10
+        anchors.rightMargin = 10
+        spacing = 2
+        # qml:MessageTab.qml:69 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "archive"
+          tip = "Archive"
+          enabled = t.current != = null
+          onClicked = t.moveAll("archive")
+        # qml:MessageTab.qml:70 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "trash"
+          tip = "Delete"
+          enabled = t.current != = null
+          onClicked = t.moveAll("delete")
+        # qml:MessageTab.qml:71 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "junk"
+          tip = "Move to Junk"
+          enabled = t.current != = null
+          onClicked = t.moveAll("junk")
+        # qml:MessageTab.qml:72 (Item)
+        ui.Box
+          width = 6
+        # qml:MessageTab.qml:73 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "reply"
+          tip = "Reply"
+          enabled = t.current != = null
+          onClicked = t.act(t.current, "reply")
+        # qml:MessageTab.qml:74 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "replyAll"
+          tip = "Reply All"
+          enabled = t.current != = null
+          onClicked = t.act(t.current, "replyAll")
+        # qml:MessageTab.qml:75 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "forward"
+          tip = "Forward"
+          enabled = t.current != = null
+          onClicked = t.act(t.current, "forward")
+        # qml:MessageTab.qml:76 (Item)
+        ui.Box
+          width = 6
+        # qml:MessageTab.qml:77 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "flag"
+          iconColor = t.current and t.current.flagged ? Theme.flagColors[t.current.flagColor or 0] : Theme.secondary
+          tip = "Flag"
+          enabled = t.current != = null
+          onClicked = t.store.toggleFlag(t.current.id)
+        # qml:MessageTab.qml:83 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "envelopeOpen"
+          tip = t.current and !t.current.read ? "Mark as Read" : "Mark as Unread"
+          enabled = t.current != = null
+          onClicked = { var r = !t.current.read; for(var i = 0; i < t.ids.length; i + +) t.store.setRead(t.ids[i], r) }
+        # qml:MessageTab.qml:89 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:MessageTab.qml:90 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "popOut"
+          tip = "Open in a Separate Window"
+          enabled = t.current != = null
+          onClicked = t.popOutRequested()
+        # qml:MessageTab.qml:91 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "findInPage"
+          tip = "Find in Message (Ctrl+F)"
+          enabled = t.current != = null
+          checked = tabPage.finding
+          onClicked = tabPage.finding ? tabPage.closeFind() : tabPage.openFind()
+        # qml:MessageTab.qml:92 (ToolButtonX)
+        ui.ToolButtonX
+          icon = "printer"
+          tip = "Print"
+          enabled = t.current != = null
+          onClicked = t.view.printMessages(t.messages)
+      # qml:MessageTab.qml:94 (Rectangle)
+      ui.Rect
+        anchors.bottom = parent.bottom
+        width = parent.width
+        height = 1
+        color = Theme.borderSoft
+    # qml:MessageTab.qml:96 (MessagePage)
+    ui.MessagePage
+      id = tabPage
+      ownsCtrlF = t.bare
+      Layout.fillWidth = true
+      Layout.fillHeight = true
+      store = t.store
+      messages = t.messages
+      subject = t.current ? t.current.subject : ""
+      formatted = t.view.formatted
+      darkMessages = !!t.view.prefs.dark_messages
+      readableLogos = t.view.prefs.readable_logos != = false
+      loadRemoteAlways = !!t.view.prefs.load_remote
+      remoteLoaded = t.view.remoteLoaded
+      remoteSenders = t.view.prefs.remote_senders or[]
+      previewsFor = function(id) { return JSON.parse(t.store.attachmentPreviews(id)) }
+      zoom = t.view.textZoom
+      onSenderClicked = function(m) { t.view.senderClicked(m) }
+      onAttachmentClicked = function(m, name, save) { if(save) t.view.saveAttachment(m, name); else t.store.openAttachment(m.id, name, false) }
+      onAttachmentView = function(m, name, where) { t.view.attachmentView(m, name, where); if(where == = "tab") t.composing() }
+      onRemoteRequested = function(m, scope) { t.view.remoteRequested(m, scope) }
+      onFormatToggled = t.view.formatted = !t.view.formatted
+      onMailto = function(address) { t.view.composer.openWith({ to : address }); t.composing() }
+      onMessageAction = function(m, action) { t.act(m, action) }

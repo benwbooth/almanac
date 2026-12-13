@@ -1,0 +1,644 @@
+## Auto-ported from CalendarView.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Qt . labs . platform as P
+# qml_import QtQuick . Layouts
+# qml_import QtQuick . Dialogs
+# qml:CalendarView.qml:10 (Item)
+ui.Box
+  id = page
+  mut store: Any = None
+  mut sidebarShown: bool = true
+  mut search: String = ""
+  mut searchActive: bool = false
+  mut searchResults: Any = { store.revision; return search.trim() ? JSON.parse(store.searchEvents(search)) :[] }
+  # signal focusSearch()
+  mut view: String = "week"
+  mut prefs: Any = { store.revision; return JSON.parse(store.settings()) }
+  mut liveNames: Any = { store.revision; var m = { }; JSON.parse(store.liveAccounts()).forEach(function(a) { m["live:" + a.id] = a.name }); return m }
+  mut calendarAccounts: Any = { store.revision var out =[{ id : "", name : "On My Computer" }] JSON.parse(store.liveAccounts()).forEach(function(a) { if(a.provider == = "google" or a.provider == = "microsoft") out.push({ id : a.id, name : a.name }) }) return out }
+  Component.onCompleted = view = prefs.calendar_view or "week"
+  mut keptSideW: i64 = 0
+  # signal panesChanged()
+  # qml:CalendarView.qml:35 (Connections)
+  ui.Connections
+    target = sidebarPane
+    # qml:CalendarView.qml:37
+    def onWidthChanged -> Any
+      { if(page.visible and page.width > 0 and page.sidebarShown and sidebarPane.width > 60 and paneKeeper.settled) { page.keptSideW = sidebarPane.width; page.panesChanged() } }
+  # qml:CalendarView.qml:39
+  def saveState -> Any
+    { return { sidebar : sidebarShown, view : view, cursor : cursor.getTime(), sideW : keptSideW } }
+  # qml:CalendarView.qml:40
+  def restoreState s:Any -> Any
+    { if(!s) return keptSideW = s.sideW or 0 sidebarShown = s.sidebar != = false if(s.view) view = s.view if(s.cursor) cursor = new Date(s.cursor) paneKeeper.restore({ sideW : s.sideW }) }
+  # qml:CalendarView.qml:49 (PaneKeeper)
+  ui.PaneKeeper
+    id = paneKeeper
+    item = page
+    resizing = paneSplit.resizing
+    apply = function(s, W, H) { if(s.sideW > 60) sidebarPane.SplitView.preferredWidth = Math.min(s.sideW, W * 0.4) }
+  # qml:CalendarView.qml:55
+  def newEventNow -> Any
+    { var n = new Date(cursor); var now = new Date(); n.setHours(now.getHours() + 1, 0, 0, 0); newEvent(n, false) }
+  # qml:CalendarView.qml:59
+  def newEventOn when:Any -> Any
+    { var d = Theme.parseDT(when.length > 10 ? when : when + "T00:00") if(when.length <= 10) { var now = new Date() if(Theme.isoDate(d) == = Theme.isoDate(now)) d.setHours(now.getHours() + 1, 0, 0, 0) else d.setHours(9, 0, 0, 0) } cursor = d newEvent(d, false) }
+  # qml:CalendarView.qml:69
+  def newCalendar -> Any
+    { calEditor.openFor(null) }
+  # qml:CalendarView.qml:70
+  def newSubscription -> Any
+    { subDialog.open() }
+  # qml:CalendarView.qml:71
+  def importCalendar -> Any
+    { importDlg.openFor("") }
+  mut cursor: date = new Date()
+  mut today: date = new Date()
+  mut calendars: Any = { store.revision; return JSON.parse(store.calendars()) }
+  rangeStart: date = { if(view == = "day") return Theme.startOfDay(cursor) if(view == = "week") return Theme.startOfWeek(cursor) if(view == = "month") return Theme.startOfWeek(new Date(cursor.getFullYear(), cursor.getMonth(), 1)) return new Date(cursor.getFullYear(), 0, 1) }
+  rangeEnd: date = { if(view == = "day") return Theme.addDays(rangeStart, 1) if(view == = "week") return Theme.addDays(rangeStart, 7) if(view == = "month") return Theme.addDays(rangeStart, 42) return new Date(cursor.getFullYear() + 1, 0, 1) }
+  mut events: Any = { store.revision; return JSON.parse(store.events(Theme.isoDT(rangeStart), Theme.isoDT(rangeEnd))) }
+  mut byDay: Any = { var map = { } for(var i = 0; i < events.length; i + +) { var e = events[i] var s = Theme.startOfDay(Theme.parseDT(e.start)) var en = Theme.parseDT(e.end) var d = s var guard = 0 do { var k = Theme.isoDate(d) if(!map[k]) map[k] =[] map[k].push(e) d = Theme.addDays(d, 1) guard + + } while(d < en and guard < 400) } return map }
+  # qml:CalendarView.qml:111
+  def dayEvents d:Any -> Any
+    { return byDay[Theme.isoDate(d)] or[] }
+  # qml:CalendarView.qml:112
+  def shift n:Any -> Any
+    { var c = cursor if(view == = "day") cursor = Theme.addDays(c, n) else if(view == = "week") cursor = Theme.addDays(c, 7 * n) else if(view == = "month") cursor = new Date(c.getFullYear(), c.getMonth() + n, 1) else cursor = new Date(c.getFullYear() + n, c.getMonth(), 1) }
+  # qml:CalendarView.qml:121
+  def edit e:Any -> Any
+    { details.show(e) }
+  # qml:CalendarView.qml:124
+  def showEvent id:Any start:Any -> Any
+    { cursor = Theme.parseDT(start) if(view == = "year" or view == = "month") view = "day" Qt.callLater(function() { for(var i = 0; i < events.length; i + +) if(events[i].id == = id and events[i].start == = start) { edit(events[i]); return } for(var j = 0; j < events.length; j + +) if(events[j].id == = id) { edit(events[j]); return } }) }
+  # qml:CalendarView.qml:132
+  def editEvent e:Any -> Any
+    { if(e.virtual or e.readOnly) { details.show(e); return } var copy = JSON.parse(JSON.stringify(e)) if(e.repeats and e.occurrence) { var occ = Theme.parseDT(e.occurrence) var dur = Theme.parseDT(e.seriesEnd) - Theme.parseDT(e.seriesStart) copy.start = e.occurrence copy.end = Theme.isoDT(new Date(occ.getTime() + dur)) } else { copy.start = e.seriesStart; copy.end = e.seriesEnd } editor.openEvent(copy, false) }
+  eventEditor: Any = editor
+  # qml:CalendarView.qml:147
+  def editFirst -> Any
+    { for(var i = 0; i < events.length; i + +) if(!events[i].allDay and !events[i].virtual) { editEvent(events[i]); return } }
+  mut pendingMove: Any = null
+  # qml:CalendarView.qml:152
+  def moveEvent e:Any ns:Any ne:Any -> Any
+    { pendingMove = { e : e, s : Theme.isoDT(ns), en : Theme.isoDT(ne) } if(e.repeats and !e.override) moveScope.popup() else applyMove("all") }
+  # qml:CalendarView.qml:157
+  def applyMove scope:Any -> Any
+    { var m = pendingMove if(!m) return store.moveEvent(m.e.id, m.e.occurrence or "", m.s, m.en, scope) pendingMove = null }
+  # qml:CalendarView.qml:163 (AMenu)
+  ui.AMenu
+    id = moveScope
+    # qml:CalendarView.qml:165 (MacMenuItem)
+    ui.MacMenuItem
+      icon.name = "transform-move"
+      text = "Move This Event Only"
+      onTriggered = page.applyMove("this")
+    # qml:CalendarView.qml:166 (MacMenuItem)
+    ui.MacMenuItem
+      icon.name = "transform-move"
+      text = "Move All Events"
+      onTriggered = page.applyMove("all")
+    onAboutToHide = Qt.callLater(function() { page.pendingMove = null }
+  # qml:CalendarView.qml:169
+  def printView -> Any
+    { var esc = function(t) { return(t or "").replace(/ & / g, "&amp;").replace(/ < / g, "&lt;") } var title = view == = "day" ? cursor.toLocaleDateString(Qt.locale(), Locale.LongFormat) :(view == = "year" ? "" + cursor.getFullYear() : Theme.monthName(cursor.getMonth()) + " " + cursor.getFullYear()) var h = "<h2>" + esc(title) + "</h2><table width='100%' cellspacing='0' cellpadding='4' border='0'>" var lastDay = "" for(var i = 0; i < events.length; i + +) { var e = events[i] var s = Theme.parseDT(e.start) var day = s.toLocaleDateString(Qt.locale(), Locale.LongFormat) if(day != = lastDay) { h += "<tr><td colspan='3' style='background:#eee'><b>" + esc(day) + "</b></td></tr>"; lastDay = day } h += "<tr><td width='18%' style='color:" + e.color + "'>■ " +(e.allDay ? "all-day" : Theme.fmtTime(s)) + "</td><td><b>" + esc(e.title) + "</b></td><td style='color:#666'>" + esc(e.location) + "</td></tr>" } h += "</table>" store.printHtml("Calendar " + title, h) }
+  # qml:CalendarView.qml:186
+  def newEvent start:Any allDay:Any -> Any
+    { var writable = calendars.filter(function(c) { return !c.readOnly }) var vis = writable.filter(function(c) { return c.visible }) var pref = writable.filter(function(c) { return c.id == = prefs.default_calendar }) var calId = pref.length ? pref[0].id :(vis.length ? vis[0].id :(writable.length ? writable[0].id : "")) var s = start, e if(allDay) { s = Theme.startOfDay(start); e = Theme.addDays(s, 1) } else e = new Date(s.getTime() +(prefs.event_minutes or 60) * 60000) var alarms = prefs.default_alert == = null or prefs.default_alert == = undefined ?[] :[prefs.default_alert] editor.openEvent({ id : 0, title : "", start : Theme.isoDT(s), end : Theme.isoDT(e), allDay : allDay, calendar : calId, rrule : "", tz : undefined, alarms : alarms }, true) }
+  # qml:CalendarView.qml:197
+  def sourceName s:Any -> Any
+    { if(s == = "local") return "On My Computer" if(s == = "thunderbird") return "Thunderbird" if(s == = "mailspring") return "Mailspring" if(s.indexOf("sub:") == = 0) return "Subscriptions" return liveNames[s] or s }
+  # qml:CalendarView.qml:205 (EventDetails)
+  ui.EventDetails
+    id = details
+    calendars = page.calendars
+    onEditRequested = function(e) { page.editEvent(e) }
+  # qml:CalendarView.qml:206 (EventEditor)
+  ui.EventEditor
+    id = editor
+    store = page.store
+    showZone = !!page.prefs.time_zone_support
+    calendars = page.calendars.filter(function(c) { return !c.readOnly }
+  # qml:CalendarView.qml:208 (Confirm)
+  ui.Confirm
+    id = calConfirm
+  # qml:CalendarView.qml:211 (Popup)
+  ui.Dialog
+    id = subDialog
+    anchors.centerIn = Overlay.overlay
+    modal = true
+    padding = 20
+    width = 520
+    background:
+      # qml:CalendarView.qml:217 (Rectangle)
+      ui.Rect
+        radius = 12
+        color = Theme.popup
+        border.color = Theme.border
+    onOpened = { subUrl.text = ""; subName.text = ""; subUrl.forceActiveFocus() }
+    contentItem:
+      # qml:CalendarView.qml:219 (ColumnLayout)
+      ui.Column
+        spacing = 10
+        # qml:CalendarView.qml:221 (Text)
+        ui.Label
+          text = "New Calendar Subscription"
+          font.pixelSize = 16
+          font.weight = Font.Bold
+          color = Theme.text
+        # qml:CalendarView.qml:222 (Text)
+        ui.Label
+          Layout.fillWidth = true
+          wrapMode = Text.WordWrap
+          color = Theme.secondary
+          font.pixelSize = 12
+          text = "Paste the web address of a calendar (it usually ends in .ics or starts with webcal://). It stays up to date and can't be changed here."
+        # qml:CalendarView.qml:224 (FieldX)
+        ui.FieldX
+          id = subUrl
+          Layout.fillWidth = true
+          placeholderText = "https://example.com/holidays.ics"
+          selectByMouse = true
+        # qml:CalendarView.qml:225 (FieldX)
+        ui.FieldX
+          id = subName
+          Layout.fillWidth = true
+          placeholderText = "Name, e.g. Public Holidays"
+          selectByMouse = true
+        # qml:CalendarView.qml:226 (RowLayout)
+        ui.Row
+          # qml:CalendarView.qml:227 (Item)
+          ui.Box
+            Layout.fillWidth = true
+          # qml:CalendarView.qml:228 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Cancel"
+            onClicked = subDialog.close()
+          # qml:CalendarView.qml:229 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Subscribe"
+            primary = true
+            enabled = subUrl.text.trim().indexOf("://") > 0
+            onClicked = { store.addSubscription(subName.text, subUrl.text, page.palette8[page.calendars.length % 8]); subDialog.close() }
+  palette8: Any = ["#2f7cf6", "#e8453c", "#34a853", "#f5a623", "#9b59d0", "#1abc9c", "#e67e22", "#8e8e93"]
+  # qml:CalendarView.qml:241 (Popup)
+  ui.Dialog
+    id = calEditor
+    mut calId: String = ""
+    mut isSubscription: bool = false
+    mut color: String = "#2f7cf6"
+    anchors.centerIn = Overlay.overlay
+    modal = true
+    padding = 20
+    background:
+      # qml:CalendarView.qml:249 (Rectangle)
+      ui.Rect
+        radius = 12
+        color = Theme.popup
+        border.color = Theme.border
+    # qml:CalendarView.qml:250
+    def openFor c:Any -> Any
+      { calId = c ? c.id : "" isSubscription = !!(c and c.source and c.source.indexOf("sub:") == = 0) calName.text = c ? c.name : "" color = c ? c.color : page.palette8[page.calendars.length % 8] calAccount.currentIndex = 0 open() calName.forceActiveFocus() }
+    contentItem:
+      # qml:CalendarView.qml:259 (ColumnLayout)
+      ui.Column
+        spacing = 12
+        # qml:CalendarView.qml:261 (Text)
+        ui.Label
+          text = calEditor.calId ? "Calendar" : "New Calendar"
+          font.pixelSize = 16
+          font.weight = Font.Bold
+          color = Theme.text
+        # qml:CalendarView.qml:262 (FieldX)
+        ui.FieldX
+          id = calName
+          Layout.preferredWidth = 260
+          placeholderText = "Name"
+          onAccepted = calSave.clicked()
+        # qml:CalendarView.qml:263 (RowLayout)
+        ui.Row
+          visible = calEditor.calId == = "" and page.calendarAccounts.length > 1
+          spacing = 8
+          # qml:CalendarView.qml:266 (Text)
+          ui.Label
+            text = "Account:"
+            font.pixelSize = Theme.base
+            color = Theme.secondary
+          # qml:CalendarView.qml:267 (ComboX)
+          ui.ComboX
+            id = calAccount
+            Layout.fillWidth = true
+            model = page.calendarAccounts.map(function(a) { return a.name }
+        # qml:CalendarView.qml:273 (Row)
+        ui.Row
+          spacing = 8
+          # qml:CalendarView.qml:275 (Repeater)
+          ui.List
+            model = page.palette8
+            delegate:
+              # qml:CalendarView.qml:277 (Rectangle)
+              ui.Rect
+                mut modelData: String = None
+                width = 24
+                height = 24
+                radius = 12
+                color = modelData
+                border.width = calEditor.color == = modelData ? 3 : 0
+                border.color = Theme.text
+                # qml:CalendarView.qml:283 (MouseArea)
+                ui.MouseArea
+                  anchors.fill = parent
+                  onClicked = calEditor.color = modelData
+        # qml:CalendarView.qml:287 (RowLayout)
+        ui.Row
+          # qml:CalendarView.qml:288 (ToolButtonX)
+          ui.ToolButtonX
+            visible = calEditor.calId != = "" and calEditor.calId != = "birthdays"
+            icon = "trash"
+            text = "Delete"
+            onClicked = { var id = calEditor.calId calEditor.close() calConfirm.ask("Delete this calendar?", "Its events are removed from Almanac. A calendar that lives on a server can come back with the next sync; remove it there to be rid of it for good.", "Delete Calendar", function() { store.deleteCalendar(id) }) }
+          # qml:CalendarView.qml:298 (ToolButtonX)
+          ui.ToolButtonX
+            visible = calEditor.calId != = "" and calEditor.calId != = "birthdays" and !calEditor.isSubscription
+            icon = "calendar"
+            text = "Import .ics…"
+            onClicked = { var id = calEditor.calId calEditor.close() importDlg.pickFileFor(id) }
+          # qml:CalendarView.qml:307 (Item)
+          ui.Box
+            Layout.fillWidth = true
+          # qml:CalendarView.qml:308 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Cancel"
+            onClicked = calEditor.close()
+          # qml:CalendarView.qml:309 (ToolButtonX)
+          ui.ToolButtonX
+            id = calSave
+            text = calEditor.calId ? "Save" : "Add"
+            primary = true
+            onClicked = { if(calEditor.calId) store.updateCalendar(calEditor.calId, calName.text, calEditor.color) else { var acct =(page.calendarAccounts[calAccount.currentIndex] or { id : "" }).id store.addCalendarInAccount(acct, calName.text, calEditor.color) } calEditor.close() }
+  # qml:CalendarView.qml:326 (Component)
+  ui.Component
+    id = icsOpenDlg
+    # qml:CalendarView.qml:328 (FileDialog)
+    ui.FileDialog
+      mut targetCalId: String = ""
+      title = "Import Calendar (.ics)"
+      nameFilters = ["Calendar files (*.ics)", "All files (*)"]
+      onAccepted = { store.importIcs(selectedFile.toString(), targetCalId); destroy() }
+      onRejected = destroy()
+  # qml:CalendarView.qml:336 (Popup)
+  ui.Dialog
+    id = importDlg
+    mut writableCals: Any = []
+    anchors.centerIn = Overlay.overlay
+    modal = true
+    padding = 20
+    background:
+      # qml:CalendarView.qml:342 (Rectangle)
+      ui.Rect
+        radius = 12
+        color = Theme.popup
+        border.color = Theme.border
+    # qml:CalendarView.qml:343
+    def pickFileFor calId:Any -> Any
+      { icsOpenDlg.createObject(page, { targetCalId : calId }).open() }
+    # qml:CalendarView.qml:346
+    def openFor calId:Any -> Any
+      { writableCals = page.calendars.filter(function(c) { return c.id != = "birthdays" and !(c.source and c.source.indexOf("sub:") == = 0) }) if(calId) { pickFileFor(calId); return } if(writableCals.length == = 0) return importCalBox.currentIndex = 0 open() }
+    contentItem:
+      # qml:CalendarView.qml:355 (ColumnLayout)
+      ui.Column
+        spacing = 12
+        # qml:CalendarView.qml:357 (Text)
+        ui.Label
+          text = "Import Calendar (.ics)"
+          font.pixelSize = 16
+          font.weight = Font.Bold
+          color = Theme.text
+        # qml:CalendarView.qml:358 (Text)
+        ui.Label
+          text = "Choose which calendar to add the events to:"
+          font.pixelSize = Theme.base
+          color = Theme.secondary
+        # qml:CalendarView.qml:359 (ComboX)
+        ui.ComboX
+          id = importCalBox
+          Layout.preferredWidth = 280
+          model = importDlg.writableCals.map(function(c) { var acct = page.liveNames[c.source] return acct ? c.name + " (" + acct + ")" : c.name }
+        # qml:CalendarView.qml:367 (RowLayout)
+        ui.Row
+          # qml:CalendarView.qml:368 (Item)
+          ui.Box
+            Layout.fillWidth = true
+          # qml:CalendarView.qml:369 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Cancel"
+            onClicked = importDlg.close()
+          # qml:CalendarView.qml:370 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Choose .ics File…"
+            primary = true
+            onClicked = { var cal = importDlg.writableCals[importCalBox.currentIndex] importDlg.close() if(cal) importDlg.pickFileFor(cal.id) }
+  mut tools: Component = Component { RowLayout { spacing : 6 ToolButtonX { priority : 2; icon : "plus"; tip : "New Event (Ctrl+N)" onClicked : { var n = new Date(page.cursor); var now = new Date(); n.setHours(now.getHours() + 1, 0, 0, 0); page.newEvent(n, false) } } Item { Layout.fillWidth : true } Rectangle { Layout.preferredHeight : 30 Layout.preferredWidth : seg.implicitWidth + 4 readonly property real minW : seg.implicitWidth + 4 radius : 8 color : Theme.segment Row { id : seg anchors.centerIn : parent Repeater { model :[["day", "Day"],["week", "Week"],["month", "Month"],["year", "Year"]] delegate : Rectangle { required property var modelData width : win.tinyBar ? 32 : 64; height : 26; radius : 6 color : page.view == = modelData[0] ? Theme.segmentOn : "transparent" Rectangle { z : - 1 visible : page.view == = modelData[0] anchors.fill : parent; anchors.topMargin : 1; anchors.bottomMargin : - 1 radius : parent.radius color : Theme.segmentShade } Text { anchors.centerIn : parent; text : win.tinyBar ? modelData[1].charAt(0) : modelData[1]; color : Theme.text; font.pixelSize : Theme.base } ToolTip.visible : win.tinyBar and segTip.containsMouse ToolTip.text : modelData[1] MouseArea { id : segTip; anchors.fill : parent; hoverEnabled : true; acceptedButtons : Qt.NoButton } MouseArea { anchors.fill : parent; onClicked : page.view = modelData[0] } } } } } Item { Layout.fillWidth : true } ToolButtonX { priority : 3; icon : "chevronLeft"; tip : "Previous (Ctrl+Left)"; onClicked : page.shift(- 1) } ToolButtonX { priority : 3; text : "Today"; tip : "Ctrl+T"; onClicked : page.cursor = new Date() } ToolButtonX { priority : 3; icon : "chevronRight"; tip : "Next (Ctrl+Right)"; onClicked : page.shift(1) } Item { width : 6 } SearchBox { id : calSearch Layout.preferredWidth : collapsed ? 30 : 200 Layout.maximumWidth : collapsed ? 30 : 200 Layout.fillWidth : true Layout.minimumWidth : collapsed ? 30 : 84 readonly property real minW : 84 text : page.search onTextChanged : page.search = text onHasFocusChanged : page.searchActive = hasFocus Connections { target : page; function onFocusSearch() { calSearch.focusField() } } Popup { y : calSearch.height + 6 x : calSearch.width - width width : 340 height : Math.max(50, Math.min(page.searchResults.length * 48 + 10, 420)) visible : page.searchActive and page.search.trim() != = "" closePolicy : Popup.NoAutoClose padding : 5 background : Rectangle { radius : 10; color : Theme.popup; border.color : Theme.border } ListView { id : scroller5 Momentum { flick : scroller5 } anchors.fill : parent clip : true model : page.searchResults delegate : Rectangle { required property var modelData width : ListView.view.width height : 48 radius : 6 color : hit.containsMouse ? Theme.hover : "transparent" Rectangle { x : 8; width : 4; height : 32; radius : 2; anchors.verticalCenter : parent.verticalCenter; color : modelData.color } Column { x : 20 anchors.verticalCenter : parent.verticalCenter width : parent.width - 28 Text { width : parent.width; text : modelData.title; color : Theme.text; font.weight : Font.DemiBold; elide : Text.ElideRight } Text { width : parent.width property date d : Theme.parseDT(modelData.start) text : d.toLocaleDateString(Qt.locale(), Locale.ShortFormat) +(modelData.allDay ? "" : "  " + Theme.fmtTime(d)) +(modelData.location ? "  ·  " + modelData.location : "") color : Theme.secondary; font.pixelSize : 12; elide : Text.ElideRight } } MouseArea { id : hit anchors.fill : parent hoverEnabled : true onClicked : { page.cursor = Theme.parseDT(modelData.start); page.view = "day"; page.search = ""; page.edit(modelData) } } } } Text { anchors.centerIn : parent visible : page.searchResults.length == = 0 text : "No Events Found" color : Theme.tertiary } } } } }
+  # qml:CalendarView.qml:492 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+F"
+    enabled = page.visible
+    onActivated = page.focusSearch()
+  # qml:CalendarView.qml:494 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+T"
+    enabled = page.visible
+    onActivated = page.cursor = new Date()
+  # qml:CalendarView.qml:495 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+N"
+    enabled = page.visible
+    onActivated = { var n = new Date(); n.setMinutes(0); page.newEvent(Theme.addDays(n, 0), false) }
+  # qml:CalendarView.qml:496 (Shortcut)
+  ui.Shortcut
+    sequences = ["Ctrl+Right"]
+    enabled = page.visible
+    onActivated = page.shift(1)
+  # qml:CalendarView.qml:497 (Shortcut)
+  ui.Shortcut
+    sequences = ["Ctrl+Left"]
+    enabled = page.visible
+    onActivated = page.shift(- 1)
+  typing: bool = Window.activeFocusItem != = null and Window.activeFocusItem.cursorPosition != = undefined
+  # qml:CalendarView.qml:500 (Shortcut)
+  ui.Shortcut
+    sequence = "PgDown"
+    enabled = page.visible and !page.typing
+    onActivated = page.shift(1)
+  # qml:CalendarView.qml:501 (Shortcut)
+  ui.Shortcut
+    sequence = "PgUp"
+    enabled = page.visible and !page.typing
+    onActivated = page.shift(- 1)
+  # qml:CalendarView.qml:502 (Shortcut)
+  ui.Shortcut
+    sequence = "Home"
+    enabled = page.visible and !page.typing
+    onActivated = page.cursor = new Date()
+  # qml:CalendarView.qml:504 (Timer)
+  ui.Timer
+    interval = 60000
+    running = true
+    repeat = true
+    onTriggered = page.today = new Date()
+  # qml:CalendarView.qml:507 (PaneGrip)
+  ui.PaneGrip
+    pane = sidebarPane
+    keeper = paneKeeper
+  # qml:CalendarView.qml:510 (SplitView)
+  ui.Split
+    id = paneSplit
+    anchors.fill = parent
+    orientation = Qt.Horizontal
+    handle:
+      # qml:CalendarView.qml:514 (Rectangle)
+      ui.Rect
+        implicitWidth = 1
+        color = SplitHandle.pressed or SplitHandle.hovered ? Theme.accent : Theme.border
+    # qml:CalendarView.qml:520 (Rectangle)
+    ui.Rect
+      id = sidebarPane
+      visible = page.sidebarShown
+      SplitView.preferredWidth = 220
+      SplitView.minimumWidth = 150
+      gradient = Theme.sidebarGradient
+      # qml:CalendarView.qml:526 (Flickable)
+      ui.Scroll
+        id = scroller6
+        # qml:CalendarView.qml:529 (Momentum)
+        ui.Momentum
+          flick = scroller6
+        anchors.fill = parent
+        anchors.margins = 10
+        anchors.topMargin = 14
+        anchors.bottomMargin = 220 + activity.height
+        contentHeight = calCol.implicitHeight
+        clip = true
+        # qml:CalendarView.qml:536 (Column)
+        ui.Column
+          id = calCol
+          width = parent.width
+          spacing = 1
+          # qml:CalendarView.qml:540 (Repeater)
+          ui.List
+            model = { var seen =[], out =[] for(var i = 0; i < page.calendars.length; i + +) { var s = page.calendars[i].source if(seen.indexOf(s) < 0) { seen.push(s); out.push(s) } } return out }
+            delegate:
+              # qml:CalendarView.qml:549 (Column)
+              ui.Column
+                mut modelData: Any = None
+                width = calCol.width
+                spacing = 1
+                # qml:CalendarView.qml:553 (Text)
+                ui.Label
+                  text = page.sourceName(modelData)
+                  color = Theme.tertiary
+                  font.pixelSize = 11
+                  font.weight = Font.DemiBold
+                  leftPadding = 8
+                  topPadding = 6
+                  bottomPadding = 4
+                # qml:CalendarView.qml:558 (Repeater)
+                ui.List
+                  model = page.calendars.filter(function(c) { return c.source == = modelData }
+                  delegate:
+                    # qml:CalendarView.qml:560 (Rectangle)
+                    ui.Rect
+                      mut modelData: Any = None
+                      width = calCol.width
+                      height = 28
+                      radius = 6
+                      color = calHover.containsMouse ? Theme.hover : "transparent"
+                      # qml:CalendarView.qml:566 (Rectangle)
+                      ui.Rect
+                        id = box
+                        x = 8
+                        anchors.verticalCenter = parent.verticalCenter
+                        width = 15
+                        height = 15
+                        radius = 4
+                        color = modelData.visible ? modelData.color : "transparent"
+                        border.color = modelData.color
+                        border.width = 1.5
+                        # qml:CalendarView.qml:574 (Icon)
+                        ui.Icon
+                          anchors.centerIn = parent
+                          width = 12
+                          height = 12
+                          name = "check"
+                          color = "white"
+                          stroke = 3
+                          visible = modelData.visible
+                      # qml:CalendarView.qml:576 (Text)
+                      ui.Label
+                        anchors.left = box.right
+                        anchors.leftMargin = 9
+                        anchors.right = parent.right
+                        anchors.rightMargin = 6
+                        anchors.verticalCenter = parent.verticalCenter
+                        text = modelData.name
+                        elide = Text.ElideRight
+                        color = Theme.text
+                        font.pixelSize = Theme.base
+                        # qml:CalendarView.qml:583 (HoverHandler)
+                        ui.HoverHandler
+                          id = calNameHover
+                        ToolTip.visible = calNameHover.hovered and truncated
+                        ToolTip.delay = 500
+                        ToolTip.text = modelData.name
+                      # qml:CalendarView.qml:588 (MouseArea)
+                      ui.MouseArea
+                        id = calHover
+                        anchors.fill = parent
+                        hoverEnabled = true
+                        acceptedButtons = Qt.LeftButton | Qt.RightButton
+                        onClicked = function(ev) { if(ev.button == = Qt.RightButton) calEditor.openFor(modelData) else page.store.setCalendarVisible(modelData.id, !modelData.visible) }
+                        onDoubleClicked = calEditor.openFor(modelData)
+          # qml:CalendarView.qml:601 (Item)
+          ui.Box
+            width = 1
+            height = 8
+          # qml:CalendarView.qml:603 (Column)
+          ui.Column
+            # qml:CalendarView.qml:604 (ToolButtonX)
+            ui.ToolButtonX
+              icon = "plus"
+              text = "Add Calendar"
+              onClicked = calEditor.openFor(null)
+            # qml:CalendarView.qml:605 (ToolButtonX)
+            ui.ToolButtonX
+              icon = "calendar"
+              text = "Subscribe to Calendar…"
+              tip = "Subscribe to a calendar on the web (holidays, sports, school…)"
+              onClicked = subDialog.open()
+            # qml:CalendarView.qml:606 (ToolButtonX)
+            ui.ToolButtonX
+              icon = "calendar"
+              text = "Import .ics…"
+              tip = "Import events from an .ics file into a local or cloud calendar"
+              onClicked = importDlg.openFor("")
+      # qml:CalendarView.qml:610 (Rectangle)
+      ui.Rect
+        anchors.bottom = mini.top
+        anchors.bottomMargin = 10
+        x = 10
+        width = parent.width - 20
+        height = 1
+        color = Theme.border
+      # qml:CalendarView.qml:612 (ActivityPanel)
+      ui.ActivityPanel
+        id = activity
+        store = page.store
+        anchors.left = parent.left
+        anchors.right = parent.right
+        anchors.bottom = parent.bottom
+      # qml:CalendarView.qml:619 (Column)
+      ui.Column
+        id = mini
+        anchors.bottom = activity.top
+        anchors.bottomMargin = 14
+        anchors.horizontalCenter = parent.horizontalCenter
+        spacing = 2
+        mut month: date = new Date(page.cursor.getFullYear(), page.cursor.getMonth(), 1)
+        # qml:CalendarView.qml:626 (RowLayout)
+        ui.Row
+          width = miniMonth.width
+          # qml:CalendarView.qml:628 (Text)
+          ui.Label
+            Layout.fillWidth = true
+            text = Theme.monthName(mini.month.getMonth()) + " " + mini.month.getFullYear()
+            font.pixelSize = Theme.base
+            font.weight = Font.DemiBold
+            color = Theme.text
+            leftPadding = 4
+          # qml:CalendarView.qml:633 (ToolButtonX)
+          ui.ToolButtonX
+            icon = "chevronLeft"
+            implicitWidth = 22
+            implicitHeight = 22
+            onClicked = page.cursor = new Date(mini.month.getFullYear(), mini.month.getMonth() - 1, 1)
+          # qml:CalendarView.qml:634 (ToolButtonX)
+          ui.ToolButtonX
+            icon = "chevronRight"
+            implicitWidth = 22
+            implicitHeight = 22
+            onClicked = page.cursor = new Date(mini.month.getFullYear(), mini.month.getMonth() + 1, 1)
+        # qml:CalendarView.qml:636 (MiniMonth)
+        ui.MiniMonth
+          id = miniMonth
+          showTitle = false
+          month = mini.month
+          selected = page.cursor
+          onPicked = function(d) { page.cursor = d; if(page.view == = "year" or page.view == = "month") page.view = "day" }
+    # qml:CalendarView.qml:646 (ColumnLayout)
+    ui.Column
+      SplitView.fillWidth = true
+      spacing = 0
+      # qml:CalendarView.qml:651 (Item)
+      ui.Box
+        Layout.fillWidth = true
+        Layout.preferredHeight = 56
+        # qml:CalendarView.qml:654 (Row)
+        ui.Row
+          anchors.left = parent.left
+          anchors.leftMargin = 18
+          anchors.verticalCenter = parent.verticalCenter
+          spacing = 8
+          # qml:CalendarView.qml:659 (Text)
+          ui.Label
+            text = page.view == = "year" ? "" + page.cursor.getFullYear() :(page.view == = "day" ? page.cursor.getDate() + " " + Theme.monthName(page.cursor.getMonth()) : Theme.monthName(page.cursor.getMonth()))
+            font.pixelSize = 26
+            font.weight = Font.Bold
+            color = Theme.text
+          # qml:CalendarView.qml:665 (Text)
+          ui.Label
+            visible = page.view != = "year"
+            text = page.cursor.getFullYear()
+            font.pixelSize = 26
+            color = Theme.text
+          # qml:CalendarView.qml:670 (Text)
+          ui.Label
+            visible = page.view == = "day"
+            anchors.baseline = parent.children[0].baseline
+            text = "  " + Theme.dayName(page.cursor.getDay(), Locale.LongFormat)
+            font.pixelSize = 16
+            color = Theme.secondary
+      # qml:CalendarView.qml:679 (StackLayout)
+      ui.Stack
+        Layout.fillWidth = true
+        Layout.fillHeight = true
+        currentIndex = ["day", "week", "month", "year"].indexOf(page.view)
+        mut swipeSum: i64 = 0
+        mut swipeDone: bool = false
+        # qml:CalendarView.qml:688 (Timer)
+        ui.Timer
+          id = swipeRest
+          interval = 250
+          onTriggered = { parent.swipeSum = 0; parent.swipeDone = false }
+        # qml:CalendarView.qml:689 (WheelHandler)
+        ui.WheelHandler
+          target = null
+          orientation = Qt.Horizontal
+          onWheel = function(ev) { var st = parent var dx = ev.pixelDelta.x != = 0 ? ev.pixelDelta.x : ev.angleDelta.x / 2 swipeRest.restart() if(st.swipeDone or ev.phase == = Qt.ScrollMomentum) return st.swipeSum += dx if(Math.abs(st.swipeSum) > 90) { page.shift(st.swipeSum < 0 ? 1 : - 1); st.swipeDone = true } }
+        # qml:CalendarView.qml:702 (CalTimeGrid)
+        ui.CalTimeGrid
+          days = 1
+          cal = page
+        # qml:CalendarView.qml:703 (CalTimeGrid)
+        ui.CalTimeGrid
+          days = 7
+          cal = page
+        # qml:CalendarView.qml:704 (CalMonthGrid)
+        ui.CalMonthGrid
+          cal = page
+        # qml:CalendarView.qml:705 (CalYearGrid)
+        ui.CalYearGrid
+          cal = page

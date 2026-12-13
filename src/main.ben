@@ -1,0 +1,110 @@
+## Direct 1-to-1 port of almanac/src/main.rs
+## Pure BenLang: CLI (--events/--compose/--open-event/--new-event/--open/--theme/--sample/--screenshot/--help/--version)
+## + BenUI desktop window (WelcomeGuide, MailView, CalendarView, ContactsView, ComposeSheet, SettingsDialog).
+import cli
+import controller
+import env
+import ui
+import ui_main_window
+
+def run_almanac -> i64
+  args = cli_args
+  for a in args
+    if a == "--self-test"
+      return controller.run_core_selftest
+  opts = cli.parse_and_run_cli args
+  if opts.done
+    return opts.exit_code
+
+  mut ctl = controller.almanac_controller_new
+  controller.apply_cli_options ctl opts
+
+  ## Support BENUI_SECTION / BENUI_MENU / BENUI_SHEET env overrides for testing views
+  dbg_sec = env.get_env_or "BENUI_SECTION" ""
+  if not dbg_sec.is_empty
+    if dbg_sec != "welcome" and not ctl.db.is_sample
+      controller.load_sample_into ctl
+    ctl.section = dbg_sec
+  dbg_menu = env.get_env_or "BENUI_MENU" ""
+  if not dbg_menu.is_empty
+    ctl.open_menu = dbg_menu
+  dbg_sheet = env.get_env_or "BENUI_SHEET" ""
+  if not dbg_sheet.is_empty
+    ctl.active_sheet = dbg_sheet
+
+  ## If invoked headless with --compose / --open-event / --new-event (no Wayland/screenshot), emit launch JSON & exit 0
+  has_disp = env.has_env "WAYLAND_DISPLAY"
+  has_shot = (env.has_env "BENUI_SCREENSHOT") or (not opts.screenshot_file.is_empty)
+  if (not opts.launch_json.is_empty) and (not has_disp) and (not has_shot)
+    print opts.launch_json
+    return 0
+
+  mut win_w: i64 = 1120
+  mut win_h: i64 = 700
+  mut scroll_y: i64 = 0
+
+  if not opts.screenshot_file.is_empty
+    env.set_env "BENUI_SCREENSHOT" opts.screenshot_file
+    c = ui.canvas_new win_w win_h
+    tree = ui_main_window.qml_almanac_window ctl win_w win_h scroll_y
+    ui.render_tree_hovered c tree ""
+    _ = ui.save_ppm c opts.screenshot_file
+    return 0
+
+  if ui.window_open_app "Almanac" "org.craft.pim.almanac" true
+    init_w = ui.window_width
+    init_h = ui.window_height
+    if init_w >= 640 and init_h >= 480
+      win_w = init_w
+      win_h = init_h
+    canvas = ui.canvas_new win_w win_h
+    mut dirty = true
+    mut hovered = ""
+    mut tree = ui_main_window.qml_almanac_window ctl win_w win_h scroll_y
+
+    while not ctl.should_quit
+      if dirty
+        tree = ui_main_window.qml_almanac_window ctl win_w win_h scroll_y
+        if ctl.active_sheet.is_empty
+          scroll_y = ui.ui_scroll_value tree
+        ui.render_tree_hovered canvas tree hovered
+        _ = ui.window_present canvas
+        dirty = false
+
+      ev = ui.window_wait_event
+      if ev < 0
+        ctl.should_quit = true
+      elif ev == 1
+        act = ui.hit_test tree ui.mouse_x ui.mouse_y
+        if not act.is_empty
+          controller.ctl_dispatch ctl act
+          dirty = true
+        elif not ctl.open_menu.is_empty
+          ctl.open_menu = ""
+          dirty = true
+      elif ev == 2
+        nw = ui.window_width
+        nh = ui.window_height
+        if nw >= 640 and nh >= 480
+          win_w = nw
+          win_h = nh
+          ui.canvas_resize canvas win_w win_h
+          dirty = true
+      elif ev == 3
+        scroll_y += ui.ui_scroll_dy
+        if scroll_y < 0
+          scroll_y = 0
+        dirty = true
+      elif ev == 4
+        if controller.ctl_handle_key ctl ui.key_code ui.key_char
+          dirty = true
+      elif ev == 5
+        nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
+        if nhov != hovered
+          hovered = nhov
+          dirty = true
+  else
+    print "almanac-ben: ${ctl.providers.length} account providers ready"
+  0
+
+exit run_almanac

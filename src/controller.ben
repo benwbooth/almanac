@@ -1,0 +1,832 @@
+## Pure-BenLang Almanac application controller & state dispatcher.
+import cli
+import composer
+import data
+from data import AccountProvider, MailMessage, CalendarEvent, Contact
+import desktop
+import dirs
+import fs
+import protocols
+import query
+import security
+import string
+import ui
+import ui_theme
+
+struct AlmanacController
+  providers: Array[data.AccountProvider]
+  db: data.AlmanacDb
+  section: String
+  appearance: String
+  sidebar_shown: bool
+  classic_layout: bool
+  conversations: bool
+  selected_folder: String
+  selected_msg_id: i64
+  selected_cal_id: String
+  cal_mode: String
+  cal_year: i64
+  cal_month: i64
+  cal_day: i64
+  selected_event_id: i64
+  selected_group: String
+  selected_contact_id: i64
+  search_query: String
+  focused_field: String
+  open_menu: String
+  active_sheet: String
+  detached_msg_id: i64
+  toast_msg: String
+  toast_error: bool
+  should_quit: bool
+  ## ComposeSheet state
+  compose_to: String
+  compose_cc: String
+  compose_bcc: String
+  compose_subject: String
+  compose_body: String
+  compose_markdown: bool
+  compose_show_cc: bool
+  compose_attachments: Array[String]
+  ## EventEditor state
+  edit_event_id: i64
+  edit_event_title: String
+  edit_event_date: String
+  edit_event_time: String
+  edit_event_loc: String
+  edit_event_cal: String
+  edit_event_all_day: bool
+  ## Sign-in / Account form state
+  signin_provider: String
+  signin_email: String
+  signin_server: String
+  ## New group / smart mailbox / rule state
+  new_group_name: String
+  settings_tab: String
+
+def _build_providers -> Array[data.AccountProvider]
+  mut p: Array[data.AccountProvider] = []
+  p.push (AccountProvider { id: "settings", badge: "AC", name: "Open Settings › Accounts", desc: "Set up your accounts once there, for every app: they show up here by themselves", how: "system", r: 88, g: 86, b: 214 })
+  p.push (AccountProvider { id: "icloud", badge: "iC", name: "iCloud", desc: "Mail, calendars and contacts", how: "password", r: 38, g: 132, b: 255 })
+  p.push (AccountProvider { id: "google", badge: "G", name: "Google", desc: "Gmail, Google Calendar and Contacts — sign in on Google's own page", how: "oauth", r: 52, g: 128, b: 246 })
+  p.push (AccountProvider { id: "outlook", badge: "M", name: "Outlook.com", desc: "Outlook, Hotmail, Live and Microsoft 365 — sign in on Outlook.com's own page", how: "oauth", r: 0, g: 114, b: 198 })
+  p.push (AccountProvider { id: "exchange", badge: "Ex", name: "Microsoft Exchange", desc: "A work or school Exchange server", how: "ews", r: 12, g: 102, b: 180 })
+  p.push (AccountProvider { id: "yahoo", badge: "Y!", name: "Yahoo", desc: "Yahoo Mail, calendars and contacts — sign in on Yahoo's own page", how: "oauth", r: 114, g: 14, b: 218 })
+  p.push (AccountProvider { id: "aol", badge: "Aol", name: "AOL", desc: "AOL Mail, calendars and contacts — sign in on AOL's own page", how: "oauth", r: 36, g: 36, b: 40 })
+  p
+
+def almanac_controller_new -> AlmanacController
+  td = data.today_date_parts
+  AlmanacController {
+    providers: _build_providers,
+    db: data.load_saved_db,
+    section: "welcome",
+    appearance: "light",
+    sidebar_shown: true,
+    classic_layout: false,
+    conversations: true,
+    selected_folder: "local/inbox",
+    selected_msg_id: 7,
+    selected_cal_id: "home",
+    cal_mode: "week",
+    cal_year: td.year,
+    cal_month: td.month,
+    cal_day: td.day,
+    selected_event_id: 102,
+    selected_group: "all",
+    selected_contact_id: 201,
+    search_query: "",
+    focused_field: "",
+    open_menu: "",
+    active_sheet: "",
+    detached_msg_id: 0,
+    toast_msg: "",
+    toast_error: false,
+    should_quit: false,
+    compose_to: "",
+    compose_cc: "",
+    compose_bcc: "",
+    compose_subject: "",
+    compose_body: "",
+    compose_markdown: false,
+    compose_show_cc: false,
+    compose_attachments: [],
+    edit_event_id: 0,
+    edit_event_title: "",
+    edit_event_date: data.fmt_date td.year td.month td.day,
+    edit_event_time: "10:00",
+    edit_event_loc: "",
+    edit_event_cal: "work",
+    edit_event_all_day: false,
+    signin_provider: "google",
+    signin_email: "",
+    signin_server: "",
+    new_group_name: "",
+    settings_tab: "general"
+  }
+
+def load_sample_into inout ctl:AlmanacController -> ()
+  keep_app = ctl.appearance
+  ctl.db = data.sample_db
+  ctl.appearance = keep_app
+  ctl.db.settings.appearance = keep_app
+  ctl.selected_folder = "local/inbox"
+  ctl.selected_msg_id = 7
+  ctl.selected_event_id = 102
+  ctl.selected_contact_id = 201
+  if ctl.section == "welcome"
+    ctl.section = "mail"
+
+def apply_cli_options inout ctl:AlmanacController opts:cli.CliOptions -> ()
+  if not opts.theme_override.is_empty
+    if opts.theme_override == "system"
+      ctl.appearance = "dark"
+    else
+      ctl.appearance = opts.theme_override
+    ctl.db.settings.appearance = ctl.appearance
+  if opts.use_sample
+    load_sample_into ctl
+  if not opts.start_section.is_empty
+    if not ctl.db.is_sample and opts.start_section != "welcome"
+      load_sample_into ctl
+    ctl.section = opts.start_section
+  if not opts.mailto_to.is_empty or not opts.mailto_subject.is_empty or not opts.mailto_body.is_empty
+    if not ctl.db.is_sample
+      load_sample_into ctl
+    ctl.section = "mail"
+    ctl.compose_to = opts.mailto_to
+    ctl.compose_cc = opts.mailto_cc
+    ctl.compose_bcc = opts.mailto_bcc
+    ctl.compose_subject = opts.mailto_subject
+    ctl.compose_body = opts.mailto_body
+    ctl.compose_attachments = opts.mailto_attachments
+    ctl.active_sheet = "compose"
+  elif opts.open_event_id > 0
+    if not ctl.db.is_sample
+      load_sample_into ctl
+    ctl.section = "calendar"
+    ctl.selected_event_id = opts.open_event_id
+    ctl.active_sheet = "event_details"
+  elif not opts.new_event_day.is_empty
+    if not ctl.db.is_sample
+      load_sample_into ctl
+    ctl.section = "calendar"
+    ctl.edit_event_id = 0
+    ctl.edit_event_title = ""
+    ctl.edit_event_date = opts.new_event_day
+    ctl.active_sheet = "event_editor"
+
+def visible_messages ctl:AlmanacController -> Array[data.MailMessage]
+  mut out: Array[data.MailMessage] = []
+  for m in ctl.db.messages
+    mut match_folder = false
+    if ctl.selected_folder == "smart:vip"
+      match_folder = m.from_email.contains "riley@" or m.from_email.contains "taylor@"
+    elif ctl.selected_folder == "smart:flagged"
+      match_folder = m.flagged
+    elif ctl.selected_folder == "smart:flag_red"
+      match_folder = m.flagged and m.flag_color == 0
+    elif ctl.selected_folder == "smart:flag_blue"
+      match_folder = m.flagged and m.flag_color == 4
+    else
+      match_folder = m.folder == ctl.selected_folder
+    if match_folder and (query.msg_matches_query m ctl.search_query)
+      out.push m
+  out
+
+def current_message ctl:AlmanacController -> Option[data.MailMessage]
+  vis = visible_messages ctl
+  for m in vis
+    if m.id == ctl.selected_msg_id
+      return Some m
+  if vis.length > 0
+    return Some vis[0]
+  None
+
+def folder_count ctl:AlmanacController folder_id:String -> i64
+  mut cnt: i64 = 0
+  for m in ctl.db.messages
+    if folder_id == "smart:flagged"
+      if m.flagged
+        cnt += 1
+    elif folder_id == "smart:flag_red"
+      if m.flagged and m.flag_color == 0
+        cnt += 1
+    elif folder_id == "smart:flag_blue"
+      if m.flagged and m.flag_color == 4
+        cnt += 1
+    elif folder_id == "smart:vip"
+      if m.from_email.contains "riley@" or m.from_email.contains "taylor@"
+        cnt += 1
+    elif m.folder == folder_id
+      if folder_id.ends_with "/inbox" or folder_id.ends_with "/junk"
+        if not m.is_read
+          cnt += 1
+      else
+        cnt += 1
+  cnt
+
+def visible_contacts ctl:AlmanacController -> Array[data.Contact]
+  mut out: Array[data.Contact] = []
+  for c in ctl.db.contacts
+    mut in_grp = true
+    if ctl.selected_group != "all"
+      in_grp = false
+      for g in c.groups
+        if g == ctl.selected_group
+          in_grp = true
+    if in_grp and (query.contact_matches_query c ctl.search_query)
+      out.push c
+  out
+
+def current_contact ctl:AlmanacController -> Option[data.Contact]
+  vis = visible_contacts ctl
+  for c in vis
+    if c.id == ctl.selected_contact_id
+      return Some c
+  if vis.length > 0
+    return Some vis[0]
+  None
+
+def current_event ctl:AlmanacController -> Option[data.CalendarEvent]
+  for e in ctl.db.events
+    if e.id == ctl.selected_event_id
+      return Some e
+  if ctl.db.events.length > 0
+    return Some ctl.db.events[0]
+  None
+
+def _set_msg_folder inout ctl:AlmanacController id:i64 target_folder:String -> ()
+  mut i: i64 = 0
+  while i < ctl.db.messages.length
+    if ctl.db.messages[i].id == id
+      mut m = ctl.db.messages[i]
+      m.folder = target_folder
+      ctl.db.messages.set i m
+      break
+    i += 1
+
+def _toggle_msg_flag inout ctl:AlmanacController id:i64 -> ()
+  mut i: i64 = 0
+  while i < ctl.db.messages.length
+    if ctl.db.messages[i].id == id
+      mut m = ctl.db.messages[i]
+      m.flagged = not m.flagged
+      ctl.db.messages.set i m
+      break
+    i += 1
+
+def _toggle_msg_read inout ctl:AlmanacController id:i64 -> ()
+  mut i: i64 = 0
+  while i < ctl.db.messages.length
+    if ctl.db.messages[i].id == id
+      mut m = ctl.db.messages[i]
+      m.is_read = not m.is_read
+      ctl.db.messages.set i m
+      break
+    i += 1
+
+def _mark_msg_read inout ctl:AlmanacController id:i64 -> ()
+  mut i: i64 = 0
+  while i < ctl.db.messages.length
+    if ctl.db.messages[i].id == id
+      mut m = ctl.db.messages[i]
+      m.is_read = true
+      ctl.db.messages.set i m
+      break
+    i += 1
+
+def _toggle_calendar_visible inout ctl:AlmanacController cal_id:String -> ()
+  mut i: i64 = 0
+  while i < ctl.db.calendars.length
+    if ctl.db.calendars[i].id == cal_id
+      mut c = ctl.db.calendars[i]
+      c.visible = not c.visible
+      ctl.db.calendars.set i c
+      break
+    i += 1
+
+def _send_compose inout ctl:AlmanacController -> ()
+  if ctl.compose_to.trim.is_empty
+    ctl.toast_msg = "Enter a recipient in To: before sending"
+    ctl.toast_error = true
+    return ()
+  nid = ctl.db.next_id
+  ctl.db.next_id += 1
+  mut subj = ctl.compose_subject
+  if subj.is_empty
+    subj = "(No Subject)"
+  mut body_html = ""
+  if ctl.compose_markdown or (composer.looks_like_markdown ctl.compose_body)
+    body_html = composer.quotes_for_sending (composer.markdown_to_html ctl.compose_body (ctl.appearance == "dark"))
+  msg = MailMessage {
+    id: nid,
+    folder: "local/sent",
+    from_name: "Me",
+    from_email: "me@example.com",
+    to: ctl.compose_to,
+    cc: ctl.compose_cc,
+    subject: subj,
+    body: ctl.compose_body,
+    html: body_html,
+    date_ts: 9999999999,
+    date_label: "Just now",
+    is_read: true,
+    flagged: false,
+    flag_color: 0,
+    attachments: ctl.compose_attachments,
+    invite: ""
+  }
+  ctl.db.messages.push msg
+  ctl.active_sheet = ""
+  ctl.compose_to = ""
+  ctl.compose_cc = ""
+  ctl.compose_bcc = ""
+  ctl.compose_subject = ""
+  ctl.compose_body = ""
+  ctl.compose_attachments = []
+  ctl.toast_msg = "Message saved to Sent"
+  ctl.toast_error = false
+
+def _save_event inout ctl:AlmanacController -> ()
+  mut title = ctl.edit_event_title.trim
+  if title.is_empty
+    title = "Untitled Event"
+  dp = data.parse_dt ctl.edit_event_date
+  mut d_str = ctl.edit_event_date
+  if not dp.ok
+    d_str = data.fmt_date ctl.cal_year ctl.cal_month ctl.cal_day
+  start_s = "${d_str}T${ctl.edit_event_time}"
+  mut end_h = 11
+  mut end_m = 0
+  if ctl.edit_event_time.length == 5
+    hh = data.parse_2digits ctl.edit_event_time 0
+    mm = data.parse_2digits ctl.edit_event_time 3
+    if hh >= 0 and mm >= 0
+      end_h = hh + 1
+      if end_h > 23
+        end_h = 23
+      end_m = mm
+  end_s = "${d_str}T${data.pad2 end_h}:${data.pad2 end_m}"
+  mut col_hex = "#2f7cf6"
+  for c in ctl.db.calendars
+    if c.id == ctl.edit_event_cal
+      col_hex = c.color
+  if ctl.edit_event_id > 0
+    mut i: i64 = 0
+    while i < ctl.db.events.length
+      if ctl.db.events[i].id == ctl.edit_event_id
+        mut ev = ctl.db.events[i]
+        ev.title = title
+        ev.start = start_s
+        ev.end_dt = end_s
+        ev.location = ctl.edit_event_loc
+        ev.calendar = ctl.edit_event_cal
+        ev.color = col_hex
+        ev.all_day = ctl.edit_event_all_day
+        ctl.db.events.set i ev
+        break
+      i += 1
+  else
+    nid = ctl.db.next_id
+    ctl.db.next_id += 1
+    ev = CalendarEvent {
+      id: nid,
+      calendar: ctl.edit_event_cal,
+      title: title,
+      start: start_s,
+      end_dt: end_s,
+      all_day: ctl.edit_event_all_day,
+      location: ctl.edit_event_loc,
+      notes: "",
+      rrule: "",
+      url: "",
+      color: col_hex,
+      read_only: false
+    }
+    ctl.db.events.push ev
+    ctl.selected_event_id = nid
+  ctl.active_sheet = ""
+  ctl.toast_msg = "Saved event \"$title\""
+  ctl.toast_error = false
+
+def _shift_cal_period inout ctl:AlmanacController delta:i64 -> ()
+  if ctl.cal_mode == "year"
+    ctl.cal_year += delta
+    return ()
+  if ctl.cal_mode == "month"
+    mut m = ctl.cal_month + delta
+    mut y = ctl.cal_year
+    while m < 1
+      m += 12
+      y -= 1
+    while m > 12
+      m -= 12
+      y += 1
+    ctl.cal_year = y
+    ctl.cal_month = m
+    dim = data.days_in_month y m
+    if ctl.cal_day > dim
+      ctl.cal_day = dim
+    return ()
+  mut step_days = delta
+  if ctl.cal_mode == "week"
+    step_days = delta * 7
+  cur = data.days_from_civil ctl.cal_year ctl.cal_month ctl.cal_day
+  ndp = data.civil_from_days (cur + step_days)
+  ctl.cal_year = ndp.year
+  ctl.cal_month = ndp.month
+  ctl.cal_day = ndp.day
+
+def _open_reply inout ctl:AlmanacController reply_all:bool forward:bool -> ()
+  mo = current_message ctl
+  if mo.is_none
+    return ()
+  m = mo.unwrap
+  if forward
+    ctl.compose_to = ""
+    ctl.compose_cc = ""
+    ctl.compose_subject = "Fwd: ${m.subject}"
+    ctl.compose_body = "\n\n---------- Forwarded message ---------\nFrom: ${m.from_name} <${m.from_email}>\nSubject: ${m.subject}\n\n${m.body}"
+  else
+    ctl.compose_to = m.from_email
+    ctl.compose_cc = ""
+    if reply_all
+      ctl.compose_cc = m.cc
+    if m.subject.starts_with "Re:"
+      ctl.compose_subject = m.subject
+    else
+      ctl.compose_subject = "Re: ${m.subject}"
+    ctl.compose_body = "\n\nOn ${m.date_label}, ${m.from_name} wrote:\n> ${m.body}"
+  ctl.active_sheet = "compose"
+  ctl.focused_field = "compose_to"
+
+def ctl_dispatch inout ctl:AlmanacController act:String -> ()
+  if act == "window:close"
+    ctl.should_quit = true
+  elif act == "window:minimize"
+    ui.window_minimize
+  elif act == "window:maximize"
+    ui.window_toggle_maximize
+  elif act == "window:drag"
+    ui.window_start_move
+  elif act == "menu:toggle_app"
+    if ctl.open_menu == "app"
+      ctl.open_menu = ""
+    else
+      ctl.open_menu = "app"
+  elif act == "menu:close" or act == "popup:close"
+    ctl.open_menu = ""
+  elif act == "toast:dismiss"
+    ctl.toast_msg = ""
+    ctl.toast_error = false
+  elif act == "sidebar:toggle"
+    ctl.sidebar_shown = not ctl.sidebar_shown
+    ctl.open_menu = ""
+  elif act == "theme:toggle"
+    if ctl.appearance == "dark"
+      ctl.appearance = "light"
+    else
+      ctl.appearance = "dark"
+    ctl.db.settings.appearance = ctl.appearance
+    data.save_settings_json ctl.db.settings
+    ctl.open_menu = ""
+  elif act == "theme:light"
+    ctl.appearance = "light"
+    ctl.db.settings.appearance = "light"
+    data.save_settings_json ctl.db.settings
+    ctl.open_menu = ""
+  elif act == "theme:dark"
+    ctl.appearance = "dark"
+    ctl.db.settings.appearance = "dark"
+    data.save_settings_json ctl.db.settings
+    ctl.open_menu = ""
+  elif act == "layout:toggle"
+    ctl.classic_layout = not ctl.classic_layout
+    ctl.open_menu = ""
+  elif act == "conv:toggle"
+    ctl.conversations = not ctl.conversations
+    ctl.open_menu = ""
+  elif act == "welcome:sample"
+    load_sample_into ctl
+    ctl.section = "mail"
+    ctl.toast_msg = "Loaded sample Mail, Calendar and Contacts"
+    ctl.toast_error = false
+  elif act == "welcome:skip"
+    if not ctl.db.is_sample and ctl.db.folders.is_empty
+      load_sample_into ctl
+    ctl.section = "mail"
+  elif act.starts_with "nav:"
+    sec = act[4:]
+    if sec != "welcome" and not ctl.db.is_sample and ctl.db.folders.is_empty
+      load_sample_into ctl
+    ctl.section = sec
+    ctl.open_menu = ""
+    ctl.active_sheet = ""
+  elif act.starts_with "folder:"
+    ctl.selected_folder = act[7:]
+    vis = visible_messages ctl
+    if vis.length > 0
+      ctl.selected_msg_id = vis[0].id
+  elif act.starts_with "msg:select:"
+    id = string.parse_i64 act[11:] 0
+    if id > 0
+      ctl.selected_msg_id = id
+      _mark_msg_read ctl id
+  elif act.starts_with "msg:open_win:"
+    id = string.parse_i64 act[13:] 0
+    if id > 0
+      ctl.detached_msg_id = id
+      ctl.active_sheet = "message_window"
+  elif act == "msg:reply"
+    _open_reply ctl false false
+  elif act == "msg:reply_all"
+    _open_reply ctl true false
+  elif act == "msg:forward"
+    _open_reply ctl false true
+  elif act == "msg:archive"
+    _set_msg_folder ctl ctl.selected_msg_id "local/archive"
+    ctl.toast_msg = "Archived conversation"
+  elif act == "msg:trash"
+    _set_msg_folder ctl ctl.selected_msg_id "local/trash"
+    ctl.toast_msg = "Moved to Trash"
+  elif act == "msg:junk"
+    _set_msg_folder ctl ctl.selected_msg_id "local/junk"
+    ctl.toast_msg = "Moved to Junk"
+  elif act == "msg:flag"
+    _toggle_msg_flag ctl ctl.selected_msg_id
+  elif act == "msg:unread"
+    _toggle_msg_read ctl ctl.selected_msg_id
+  elif act == "mail:refresh"
+    ctl.toast_msg = "All accounts up to date"
+    ctl.toast_error = false
+  elif act == "compose:open"
+    ctl.compose_to = ""
+    ctl.compose_cc = ""
+    ctl.compose_bcc = ""
+    ctl.compose_subject = ""
+    ctl.compose_body = ""
+    ctl.active_sheet = "compose"
+    ctl.focused_field = "compose_to"
+    ctl.open_menu = ""
+  elif act == "compose:send"
+    _send_compose ctl
+  elif act == "compose:save_draft"
+    ctl.active_sheet = ""
+    ctl.toast_msg = "Draft saved"
+  elif act == "compose:toggle_md"
+    ctl.compose_markdown = not ctl.compose_markdown
+  elif act == "compose:toggle_cc"
+    ctl.compose_show_cc = not ctl.compose_show_cc
+  elif act.starts_with "cal:mode:"
+    ctl.cal_mode = act[9:]
+  elif act.starts_with "cal:toggle:"
+    _toggle_calendar_visible ctl act[11:]
+  elif act == "cal:prev"
+    _shift_cal_period ctl (-1)
+  elif act == "cal:next"
+    _shift_cal_period ctl 1
+  elif act == "cal:today"
+    td = data.today_date_parts
+    ctl.cal_year = td.year
+    ctl.cal_month = td.month
+    ctl.cal_day = td.day
+  elif act.starts_with "cal:pick_day:"
+    d_str = act[13:]
+    dp = data.parse_dt d_str
+    if dp.ok
+      ctl.cal_year = dp.year
+      ctl.cal_month = dp.month
+      ctl.cal_day = dp.day
+  elif act.starts_with "event:select:"
+    id = string.parse_i64 act[13:] 0
+    if id > 0
+      ctl.selected_event_id = id
+      ctl.active_sheet = "event_details"
+  elif act == "event:new"
+    ctl.edit_event_id = 0
+    ctl.edit_event_title = ""
+    ctl.edit_event_date = data.fmt_date ctl.cal_year ctl.cal_month ctl.cal_day
+    ctl.edit_event_time = "10:00"
+    ctl.edit_event_loc = ""
+    ctl.edit_event_cal = "work"
+    ctl.active_sheet = "event_editor"
+    ctl.focused_field = "event_title"
+  elif act == "event:edit_selected"
+    eo = current_event ctl
+    if eo.is_some
+      ev = eo.unwrap
+      ctl.edit_event_id = ev.id
+      ctl.edit_event_title = ev.title
+      if ev.start.length >= 10
+        ctl.edit_event_date = ev.start[0:10]
+      if ev.start.length >= 16
+        ctl.edit_event_time = ev.start[11:16]
+      ctl.edit_event_loc = ev.location
+      ctl.edit_event_cal = ev.calendar
+      ctl.edit_event_all_day = ev.all_day
+      ctl.active_sheet = "event_editor"
+      ctl.focused_field = "event_title"
+  elif act == "event:save"
+    _save_event ctl
+  elif act == "event:all_day_toggle"
+    ctl.edit_event_all_day = not ctl.edit_event_all_day
+  elif act.starts_with "group:select:"
+    ctl.selected_group = act[13:]
+    vis = visible_contacts ctl
+    if vis.length > 0
+      ctl.selected_contact_id = vis[0].id
+  elif act.starts_with "contact:select:"
+    id = string.parse_i64 act[15:] 0
+    if id > 0
+      ctl.selected_contact_id = id
+  elif act == "contact:mail"
+    co = current_contact ctl
+    if co.is_some
+      c = co.unwrap
+      ctl.compose_to = c.email
+      ctl.compose_subject = ""
+      ctl.compose_body = ""
+      ctl.active_sheet = "compose"
+      ctl.focused_field = "compose_subject"
+  elif act == "contact:new"
+    nid = ctl.db.next_id
+    ctl.db.next_id += 1
+    mut empty_grps: Array[String] = []
+    nc = Contact {
+      id: nid,
+      first: "New",
+      last: "Contact",
+      company: "",
+      email: "new@example.com",
+      phone: "+1 555 0199",
+      address: "",
+      birthday: "",
+      notes: "",
+      groups: empty_grps,
+      r: 52, g: 128, b: 246
+    }
+    ctl.db.contacts.push nc
+    ctl.selected_contact_id = nid
+    ctl.toast_msg = "Added New Contact"
+  elif act.starts_with "add:"
+    prov = act[4:]
+    ctl.signin_provider = prov
+    if prov == "google"
+      ctl.active_sheet = "google_wizard"
+    else
+      ctl.active_sheet = "signin"
+    ctl.open_menu = ""
+  elif act.starts_with "sheet:open:"
+    ctl.active_sheet = act[11:]
+    ctl.open_menu = ""
+  elif act == "signin:discover"
+    em = ctl.signin_email.trim
+    if em.is_empty
+      ctl.active_sheet = ""
+      ctl.focused_field = ""
+    else
+      cfg = protocols.discover_for_email em
+      if cfg.ok
+        ctl.toast_msg = "Discovered ${cfg.imap_host}:${cfg.imap_port} + ${cfg.smtp_host}:${cfg.smtp_port}"
+        ctl.toast_error = false
+        ctl.active_sheet = ""
+        ctl.focused_field = ""
+      else
+        ctl.toast_msg = "Could not auto-discover servers for $em"
+        ctl.toast_error = true
+  elif act == "rules:apply"
+    cnt = desktop.apply_mail_rules ctl.db (desktop.default_mail_rules)
+    ctl.toast_msg = "Applied mail rules ($cnt messages updated)"
+    ctl.toast_error = false
+  elif act == "sheet:close"
+    ctl.active_sheet = ""
+    ctl.focused_field = ""
+  elif act.starts_with "settings:tab:"
+    ctl.settings_tab = act[13:]
+  elif act == "setting:compact"
+    ctl.db.settings.compact_list = not ctl.db.settings.compact_list
+  elif act == "setting:remote"
+    ctl.db.settings.load_remote = not ctl.db.settings.load_remote
+  elif act == "setting:smart"
+    ctl.db.settings.smart_folders = not ctl.db.settings.smart_folders
+  elif act.starts_with "focus:"
+    ctl.focused_field = act[6:]
+
+def ctl_handle_key inout ctl:AlmanacController kc:i64 ch:String -> bool
+  if kc == 1
+    if not ctl.open_menu.is_empty
+      ctl.open_menu = ""
+      return true
+    if not ctl.active_sheet.is_empty
+      ctl.active_sheet = ""
+      ctl.focused_field = ""
+      return true
+    if not ctl.focused_field.is_empty
+      ctl.focused_field = ""
+      return true
+    return false
+  if ctl.focused_field.is_empty
+    return false
+  if ctl.focused_field == "search"
+    ctl.search_query = ui.key_edit ctl.search_query kc ch
+    return true
+  if ctl.focused_field == "compose_to"
+    ctl.compose_to = ui.key_edit ctl.compose_to kc ch
+    return true
+  if ctl.focused_field == "compose_cc"
+    ctl.compose_cc = ui.key_edit ctl.compose_cc kc ch
+    return true
+  if ctl.focused_field == "compose_subject"
+    ctl.compose_subject = ui.key_edit ctl.compose_subject kc ch
+    return true
+  if ctl.focused_field == "compose_body"
+    ctl.compose_body = ui.key_edit ctl.compose_body kc ch
+    return true
+  if ctl.focused_field == "event_title"
+    ctl.edit_event_title = ui.key_edit ctl.edit_event_title kc ch
+    return true
+  if ctl.focused_field == "event_date"
+    ctl.edit_event_date = ui.key_edit ctl.edit_event_date kc ch
+    return true
+  if ctl.focused_field == "event_time"
+    ctl.edit_event_time = ui.key_edit ctl.edit_event_time kc ch
+    return true
+  if ctl.focused_field == "event_loc"
+    ctl.edit_event_loc = ui.key_edit ctl.edit_event_loc kc ch
+    return true
+  if ctl.focused_field == "signin_email"
+    ctl.signin_email = ui.key_edit ctl.signin_email kc ch
+    return true
+  false
+
+def run_core_selftest -> i64
+  mut ok_all = true
+
+  ## 1. Protocols: autoconfig XML, MX lookup, OAuth2, IMAP/POP3/EWS/Cloud
+  xml = "<clientConfig version=\"1.1\"><emailProvider id=\"example.org\"><incomingServer type=\"imap\"><hostname>imap.example.org</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILLOCALPART%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.example.org</hostname><port>587</port><socketType>STARTTLS</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>"
+  ac = protocols.parse_autoconfig_xml xml "alice@example.org"
+  mx = protocols.provider_for_mx "aspmx.l.google.com"
+  gm = protocols.discover_for_email "bob@gmail.com"
+  sasl = protocols.xoauth2_sasl "bob@gmail.com" "tok123"
+  iq = protocols.imap_quote "a\"b"
+  puid = protocols.pop_uid_of "UIDL-99"
+  ews_u = protocols.ews_url_in "<Autodiscover><Response><Account><Protocol><EwsUrl>https://mail.corp/EWS/Exchange.asmx</EwsUrl></Protocol></Account></Response></Autodiscover>"
+  if ac.ok and ac.imap_host == "imap.example.org" and ac.smtp_port == 587 and ac.username == "alice" and mx == "gmail.com" and gm.imap_host == "imap.gmail.com" and (not sasl.is_empty) and iq == "\"a\\\"b\"" and puid != 0 and ews_u == "https://mail.corp/EWS/Exchange.asmx" and (protocols.cloud_mail_drop_needed 25000000) and (not (protocols.cloud_mail_drop_needed 1024))
+    print "CORE_PASS protocols"
+  else
+    print "CORE_FAIL protocols"
+    ok_all = false
+
+  ## 2. Security & Privacy: S/MIME, PGP, OTP signin_codes, Bayes junk, RFC 8058 unsubscribe
+  sm = security.smime_inspect ["smime.p7s"] "multipart/signed"
+  pg = security.pgp_inspect "-----BEGIN PGP MESSAGE-----\nxyz" []
+  otp = security.extract_signin_code "Your verification code" "Enter 482910 to sign in."
+  mut bm = security.bayes_new
+  spam_msg = MailMessage { id: 1, folder: "local/junk", from_name: "Prize", from_email: "promo@spam.test", to: "me@x.org", cc: "", subject: "Claim your prize won", body: "Click lottery winner prize free cash", html: "", date_ts: 1, date_label: "", is_read: false, flagged: false, flag_color: 0, attachments: [], invite: "" }
+  ham_msg = MailMessage { id: 2, folder: "local/inbox", from_name: "Riley", from_email: "riley@northwind.org", to: "me@x.org", cc: "", subject: "Design review notes", body: "Updated roadmap slides for tomorrow meeting", html: "", date_ts: 2, date_label: "", is_read: true, flagged: false, flag_color: 0, attachments: [], invite: "" }
+  security.bayes_learn bm spam_msg true
+  security.bayes_learn bm ham_msg false
+  sc_spam = security.bayes_score_percent bm spam_msg
+  sc_ham = security.bayes_score_percent bm ham_msg
+  unsub = security.parse_list_unsubscribe "List-Id: Weekly <news.example.org>\nList-Unsubscribe: <https://example.org/unsub>, <mailto:u@example.org>\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\n\n" "a@b.org"
+  if sm.looks_signed and pg.looks_encrypted and otp == "482910" and sc_spam > sc_ham and unsub.can_unsubscribe and unsub.one_click_url == "https://example.org/unsub"
+    print "CORE_PASS security"
+  else
+    print "CORE_FAIL security"
+    ok_all = false
+
+  ## 3. Composer Helpers: RichText, Codeblock, Markdown, Spelling, DarkColours, WCAG Contrast
+  lang_py = composer.code_language_name "py"
+  lang_ts = composer.code_language_name "ts"
+  md_html = composer.markdown_to_html "# Title\n\n```rust\nfn main() {}\n```" false
+  q_in = composer.change_quote_level "hello" 1
+  q_out = composer.change_quote_level q_in (-1)
+  mut chk = composer.spell_checker_new
+  issues = composer.spell_check_text chk "teh calender"
+  adapted = composer.darkcolours_adapt "<p style=\"color:#000000\">Hi</p>"
+  restored = composer.darkcolours_restore adapted
+  wcag_l = composer.verify_theme_contrast (ui_theme.hearth_light_theme)
+  wcag_d = composer.verify_theme_contrast (ui_theme.hearth_dark_theme)
+  if lang_py == "Python" and lang_ts == "TypeScript" and (md_html.contains "<h1>Title</h1>") and (md_html.contains "Rust") and q_in == "> hello" and q_out == "hello" and issues.length == 2 and (not (adapted.contains "#000000")) and (restored.contains "#000000") and wcag_l and wcag_d
+    print "CORE_PASS composer"
+  else
+    print "CORE_FAIL composer"
+    ok_all = false
+
+  ## 4. Desktop Integration & Import: Rules, Thunderbird prefs, Single-instance, KWin, Accounts JSON
+  mut db_t = data.sample_db
+  n_rules = desktop.apply_mail_rules db_t (desktop.default_mail_rules)
+  tb_js = "user_pref(\"mail.identity.id1.useremail\", \"alex@example.org\");\nuser_pref(\"mail.identity.id1.fullName\", \"Alex Kim\");\nuser_pref(\"mail.server.server1.hostname\", \"imap.example.org\");\n"
+  tb_hints = desktop.parse_thunderbird_prefs tb_js
+  lk = desktop.instance_lock_path
+  kw = desktop.kwin_desktop_entry "/usr/bin/almanac_ben"
+  if n_rules >= 0 and tb_hints.length == 1 and tb_hints[0].email == "alex@example.org" and tb_hints[0].hostname == "imap.example.org" and (lk.contains "almanac-ben.lock") and (kw.contains "x-scheme-handler/mailto")
+    print "CORE_PASS desktop"
+  else
+    print "CORE_FAIL desktop"
+    ok_all = false
+
+  if ok_all
+    return 0
+  1

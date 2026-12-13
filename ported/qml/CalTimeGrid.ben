@@ -1,0 +1,342 @@
+## Auto-ported from CalTimeGrid.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:CalTimeGrid.qml:6 (Item)
+ui.Box
+  mut cal: Any = None
+  id = tg
+  mut days: i64 = 7
+  mut hourH: i64 = 48
+  gutter: i64 = 58
+  start: date = days == = 1 ? Theme.startOfDay(cal.cursor) : Theme.startOfWeek(cal.cursor)
+  colW: i64 = (width - gutter - 12) / days
+  clip = true
+  # qml:CalTimeGrid.qml:19 (Row)
+  ui.Row
+    id = heads
+    x = tg.gutter
+    height = 30
+    # qml:CalTimeGrid.qml:23 (Repeater)
+    ui.List
+      model = tg.days
+      delegate:
+        # qml:CalTimeGrid.qml:25 (Item)
+        ui.Box
+          mut index: i64 = None
+          mut day: date = Theme.addDays(tg.start, index)
+          mut isToday: bool = Theme.sameDay(day, cal.today)
+          width = tg.colW
+          height = 30
+          # qml:CalTimeGrid.qml:31 (Row)
+          ui.Row
+            anchors.centerIn = parent
+            spacing = 5
+            # qml:CalTimeGrid.qml:34 (Text)
+            ui.Label
+              text = Theme.dayName(parent.parent.day.getDay())
+              color = Theme.secondary
+              font.pixelSize = Theme.base
+              anchors.verticalCenter = parent.verticalCenter
+            # qml:CalTimeGrid.qml:35 (Rectangle)
+            ui.Rect
+              width = 26
+              height = 26
+              radius = 13
+              color = parent.parent.isToday ? Theme.red : "transparent"
+              # qml:CalTimeGrid.qml:38 (Text)
+              ui.Label
+                anchors.centerIn = parent
+                text = parent.parent.parent.day.getDate()
+                font.pixelSize = 15
+                font.weight = parent.parent.parent.isToday ? Font.Bold : Font.Normal
+                color = parent.parent.parent.isToday ? "white" : Theme.text
+          # qml:CalTimeGrid.qml:47 (MouseArea)
+          ui.MouseArea
+            anchors.fill = parent
+            onClicked = { cal.cursor = parent.day; cal.view = "day" }
+  # qml:CalTimeGrid.qml:53 (Item)
+  ui.Box
+    id = allDayRow
+    y = heads.height
+    width = parent.width
+    mut maxCount: i64 = { var m = 0 for(var i = 0; i < tg.days; i + +) { var n = cal.dayEvents(Theme.addDays(tg.start, i)).filter(function(e) { return e.allDay }).length if(n > m) m = n } return Math.min(m, 4) }
+    height = Math.max(1, maxCount) * 22 + 8
+    # qml:CalTimeGrid.qml:66 (Text)
+    ui.Label
+      x = 6
+      y = 6
+      text = "all-day"
+      color = Theme.tertiary
+      font.pixelSize = 11
+    # qml:CalTimeGrid.qml:67 (Repeater)
+    ui.List
+      model = tg.days
+      delegate:
+        # qml:CalTimeGrid.qml:69 (Column)
+        ui.Column
+          mut index: i64 = None
+          x = tg.gutter + index * tg.colW + 2
+          y = 4
+          width = tg.colW - 4
+          spacing = 2
+          # qml:CalTimeGrid.qml:75 (Repeater)
+          ui.List
+            model = cal.dayEvents(Theme.addDays(tg.start, index)).filter(function(e) { return e.allDay }
+            delegate:
+              # qml:CalTimeGrid.qml:77 (Rectangle)
+              ui.Rect
+                mut modelData: Any = None
+                width = parent.width
+                height = 20
+                radius = 4
+                color = Theme.eventFill(Qt.color(modelData.color), 0.22)
+                # qml:CalTimeGrid.qml:83 (Rectangle)
+                ui.Rect
+                  width = 3
+                  height = parent.height
+                  radius = 1.5
+                  color = modelData.color
+                # qml:CalTimeGrid.qml:84 (Text)
+                ui.Label
+                  x = 7
+                  anchors.verticalCenter = parent.verticalCenter
+                  width = parent.width - 10
+                  text = modelData.title
+                  elide = Text.ElideRight
+                  font.pixelSize = 12
+                  font.weight = Font.DemiBold
+                  color = Theme.eventText(Qt.color(modelData.color))
+                # qml:CalTimeGrid.qml:91 (MouseArea)
+                ui.MouseArea
+                  id = allDayArea
+                  anchors.fill = parent
+                  hoverEnabled = true
+                  cursorShape = Qt.PointingHandCursor
+                  onClicked = cal.edit(modelData)
+                ToolTip.visible = allDayArea.containsMouse
+                ToolTip.delay = 500
+                ToolTip.text = Theme.eventTip(modelData)
+    # qml:CalTimeGrid.qml:99 (MouseArea)
+    ui.MouseArea
+      anchors.fill = parent
+      anchors.leftMargin = tg.gutter
+      z = - 1
+      onDoubleClicked = function(ev) { cal.newEvent(Theme.addDays(tg.start, Math.floor(ev.x / tg.colW)), true) }
+    # qml:CalTimeGrid.qml:105 (Rectangle)
+    ui.Rect
+      anchors.bottom = parent.bottom
+      width = parent.width
+      height = 1
+      color = Theme.border
+  # qml:CalTimeGrid.qml:108 (Flickable)
+  ui.Scroll
+    # qml:CalTimeGrid.qml:110 (Momentum)
+    ui.Momentum
+      flick = flick
+    id = flick
+    anchors.top = allDayRow.bottom
+    anchors.bottom = parent.bottom
+    width = parent.width
+    contentHeight = tg.hourH * 24 + 16
+    clip = true
+    boundsBehavior = Flickable.StopAtBounds
+    ScrollBar.vertical:
+      # qml:CalTimeGrid.qml:118 (ScrollBar)
+      ui.ScrollBar
+    Component.onCompleted = contentY = tg.hourH * 7.5
+    # qml:CalTimeGrid.qml:120
+    def zoomTo h:Any focusY:Any -> Any
+      { h = Math.max(24, Math.min(160, h)) var at =(contentY + focusY) / tg.hourH tg.hourH = h contentY = Math.max(0, Math.min(contentHeight - height, at * h - focusY)) }
+    # qml:CalTimeGrid.qml:126 (PinchHandler)
+    ui.PinchHandler
+      target = null
+      mut startH: i64 = 48
+      onActiveChanged = if(active) startH = tg.hourH
+      onActiveScaleChanged = if(active) flick.zoomTo(startH * activeScale, centroid.position.y)
+    # qml:CalTimeGrid.qml:132 (WheelHandler)
+    ui.WheelHandler
+      target = null
+      acceptedModifiers = Qt.ControlModifier
+      onWheel = function(ev) { flick.zoomTo(tg.hourH *(ev.angleDelta.y > 0 ? 1.1 : 1 / 1.1), ev.y) }
+    # qml:CalTimeGrid.qml:137 (Item)
+    ui.Box
+      id = grid
+      y = 8
+      width = flick.width
+      height = tg.hourH * 24
+      # qml:CalTimeGrid.qml:143 (Repeater)
+      ui.List
+        model = 24
+        delegate:
+          # qml:CalTimeGrid.qml:145 (Item)
+          ui.Box
+            mut index: i64 = None
+            y = index * tg.hourH
+            width = grid.width
+            # qml:CalTimeGrid.qml:149 (Text)
+            ui.Label
+              visible = index > 0 and Math.abs(cal.today.getHours() + cal.today.getMinutes() / 60 - index) > 0.3
+              x = tg.gutter - width - 8
+              y = - 7
+              text = Theme.fmtHour(index)
+              color = Theme.tertiary
+              font.pixelSize = 11
+            # qml:CalTimeGrid.qml:155 (Rectangle)
+            ui.Rect
+              x = tg.gutter
+              width = grid.width - tg.gutter
+              height = 1
+              color = Theme.borderSoft
+      # qml:CalTimeGrid.qml:158 (Repeater)
+      ui.List
+        model = tg.days
+        delegate:
+          # qml:CalTimeGrid.qml:160 (Rectangle)
+          ui.Rect
+            mut index: i64 = None
+            x = tg.gutter + index * tg.colW
+            width = 1
+            height = grid.height
+            color = Theme.borderSoft
+      # qml:CalTimeGrid.qml:167 (MouseArea)
+      ui.MouseArea
+        x = tg.gutter
+        width = grid.width - tg.gutter
+        height = grid.height
+        onDoubleClicked = function(ev) { var d = Theme.addDays(tg.start, Math.floor(ev.x / tg.colW)) var mins = Math.floor(ev.y / tg.hourH * 2) * 30 d.setHours(Math.floor(mins / 60), mins % 60, 0, 0) cal.newEvent(d, false) }
+      # qml:CalTimeGrid.qml:180 (Repeater)
+      ui.List
+        model = tg.days
+        delegate:
+          # qml:CalTimeGrid.qml:182 (Item)
+          ui.Box
+            id = dayCol
+            mut index: i64 = None
+            mut day: date = Theme.addDays(tg.start, index)
+            x = tg.gutter + index * tg.colW
+            width = tg.colW
+            height = grid.height
+            mut placed: Any = { var list = cal.dayEvents(day).filter(function(e) { return !e.allDay }) var dayStart = day.getTime(), dayEnd = Theme.addDays(day, 1).getTime() var items = list.map(function(e) { var s = Math.max(Theme.parseDT(e.start).getTime(), dayStart) var en = Math.min(Math.max(Theme.parseDT(e.end).getTime(), s + 15 * 60000), dayEnd) return { ev : e, s : s, e : en, col : 0, cols : 1 } }) items.sort(function(a, b) { return a.s - b.s or b.e - a.e }) var cluster =[], colsEnd =[], clusterEnd = 0 function finish() { for(var k = 0; k < cluster.length; k + +) cluster[k].cols = colsEnd.length; cluster =[]; colsEnd =[] } for(var i = 0; i < items.length; i + +) { var it = items[i] if(cluster.length and it.s >= clusterEnd) finish() var c = 0 while(c < colsEnd.length and colsEnd[c] > it.s) c + + colsEnd[c] = it.e it.col = c cluster.push(it) clusterEnd = Math.max(clusterEnd, it.e) } finish() return items.map(function(it) { return { ev : it.ev, top :(it.s - dayStart) / 3600000 * tg.hourH, h :(it.e - it.s) / 3600000 * tg.hourH, col : it.col, cols : it.cols } }) }
+            # qml:CalTimeGrid.qml:215 (Repeater)
+            ui.List
+              model = dayCol.placed
+              delegate:
+                # qml:CalTimeGrid.qml:217 (Rectangle)
+                ui.Rect
+                  id = block
+                  mut modelData: Any = None
+                  mut c: String = Qt.color(modelData.ev.color)
+                  mut dx: i64 = 0
+                  mut dy: i64 = 0
+                  mut dh: i64 = 0
+                  x = 2 + modelData.col *(dayCol.width - 4) / modelData.cols + dx
+                  y = modelData.top + 1 + dy
+                  z = (dx != = 0 or dy != = 0 or dh != = 0) ? 10 : 1
+                  opacity = z == = 10 ? 0.85 : 1
+                  width = (dayCol.width - 4) / modelData.cols - 2
+                  height = Math.max(modelData.h - 2 + dh, 18)
+                  compact: bool = height < 34
+                  # qml:CalTimeGrid.qml:233
+                  def snapMinutes px:Any -> Any
+                    { return Math.round(px / tg.hourH * 4) * 15 }
+                  # qml:CalTimeGrid.qml:234
+                  def finish -> Any
+                    { var days = Math.round(dx / tg.colW) var mins = snapMinutes(dy) var grow = snapMinutes(dh) dx = 0; dy = 0; dh = 0 if(days == = 0 and mins == = 0 and grow == = 0) return var s = Theme.parseDT(modelData.ev.start), e = Theme.parseDT(modelData.ev.end) var shift = days * 86400000 + mins * 60000 var ns = new Date(s.getTime() + shift) var ne = new Date(e.getTime() + shift + grow * 60000) if(ne <= ns) ne = new Date(ns.getTime() + 15 * 60000) cal.moveEvent(modelData.ev, ns, ne) }
+                  radius = 5
+                  color = Theme.eventFill(c, 0.18)
+                  border.color = Theme.eventFill(c, 0.35)
+                  clip = true
+                  # qml:CalTimeGrid.qml:251 (Rectangle)
+                  ui.Rect
+                    width = 3
+                    height = parent.height
+                    color = parent.c
+                    radius = 1.5
+                  # qml:CalTimeGrid.qml:252 (Column)
+                  ui.Column
+                    x = 7
+                    y = block.compact ? Math.max(0,(block.height - implicitHeight) / 2) : 3
+                    width = parent.width - 10
+                    # qml:CalTimeGrid.qml:256 (Text)
+                    ui.Label
+                      width = parent.width
+                      text = block.compact ? modelData.ev.title + "  <font color='" + Theme.eventText(parent.parent.c) + "' style='font-weight:normal'>" + Theme.fmtTime(Theme.parseDT(modelData.ev.start)) + "</font>" : modelData.ev.title
+                      textFormat = block.compact ? Text.StyledText : Text.PlainText
+                      font.pixelSize = block.compact ? 11 : 12
+                      font.weight = Font.DemiBold
+                      color = Theme.eventText(parent.parent.c)
+                      elide = Text.ElideRight
+                      wrapMode = Text.WordWrap
+                      maximumLineCount = block.compact ? 1 : Math.max(1, Math.floor((parent.parent.height - 20) / 15))
+                    # qml:CalTimeGrid.qml:266 (Text)
+                    ui.Label
+                      visible = !block.compact
+                      width = parent.width
+                      text = Theme.fmtTime(Theme.parseDT(modelData.ev.start)) +(modelData.ev.location ? " · " + modelData.ev.location : "")
+                      font.pixelSize = 11
+                      color = Theme.eventText(parent.parent.c)
+                      elide = Text.ElideRight
+                  ToolTip.visible = blockArea.containsMouse and !blockArea.moved and !blockArea.pressed
+                  ToolTip.delay = 500
+                  ToolTip.text = Theme.eventTip(modelData.ev)
+                  # qml:CalTimeGrid.qml:278 (MouseArea)
+                  ui.MouseArea
+                    id = blockArea
+                    anchors.fill = parent
+                    anchors.bottomMargin = 6
+                    hoverEnabled = true
+                    mut start: point = None
+                    mut moved: bool = false
+                    preventStealing = true
+                    cursorShape = moved ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                    onPressed = function(ev) { start = mapToItem(grid, ev.x, ev.y); moved = false; block.dx = 0; block.dy = 0 }
+                    onPositionChanged = function(ev) { if(!pressed) return if(modelData.ev.virtual or modelData.ev.readOnly) return var p = mapToItem(grid, ev.x, ev.y) if(!moved and Math.abs(p.x - start.x) + Math.abs(p.y - start.y) < 5) return moved = true block.dx = Math.round((p.x - start.x) / tg.colW) * tg.colW block.dy = Math.round((p.y - start.y) /(tg.hourH / 4)) *(tg.hourH / 4) }
+                    onReleased = if(moved) { moved = false; block.finish() }
+                    onClicked = if(!moved) cal.edit(modelData.ev)
+                  # qml:CalTimeGrid.qml:301 (MouseArea)
+                  ui.MouseArea
+                    visible = !modelData.ev.virtual and !modelData.ev.readOnly
+                    anchors.left = parent.left
+                    anchors.right = parent.right
+                    anchors.bottom = parent.bottom
+                    height = 6
+                    cursorShape = Qt.SizeVerCursor
+                    mut startY: i64 = None
+                    preventStealing = true
+                    onPressed = function(ev) { startY = mapToItem(grid, ev.x, ev.y).y }
+                    onPositionChanged = function(ev) { if(!pressed) return var y = mapToItem(grid, ev.x, ev.y).y block.dh = Math.round((y - startY) /(tg.hourH / 4)) *(tg.hourH / 4) }
+                    onReleased = block.finish()
+      # qml:CalTimeGrid.qml:324 (Item)
+      ui.Box
+        id = nowLine
+        mut todayIndex: i64 = Math.floor((Theme.startOfDay(cal.today) - tg.start) / 86400000 + 0.01)
+        visible = todayIndex >= 0 and todayIndex < tg.days
+        y = (cal.today.getHours() + cal.today.getMinutes() / 60) * tg.hourH
+        x = tg.gutter
+        width = grid.width - tg.gutter
+        # qml:CalTimeGrid.qml:331 (Rectangle)
+        ui.Rect
+          x = nowLine.todayIndex * tg.colW - 4
+          y = - 4
+          width = 9
+          height = 9
+          radius = 4.5
+          color = Theme.red
+        # qml:CalTimeGrid.qml:332 (Rectangle)
+        ui.Rect
+          x = nowLine.todayIndex * tg.colW
+          width = tg.colW
+          height = 2
+          y = - 1
+          color = Theme.red
+        # qml:CalTimeGrid.qml:333 (Text)
+        ui.Label
+          x = - width - 4 - 4
+          y = - 7
+          text = Theme.fmtTime(cal.today)
+          color = Theme.red
+          font.pixelSize = 11
+          font.weight = Font.DemiBold

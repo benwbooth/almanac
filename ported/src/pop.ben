@@ -1,0 +1,207 @@
+## Auto-ported from pop.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## POP3 accounts (as Apple Mail and Thunderbird offer them): new mail is
+## downloaded whole into the account's Inbox on this computer. POP has no
+## folders or flags on the server, so reading, flagging, moving and deleting
+## stay on this computer; messages are left on the server.
+# use crate::data::{Account,Folder,Imported,MailDelta,Message}
+# use crate::live::LiveAccount
+# use std::collections::HashMap
+# use std::io::{BufRead,BufReader,Read,Write}
+# use std::net::TcpStream
+# use std::sync::Arc
+# trait Stream (rs:pop.rs:13)
+# --- impl T (rs:pop.rs:14) ---
+# rs:pop.rs:16
+struct Pop
+  r: BufReader[Stream]
+
+# rs:pop.rs:20
+def tls host:String tcp:TcpStream -> Result[Stream, String]
+  mut roots = rustls_RootCertStore_empty
+  for c in rustls_native_certs_load_native_certs.certs
+    roots.add c
+  mut config = (((rustls_ClientConfig_builder_with_provider (Arc_new rustls_crypto_ring_default_provider)).with_safe_default_protocol_versions.map_err (fn (e) = e)?).with_root_certificates roots).with_no_client_auth
+  mut name = (rustls_pki_types_ServerName_try_from host).map_err (fn (e) = e)?
+  mut conn = (rustls_ClientConnection_new (Arc_new config) name).map_err (fn (e) = e)?
+  Ok (Box_new (rustls_StreamOwned_new conn tcp))
+
+# --- impl Pop (rs:pop.rs:35) ---
+# rs:pop.rs:37
+def Pop_connect host:String port:i64 user:String pass:String -> Result[Pop, String]
+  mut tcp = (TcpStream_connect [host, port]).map_err (fn (e) = "Could not reach $host: $e")?
+  tcp.set_read_timeout (Some (from_secs 90))
+  mut pop = rs_compat.if_else (port == 995) (Pop { r: (BufReader_new (tls host tcp?)) }) (Pop { r: (BufReader_new (tls host tcp?)) })
+  pop.command "USER $user"?
+  (pop.command "PASS $pass").map_err (fn (e) = "$host did not accept the sign-in: $e")?
+  Ok pop
+
+# rs:pop.rs:55
+def Pop_reply inout self:Pop -> Result[String, String]
+  mut line = ""
+  (self.r.read_line line).map_err (fn (e) = e)?
+  if line.starts_with "+OK"
+    Ok line
+  else
+    Err (line.trim.trim_start_matches "-ERR").trim
+
+# rs:pop.rs:65
+def Pop_command inout self:Pop cmd:String -> Result[String, String]
+  (self.r.get_mut.write_all "$cmd\r\n").map_err (fn (e) = e)?
+  self.reply
+
+# rs:pop.rs:71
+def Pop_multiline inout self:Pop -> Result[Array[i64], String]
+  mut out = []
+  while true
+    mut line = []
+    if (self.r.read_until "\n" line).map_err (fn (e) = e)? == 0
+      return Err "connection closed"
+    if (line == ".\r\n") or (line == ".\n")
+      return Ok out
+    out.extend_from_slice (rs_compat.if_else (line.starts_with "..") line[rs_compat.range_from 1] line)
+
+# rs:pop.rs:86
+def Pop_uidl inout self:Pop -> Result[Array[Tuple[i64, String]], String]
+  self.command "UIDL"?
+  mut text = String_from_utf8_lossy self.multiline?
+  Ok (text.lines |> filter_map fn (l)
+    mut it = l.split_whitespace
+    Some [it.next?.parse.ok?, it.next?])
+
+# rs:pop.rs:98
+def Pop_retr inout self:Pop n:i64 -> Result[Array[i64], String]
+  self.command "RETR $n"?
+  self.multiline
+
+# rs:pop.rs:103
+def Pop_quit inout self:Pop -> i64
+  self.command "QUIT"
+
+## A POP message's lasting id as a number (Almanac keeps server ids as numbers).
+# rs:pop.rs:109
+def uid_of uidl:String -> i64
+  mut h: i64 = 0x811c9dc5
+  for b in uidl.bytes
+    h = h ^ b
+    h = h.wrapping_mul 0x01000193
+  (h & 0x7fffffff).rs_compat.max_i64 1
+
+## Downloads new mail into the account's Inbox (the newest `limit`, or all).
+# rs:pop.rs:119
+def sync a:LiveAccount inout imp:Imported known:Map[String, Array[i64]] all:bool progress:Any -> Result[i64, String]
+  mut account = "${a.source}:mail"
+  mut folder_id = "$account/INBOX"
+  imp.accounts.push (Account
+    id: account
+    name: a.name
+    email: a.email
+    source: a.source)
+  imp.folders.push (Folder
+    id: folder_id
+    account: account
+    name: "Inbox"
+    kind: "inbox"
+    path: "INBOX")
+  mut pass = crate_live_need_password a?
+  progress "${a.name}: checking for new mail…"
+  mut pop = Pop_connect a.imap_host a.imap_port a.username pass?
+  mut list = pop.uidl?
+  mut here = ((known.get folder_id) |> map (fn (v) = v)).unwrap_or_default
+  mut new: Array[Tuple[i64, String]] = list |> filter (fn (_, u) = not (here.contains (uid_of u)))
+  new.sort_by (fn (x, y) = y[0].cmp x[0])
+  if not all
+    new.truncate 400
+  mut dir = (crate_data_data_dir.join "pop").join (a.id.replace [["/", "\\", ":"], "_"])
+  create_dir_all dir
+  mut delta = MailDelta_default
+  mut total = new.length
+  for _for0 in new.enumerate
+    mut i = _for0[0]
+    mut n = _for0[1][0]
+    mut uidl = _for0[1][1]
+    if (total > 20) and ((i % 20) == 0)
+      progress (crate_live_counted "${a.name}: downloading messages" i total)
+    mut raw = pop.retr n?
+    mut uid = uid_of uidl
+    mut file = dir.join "$uid.eml"
+    write file raw
+    mut p = crate_mime_parse raw
+    delta.new.push (Message
+      folder: folder_id
+      source: a.source
+      uid: uid
+      from_name: p.from_name
+      from_email: p.from_email
+      to: p.to
+      cc: p.cc
+      subject: p.subject
+      date: p.date
+      body: p.body
+      html: p.html
+      invite: p.invite
+      attachments: p.attachments
+      message_id: p.message_id
+      in_reply_to: p.in_reply_to
+      references: p.references
+      reply_to: p.reply_to
+      raw_ref: "mbox:${file.display}:0:${raw.length}")
+  pop.quit
+  imp.mail_delta = Some delta
+  Ok 
+
+## Checks that the server takes the sign-in.
+# rs:pop.rs:177
+def test a:LiveAccount -> Result[i64, String]
+  mut pass = crate_live_need_password a?
+  (Pop_connect a.imap_host a.imap_port a.username pass?).quit
+  Ok 
+
+# --- mod tests (rs:pop.rs:184) ---
+## A pretend server: answers from a script, keeps what's sent to it.
+# rs:pop.rs:186
+struct Script
+  input: Cursor[Array[i64]]
+  sent: Array[i64]
+
+def Script_default -> Script
+  Script
+    sent: []
+
+# --- impl Script (rs:pop.rs:190) ---
+# rs:pop.rs:191
+def Script_read inout self:Script inout b:Array[i64] -> Result[i64]
+  self.input.read b
+
+# --- impl Script (rs:pop.rs:195) ---
+# rs:pop.rs:196
+def Script_write inout self:Script b:Array[i64] -> Result[i64]
+  self.sent.lock.unwrap.extend_from_slice b
+  Ok b.length
+
+# rs:pop.rs:200
+def Script_flush inout self:Script -> Result[i64]
+  Ok 
+
+# rs:pop.rs:206
+def lists_and_downloads_messages -> i64
+  mut answers = "+OK 2 messages\r\n1 AAA111\r\n2 BBB222\r\n.\r\n+OK 40 octets\r\nSubject: Hi\r\n\r\n..a line starting with a dot\r\nend\r\n.\r\n"
+  mut sent = rs_compat.default_new (rs_compat.default_new [])
+  mut pop = super.Pop { r: (rs_compat.default_new (Box_new (Script { input: (rs_compat.default_new answers.to_vec), sent: sent }))) }
+  assert_eq_macro pop.uidl.unwrap [[1, "AAA111"], [2, "BBB222"]]
+  mut raw = (String_from_utf8 (pop.retr 2).unwrap).unwrap
+  assert_eq_macro raw "Subject: Hi\r\n\r\n.a line starting with a dot\r\nend\r\n"
+  assert_eq_macro (String_from_utf8 sent.lock.unwrap).unwrap "UIDL\r\nRETR 2\r\n"
+
+# rs:pop.rs:217
+def server_ids_become_steady_numbers -> i64
+  assert_eq_macro (uid_of "000001a2b3c4") (uid_of "000001a2b3c4")
+  assert_ne_macro (uid_of "a") (uid_of "b")
+  assert_macro (uid_of "" >= 1)
+

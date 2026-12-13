@@ -1,0 +1,964 @@
+## Auto-ported from ics.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## iCalendar / vCard helpers: repeat rules (RFC 5545), reading and writing
+## VEVENTs with their time zones, and reading and writing vCards.
+# use crate::tz
+# use chrono::{Datelike,Duration,NaiveDate,NaiveDateTime,Weekday}
+# rs:ics.rs:9
+def weekday s:String -> Option[Weekday]
+  Some (match_expr s.to_upper)
+
+## "2TU" → (2, Tue); "-1FR" → (-1, Fri); "MO" → (0, Mon)
+# rs:ics.rs:23
+def byday_item s:String -> Option[Tuple[i64, Weekday]]
+  mut s = s.trim
+  mut split = s.rs_compat.str_find (fn (c) = c.is_ascii_alphabetic)?
+  mut n = rs_compat.if_else (split == 0) 0 s[0:split].parse.ok?
+  Some [n, weekday s[rs_compat.range_from split]?]
+
+# rs:ics.rs:30
+def days_in_month y:i64 m:i64 -> i64
+  mut next = rs_compat.if_else (m == 12) (NaiveDate_from_ymd_opt (y + 1) 1 1) (NaiveDate_from_ymd_opt y (m + 1) 1)
+  (next |> map (fn (d) = (d - Duration_days 1).day)) ?? 28
+
+## Days of month (y, m) matching BYDAY items like "2TU", "-1FR", "MO".
+# rs:ics.rs:36
+def month_bydays y:i64 m:i64 items:Array[Tuple[i64, Weekday]] -> Array[i64]
+  mut dim = days_in_month y m
+  mut out = []
+  for _for0 in items
+    mut n = _for0[0]
+    mut wd = _for0[1]
+    mut matching = (1..=dim) |> filter (fn (d) = ((NaiveDate_from_ymd_opt y m d) |> map (fn (x) = x.weekday == wd)) ?? false)
+    if n == 0
+      out.extend matching
+    elif n > 0
+      _if1 = matching.get (n - 1)
+      if _if1.is_some
+        mut d = _if1.unwrap
+        out.push d
+    else
+      _if2 = (matching.length.checked_sub -n).and_then (fn (i) = matching.get i)
+      if _if2.is_some
+        mut d = _if2.unwrap
+        out.push d
+  out
+
+# rs:ics.rs:56
+def apply_setpos days_in:Array[i64] setpos:Array[i64] -> Array[i64]
+  mut days = days_in
+  days.sort
+  days.dedup
+  if setpos.is_empty
+    return days
+  mut out = []
+  for p in setpos
+    mut idx = rs_compat.if_else (p > 0) (p - 1) (days.length + p)
+    if idx >= 0
+      _if3 = days.get idx
+      if _if3.is_some
+        mut d = _if3.unwrap
+        out.push d
+  out.sort
+  out
+
+# rs:ics.rs:76
+struct Rule
+  freq: String
+  interval: i64
+  count: Option[i64]
+  until: Option[NaiveDateTime]
+  byday: Array[Tuple[i64, Weekday]]
+  bymonthday: Array[i64]
+  bymonth: Array[i64]
+  bysetpos: Array[i64]
+
+def Rule_default -> Rule
+  Rule
+    freq: ""
+    interval: 0
+    count: None
+    until: None
+    byday: []
+    bymonthday: []
+    bymonth: []
+    bysetpos: []
+
+# rs:ics.rs:87
+def parse_rule rrule:String zone:String -> Rule
+  mut r = Rule { interval: 1 }
+  for part in rrule.split ";"
+    mut kv = part.splitn 2 "="
+    mut k = (kv.next ?? "").trim.to_upper
+    mut v = (kv.next ?? "").trim
+    _m4 = k
+    match _m4
+      "FREQ" -> r.freq = v.to_upper
+      "INTERVAL" -> r.interval = (v.parse ?? 1).rs_compat.max_i64 1
+      "COUNT" -> r.count = v.parse.ok
+      "UNTIL" ->
+        r.until = (parse_ical_time v None) |> map fn (t)
+          mut wall = rs_compat.if_else t.utc (tz_utc_to_wall t.time zone) t.time
+          if t.date_only
+            (wall + Duration_days 1) - Duration_seconds 1
+          else
+            wall
+      "BYDAY" -> r.byday = (v.split ",") |> filter_map byday_item
+      "BYMONTHDAY" -> r.bymonthday = (v.split ",") |> filter_map (fn (x) = x.trim.parse.ok)
+      "BYMONTH" -> r.bymonth = (v.split ",") |> filter_map (fn (x) = x.trim.parse.ok)
+      "BYSETPOS" -> r.bysetpos = (v.split ",") |> filter_map (fn (x) = x.trim.parse.ok)
+      _ ->
+        0
+  r
+
+## Start times (wall times in the event's zone) of an event that begins at
+## `start` and repeats by `rrule`, at or after `from` and before `to`.
+## `exdates` are skipped occurrences ("YYYY-MM-DDTHH:MM" wall times).
+# rs:ics.rs:116
+def occurrences start:NaiveDateTime rrule:String r_from:NaiveDateTime to:NaiveDateTime exdates:Array[String] zone:String -> Array[NaiveDateTime]
+  mut skip = fn (t) = exdates.any (fn (x) = x == crate_data_fmt_dt t)
+  if rrule.trim.is_empty
+    return rs_compat.if_else (skip start) [] [start]
+  mut r = parse_rule rrule zone
+  mut time = start.time
+  mut out = []
+  mut n = 0
+  mut push = fn (t, out_in)
+    mut out = out_in
+    if t < start
+      return true
+    _if5 = r.until
+    if _if5.is_some
+      mut u = _if5.unwrap
+      if t > u
+        return false
+    _if6 = r.count
+    if _if6.is_some
+      mut c = _if6.unwrap
+      if n >= c
+        return false
+    if t >= to
+      return false
+    n += 1
+    if (t >= r_from) and not (skip t)
+      out.push t
+    true
+  mut month_days = fn (y, m)
+    mut dim = days_in_month y m
+    mut days: Array[i64] = []
+    if not r.byday.is_empty
+      days = month_bydays y m r.byday
+      if not r.bymonthday.is_empty
+        days.retain (fn (d) = r.bymonthday.any (fn (md) = (rs_compat.if_else (md < 0) ((dim + md) + 1) md) == d))
+    elif not r.bymonthday.is_empty
+      for md in r.bymonthday
+        mut d = rs_compat.if_else (md < 0) ((dim + md) + 1) md
+        if (d >= 1) and (d <= dim)
+          days.push d
+    elif start.day <= dim
+      days.push start.day
+    apply_setpos days r.bysetpos
+  mut guard = 0
+  _m7 = r.freq
+  match _m7
+    "DAILY" ->
+      mut t = start
+      while guard < 40000
+        mut ok_day = r.byday.is_empty or r.byday.any (fn (_, wd) = wd == t.weekday)
+        mut ok_month = r.bymonth.is_empty or r.bymonth.contains t.month
+        if (ok_day and ok_month) and not (push t out)
+          break
+        if t >= to
+          break
+        t += Duration_days r.interval
+        guard += 1
+    "WEEKLY" ->
+      mut days = rs_compat.if_else r.byday.is_empty [start.weekday] (r.byday |> map (fn (x) = x[1]))
+      mut week0 = start.date - Duration_days start.weekday.num_days_from_monday
+      mut w = 0
+      while guard < 6000
+        mut ws = week0 + Duration_weeks (w * r.interval)
+        if ws.and_time time >= (to + Duration_days 7)
+          break
+        mut ds: Array[NaiveDate] = days |> map (fn (d) = ws + Duration_days d.num_days_from_monday)
+        ds.sort
+        ds.dedup
+        for d in ds
+          if not r.bymonth.is_empty and not (r.bymonth.contains d.month)
+            continue
+          if not (push (d.and_time time) out)
+            break
+        w += 1
+        guard += 1
+    "MONTHLY" ->
+      mut m = 0
+      while guard < 3000
+        mut total = start.month0 + (m * r.interval)
+        mut y = start.year + total.div_euclid 12
+        mut mo = total.rem_euclid 12 + 1
+        if ((NaiveDate_from_ymd_opt y mo 1) |> map (fn (d) = d.and_time time >= to)) ?? true
+          break
+        if r.bymonth.is_empty or r.bymonth.contains mo
+          for d in month_days y mo
+            _if8 = NaiveDate_from_ymd_opt y mo d
+            if _if8.is_some
+              mut date = _if8.unwrap
+              if not (push (date.and_time time) out)
+                break
+        m += 1
+        guard += 1
+    "YEARLY" ->
+      mut months = rs_compat.if_else r.bymonth.is_empty [start.month] (r.bymonth)
+      mut k = 0
+      while guard < 600
+        mut y = start.year + (k * r.interval)
+        if ((NaiveDate_from_ymd_opt y 1 1) |> map (fn (d) = d.and_time time >= to)) ?? true
+          break
+        for mo in months
+          mut days = rs_compat.if_else (r.byday.is_empty and r.bymonthday.is_empty) (rs_compat.if_else (start.day <= days_in_month y mo) [start.day] []) (month_days y mo)
+          for d in days
+            _if9 = NaiveDate_from_ymd_opt y mo d
+            if _if9.is_some
+              mut date = _if9.unwrap
+              if not (push (date.and_time time) out)
+                break
+        k += 1
+        guard += 1
+    _ ->
+      if not (skip start)
+        out.push start
+  out
+
+# rs:ics.rs:277
+struct IcalTime
+  time: NaiveDateTime
+  date_only: bool
+  utc: bool
+
+def IcalTime_default -> IcalTime
+  IcalTime
+    date_only: false
+    utc: false
+
+## Reads "20261103T090000Z", "20261103T090000" or "20261103".
+# rs:ics.rs:285
+def parse_ical_time v:String _tzid:Option[String] -> Option[IcalTime]
+  mut v = v.trim
+  if v.length == 8
+    mut d = (NaiveDate_parse_from_str v "%Y%m%d").ok?
+    return Some (IcalTime { time: (d.and_hms_opt 0 0 0?), date_only: true, utc: false })
+  _if10 = v.rs_compat.str_strip_suffix "Z"
+  if _if10.is_some
+    mut z = _if10.unwrap
+    mut t = (NaiveDateTime_parse_from_str z "%Y%m%dT%H%M%S").ok?
+    return Some (IcalTime { time: t, date_only: false, utc: true })
+  mut t = ((NaiveDateTime_parse_from_str v "%Y%m%dT%H%M%S").or_else (fn (_) = NaiveDateTime_parse_from_str v "%Y%m%dT%H%M")).ok?
+  Some (IcalTime { time: t, date_only: false, utc: false })
+
+## A date-time property → (wall time in `zone`, zone, all-day)
+# rs:ics.rs:302
+def read_dt params:String value:String -> Option[Tuple[NaiveDateTime, String, bool]]
+  mut t = parse_ical_time value None?
+  if t.date_only
+    return Some [t.time, "", true]
+  if t.utc
+    return Some [t.time, "UTC", false]
+  mut zone = ((param params "TZID") |> map (fn (z) = tz_canonical z)).unwrap_or_default
+  Some [t.time, zone, false]
+
+## Unfolded content lines: (NAME, params, value)
+# rs:ics.rs:317
+def content_lines text:String -> Array[Array[String]]
+  (unfold text) |> filter_map fn (l)
+    mut colon = find_value_colon l?
+    _tup11 = [l[0:colon], l[rs_compat.range_from (colon + 1)]]
+    mut head = _tup11[0]
+    mut value = _tup11[1]
+    mut hp = head.splitn 2 ";"
+    mut name = hp.next?.to_upper
+    mut name = (name.rsplit ".").next ?? name
+    Some [name, hp.next ?? "", value]
+
+# rs:ics.rs:331
+def unfold text:String -> Array[String]
+  mut lines: Array[String] = []
+  for raw in text.split "\n"
+    mut raw = raw.trim_end_matches "\r"
+    if (raw.starts_with " " or raw.starts_with "\t") and not lines.is_empty
+      lines.last_mut.unwrap += raw[rs_compat.range_from 1]
+    else
+      lines.push raw
+  lines
+
+# rs:ics.rs:344
+def find_value_colon l:String -> Option[i64]
+  mut in_quote = false
+  for _for12 in l.char_indices
+    mut i = _for12[0]
+    mut c = _for12[1]
+    _m13 = c
+    match _m13
+      "\"" -> in_quote = not in_quote
+      ":" ->
+        if not in_quote
+          return Some i
+      _ ->
+        0
+  None
+
+# rs:ics.rs:356
+def unescape v:String -> String
+  ((((v.replace ["\\n", "\n"]).replace ["\\N", "\n"]).replace ["\\,", ","]).replace ["\\;", ";"]).replace ["\\\\", "\\"]
+
+# rs:ics.rs:364
+def escape v:String -> String
+  (((v.replace ["\\", "\\\\"]).replace ["\n", "\\n"]).replace [",", "\\,"]).replace [";", "\\;"]
+
+## Folds a content line at 75 octets.
+# rs:ics.rs:369
+def fold line:String -> String
+  mut out = ""
+  mut count = 0
+  for ch in line.rs_compat.str_chars
+    mut len = ch.len_utf8
+    if (count + len) > 75
+      out += "\r\n "
+      count = 1
+    out.push ch
+    count += len
+  out += "\r\n"
+  out
+
+# rs:ics.rs:385
+def param params:String key:String -> Option[String]
+  (params.split ";").find_map fn (p)
+    mut kv = p.splitn 2 "="
+    mut k = kv.next?.trim
+    if k.eq_ignore_ascii_case key
+      Some ((kv.next ?? "").trim_matches "\"")
+    else
+      None
+
+# rs:ics.rs:400
+struct IcsEvent
+  uid: String
+  title: String
+  start: Option[NaiveDateTime]
+  r_end: Option[NaiveDateTime]
+  zone: String
+  all_day: bool
+  location: String
+  notes: String
+  rrule: String
+  exdates: Array[String]
+  recurrence_id: Option[NaiveDateTime]
+  alarms: Array[i64]
+  attendees: Array[Attendee]
+  organizer: String
+  notes_html: String
+  url: String
+  sequence: i64
+  status: String
+
+def IcsEvent_default -> IcsEvent
+  IcsEvent
+    uid: ""
+    title: ""
+    start: None
+    r_end: None
+    zone: ""
+    all_day: false
+    location: ""
+    notes: ""
+    rrule: ""
+    exdates: []
+    recurrence_id: None
+    alarms: []
+    attendees: []
+    organizer: ""
+    notes_html: ""
+    url: ""
+    sequence: 0
+    status: ""
+
+# rs:ics.rs:427
+def mail_addr v:String -> String
+  mut v = v.trim
+  ((v.rs_compat.str_strip_prefix "mailto:").or_else (fn () = v.rs_compat.str_strip_prefix "MAILTO:")) ?? v
+
+## METHOD of a calendar object (REQUEST, REPLY, CANCEL…), "" for plain events.
+# rs:ics.rs:433
+def calendar_method text:String -> String
+  (((content_lines text).rs_compat.str_find (fn (n, _, _) = n == "METHOD")) |> map (fn (_, _, v) = v.trim.to_upper)).unwrap_or_default
+
+# rs:ics.rs:441
+def parse_vevents text:String -> Array[IcsEvent]
+  mut out = []
+  mut cur: Option[IcsEvent] = None
+  mut duration: Option[Duration] = None
+  mut end_zone = ""
+  mut depth_other = 0
+  mut in_alarm = false
+  for _for14 in content_lines text
+    mut name = _for14[0]
+    mut params = _for14[1]
+    mut value = _for14[2]
+    _m15 = name
+    match _m15
+      "BEGIN" ->
+        if value.eq_ignore_ascii_case "VEVENT"
+          cur = Some IcsEvent_default
+          duration = None
+          end_zone.clear
+      "BEGIN" ->
+        if cur.is_some
+          depth_other += 1
+          in_alarm = (depth_other == 1) and value.eq_ignore_ascii_case "VALARM"
+      "END" ->
+        if value.eq_ignore_ascii_case "VEVENT"
+          depth_other = 0
+          in_alarm = false
+          _if16 = cur.take
+          if _if16.is_some
+            mut e = _if16.unwrap
+            _if17 = [e.r_end, end_zone.is_empty or (end_zone == e.zone)]
+            if (_if17[0].is_some)
+              mut en = _if17[0].unwrap
+              mut false = _if17[1]
+              e.r_end = Some (tz_utc_to_wall (tz_wall_to_utc en end_zone) e.zone)
+              if e.zone.is_empty
+                e.r_end = Some (tz_to_local en end_zone)
+            if e.r_end.is_none
+              e.r_end = e.start |> map (fn (s) = s + duration ?? rs_compat.if_else e.all_day (Duration_days 1) Duration_zero)
+            if e.start.is_some
+              out.push e
+      "END" ->
+        if cur.is_some and (depth_other > 0)
+          depth_other -= 1
+          if depth_other == 0
+            in_alarm = false
+      _ ->
+        _opt18 = cur.as_mut
+        if _opt18.is_none
+          continue
+        mut e = _opt18.unwrap
+        if in_alarm
+          if (name == "TRIGGER") and ((param params "VALUE") |> map (fn (v) = not (v.eq_ignore_ascii_case "DATE-TIME"))) ?? true
+            _if19 = parse_duration value
+            if _if19.is_some
+              mut d = _if19.unwrap
+              mut mins = -d.num_minutes
+              if not (e.alarms.contains mins)
+                e.alarms.push mins
+          continue
+        if depth_other > 0
+          continue
+        _m20 = name
+        match _m20
+          "UID" -> e.uid = value.trim
+          "SUMMARY" -> e.title = unescape value
+          "LOCATION" -> e.location = unescape value
+          "DESCRIPTION" -> e.notes = unescape value
+          "X-ALT-DESC" ->
+            if (param params "FMTTYPE").is_some_and (fn (t) = t.eq_ignore_ascii_case "text/html")
+              e.notes_html = unescape value
+          "URL" ->
+            if e.url.is_empty
+              e.url = value.trim
+          "RRULE" -> e.rrule = value.trim
+          "SEQUENCE" -> e.sequence = value.trim.parse ?? 0
+          "STATUS" -> e.status = value.trim.to_upper
+          "ORGANIZER" -> e.organizer = mail_addr value
+          "ATTENDEE" -> e.attendees.push (crate_data_Attendee { email: (mail_addr value), name: (param params "CN").unwrap_or_default, status: ((param params "PARTSTAT").unwrap_or_else (fn () = "NEEDS-ACTION")).to_upper })
+          "DTSTART" ->
+            _if21 = read_dt params value
+            if _if21.is_some
+              _tu22 = _if21.unwrap
+              mut t = _tu22[0]
+              mut zone = _tu22[1]
+              mut all_day = _tu22[2]
+              e.start = Some t
+              e.zone = zone
+              e.all_day = all_day
+          "DTEND" ->
+            _if23 = read_dt params value
+            if _if23.is_some
+              _tu24 = _if23.unwrap
+              mut t = _tu24[0]
+              mut zone = _tu24[1]
+              e.r_end = Some t
+              end_zone = zone
+          "DURATION" -> duration = parse_duration value
+          "RECURRENCE-ID" ->
+            _if25 = read_dt params value
+            if _if25.is_some
+              _tu26 = _if25.unwrap
+              mut t = _tu26[0]
+              mut zone = _tu26[1]
+              e.recurrence_id = Some t
+              e.exdates.push "@$zone@${crate_data_fmt_dt t}"
+          "EXDATE" ->
+            for v in value.split ","
+              _if27 = read_dt params v
+              if _if27.is_some
+                _tu28 = _if27.unwrap
+                mut t = _tu28[0]
+                mut zone = _tu28[1]
+                e.exdates.push "@$zone@${crate_data_fmt_dt t}"
+          _ ->
+            0
+  for _e in out.iter_mut
+    mut e = _e
+    mut zone = e.zone
+    e.exdates = e.exdates |> filter_map fn (x)
+      mut parts = (x.splitn 3 "@").skip 1
+      mut z = parts.next?
+      mut t = crate_data_parse_dt parts.next??
+      mut wall = rs_compat.if_else (((z == zone) or z.is_empty) or zone.is_empty) t (tz_utc_to_wall (tz_wall_to_utc t z) zone)
+      Some (crate_data_fmt_dt wall)
+    if e.recurrence_id.is_some
+      e.recurrence_id = e.exdates.last.and_then (fn (x) = crate_data_parse_dt x)
+      e.exdates.clear
+  out
+
+# rs:ics.rs:576
+def parse_duration v:String -> Option[Duration]
+  mut neg = v.trim.starts_with "-"
+  mut total = Duration_zero
+  mut num = ""
+  for c in v.rs_compat.str_chars
+    if c.is_ascii_digit
+      num.push c
+    else
+      mut n = num.parse ?? 0
+      num.clear
+      total += match_expr c
+  Some (rs_compat.if_else neg -total total)
+
+# rs:ics.rs:599
+struct EventFields
+  uid: String
+  title: String
+  start: NaiveDateTime
+  r_end: NaiveDateTime
+  zone: String
+  all_day: bool
+  location: String
+  notes: String
+  notes_html: String
+  rrule: String
+  exdates: Array[String]
+  alarms: Array[i64]
+  attendees: Array[Attendee]
+  organizer: String
+  recurrence_id: Option[NaiveDateTime]
+
+def EventFields_default -> EventFields
+  EventFields
+    uid: ""
+    title: ""
+    zone: ""
+    all_day: false
+    location: ""
+    notes: ""
+    notes_html: ""
+    rrule: ""
+    exdates: []
+    alarms: []
+    attendees: []
+    organizer: ""
+    recurrence_id: None
+
+# rs:ics.rs:619
+def dt_lines name:String t:NaiveDateTime zone:String all_day:bool -> String
+  if all_day
+    "$name;VALUE=DATE:" + (t.format "%Y%m%d") + ""
+  elif zone == "UTC"
+    "$name:" + (t.format "%Y%m%dT%H%M%SZ") + ""
+  elif zone.is_empty
+    "$name:" + (t.format "%Y%m%dT%H%M%S") + ""
+  else
+    "$name;TZID=$zone:" + (t.format "%Y%m%dT%H%M%S") + ""
+
+# rs:ics.rs:631
+def event_lines f:EventFields -> Array[String]
+  mut l = ["UID:${f.uid}", "DTSTAMP:" + (chrono_Utc_now.format "%Y%m%dT%H%M%SZ") + ""]
+  _if29 = f.recurrence_id
+  if _if29.is_some
+    mut r = _if29.unwrap
+    l.push (dt_lines "RECURRENCE-ID" r f.zone f.all_day)
+  l.push (dt_lines "DTSTART" f.start f.zone f.all_day)
+  l.push (dt_lines "DTEND" f.r_end f.zone f.all_day)
+  l.push "SUMMARY:${escape f.title}"
+  if not f.location.is_empty
+    l.push "LOCATION:${escape f.location}"
+  if not f.notes.is_empty
+    l.push "DESCRIPTION:${escape f.notes}"
+  if not f.notes_html.is_empty
+    l.push "X-ALT-DESC;FMTTYPE=text/html:${escape f.notes_html}"
+  if not f.rrule.is_empty and f.recurrence_id.is_none
+    l.push "RRULE:${f.rrule}"
+  if f.recurrence_id.is_none
+    for x in f.exdates
+      _if30 = crate_data_parse_dt x
+      if _if30.is_some
+        mut t = _if30.unwrap
+        l.push (dt_lines "EXDATE" t f.zone f.all_day)
+  if not f.organizer.is_empty
+    l.push "ORGANIZER:mailto:${f.organizer}"
+  for a in f.attendees
+    mut cn = rs_compat.if_else a.name.is_empty "" (";CN=\"" + (a.name.replace ["\"", ""]) + "\"")
+    mut st = rs_compat.if_else a.status.is_empty "NEEDS-ACTION" a.status
+    l.push "ATTENDEE$cn;ROLE=REQ-PARTICIPANT;PARTSTAT=$st;RSVP=TRUE:mailto:${a.email}"
+  for m in f.alarms
+    l.push "BEGIN:VALARM"
+    l.push "ACTION:DISPLAY"
+    l.push "DESCRIPTION:${escape f.title}"
+    l.push (rs_compat.if_else (m == 0) "TRIGGER:PT0S" (rs_compat.if_else (m < 0) "TRIGGER:PT${-m}M" "TRIGGER:-PT${m}M"))
+    l.push "END:VALARM"
+  l
+
+# rs:ics.rs:679
+def vevent_block f:EventFields extra:Array[String] -> String
+  mut out = "BEGIN:VEVENT\r\n"
+  for x in event_lines f
+    out += fold x
+  for x in extra
+    out += fold x
+  out += "END:VEVENT\r\n"
+  out
+
+## A whole new calendar object for an event (and its changed occurrences).
+# rs:ics.rs:692
+def new_vcalendar f:EventFields overrides:Array[EventFields] -> String
+  mut out = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Almanac//EN\r\nCALSCALE:GREGORIAN\r\n"
+  out += vevent_block f []
+  for o in overrides
+    out += vevent_block o []
+  out += "END:VCALENDAR\r\n"
+  out
+
+## An invitation message (iMIP): METHOD REQUEST, REPLY or CANCEL.
+## For REPLY, `f.attendees` should hold just the person replying.
+# rs:ics.rs:704
+def imip method:String f:EventFields -> String
+  mut out = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Almanac//EN\r\nMETHOD:$method\r\n"
+  mut extra = rs_compat.if_else (method == "CANCEL") ["STATUS:CANCELLED"] []
+  out += vevent_block f extra
+  out += "END:VCALENDAR\r\n"
+  out
+
+## Rewrites the series in an existing calendar object, keeping everything
+## this app doesn't edit (time zone data, unknown properties). Changed
+## occurrences are replaced by `overrides`.
+# rs:ics.rs:715
+def update_vcalendar raw:String f:EventFields overrides:Array[EventFields] -> String
+  if raw.trim.is_empty
+    return new_vcalendar f overrides
+  # rs:ics.rs:719
+  OWNED = ["UID", "DTSTAMP", "DTSTART", "DTEND", "DURATION", "SUMMARY", "LOCATION", "DESCRIPTION", "RRULE", "EXDATE", "ATTENDEE", "ORGANIZER", "RECURRENCE-ID", "SEQUENCE", "METHOD"]
+  mut prop = fn (l) = (l.to_upper.split (fn (c) = (c == ":") or (c == ";"))).next ?? ""
+  mut out = ""
+  mut event: Option[Array[Tuple[i64, String]]] = None
+  mut depth = 0
+  mut done = false
+  mut overrides_written = false
+  for l in unfold raw
+    if l.trim.is_empty
+      continue
+    mut name = prop l
+    mut value_upper = l.to_upper
+    _m31 = event.as_mut
+    match _m31
+      None ->
+        if value_upper.starts_with "BEGIN:VEVENT"
+          event = Some []
+          depth = 0
+        elif value_upper.starts_with "END:VCALENDAR"
+          if not overrides_written
+            for o in overrides
+              out += vevent_block o []
+            overrides_written = true
+          out += fold l
+        elif name != "METHOD"
+          out += fold l
+      Some ->
+        mut lines = _m31.unwrap
+        if value_upper.starts_with "END:VEVENT" and (depth == 0)
+          mut is_master = not (lines.any (fn (d, x) = (d == 0) and (prop x == "RECURRENCE-ID")))
+          if is_master and not done
+            done = true
+            mut keep: Array[String] = []
+            mut skip_depth: Option[i64] = None
+            for _for32 in lines
+              mut d = _for32[0]
+              mut x = _for32[1]
+              mut p = prop x
+              _if33 = skip_depth
+              if _if33.is_some
+                mut sd = _if33.unwrap
+                if (p == "END") and (d == sd)
+                  skip_depth = None
+                continue
+              if (p == "BEGIN") and x.to_upper.contains "VALARM"
+                skip_depth = Some d
+                continue
+              if (d == 0) and OWNED.contains p
+                continue
+              keep.push x
+            out += vevent_block f keep
+          event = None
+          continue
+        if name == "BEGIN"
+          depth += 1
+          lines.push [depth, l]
+        elif name == "END"
+          lines.push [depth, l]
+          depth = depth.rs_compat.saturating_sub 1
+        else
+          lines.push [depth, l]
+  if not done
+    return new_vcalendar f overrides
+  out
+
+# rs:ics.rs:805
+struct VCard
+  uid: String
+  first: String
+  last: String
+  full: String
+  org: String
+  title: String
+  emails: Array[Array[String]]
+  phones: Array[Array[String]]
+  address: String
+  birthday: String
+  notes: String
+  nickname: String
+  urls: Array[Array[String]]
+  photo: Array[i64]
+
+def VCard_default -> VCard
+  VCard
+    uid: ""
+    first: ""
+    last: ""
+    full: ""
+    org: ""
+    title: ""
+    emails: []
+    phones: []
+    address: ""
+    birthday: ""
+    notes: ""
+    nickname: ""
+    urls: []
+    photo: []
+
+# rs:ics.rs:823
+def b64 v:String -> Array[i64]
+  mut clean = v.rs_compat.str_chars |> filter (fn (c) = (c.is_ascii_alphanumeric or (c == "+")) or (c == "/"))
+  (base64_engine_general_purpose_STANDARD_NO_PAD.decode clean).unwrap_or_default
+
+# rs:ics.rs:829
+def parse_vcard text:String -> VCard
+  mut c = VCard_default
+  for _for34 in content_lines text
+    mut name = _for34[0]
+    mut params = _for34[1]
+    mut value = _for34[2]
+    mut label = (((param params "TYPE") |> map (fn (t) = (((t.split ",") |> map (fn (x) = x.trim.to_lower)).rs_compat.str_find (fn (x) = ((not x.is_empty and (x != "pref")) and (x != "internet")) and (x != "voice"))).unwrap_or_default)) |> filter (fn (t) = not t.is_empty)).unwrap_or_else (fn () = "other")
+    _m35 = name
+    match _m35
+      "UID" -> c.uid = value.trim
+      "FN" -> c.full = unescape value
+      "N" ->
+        mut parts = value.split ";"
+        c.last = unescape (parts.first ?? "")
+        c.first = unescape ((parts.get 1) ?? "")
+      "ORG" -> c.org = unescape ((value.split ";").next ?? "")
+      "TITLE" -> c.title = unescape value
+      "NICKNAME" -> c.nickname = unescape value
+      "URL" -> c.urls.push [rs_compat.if_else (label == "other") "homepage" label, unescape value]
+      "EMAIL" -> c.emails.push [label, unescape value]
+      "TEL" -> c.phones.push [rs_compat.if_else (label == "cell") "mobile" label, unescape (value.trim_start_matches "tel:")]
+      "ADR" ->
+        mut parts = ((value.split ";") |> map unescape) |> filter (fn (p) = not p.trim.is_empty)
+        if c.address.is_empty
+          c.address = parts.join "\n"
+      "BDAY" ->
+        mut v = value.replace ["-", ""]
+        mut v = v.trim_start_matches "--"
+        if v.length >= 8
+          c.birthday = "${v[0:4]}-${v[4:6]}-${v[6:8]}"
+      "NOTE" -> c.notes = unescape value
+      "PHOTO" ->
+        mut enc = (param params "ENCODING").unwrap_or_default.to_lower
+        if (enc == "b") or (enc == "base64")
+          c.photo = b64 value
+        else
+          _if36 = value.rs_compat.str_strip_prefix "data:"
+          if _if36.is_some
+            mut rest = _if36.unwrap
+            _if37 = rest.rs_compat.str_find "base64,"
+            if _if37.is_some
+              mut i = _if37.unwrap
+              c.photo = b64 rest[rs_compat.range_from (i + 7)]
+      _ ->
+        0
+  if (c.first.is_empty and c.last.is_empty) and not c.full.is_empty
+    mut it = c.full.rsplitn 2 " "
+    mut last = it.next ?? ""
+    _m38 = it.next
+    match _m38
+      Some ->
+        mut first = _m38.unwrap
+        c.first = first
+        c.last = last
+      None -> c.first = last
+  c
+
+## Saves card picture bytes in the app's data folder; returns the file path.
+# rs:ics.rs:897
+def store_photo bytes:Array[i64] -> String
+  if bytes.length < 16
+    return ""
+  mut ext = rs_compat.if_else (bytes.starts_with [0x89, "P", "N", "G"]) "png" "jpg"
+  mut h: i64 = 1469598103934665603
+  for b in bytes
+    h = (h ^ b).wrapping_mul 1099511628211
+  mut dir = crate_data_data_dir.join "photos"
+  create_dir_all dir
+  mut path = dir.join "$h.$ext"
+  if not path.exists
+    write path bytes
+  path.display
+
+## Lines for the fields this app edits.
+# rs:ics.rs:916
+def card_lines c:Contact uid:String -> Array[String]
+  mut l = ["UID:$uid", "N:${escape c.last};${escape c.first};;;", "FN:${escape (crate_data_display_name c)}"]
+  if not c.nickname.is_empty
+    l.push "NICKNAME:${escape c.nickname}"
+  if not c.company.is_empty
+    l.push "ORG:${escape c.company}"
+  if not c.job_title.is_empty
+    l.push "TITLE:${escape c.job_title}"
+  for e in c.emails
+    l.push "EMAIL;TYPE=${e.label.to_upper}:${escape e.value}"
+  for p in c.phones
+    mut t = rs_compat.if_else (p.label == "mobile") "CELL" p.label.to_upper
+    l.push "TEL;TYPE=$t:${escape p.value}"
+  for u in c.urls
+    l.push "URL;TYPE=${u.label.to_upper}:${u.value}"
+  if not c.address.is_empty
+    l.push "ADR;TYPE=HOME:;;${escape c.address};;;;"
+  if not c.birthday.is_empty
+    l.push "BDAY:${c.birthday}"
+  if not c.notes.is_empty
+    l.push "NOTE:${escape c.notes}"
+  if not c.photo.is_empty
+    _if39 = read c.photo
+    if _if39.is_some
+      mut bytes = _if39.unwrap
+      mut kind = rs_compat.if_else (c.photo.ends_with ".png") "PNG" "JPEG"
+      l.push "PHOTO;ENCODING=b;TYPE=$kind:${base64_engine_general_purpose_STANDARD.encode bytes}"
+  l
+
+## A vCard 3.0 for a contact, keeping unknown lines from `raw` (extra
+## fields) when it came from a server.
+# rs:ics.rs:962
+def write_vcard c:Contact uid:String raw:String -> String
+  # rs:ics.rs:963
+  OWNED = ["UID", "N", "FN", "ORG", "TITLE", "EMAIL", "TEL", "ADR", "BDAY", "NOTE", "REV", "NICKNAME", "URL", "PHOTO"]
+  mut out = "BEGIN:VCARD\r\nVERSION:3.0\r\n"
+  for l in card_lines c uid
+    out += fold l
+  for l in unfold raw
+    mut upper = l.to_upper
+    mut name = (upper.split (fn (ch) = (ch == ":") or (ch == ";"))).next ?? ""
+    mut name = (name.rsplit ".").next ?? name
+    if (l.trim.is_empty or OWNED.contains name) or ["BEGIN", "END", "VERSION", "PRODID"].contains name
+      continue
+    out += fold l
+  out += fold ("REV:" + (chrono_Utc_now.format "%Y%m%dT%H%M%SZ") + "")
+  out += "END:VCARD\r\n"
+  out
+
+# --- mod tests (rs:ics.rs:983) ---
+# use super::*
+# rs:ics.rs:985
+def dt s:String -> NaiveDateTime
+  (crate_data_parse_dt s).unwrap
+
+# rs:ics.rs:990
+def second_tuesday_monthly -> i64
+  mut occ = occurrences (dt "2026-01-13T10:00") "FREQ=MONTHLY;BYDAY=2TU" (dt "2026-01-01T00:00") (dt "2026-05-01T00:00") [] ""
+  mut got = occ |> map (fn (t) = crate_data_fmt_dt t)
+  assert_eq_macro got ["2026-01-13T10:00", "2026-02-10T10:00", "2026-03-10T10:00", "2026-04-14T10:00"]
+
+# rs:ics.rs:997
+def last_weekday_of_month -> i64
+  mut occ = occurrences (dt "2026-01-30T09:00") "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1" (dt "2026-01-01T00:00") (dt "2026-04-01T00:00") [] ""
+  mut got = occ |> map (fn (t) = crate_data_fmt_dt t)
+  assert_eq_macro got ["2026-01-30T09:00", "2026-02-27T09:00", "2026-03-31T09:00"]
+
+# rs:ics.rs:1004
+def weekly_with_exdate_and_count -> i64
+  mut ex = ["2026-01-12T09:00"]
+  mut occ = occurrences (dt "2026-01-05T09:00") "FREQ=WEEKLY;COUNT=3" (dt "2026-01-01T00:00") (dt "2026-03-01T00:00") ex ""
+  mut got = occ |> map (fn (t) = crate_data_fmt_dt t)
+  assert_eq_macro got ["2026-01-05T09:00", "2026-01-19T09:00"]
+
+# rs:ics.rs:1012
+def dst_stays_on_wall_time -> i64
+  mut w = dt "2026-03-02T09:00"
+  assert_eq_macro (crate_data_fmt_dt (tz_wall_to_utc w "America/New_York")) "2026-03-02T14:00"
+  mut s = dt "2026-03-16T09:00"
+  assert_eq_macro (crate_data_fmt_dt (tz_wall_to_utc s "America/New_York")) "2026-03-16T13:00"
+
+# rs:ics.rs:1021
+def reads_tzid_and_exdate -> i64
+  mut ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:20260105T090000\r\nDTEND;TZID=Europe/Berlin:20260105T100000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE:20260112T080000Z\r\nSUMMARY:Stand-up\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  mut e = (parse_vevents ics)[0]
+  assert_eq_macro e.zone "Europe/Berlin"
+  assert_eq_macro e.exdates ["2026-01-12T09:00"]
+
+# rs:ics.rs:1029
+def reads_formatted_notes_and_call_links -> i64
+  mut ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20260105T090000Z\r\nSUMMARY:Sync\r\nDESCRIPTION:Join here\r\n\\n                   X-ALT-DESC;FMTTYPE=text/html:<p>Join <a href=\"https://teams.microsoft.com/l/x\">here</a></p>\r\n\\n                   X-MICROSOFT-SKYPETEAMSMEETINGURL:https://teams.microsoft.com/l/x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  mut e = (parse_vevents ics)[0]
+  assert_eq_macro e.notes "Join here" "the plain text stays the notes (written back as is)"
+  assert_macro (e.notes_html.contains "<a href=")
+  assert_eq_macro e.url "https://teams.microsoft.com/l/x"
+
+# rs:ics.rs:1038
+def update_keeps_alarm -> i64
+  mut raw = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20260105T090000Z\r\nSUMMARY:Old\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  mut f = EventFields
+    uid: "a"
+    title: "New"
+    start: (dt "2026-01-05T10:00")
+    r_end: (dt "2026-01-05T11:00")
+    zone: "UTC"
+    all_day: false
+    location: ""
+    notes: ""
+    notes_html: ""
+    rrule: ""
+    exdates: []
+    alarms: [15]
+    attendees: []
+    organizer: ""
+    recurrence_id: None
+  mut out = update_vcalendar raw f []
+  assert_macro (out.contains "SUMMARY:New")
+  assert_macro (not (out.contains "SUMMARY:Old"))
+  assert_macro (out.contains "TRIGGER:-PT15M")
+

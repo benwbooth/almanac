@@ -1,0 +1,71 @@
+## Auto-ported from SmartMailboxDialog.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:SmartMailboxDialog.qml:6 (Popup)
+ui.Dialog
+  closePolicy = Popup.CloseOnEscape
+  id = dlg
+  mut store: Any = None
+  mut boxId: String = ""
+  # signal saved(string selection , string name)
+  modal = true
+  anchors.centerIn = Overlay.overlay
+  width = 640
+  padding = 20
+  background:
+    # qml:SmartMailboxDialog.qml:17 (Rectangle)
+    ui.Rect
+      radius = 14
+      color = Theme.popup
+      border.color = Theme.border
+  # qml:SmartMailboxDialog.qml:19
+  def openFor selection:Any -> Any
+    { boxId = "" nameField.text = "" cond.conditions =[{ field : "from", op : "contains", value : "" }] cond.matchAll = true includeTrash.checked = false if(selection) { var s = JSON.parse(store.smartMailbox(selection)) if(s) { boxId = s.id nameField.text = s.name cond.conditions = s.conditions cond.matchAll = s.match_all includeTrash.checked = s.include_trash } } open() nameField.forceActiveFocus() }
+  contentItem:
+    # qml:SmartMailboxDialog.qml:39 (ColumnLayout)
+    ui.Column
+      spacing = 12
+      # qml:SmartMailboxDialog.qml:41 (Text)
+      ui.Label
+        text = dlg.boxId ? "Smart Mailbox" : "New Smart Mailbox"
+        font.pixelSize = 18
+        font.weight = Font.Bold
+        color = Theme.text
+      # qml:SmartMailboxDialog.qml:42 (FieldX)
+      ui.FieldX
+        id = nameField
+        Layout.fillWidth = true
+        placeholderText = "Name, e.g. From my team"
+        selectByMouse = true
+      # qml:SmartMailboxDialog.qml:43 (ConditionEditor)
+      ui.ConditionEditor
+        id = cond
+        Layout.fillWidth = true
+        fields = [["from", "From"],["to", "To"],["cc", "Cc"],["subject", "Subject"],["body", "Message"],["any", "Any part"],["account", "Account"],["unread", "Is unread", false],["flagged", "Is flagged", false],["attachments", "Has attachments", false],["vip", "Sender is a VIP", false],["days", "Received in the last … days", "number"]]
+      # qml:SmartMailboxDialog.qml:50 (CheckX)
+      ui.CheckX
+        id = includeTrash
+        text = "Include messages in Trash"
+      # qml:SmartMailboxDialog.qml:51 (RowLayout)
+      ui.Row
+        # qml:SmartMailboxDialog.qml:52 (ToolButtonX)
+        ui.ToolButtonX
+          visible = dlg.boxId != = ""
+          icon = "trash"
+          text = "Delete"
+          onClicked = { store.deleteSmartMailbox(dlg.boxId); dlg.close() }
+        # qml:SmartMailboxDialog.qml:53 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:SmartMailboxDialog.qml:54 (ToolButtonX)
+        ui.ToolButtonX
+          text = "Cancel"
+          onClicked = dlg.close()
+        # qml:SmartMailboxDialog.qml:55 (ToolButtonX)
+        ui.ToolButtonX
+          text = "Save"
+          primary = true
+          onClicked = { var sel = store.saveSmartMailbox(JSON.stringify({ id : dlg.boxId, name : nameField.text, match_all : cond.matchAll, conditions : cond.conditions, include_trash : includeTrash.checked })) dlg.saved(sel, nameField.text or "Smart Mailbox") dlg.close() }

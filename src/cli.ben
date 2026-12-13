@@ -1,0 +1,287 @@
+## Pure-BenLang CLI argument parser & RFC 6068 mailto:/--events/--open-event/--new-event handler.
+import data
+import fs
+import json
+import string
+
+struct CliOptions
+  done: bool
+  exit_code: i64
+  theme_override: String
+  start_section: String
+  use_sample: bool
+  screenshot_file: String
+  show_target: String
+  launch_json: String
+  mailto_to: String
+  mailto_cc: String
+  mailto_bcc: String
+  mailto_subject: String
+  mailto_body: String
+  mailto_attachments: Array[String]
+  open_event_id: i64
+  open_event_start: String
+  new_event_day: String
+
+def _hex_val c:i64 -> i64
+  if c >= 48 and c <= 57
+    return c - 48
+  if c >= 65 and c <= 70
+    return c - 65 + 10
+  if c >= 97 and c <= 102
+    return c - 97 + 10
+  return -1
+
+## RFC 6068 %XX decoding ('+' remains '+', as mailto: does not map '+' to space).
+def pct_decode s:String -> String
+  n = s.length
+  mut out = ""
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    if b == 37 and i + 2 < n
+      h0 = _hex_val (str_byte_at s (i + 1))
+      h1 = _hex_val (str_byte_at s (i + 2))
+      if h0 >= 0 and h1 >= 0
+        out += str_from_byte (h0 * 16 + h1)
+        i += 3
+        continue
+    out += str_from_byte b
+    i += 1
+  out
+
+def _split_addrs s:String -> Array[String]
+  mut out: Array[String] = []
+  for part in s.split ","
+    t = part.trim
+    if not t.is_empty
+      out.push t
+  out
+
+struct MailtoFields
+  to: String
+  cc: String
+  bcc: String
+  subject: String
+  body: String
+  attachments: Array[String]
+
+def compose_from_mailto link:String -> MailtoFields
+  mut rest = link
+  low = link.to_lower
+  if low.starts_with "mailto:"
+    rest = link[7:]
+  mut to_raw = rest
+  mut query = ""
+  q_idx = rest.find "?" ?? -1
+  if q_idx >= 0
+    to_raw = rest[0:q_idx]
+    query = rest[(q_idx + 1):]
+  mut to_list = _split_addrs (pct_decode to_raw)
+  mut cc_list: Array[String] = []
+  mut bcc_list: Array[String] = []
+  mut subject = ""
+  mut body = ""
+  mut files: Array[String] = []
+
+  for kv in query.split "&"
+    if kv.is_empty
+      continue
+    eq_idx = kv.find "=" ?? -1
+    mut k = kv
+    mut v = ""
+    if eq_idx >= 0
+      k = kv[0:eq_idx]
+      v = kv[(eq_idx + 1):]
+    kl = (pct_decode k).to_lower
+    vd = pct_decode v
+    if kl == "to"
+      for a in _split_addrs vd
+        to_list.push a
+    elif kl == "cc"
+      for a in _split_addrs vd
+        cc_list.push a
+    elif kl == "bcc"
+      for a in _split_addrs vd
+        bcc_list.push a
+    elif kl == "subject"
+      subject = vd
+    elif kl == "body"
+      body = vd.replace "\r\n" "\n"
+    elif kl == "attach" or kl == "attachment"
+      mut fpath = vd
+      if fpath.starts_with "file://"
+        fpath = pct_decode fpath[7:]
+      if fs.path_exists fpath
+        files.push fpath
+
+  MailtoFields {
+    to: to_list.join ", ",
+    cc: cc_list.join ", ",
+    bcc: bcc_list.join ", ",
+    subject: subject,
+    body: body,
+    attachments: files
+  }
+
+def mailto_to_json mf:MailtoFields -> String
+  mut att_q: Array[String] = []
+  for f in mf.attachments
+    att_q.push (json.quote f)
+  json.obj [
+    json.kv "to" mf.to,
+    json.kv "cc" mf.cc,
+    json.kv "bcc" mf.bcc,
+    json.kv "subject" mf.subject,
+    json.kv "body" mf.body,
+    "\"attachments\":${json.arr att_q}"
+  ]
+
+def _usage -> String
+  "Almanac — Mail, Calendar and Contacts (BenLang + BenUI)\n\nUsage:\n  almanac [OPTIONS]\n    --events FROM TO [--sample]     Print events overlapping [FROM, TO) as JSON\n    --open-event ID START           Open event occurrence in Calendar\n    --new-event YYYY-MM-DD[THH:MM]  Open new event editor on date\n    --compose MAILTO                Open compose sheet from RFC 6068 mailto: URI\n    --open mail|calendar|contacts   Start in the specified section\n    --theme light|dark|system       Override theme appearance for this run\n    --sample                        Load sample mail, calendar and contacts data\n    --screenshot FILE               Render window off-screen and save PPM\n    --help, -h                      Show this help\n    --version, -V                   Show version"
+
+def _arg_after args:Array[String] flag:String offset:i64 -> String
+  mut i: i64 = 1
+  while i < args.length
+    if args[i] == flag and (i + offset) < args.length
+      return args[i + offset]
+    i += 1
+  ""
+
+def _has_flag args:Array[String] flag:String -> bool
+  mut i: i64 = 1
+  while i < args.length
+    if args[i] == flag
+      return true
+    i += 1
+  false
+
+def parse_and_run_cli args:Array[String] -> CliOptions
+  mut opts = CliOptions {
+    done: false,
+    exit_code: 0,
+    theme_override: "",
+    start_section: "",
+    use_sample: false,
+    screenshot_file: "",
+    show_target: "",
+    launch_json: "",
+    mailto_to: "",
+    mailto_cc: "",
+    mailto_bcc: "",
+    mailto_subject: "",
+    mailto_body: "",
+    mailto_attachments: [],
+    open_event_id: 0,
+    open_event_start: "",
+    new_event_day: ""
+  }
+
+  if (_has_flag args "--help") or (_has_flag args "-h")
+    print _usage
+    opts.done = true
+    opts.exit_code = 0
+    return opts
+
+  if (_has_flag args "--version") or (_has_flag args "-V")
+    print "almanac 0.1.0"
+    opts.done = true
+    opts.exit_code = 0
+    return opts
+
+  if _has_flag args "--sample"
+    opts.use_sample = true
+
+  th = _arg_after args "--theme" 1
+  if th == "light" or th == "dark" or th == "system"
+    opts.theme_override = th
+
+  op = _arg_after args "--open" 1
+  if op == "mail" or op == "calendar" or op == "contacts" or op == "welcome"
+    opts.start_section = op
+
+  shot = _arg_after args "--screenshot" 1
+  if not shot.is_empty
+    opts.screenshot_file = shot
+
+  show_t = _arg_after args "--show" 1
+  if not show_t.is_empty
+    opts.show_target = show_t
+
+  ## --events FROM TO [--sample]
+  if _has_flag args "--events"
+    from_s = _arg_after args "--events" 1
+    to_s = _arg_after args "--events" 2
+    fp = data.parse_dt from_s
+    tp = data.parse_dt to_s
+    if (not fp.ok) or (not tp.ok)
+      err_msg = "usage: almanac --events FROM TO (YYYY-MM-DD or YYYY-MM-DDTHH:MM)"
+      print (json.obj [json.kv "error" err_msg])
+      opts.done = true
+      opts.exit_code = 2
+      return opts
+    if opts.use_sample
+      db = data.sample_db
+      print (data.events_to_json db from_s to_s "")
+    else
+      db = data.load_saved_db
+      df = "${data.data_dir}/data.json"
+      print (data.events_to_json db from_s to_s df)
+    opts.done = true
+    opts.exit_code = 0
+    return opts
+
+  now_ms = time_unix_millis
+
+  ## --open-event ID START
+  if _has_flag args "--open-event"
+    id_s = _arg_after args "--open-event" 1
+    st_s = _arg_after args "--open-event" 2
+    id_v = string.parse_i64 id_s (-1)
+    sp = data.parse_dt st_s
+    if id_v >= 0 and sp.ok
+      opts.open_event_id = id_v
+      opts.open_event_start = st_s
+      opts.launch_json = json.obj [
+        json.kv_int "event" id_v,
+        json.kv "start" st_s,
+        json.kv_int "at" now_ms
+      ]
+      opts.start_section = "calendar"
+
+  ## --new-event YYYY-MM-DD[THH:MM]
+  if _has_flag args "--new-event"
+    day_s = _arg_after args "--new-event" 1
+    dp = data.parse_dt day_s
+    if dp.ok
+      opts.new_event_day = day_s
+      opts.launch_json = json.obj [
+        json.kv "newEvent" day_s,
+        json.kv_int "at" now_ms
+      ]
+      opts.start_section = "calendar"
+
+  ## --compose mailto:... or bare mailto:...
+  mut mailto_link = _arg_after args "--compose" 1
+  if mailto_link.is_empty
+    mut i: i64 = 1
+    while i < args.length
+      if args[i].to_lower.starts_with "mailto:"
+        mailto_link = args[i]
+        break
+      i += 1
+  if not mailto_link.is_empty
+    mf = compose_from_mailto mailto_link
+    opts.mailto_to = mf.to
+    opts.mailto_cc = mf.cc
+    opts.mailto_bcc = mf.bcc
+    opts.mailto_subject = mf.subject
+    opts.mailto_body = mf.body
+    opts.mailto_attachments = mf.attachments
+    opts.launch_json = json.obj [
+      "\"compose\":${mailto_to_json mf}",
+      json.kv_int "at" now_ms
+    ]
+    opts.start_section = "mail"
+
+  opts

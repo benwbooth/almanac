@@ -1,0 +1,29 @@
+## Auto-ported from PaneKeeper.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Window
+# qml:PaneKeeper.qml:10 (QtObject)
+ui.QtObject
+  id = k
+  mut item: Item = None
+  mut apply: Any = null
+  mut sizes: Any = ({ }
+  mut settled: bool = true
+  mut resizing: bool = false
+  onResizingChanged = if(resizing) settle()
+  # qml:PaneKeeper.qml:23
+  def restore s:Any -> Any
+    { sizes = s or { } settled = false timer.restart() put() }
+  # qml:PaneKeeper.qml:29
+  def put -> Any
+    { var win = item.Window.window if(apply) apply(sizes,(win ? win.width : 0) or 1280,(win ? win.height : 0) or 800) }
+  # qml:PaneKeeper.qml:33
+  def settle -> Any
+    { if(!settled) { settled = true; timer.stop(); after.stop() } }
+  mut timer: Timer = Timer { interval : 3000; onTriggered : k.settle() }
+  mut after: Timer = Timer { interval : 250; onTriggered : k.settle() }
+  mut watch: Connections = Connections { target : k.item.Window.window function onWidthChanged() { k.resized() } function onHeightChanged() { k.resized() } }
+  # qml:PaneKeeper.qml:43
+  def resized -> Any
+    { if(settled) return put() after.restart() }

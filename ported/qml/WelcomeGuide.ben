@@ -1,0 +1,264 @@
+## Auto-ported from WelcomeGuide.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:WelcomeGuide.qml:7 (Rectangle)
+ui.Rect
+  id = guide
+  mut store: Any = None
+  mut accountsDialog: Any = None
+  mut accounts: Any = { store.revision; store.busy; return JSON.parse(store.liveAccounts()) }
+  mut sources: Any = { store.revision; return visible ? JSON.parse(store.sources()) :[] }
+  color = Theme.window
+  # qml:WelcomeGuide.qml:16
+  def openAccounts mode:Any -> Any
+    { store.openAccounts(mode) }
+  Choice:
+    # qml:WelcomeGuide.qml:18 (Rectangle)
+    ui.Rect
+      id = choice
+      mut icon: String = ""
+      mut glyph: String = ""
+      mut tint: String = Theme.accent
+      mut title: String = ""
+      mut detail: String = ""
+      # signal picked()
+      Layout.fillWidth = true
+      Layout.preferredHeight = 66
+      radius = 12
+      color = area.containsMouse ? Theme.hover : Theme.card
+      border.color = Theme.borderSoft
+      # qml:WelcomeGuide.qml:32 (RowLayout)
+      ui.Row
+        anchors.fill = parent
+        anchors.leftMargin = 14
+        anchors.rightMargin = 14
+        spacing = 14
+        # qml:WelcomeGuide.qml:37 (Rectangle)
+        ui.Rect
+          width = 38
+          height = 38
+          radius = 10
+          color = choice.tint
+          # qml:WelcomeGuide.qml:40 (Icon)
+          ui.Icon
+            visible = choice.glyph == = ""
+            anchors.centerIn = parent
+            name = choice.icon
+            color = "white"
+            width = 22
+            height = 22
+          # qml:WelcomeGuide.qml:41 (Text)
+          ui.Label
+            visible = choice.glyph != = ""
+            anchors.centerIn = parent
+            text = choice.glyph
+            color = "white"
+            font.pixelSize = choice.glyph.length > 2 ? 12 : 18
+            font.weight = Font.Bold
+        # qml:WelcomeGuide.qml:43 (ColumnLayout)
+        ui.Column
+          Layout.fillWidth = true
+          spacing = 2
+          # qml:WelcomeGuide.qml:46 (Text)
+          ui.Label
+            text = choice.title
+            font.pixelSize = 15
+            font.weight = Font.DemiBold
+            color = Theme.text
+          # qml:WelcomeGuide.qml:47 (Text)
+          ui.Label
+            Layout.fillWidth = true
+            text = choice.detail
+            font.pixelSize = 12
+            color = Theme.secondary
+            elide = Text.ElideRight
+        # qml:WelcomeGuide.qml:49 (Icon)
+        ui.Icon
+          name = "chevronRight"
+          width = 16
+          height = 16
+          color = Theme.tertiary
+      # qml:WelcomeGuide.qml:51 (MouseArea)
+      ui.MouseArea
+        id = area
+        anchors.fill = parent
+        hoverEnabled = true
+        cursorShape = Qt.PointingHandCursor
+        onClicked = choice.picked()
+  # qml:WelcomeGuide.qml:54 (Flickable)
+  ui.Scroll
+    anchors.fill = parent
+    contentHeight = col.implicitHeight + 80
+    clip = true
+    boundsBehavior = Flickable.StopAtBounds
+    # qml:WelcomeGuide.qml:59 (ColumnLayout)
+    ui.Column
+      id = col
+      width = Math.min(620, guide.width - 60)
+      x = (guide.width - width) / 2
+      y = 44
+      spacing = 14
+      # qml:WelcomeGuide.qml:66 (RowLayout)
+      ui.Row
+        spacing = 10
+        # qml:WelcomeGuide.qml:68 (Repeater)
+        ui.List
+          model = [["mail", "#2f7cf6"],["calendar", "#e8453c"],["contacts", "#8e8e93"]]
+          delegate:
+            # qml:WelcomeGuide.qml:70 (Rectangle)
+            ui.Rect
+              mut modelData: Any = None
+              width = 54
+              height = 54
+              radius = 14
+              color = modelData[1]
+              # qml:WelcomeGuide.qml:74 (Icon)
+              ui.Icon
+                anchors.centerIn = parent
+                name = modelData[0]
+                color = "white"
+                width = 30
+                height = 30
+      # qml:WelcomeGuide.qml:78 (Text)
+      ui.Label
+        text = "Welcome to Almanac"
+        font.pixelSize = 30
+        font.weight = Font.Bold
+        color = Theme.text
+      # qml:WelcomeGuide.qml:79 (Text)
+      ui.Label
+        Layout.fillWidth = true
+        wrapMode = Text.WordWrap
+        font.pixelSize = 15
+        color = Theme.secondary
+        text = "Mail, Calendar and Contacts in one window. Add the accounts you use and everything stays in sync: " + "read, sort and send mail, keep your calendars and address books up to date, and get alerts."
+      # qml:WelcomeGuide.qml:88 (Text)
+      ui.Label
+        text = "1.  Add your accounts"
+        font.pixelSize = 17
+        font.weight = Font.DemiBold
+        color = Theme.text
+        Layout.topMargin = 10
+      # qml:WelcomeGuide.qml:90 (Choice)
+      ui.Choice
+        visible = guide.store.accountsService
+        icon = "people"
+        tint = "#5856d6"
+        title = "Open Settings › Accounts"
+        detail = "Set up your accounts once there, for every app: they show up here by themselves"
+        onPicked = guide.openAccounts("add")
+      # qml:WelcomeGuide.qml:99 (Repeater)
+      ui.List
+        model = JSON.parse(guide.store.mailProviders()).filter(function(p) { return p.how != = "none" }
+        delegate:
+          # qml:WelcomeGuide.qml:101 (Choice)
+          ui.Choice
+            mut modelData: Any = None
+            icon = "mail"
+            glyph = modelData.glyph or ""
+            tint = modelData.tint
+            title = modelData.name
+            detail = modelData.detail +(modelData.how == = "oauth" ? " — sign in on " + modelData.name + "'s own page" : "")
+            onPicked = guide.openAccounts("mail:" + modelData.id)
+      # qml:WelcomeGuide.qml:111 (Choice)
+      ui.Choice
+        icon = "mail"
+        tint = "#8e8e93"
+        title = "Other Mail Account"
+        detail = "Any other provider, or your own server: its settings are looked up for you"
+        onPicked = guide.openAccounts("add-other")
+      # qml:WelcomeGuide.qml:117 (Repeater)
+      ui.List
+        model = guide.sources.filter(function(s) { return s.found }
+        delegate:
+          # qml:WelcomeGuide.qml:119 (Choice)
+          ui.Choice
+            mut modelData: Any = None
+            icon = "import"
+            tint = modelData.id == = "thunderbird" ? "#2c6fd1" : "#36b5a4"
+            title = "Bring in mail from " + modelData.name
+            detail = modelData.counts.messages > 0 ? "Imported " + modelData.counts.messages + " messages" : "A copy of what " + modelData.name + " keeps on this computer"
+            onPicked = guide.store.importSource(modelData.id)
+      # qml:WelcomeGuide.qml:129 (Text)
+      ui.Label
+        visible = guide.accounts.length > 0
+        text = "Added"
+        font.pixelSize = 13
+        font.weight = Font.DemiBold
+        color = Theme.secondary
+        Layout.topMargin = 4
+      # qml:WelcomeGuide.qml:134 (Repeater)
+      ui.List
+        model = guide.accounts
+        delegate:
+          # qml:WelcomeGuide.qml:136 (RowLayout)
+          ui.Row
+            mut modelData: Any = None
+            Layout.fillWidth = true
+            # qml:WelcomeGuide.qml:139 (Icon)
+            ui.Icon
+              name = modelData.lastError ? "close" : "check"
+              width = 16
+              height = 16
+              color = modelData.lastError ? Theme.red : "#34a853"
+            # qml:WelcomeGuide.qml:140 (Text)
+            ui.Label
+              text = modelData.email
+              color = Theme.text
+              font.weight = Font.DemiBold
+            # qml:WelcomeGuide.qml:141 (Text)
+            ui.Label
+              Layout.fillWidth = true
+              text = modelData.lastError ? modelData.lastError :(modelData.lastSync ? modelData.messages + " messages · " + modelData.events + " events · " + modelData.contacts + " contacts" : "syncing…")
+              color = modelData.lastError ? Theme.red : Theme.secondary
+              font.pixelSize = 12
+              elide = Text.ElideRight
+      # qml:WelcomeGuide.qml:150 (RowLayout)
+      ui.Row
+        visible = guide.store.busy
+        # qml:WelcomeGuide.qml:152 (Spinner)
+        ui.Spinner
+          running = guide.store.busy
+          Layout.preferredWidth = 22
+          Layout.preferredHeight = 22
+        # qml:WelcomeGuide.qml:153 (Text)
+        ui.Label
+          Layout.fillWidth = true
+          text = guide.store.statusText
+          color = Theme.secondary
+          font.pixelSize = 12
+          elide = Text.ElideRight
+      # qml:WelcomeGuide.qml:156 (Text)
+      ui.Label
+        text = "2.  Good to know"
+        font.pixelSize = 17
+        font.weight = Font.DemiBold
+        color = Theme.text
+        Layout.topMargin = 10
+      # qml:WelcomeGuide.qml:157 (Text)
+      ui.Label
+        Layout.fillWidth = true
+        wrapMode = Text.WordWrap
+        color = Theme.secondary
+        font.pixelSize = 13
+        text = (guide.store.accountsService ? "• Accounts are set up once in Settings › Accounts, for every app; passwords are kept in this computer's keychain.\n" : "• Passwords are kept in this computer's keychain.\n") + "• Many providers want an app password instead of your normal one; the account form says where to get it.\n" + "• Switch between Mail, Calendar and Contacts at the top, or with Ctrl+1, 2, 3. The ☰ menu has every command and Settings.\n" + "• No account? Everything also works on this computer only (\"On My Computer\")."
+      # qml:WelcomeGuide.qml:169 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        Layout.topMargin = 14
+        # qml:WelcomeGuide.qml:172 (ToolButtonX)
+        ui.ToolButtonX
+          text = "Try with Sample Data"
+          tip = "Fill the app with made-up examples to look around"
+          onClicked = guide.store.useSampleData()
+        # qml:WelcomeGuide.qml:173 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:WelcomeGuide.qml:174 (ToolButtonX)
+        ui.ToolButtonX
+          text = guide.accounts.length ? "Done" : "Skip for Now"
+          primary = guide.accounts.length > 0
+          onClicked = guide.store.finishSetup()

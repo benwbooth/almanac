@@ -1,0 +1,279 @@
+## Pure-BenLang Mail Protocols, Auto-Discovery, OAuth2, IMAP/POP3/EWS, and Cloud/MailDrop helpers.
+## Covers almanac/src/{live,imap_pipe,ews,pop,discover,oauth,autoreg,browser,cloud,cloudfiles}.rs
+import json
+import string
+
+struct ServerConfig
+  ok: bool
+  email: String
+  username: String
+  imap_host: String
+  imap_port: i64
+  smtp_host: String
+  smtp_port: i64
+  incoming_kind: String
+  auth_kind: String
+  source_desc: String
+
+def empty_server_config email:String -> ServerConfig
+  ServerConfig {
+    ok: false,
+    email: email,
+    username: email,
+    imap_host: "",
+    imap_port: 993,
+    smtp_host: "",
+    smtp_port: 587,
+    incoming_kind: "imap",
+    auth_kind: "password",
+    source_desc: ""
+  }
+
+def _email_local email:String -> String
+  at = email.find "@" ?? -1
+  if at > 0
+    return email[0:at]
+  email
+
+def _email_domain email:String -> String
+  at = email.find "@" ?? -1
+  if at >= 0 and at + 1 < email.length
+    return email[(at + 1):].trim.to_lower
+  ""
+
+def preset_for_email email:String -> ServerConfig
+  dom = _email_domain email
+  if dom == "gmail.com" or dom == "googlemail.com"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "imap.gmail.com", imap_port: 993, smtp_host: "smtp.gmail.com", smtp_port: 465, incoming_kind: "imap", auth_kind: "oauth", source_desc: "Google (Gmail)" }
+  if dom == "outlook.com" or dom == "hotmail.com" or dom == "live.com" or dom == "msn.com"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "outlook.office365.com", imap_port: 993, smtp_host: "smtp.office365.com", smtp_port: 587, incoming_kind: "imap", auth_kind: "oauth", source_desc: "Outlook.com" }
+  if dom == "icloud.com" or dom == "me.com" or dom == "mac.com"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "imap.mail.me.com", imap_port: 993, smtp_host: "smtp.mail.mail.me.com", smtp_port: 587, incoming_kind: "imap", auth_kind: "password", source_desc: "iCloud" }
+  if dom == "yahoo.com" or dom == "ymail.com" or dom == "rocketmail.com"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "imap.mail.yahoo.com", imap_port: 993, smtp_host: "smtp.mail.yahoo.com", smtp_port: 465, incoming_kind: "imap", auth_kind: "oauth", source_desc: "Yahoo" }
+  if dom == "aol.com"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "imap.aol.com", imap_port: 993, smtp_host: "smtp.aol.com", smtp_port: 465, incoming_kind: "imap", auth_kind: "oauth", source_desc: "AOL" }
+  if dom == "fastmail.com" or dom == "fastmail.fm"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "imap.fastmail.com", imap_port: 993, smtp_host: "smtp.fastmail.com", smtp_port: 465, incoming_kind: "imap", auth_kind: "password", source_desc: "Fastmail" }
+  if dom == "proton.me" or dom == "protonmail.com" or dom == "pm.me"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "127.0.0.1", imap_port: 1143, smtp_host: "127.0.0.1", smtp_port: 1025, incoming_kind: "imap", auth_kind: "password", source_desc: "Proton Mail Bridge" }
+  if dom == "zoho.com" or dom == "zohomail.com"
+    return ServerConfig { ok: true, email: email, username: email, imap_host: "imap.zoho.com", imap_port: 993, smtp_host: "smtp.zoho.com", smtp_port: 465, incoming_kind: "imap", auth_kind: "password", source_desc: "Zoho Mail" }
+  empty_server_config email
+
+def _xml_tag_value xml:String tag:String -> String
+  open_t = "<$tag>"
+  close_t = "</$tag>"
+  s = xml.find open_t ?? -1
+  if s < 0
+    return ""
+  start = s + open_t.length
+  rest = xml[start:]
+  e = rest.find close_t ?? -1
+  if e < 0
+    return ""
+  rest[0:e].trim
+
+def _xml_server_block xml:String tag:String kind:String -> String
+  marker = "<$tag"
+  mut pos: i64 = 0
+  while pos < xml.length
+    sub = xml[pos:]
+    idx = sub.find marker ?? -1
+    if idx < 0
+      return ""
+    start = pos + idx
+    gt = xml[start:].find ">" ?? -1
+    if gt < 0
+      return ""
+    hdr = xml[start:(start + gt + 1)]
+    end_t = "</$tag>"
+    end_rel = xml[(start + gt + 1):].find end_t ?? -1
+    if end_rel < 0
+      return ""
+    if hdr.contains "type=\"$kind\"" or hdr.contains "type='$kind'"
+      return xml[(start + gt + 1):(start + gt + 1 + end_rel)]
+    pos = start + gt + 1 + end_rel + end_t.length
+  ""
+
+def _expand_vars s:String email:String local:String dom:String -> String
+  mut r = s.replace "%EMAILADDRESS%" email
+  r = r.replace "%EMAILLOCALPART%" local
+  r.replace "%EMAILDOMAIN%" dom
+
+## Parses Mozilla autoconfig config-v1.1.xml for IMAP/POP3 and SMTP servers.
+def parse_autoconfig_xml xml:String email:String -> ServerConfig
+  local = _email_local email
+  dom = _email_domain email
+  mut inc_kind = "imap"
+  mut inc_blk = _xml_server_block xml "incomingServer" "imap"
+  if inc_blk.is_empty
+    inc_kind = "pop"
+    inc_blk = _xml_server_block xml "incomingServer" "pop3"
+  out_blk = _xml_server_block xml "outgoingServer" "smtp"
+  if inc_blk.is_empty or out_blk.is_empty
+    return empty_server_config email
+  imap_host = _expand_vars (_xml_tag_value inc_blk "hostname") email local dom
+  imap_port = string.parse_i64 (_xml_tag_value inc_blk "port") 0
+  mut user = _expand_vars (_xml_tag_value inc_blk "username") email local dom
+  if user.is_empty
+    user = email
+  smtp_host = _expand_vars (_xml_tag_value out_blk "hostname") email local dom
+  smtp_port = string.parse_i64 (_xml_tag_value out_blk "port") 0
+  if imap_host.is_empty or smtp_host.is_empty or imap_port <= 0 or smtp_port <= 0
+    return empty_server_config email
+  ServerConfig {
+    ok: true,
+    email: email,
+    username: user,
+    imap_host: imap_host,
+    imap_port: imap_port,
+    smtp_host: smtp_host,
+    smtp_port: smtp_port,
+    incoming_kind: inc_kind,
+    auth_kind: "password",
+    source_desc: "autoconfig"
+  }
+
+def _mx_ends mx:String suffix:String -> bool
+  mx == suffix or mx.ends_with ".$suffix"
+
+def provider_for_mx raw_mx:String -> String
+  mx = raw_mx.trim.to_lower
+  if _mx_ends mx "google.com" or _mx_ends mx "googlemail.com"
+    return "gmail.com"
+  if _mx_ends mx "outlook.com" or _mx_ends mx "office365.us"
+    return "outlook.com"
+  if _mx_ends mx "icloud.com" or _mx_ends mx "me.com"
+    return "icloud.com"
+  if _mx_ends mx "messagingengine.com" or _mx_ends mx "fastmail.com"
+    return "fastmail.com"
+  if _mx_ends mx "protonmail.ch" or _mx_ends mx "proton.me"
+    return "proton.me"
+  if _mx_ends mx "zoho.com" or _mx_ends mx "zoho.eu"
+    return "zoho.com"
+  if _mx_ends mx "yahoodns.net"
+    return "yahoo.com"
+  ""
+
+def discover_for_email email:String -> ServerConfig
+  p = preset_for_email email
+  if p.ok
+    return p
+  dom = _email_domain email
+  if dom.is_empty or (not (dom.contains "."))
+    return empty_server_config email
+  ServerConfig {
+    ok: true,
+    email: email,
+    username: email,
+    imap_host: "imap.$dom",
+    imap_port: 993,
+    smtp_host: "smtp.$dom",
+    smtp_port: 587,
+    incoming_kind: "imap",
+    auth_kind: "password",
+    source_desc: "domain convention"
+  }
+
+## ── OAuth2 & XOAUTH2 ─────────────────────────────────────────────────────────
+
+def oauth_scopes provider:String resource:String -> String
+  if provider == "google"
+    if resource == "dav"
+      return "https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/contacts"
+    return "https://mail.google.com/ https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/contacts"
+  if provider == "outlook"
+    return "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
+  if provider == "yahoo" or provider == "aol"
+    return "mail-w sdct-w"
+  ""
+
+def oauth_providers_json -> String
+  json.arr [
+    json.obj [json.kv "id" "google", json.kv "name" "Google", json.kv "authUrl" "https://accounts.google.com/o/oauth2/v2/auth"],
+    json.obj [json.kv "id" "outlook", json.kv "name" "Outlook.com", json.kv "authUrl" "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"],
+    json.obj [json.kv "id" "yahoo", json.kv "name" "Yahoo", json.kv "authUrl" "https://api.login.yahoo.com/oauth2/request_auth"],
+    json.obj [json.kv "id" "aol", json.kv "name" "AOL", json.kv "authUrl" "https://api.login.aol.com/oauth2/request_auth"]
+  ]
+
+def _b64_char idx:i64 -> String
+  tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  str_from_byte (str_byte_at tbl (idx & 63))
+
+def _b64_encode s:String -> String
+  n = s.length
+  mut out = ""
+  mut i: i64 = 0
+  while i < n
+    a = str_byte_at s i
+    mut b: i64 = 0
+    if i + 1 < n
+      b = str_byte_at s (i + 1)
+    mut c: i64 = 0
+    if i + 2 < n
+      c = str_byte_at s (i + 2)
+    triple = (a << 16) | (b << 8) | c
+    out += _b64_char ((triple >> 18) & 63)
+    out += _b64_char ((triple >> 12) & 63)
+    if i + 1 < n
+      out += _b64_char ((triple >> 6) & 63)
+    else
+      out += "="
+    if i + 2 < n
+      out += _b64_char (triple & 63)
+    else
+      out += "="
+    i += 3
+  out
+
+def xoauth2_sasl user:String token:String -> String
+  soh = str_from_byte 1
+  raw = "user=${user}${soh}auth=Bearer ${token}${soh}${soh}"
+  _b64_encode raw
+
+def oauth_is_signed_out err:String -> bool
+  low = err.to_lower
+  low.contains "invalid_grant" or low.contains "token expired" or low.contains "re-authenticate"
+
+## ── IMAP / POP3 / EWS / Cloud helpers ────────────────────────────────────────
+
+def imap_quote s:String -> String
+  mut out = "\""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 92 or b == 34
+      out += "\\"
+    out += str_from_byte b
+    i += 1
+  out += "\""
+  out
+
+def imap_command tag:String cmd:String -> String
+  "$tag $cmd\r\n"
+
+def imap_ok_reply line:String tag:String -> bool
+  line.starts_with "$tag OK"
+
+def pop_uid_of uidl:String -> i64
+  mut h: i64 = 2166136261
+  mut i: i64 = 0
+  while i < uidl.length
+    b = str_byte_at uidl i
+    h = (h ^ b) & 4294967295
+    h = (h * 16777619) & 4294967295
+    i += 1
+  h
+
+def ews_url_in xml:String -> String
+  v = _xml_tag_value xml "EwsUrl"
+  if not v.is_empty
+    return v
+  _xml_tag_value xml "ExternalEwsUrl"
+
+def cloud_mail_drop_needed total_bytes:i64 -> bool
+  total_bytes > 20971520
+
+def cloud_providers -> Array[String]
+  ["Nextcloud", "Google Drive", "OneDrive", "Dropbox"]

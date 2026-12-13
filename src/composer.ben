@@ -1,0 +1,315 @@
+## Pure-BenLang Composer Helpers: RichText quotes/lists, Code blocks & Markdown, Spellcheck, Dark colours, WCAG contrast.
+## Covers almanac/src/{richtext,codeblock,spelling,darkcolours,contrast}.rs
+import math
+import string
+import ui
+import ui_theme
+
+## ── Code Blocks & Markdown (codeblock.rs) ────────────────────────────────────
+
+def supported_code_languages -> Array[String]
+  [
+    "Plain Text", "Bash", "BenLang", "C", "C#", "C++", "CSS", "Go",
+    "HTML", "Java", "JavaScript", "JSON", "Markdown", "Python",
+    "Ruby", "Rust", "SQL", "TypeScript", "XML", "YAML"
+  ]
+
+def code_language_name raw_lang:String -> String
+  l = raw_lang.trim.to_lower
+  if l == "sh" or l == "bash" or l == "zsh" or l == "shell"
+    return "Bash"
+  if l == "ben" or l == "benlang"
+    return "BenLang"
+  if l == "py" or l == "python" or l == "python3"
+    return "Python"
+  if l == "rs" or l == "rust"
+    return "Rust"
+  if l == "js" or l == "jsx" or l == "javascript" or l == "node"
+    return "JavaScript"
+  if l == "ts" or l == "tsx" or l == "typescript"
+    return "TypeScript"
+  if l == "c++" or l == "cpp" or l == "cc" or l == "hpp"
+    return "C++"
+  if l == "cs" or l == "csharp" or l == "c#"
+    return "C#"
+  if l == "golang" or l == "go"
+    return "Go"
+  if l == "rb" or l == "ruby"
+    return "Ruby"
+  if l == "yml" or l == "yaml"
+    return "YAML"
+  if l == "md" or l == "markdown"
+    return "Markdown"
+  if l == "html" or l == "htm"
+    return "HTML"
+  if l == "xml" or l == "svg"
+    return "XML"
+  if l == "json"
+    return "JSON"
+  if l == "sql"
+    return "SQL"
+  if l == "css"
+    return "CSS"
+  if l == "c"
+    return "C"
+  if l == "java"
+    return "Java"
+  "Plain Text"
+
+def _html_escape s:String -> String
+  mut r = s.replace "&" "&amp;"
+  r = r.replace "<" "&lt;"
+  r.replace ">" "&gt;"
+
+def editor_code_block lang:String code:String dark:bool -> String
+  name = code_language_name lang
+  mut lbl_bg = "#eaeef2"
+  mut lbl_fg = "#57606a"
+  mut code_bg = "#f6f8fa"
+  if dark
+    lbl_bg = "#2c2e37"
+    lbl_fg = "#a0a4ad"
+    code_bg = "#1f2028"
+  esc_code = _html_escape code
+  "<table data-codeblock=\"1\" style=\"width:100%;border-collapse:collapse;margin:8px 0\"><tr><td style=\"background:${lbl_bg};color:${lbl_fg};padding:4px 10px;font-size:11px\">${name}</td></tr><tr><td style=\"background:${code_bg};padding:8px 10px;font-family:monospace\"><pre style=\"margin:0\">${esc_code}</pre></td></tr></table>"
+
+def sent_code_block lang:String code:String -> String
+  name = code_language_name lang
+  cls = string.replace name.to_lower " " "-"
+  "<pre><code class=\"language-${cls}\">${_html_escape code}</code></pre>"
+
+def looks_like_markdown t:String -> bool
+  if t.contains "```"
+    return true
+  for line in t.lines
+    s = line.trim
+    if s.starts_with "# " or s.starts_with "## " or s.starts_with "### "
+      return true
+    if s.starts_with "- " or s.starts_with "* " or s.starts_with "> "
+      return true
+  (t.contains "**") or (t.contains "`")
+
+def _inline_md s:String -> String
+  mut out = _html_escape s
+  ## Convert **bold** and `code` inline spans
+  mut pos: i64 = 0
+  mut res = ""
+  while pos < out.length
+    if pos + 1 < out.length and out[pos:(pos + 2)] == "**"
+      rest = out[(pos + 2):]
+      end_i = rest.find "**" ?? -1
+      if end_i > 0
+        res += "<strong>${rest[0:end_i]}</strong>"
+        pos = pos + 2 + end_i + 2
+        continue
+    if out[pos:(pos + 1)] == "`"
+      rest = out[(pos + 1):]
+      end_i = rest.find "`" ?? -1
+      if end_i > 0
+        res += "<code>${rest[0:end_i]}</code>"
+        pos = pos + 1 + end_i + 1
+        continue
+    res += out[pos:(pos + 1)]
+    pos += 1
+  res
+
+def markdown_to_html md:String dark:bool -> String
+  mut out: Array[String] = []
+  mut in_code = false
+  mut code_lang = ""
+  mut code_lines: Array[String] = []
+  for raw in md.lines
+    line = raw.replace "\r" ""
+    t = line.trim
+    if t.starts_with "```"
+      if in_code
+        out.push (editor_code_block code_lang (code_lines.join "\n") dark)
+        in_code = false
+        code_lang = ""
+        code_lines = []
+      else
+        in_code = true
+        code_lang = t[3:].trim
+      continue
+    if in_code
+      code_lines.push line
+    elif t.starts_with "### "
+      out.push "<h3>${_inline_md t[4:]}</h3>"
+    elif t.starts_with "## "
+      out.push "<h2>${_inline_md t[3:]}</h2>"
+    elif t.starts_with "# "
+      out.push "<h1>${_inline_md t[2:]}</h1>"
+    elif t.starts_with "> "
+      out.push "<blockquote>${_inline_md t[2:]}</blockquote>"
+    elif t.starts_with "- " or t.starts_with "* "
+      out.push "<ul><li>${_inline_md t[2:]}</li></ul>"
+    elif t.is_empty
+      out.push "<br/>"
+    else
+      out.push "<p>${_inline_md line}</p>"
+  if in_code
+    out.push (editor_code_block code_lang (code_lines.join "\n") dark)
+  out.join "\n"
+
+## ── RichText Quote & List Helpers (richtext.rs) ──────────────────────────────
+
+def change_quote_level text:String delta:i64 -> String
+  mut out: Array[String] = []
+  for line in text.lines
+    if delta > 0
+      out.push "> $line"
+    elif delta < 0
+      if line.starts_with "> "
+        out.push line[2:]
+      elif line.starts_with ">"
+        out.push line[1:]
+      else
+        out.push line
+    else
+      out.push line
+  out.join "\n"
+
+def nest_list_item line:String deeper:bool -> String
+  if deeper
+    return "  $line"
+  if line.starts_with "  "
+    return line[2:]
+  line
+
+def quotes_for_sending html:String -> String
+  html.replace "<blockquote>" "<blockquote type=\"cite\" style=\"border-left:2px solid #888;padding-left:10px;margin-left:0\">"
+
+## ── Spellchecker (spelling.rs) ───────────────────────────────────────────────
+
+struct SpellIssue
+  word: String
+  offset: i64
+  suggestion: String
+
+struct SpellChecker
+  learned: Array[String]
+
+def spell_checker_new -> SpellChecker
+  SpellChecker { learned: [] }
+
+def spell_learn_word inout chk:SpellChecker word:String -> ()
+  w = word.trim.to_lower
+  if not w.is_empty
+    for lw in chk.learned
+      if lw == w
+        return ()
+    chk.learned.push w
+
+def _common_typo w:String -> String
+  if w == "teh"
+    return "the"
+  if w == "recieve"
+    return "receive"
+  if w == "seperate"
+    return "separate"
+  if w == "occured"
+    return "occurred"
+  if w == "definately"
+    return "definitely"
+  if w == "calender"
+    return "calendar"
+  if w == "adress"
+    return "address"
+  if w == "mesage"
+    return "message"
+  ""
+
+def spell_check_text chk:SpellChecker text:String -> Array[SpellIssue]
+  mut issues: Array[SpellIssue] = []
+  mut i: i64 = 0
+  n = text.length
+  while i < n
+    b = str_byte_at text i
+    if (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+      mut j = i + 1
+      while j < n
+        c = str_byte_at text j
+        if (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+          j += 1
+        else
+          break
+      w = text[i:j]
+      wl = w.to_lower
+      mut is_learned = false
+      for lw in chk.learned
+        if lw == wl
+          is_learned = true
+          break
+      if not is_learned
+        sug = _common_typo wl
+        if not sug.is_empty
+          issues.push (SpellIssue { word: w, offset: i, suggestion: sug })
+      i = j
+    else
+      i += 1
+  issues
+
+## ── Dark Mode HTML Colour Adaptation & WCAG Contrast (darkcolours.rs / contrast.rs) ──
+
+def _hex_digit_val b:i64 -> i64
+  if b >= 48 and b <= 57
+    return b - 48
+  if b >= 65 and b <= 70
+    return b - 65 + 10
+  if b >= 97 and b <= 102
+    return b - 97 + 10
+  0
+
+def _parse_hex2 s:String off:i64 -> i64
+  (_hex_digit_val (str_byte_at s off)) * 16 + (_hex_digit_val (str_byte_at s (off + 1)))
+
+def _u8_to_f64 x:i64 -> f64
+  mut acc: f64 = 0.0
+  mut bit: i64 = 1
+  mut bval: f64 = 1.0
+  while bit <= 256
+    if (x & bit) != 0
+      acc = acc + bval
+    bit = bit * 2
+    bval = bval * 2.0
+  acc
+
+def _srgb_channel v_u8:i64 -> f64
+  v = (_u8_to_f64 v_u8) / 255.0
+  if v <= 0.04045
+    return v / 12.92
+  math.pow ((v + 0.055) / 1.055) 2.4
+
+def color_luminance c:ui.Color -> f64
+  0.2126 * (_srgb_channel c.r) + 0.7152 * (_srgb_channel c.g) + 0.0722 * (_srgb_channel c.b)
+
+def wcag_contrast_ratio a:ui.Color b:ui.Color -> f64
+  la = color_luminance a
+  lb = color_luminance b
+  mut hi = la
+  mut lo = lb
+  if lb > la
+    hi = lb
+    lo = la
+  (hi + 0.05) / (lo + 0.05)
+
+def verify_theme_contrast th:ui_theme.AlmanacTheme -> bool
+  r_main = wcag_contrast_ratio th.fg th.window
+  r_sec = wcag_contrast_ratio th.secondary th.window
+  r_acc = wcag_contrast_ratio th.accent_ink th.accent_fill
+  r_main >= 7.0 and r_sec >= 4.5 and r_acc >= 4.5
+
+def darkcolours_adapt html:String -> String
+  mut r = html.replace "color:#000000" "color:#e8eaed"
+  r = r.replace "color: #000000" "color: #e8eaed"
+  r = r.replace "color:black" "color:#e8eaed"
+  r = r.replace "background-color:#ffffff" "background-color:#1e1e1e"
+  r = r.replace "background-color: #ffffff" "background-color: #1e1e1e"
+  r.replace "bgcolor=\"#ffffff\"" "bgcolor=\"#1e1e1e\""
+
+def darkcolours_restore html:String -> String
+  mut r = html.replace "color:#e8eaed" "color:#000000"
+  r = r.replace "color: #e8eaed" "color: #000000"
+  r = r.replace "background-color:#1e1e1e" "background-color:#ffffff"
+  r = r.replace "background-color: #1e1e1e" "background-color: #ffffff"
+  r.replace "bgcolor=\"#1e1e1e\"" "bgcolor=\"#ffffff\""

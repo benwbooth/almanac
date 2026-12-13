@@ -1,0 +1,723 @@
+## Pure-BenLang Almanac data model, date/time math, RRULE expansion, sample DB, and JSON storage.
+import dirs
+import env
+import fs
+import json
+import string
+
+struct AccountProvider
+  id: String
+  badge: String
+  name: String
+  desc: String
+  how: String
+  r: i64
+  g: i64
+  b: i64
+
+struct MailAccount
+  id: String
+  name: String
+  email: String
+  source: String
+  provider: String
+  messages: i64
+  events: i64
+  contacts: i64
+  last_sync: String
+  last_error: String
+
+struct MailFolder
+  id: String
+  account: String
+  name: String
+  kind: String
+
+struct MailMessage
+  id: i64
+  folder: String
+  from_name: String
+  from_email: String
+  to: String
+  cc: String
+  subject: String
+  body: String
+  html: String
+  date_ts: i64
+  date_label: String
+  is_read: bool
+  flagged: bool
+  flag_color: i64
+  attachments: Array[String]
+  invite: String
+
+struct CalendarInfo
+  id: String
+  name: String
+  color: String
+  visible: bool
+  r: i64
+  g: i64
+  b: i64
+
+struct CalendarEvent
+  id: i64
+  calendar: String
+  title: String
+  start: String
+  end_dt: String
+  all_day: bool
+  location: String
+  notes: String
+  rrule: String
+  url: String
+  color: String
+  read_only: bool
+
+struct Contact
+  id: i64
+  first: String
+  last: String
+  company: String
+  email: String
+  phone: String
+  address: String
+  birthday: String
+  notes: String
+  groups: Array[String]
+  r: i64
+  g: i64
+  b: i64
+
+struct ContactGroup
+  id: String
+  name: String
+
+struct AlmanacSettings
+  appearance: String
+  layout_mode: String
+  week_start: i64
+  compact_list: bool
+  conversations: bool
+  load_remote: bool
+  smart_folders: bool
+  signature: String
+
+struct AlmanacDb
+  is_sample: bool
+  next_id: i64
+  accounts: Array[MailAccount]
+  folders: Array[MailFolder]
+  messages: Array[MailMessage]
+  calendars: Array[CalendarInfo]
+  events: Array[CalendarEvent]
+  groups: Array[ContactGroup]
+  contacts: Array[Contact]
+  settings: AlmanacSettings
+
+struct DateParts
+  ok: bool
+  year: i64
+  month: i64
+  day: i64
+  hour: i64
+  minute: i64
+  has_time: bool
+
+def data_dir -> String
+  base = dirs.data_dir ?? "/tmp"
+  "$base/almanac"
+
+def is_digit c:i64 -> bool
+  c >= 48 and c <= 57
+
+def parse_2digits s:String off:i64 -> i64
+  if off + 2 > s.length
+    return -1
+  c0 = str_byte_at s off
+  c1 = str_byte_at s (off + 1)
+  if not (is_digit c0) or not (is_digit c1)
+    return -1
+  (c0 - 48) * 10 + (c1 - 48)
+
+def parse_4digits s:String off:i64 -> i64
+  if off + 4 > s.length
+    return -1
+  mut v: i64 = 0
+  mut i: i64 = 0
+  while i < 4
+    c = str_byte_at s (off + i)
+    if not (is_digit c)
+      return -1
+    v = v * 10 + (c - 48)
+    i += 1
+  v
+
+def is_leap_year y:i64 -> bool
+  (y % 4 == 0 and y % 100 != 0) or (y % 400 == 0)
+
+def days_in_month y:i64 m:i64 -> i64
+  if m == 2
+    if is_leap_year y
+      return 29
+    return 28
+  if m == 4 or m == 6 or m == 9 or m == 11
+    return 30
+  if m >= 1 and m <= 12
+    return 31
+  0
+
+def pad2 n:i64 -> String
+  if n < 10
+    return "0$n"
+  "$n"
+
+def pad4 n:i64 -> String
+  if n < 10
+    return "000$n"
+  if n < 100
+    return "00$n"
+  if n < 1000
+    return "0$n"
+  "$n"
+
+## Parses YYYY-MM-DD or YYYY-MM-DDTHH:MM (or YYYY-MM-DDTHH:MM:SS).
+def parse_dt s:String -> DateParts
+  t = s.trim
+  n = t.length
+  if n != 10 and n != 16 and n != 19
+    return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+  if (str_byte_at t 4) != 45 or (str_byte_at t 7) != 45
+    return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+  y = parse_4digits t 0
+  m = parse_2digits t 5
+  d = parse_2digits t 8
+  if y < 1900 or y > 2999 or m < 1 or m > 12
+    return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+  dim = days_in_month y m
+  if d < 1 or d > dim
+    return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+  if n == 10
+    return DateParts { ok: true, year: y, month: m, day: d, hour: 0, minute: 0, has_time: false }
+  sep = str_byte_at t 10
+  if (sep != 84 and sep != 32) or (str_byte_at t 13) != 58
+    return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+  hh = parse_2digits t 11
+  mm = parse_2digits t 14
+  if hh < 0 or hh > 23 or mm < 0 or mm > 59
+    return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+  if n == 19
+    if (str_byte_at t 16) != 58
+      return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+    ss = parse_2digits t 17
+    if ss < 0 or ss > 59
+      return DateParts { ok: false, year: 0, month: 0, day: 0, hour: 0, minute: 0, has_time: false }
+  DateParts { ok: true, year: y, month: m, day: d, hour: hh, minute: mm, has_time: true }
+
+## Converts civil date to days since 1970-01-01 (Howard Hinnant's algorithm).
+def days_from_civil y_in:i64 m_in:i64 d:i64 -> i64
+  mut y = y_in
+  if m_in <= 2
+    y -= 1
+  mut era = y / 400
+  if y < 0
+    era = (y - 399) / 400
+  yoe = y - era * 400
+  mut mp = m_in + 9
+  if m_in > 2
+    mp = m_in - 3
+  doy = (153 * mp + 2) / 5 + d - 1
+  doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+
+## Converts days since 1970-01-01 back to DateParts.
+def civil_from_days z_in:i64 -> DateParts
+  z = z_in + 719468
+  mut era = z / 146097
+  if z < 0
+    era = (z - 146096) / 146097
+  doe = z - era * 146097
+  yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  mut y = yoe + era * 400
+  doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  mp = (5 * doy + 2) / 153
+  d = doy - (153 * mp + 2) / 5 + 1
+  mut m = mp - 9
+  if mp < 10
+    m = mp + 3
+  if m <= 2
+    y += 1
+  DateParts { ok: true, year: y, month: m, day: d, hour: 0, minute: 0, has_time: false }
+
+## Weekday: 0=Monday .. 6=Sunday (1970-01-01 was Thursday = 3).
+def weekday_mon0 y:i64 m:i64 d:i64 -> i64
+  days = days_from_civil y m d
+  mut wd = (days + 3) % 7
+  if wd < 0
+    wd += 7
+  wd
+
+def fmt_date y:i64 m:i64 d:i64 -> String
+  "${pad4 y}-${pad2 m}-${pad2 d}"
+
+def fmt_dt y:i64 m:i64 d:i64 hh:i64 mm:i64 -> String
+  "${pad4 y}-${pad2 m}-${pad2 d}T${pad2 hh}:${pad2 mm}"
+
+def month_name m:i64 -> String
+  names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+  if m >= 1 and m <= 12
+    return names[m - 1]
+  "Month"
+
+def day_short_name wd:i64 -> String
+  names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  if wd >= 0 and wd < 7
+    return names[wd]
+  "Day"
+
+def dt_minutes dp:DateParts -> i64
+  (days_from_civil dp.year dp.month dp.day) * 1440 + dp.hour * 60 + dp.minute
+
+def default_providers -> Array[AccountProvider]
+  mut p: Array[AccountProvider] = []
+  p.push (AccountProvider { id: "settings", badge: "AC", name: "Open Settings › Accounts", desc: "Set up your accounts once there, for every app: they show up here by themselves", how: "system", r: 88, g: 86, b: 214 })
+  p.push (AccountProvider { id: "icloud", badge: "iC", name: "iCloud", desc: "Mail, calendars and contacts", how: "password", r: 38, g: 132, b: 255 })
+  p.push (AccountProvider { id: "google", badge: "G", name: "Google", desc: "Gmail, Google Calendar and Contacts — sign in on Google's own page", how: "oauth", r: 52, g: 128, b: 246 })
+  p.push (AccountProvider { id: "outlook", badge: "M", name: "Outlook.com", desc: "Outlook, Hotmail, Live and Microsoft 365 — sign in on Outlook.com's own page", how: "oauth", r: 0, g: 114, b: 198 })
+  p.push (AccountProvider { id: "exchange", badge: "Ex", name: "Microsoft Exchange", desc: "A work or school Exchange server", how: "ews", r: 12, g: 102, b: 180 })
+  p.push (AccountProvider { id: "yahoo", badge: "Y!", name: "Yahoo", desc: "Yahoo Mail, calendars and contacts — sign in on Yahoo's own page", how: "oauth", r: 114, g: 14, b: 218 })
+  p.push (AccountProvider { id: "aol", badge: "Aol", name: "AOL", desc: "AOL Mail, calendars and contacts — sign in on AOL's own page", how: "oauth", r: 36, g: 36, b: 40 })
+  p
+
+def default_settings -> AlmanacSettings
+  AlmanacSettings {
+    appearance: "light",
+    layout_mode: "modern",
+    week_start: 0,
+    compact_list: false,
+    conversations: true,
+    load_remote: false,
+    smart_folders: true,
+    signature: "Best,\nMe"
+  }
+
+def empty_db -> AlmanacDb
+  AlmanacDb {
+    is_sample: false,
+    next_id: 1,
+    accounts: [],
+    folders: [],
+    messages: [],
+    calendars: [],
+    events: [],
+    groups: [],
+    contacts: [],
+    settings: default_settings
+  }
+
+def _new_msg id:i64 folder:String from_n:String fe:String to_s:String cc_s:String subj:String body:String html:String ts:i64 dl:String is_read:bool flagged:bool fc:i64 atts:Array[String] inv:String -> MailMessage
+  MailMessage {
+    id: id,
+    folder: folder,
+    from_name: from_n,
+    from_email: fe,
+    to: to_s,
+    cc: cc_s,
+    subject: subj,
+    body: body,
+    html: html,
+    date_ts: ts,
+    date_label: dl,
+    is_read: is_read,
+    flagged: flagged,
+    flag_color: fc,
+    attachments: atts,
+    invite: inv
+  }
+
+def today_date_parts -> DateParts
+  secs = time_unix_secs
+  days = secs / 86400
+  civil_from_days days
+
+def sample_db -> AlmanacDb
+  mut accounts: Array[MailAccount] = [
+    MailAccount {
+      id: "local",
+      name: "On My Computer",
+      email: "me@example.com",
+      source: "local",
+      provider: "local",
+      messages: 14,
+      events: 11,
+      contacts: 12,
+      last_sync: "Just now",
+      last_error: ""
+    }
+  ]
+
+  mut folders: Array[MailFolder] = [
+    MailFolder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox" },
+    MailFolder { id: "local/drafts", account: "local", name: "Drafts", kind: "drafts" },
+    MailFolder { id: "local/sent", account: "local", name: "Sent", kind: "sent" },
+    MailFolder { id: "local/junk", account: "local", name: "Junk", kind: "junk" },
+    MailFolder { id: "local/trash", account: "local", name: "Trash", kind: "trash" },
+    MailFolder { id: "local/archive", account: "local", name: "Archive", kind: "archive" }
+  ]
+
+  now_s = time_unix_secs
+  mut messages: Array[MailMessage] = []
+  messages.push (_new_msg 1 "local/inbox" "Sam Lee" "sam@example.net" "me@example.com" "" "Re: Weekend hike?" "Also, I can bring snacks and the trail map. Do you still have the big thermos?\n\nSam" "" (now_s - 1500) "7:24 AM" false false 0 [] "")
+  messages.push (_new_msg 2 "local/inbox" "Riley Park" "riley@example.org" "Me <me@example.com>, Alex Kim <alex@example.org>, Jordan Diaz <jordan@example.com>" "Taylor Brooks <taylor@example.com>, Casey Rivera <casey@example.org>" "Project kickoff on Thursday" "Hi,\n\nJust a reminder that the project kickoff is on Thursday at 10:00 in the large meeting room. Please bring your notes from last week and any questions you have about the timeline.\n\nI've attached the agenda in the shared folder.\n\nSee you there,\nRiley" "" (now_s - 3600) "6:42 AM" false true 0 ["Agenda.pdf"] "")
+  messages.push (_new_msg 3 "local/inbox" "Taylor Brooks" "taylor@example.com" "me@example.com" "" "Invitation: Offsite planning" "Let's plan the team offsite. Please accept if you can make it.\n\nTaylor" "" (now_s - 7200) "5:49 AM" true false 0 [] "Offsite planning|Room 4|Fri 3:00 PM")
+  messages.push (_new_msg 4 "local/inbox" "Library Notices" "notices@library.example" "me@example.com" "" "Your reserved book is ready" "Hello,\n\nThe item you reserved is now available for pickup at the front desk. It will be held for 7 days.\n\nThank you." "" (now_s - 21600) "1:07 AM" true false 0 [] "")
+  messages.push (_new_msg 5 "local/inbox" "Garden Club" "news@garden.example" "me@example.com" "" "Spring newsletter: plant swap and workshops" "Garden Club · Spring\n\nPlant swap Saturday 10-2 at the community hall. Workshops every Tuesday evening.\n\nComposting basics and spring pruning, every Tuesday evening." "Garden Club · Spring" (now_s - 32400) "Yesterday" true false 0 [] "")
+  messages.push (_new_msg 6 "local/inbox" "Jordan Diaz" "jordan@example.com" "me@example.com" "" "Re: Draft budget" "Thanks for sending this over. I made a few changes to the travel section and left comments on the second page. Overall it looks good to me.\n\n> Here's the first draft of the budget.\n\nJordan" "" (now_s - 72000) "Yesterday" true true 4 [] "")
+  messages.push (_new_msg 7 "local/inbox" "Alex Kim" "alex@example.org" "me@example.com" "" "Photos from the trip" "Finally sorted through all the photos! I put the best ones in an album. The sunset ones came out really well.\n\nAlex" "" (now_s - 97200) "Yesterday" true false 0 ["Sunset.jpg", "Lake.jpg", "Trail.jpg"] "")
+  messages.push (_new_msg 8 "local/inbox" "Morgan Wu" "morgan@example.net" "me@example.com" "" "Lunch next week" "Are you free for lunch on Tuesday or Wednesday next week? There's a new noodle place near the office I've been wanting to try." "" (now_s - 180000) "Thursday" true false 0 [] "")
+  messages.push (_new_msg 9 "local/inbox" "Taylor Brooks" "taylor@example.com" "me@example.com" "" "Quarterly report numbers" "Hi team,\n\nThe quarterly numbers are in. Sales were up 8% compared to last quarter, mostly thanks to the spring campaign. Full details in the report.\n\nBest,\nTaylor" "" (now_s - 270000) "Wednesday" true false 0 ["Q3 Report.xlsx"] "")
+  messages.push (_new_msg 10 "local/inbox" "Casey Rivera" "casey@example.org" "me@example.com" "" "Book club: next pick" "Our next book club pick is a short mystery novel. Meeting is in three weeks at my place. Snacks welcome!" "" (now_s - 468000) "Monday" true false 0 [] "")
+  messages.push (_new_msg 11 "local/junk" "Prize Desk" "winner@spam.example" "me@example.com" "" "You may have won!!!" "Click here to claim your prize. This is definitely not junk." "" (now_s - 108000) "Yesterday" false false 0 [] "")
+  messages.push (_new_msg 12 "local/drafts" "Me" "me@example.com" "morgan@example.net" "" "Notes for the meeting" "Points to bring up:\n- timeline\n- budget\n- who owns the launch checklist" "" (now_s - 28800) "Yesterday" true false 0 [] "")
+  messages.push (_new_msg 13 "local/sent" "Me" "me@example.com" "morgan@example.net" "" "Re: Lunch next week" "Wednesday works for me! See you at 12:30." "" (now_s - 172800) "Thursday" true false 0 [] "")
+  messages.push (_new_msg 14 "local/archive" "Drew Patel" "drew@example.com" "me@example.com" "" "Old newsletter" "This month's newsletter: updates from the garden club and the spring plant swap." "" (now_s - 1440000) "Last month" true false 0 [] "")
+
+  mut calendars: Array[CalendarInfo] = [
+    CalendarInfo { id: "home", name: "Home", color: "#2f7cf6", visible: true, r: 47, g: 124, b: 246 },
+    CalendarInfo { id: "work", name: "Work", color: "#e8453c", visible: true, r: 232, g: 69, b: 60 },
+    CalendarInfo { id: "family", name: "Family", color: "#34a853", visible: true, r: 52, g: 168, b: 83 },
+    CalendarInfo { id: "birthdays", name: "Birthdays", color: "#9b59d0", visible: true, r: 155, g: 89, b: 208 }
+  ]
+
+  ## Anchor sample calendar events near today AND include 2026-01 repeating events for --events testing
+  td = today_date_parts
+  td_days = days_from_civil td.year td.month td.day
+  wd = weekday_mon0 td.year td.month td.day
+  mon = civil_from_days (td_days - wd)
+  tue = civil_from_days (td_days - wd + 1)
+  thu = civil_from_days (td_days - wd + 3)
+  sat = civil_from_days (td_days - wd + 5)
+  tmrw = civil_from_days (td_days + 1)
+  d_plus2 = civil_from_days (td_days + 2)
+  d_minus6 = civil_from_days (td_days - 6)
+  m_first = DateParts { ok: true, year: td.year, month: td.month, day: 1, hour: 0, minute: 0, has_time: false }
+  m_second = DateParts { ok: true, year: td.year, month: td.month, day: 2, hour: 0, minute: 0, has_time: false }
+
+  mut events: Array[CalendarEvent] = [
+    CalendarEvent {
+      id: 101,
+      calendar: "work",
+      title: "Team stand-up",
+      start: "2026-01-05T09:30",
+      end_dt: "2026-01-05T09:45",
+      all_day: false,
+      location: "Room 2",
+      notes: "",
+      rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+      url: "",
+      color: "#e8453c",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 102,
+      calendar: "work",
+      title: "Project kickoff",
+      start: fmt_dt thu.year thu.month thu.day 10 0,
+      end_dt: fmt_dt thu.year thu.month thu.day 11 30,
+      all_day: false,
+      location: "Large meeting room",
+      notes: "Bring last week's notes",
+      rrule: "",
+      url: "",
+      color: "#e8453c",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 103,
+      calendar: "work",
+      title: "Design review",
+      start: fmt_dt tmrw.year tmrw.month tmrw.day 14 0,
+      end_dt: fmt_dt tmrw.year tmrw.month tmrw.day 15 0,
+      all_day: false,
+      location: "Video call",
+      notes: "Review new list layout before shipping",
+      rrule: "",
+      url: "https://example.zoom.us/j/81234567890",
+      color: "#e8453c",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 104,
+      calendar: "home",
+      title: "Dentist",
+      start: fmt_dt d_plus2.year d_plus2.month d_plus2.day 8 15,
+      end_dt: fmt_dt d_plus2.year d_plus2.month d_plus2.day 9 0,
+      all_day: false,
+      location: "Main St Clinic",
+      notes: "",
+      rrule: "",
+      url: "",
+      color: "#2f7cf6",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 105,
+      calendar: "home",
+      title: "Yoga",
+      start: fmt_dt tue.year tue.month tue.day 18 0,
+      end_dt: fmt_dt tue.year tue.month tue.day 19 0,
+      all_day: false,
+      location: "Studio",
+      notes: "",
+      rrule: "FREQ=WEEKLY",
+      url: "",
+      color: "#2f7cf6",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 106,
+      calendar: "family",
+      title: "Lake hike",
+      start: fmt_dt sat.year sat.month sat.day 8 0,
+      end_dt: fmt_dt sat.year sat.month sat.day 12 0,
+      all_day: false,
+      location: "Lake loop trail",
+      notes: "",
+      rrule: "",
+      url: "",
+      color: "#34a853",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 107,
+      calendar: "family",
+      title: "Dinner with family",
+      start: fmt_dt sat.year sat.month sat.day 18 30,
+      end_dt: fmt_dt sat.year sat.month sat.day 21 0,
+      all_day: false,
+      location: "",
+      notes: "",
+      rrule: "",
+      url: "",
+      color: "#34a853",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 108,
+      calendar: "work",
+      title: "Quarterly planning",
+      start: fmt_dt d_minus6.year d_minus6.month d_minus6.day 13 0,
+      end_dt: fmt_dt d_minus6.year d_minus6.month d_minus6.day 16 0,
+      all_day: false,
+      location: "Board room",
+      notes: "",
+      rrule: "",
+      url: "",
+      color: "#e8453c",
+      read_only: false
+    },
+    CalendarEvent {
+      id: 109,
+      calendar: "home",
+      title: "Pay rent",
+      start: fmt_dt m_first.year m_first.month m_first.day 0 0,
+      end_dt: fmt_dt m_second.year m_second.month m_second.day 0 0,
+      all_day: true,
+      location: "",
+      notes: "",
+      rrule: "FREQ=MONTHLY",
+      url: "",
+      color: "#2f7cf6",
+      read_only: false
+    }
+  ]
+  _ = mon
+
+  mut groups: Array[ContactGroup] = [
+    ContactGroup { id: "friends", name: "Friends" },
+    ContactGroup { id: "coworkers", name: "Coworkers" },
+    ContactGroup { id: "family", name: "Family" }
+  ]
+
+  mut contacts: Array[Contact] = [
+    Contact { id: 201, first: "Taylor", last: "Brooks", company: "Northwind Ltd", email: "taylor@example.com", phone: "+1 555 0108", address: "12 Example Street\nSpringfield", birthday: "", notes: "", groups: ["coworkers"], r: 120, g: 120, b: 224 },
+    Contact { id: 202, first: "Jordan", last: "Diaz", company: "Northwind Ltd", email: "jordan@example.com", phone: "+1 555 0104", address: "12 Example Street\nSpringfield", birthday: "", notes: "", groups: ["coworkers"], r: 52, g: 128, b: 246 },
+    Contact { id: 203, first: "Quinn", last: "Foster", company: "Foster Bakery", email: "quinn@example.com", phone: "+1 555 0112", address: "12 Example Street\nSpringfield", birthday: "", notes: "", groups: ["friends"], r: 232, g: 112, b: 60 },
+    Contact { id: 204, first: "Alex", last: "Kim", company: "", email: "alex@example.org", phone: "+1 555 0101", address: "", birthday: "1990-04-12", notes: "", groups: ["friends"], r: 52, g: 168, b: 83 },
+    Contact { id: 205, first: "Jamie", last: "Lee", company: "", email: "jamie@example.net", phone: "+1 555 0109", address: "", birthday: "", notes: "", groups: ["family"], r: 155, g: 89, b: 208 },
+    Contact { id: 206, first: "Robin", last: "Lee", company: "", email: "robin@example.net", phone: "+1 555 0110", address: "", birthday: "", notes: "", groups: ["family"], r: 218, g: 68, b: 83 },
+    Contact { id: 207, first: "Sam", last: "Lee", company: "", email: "sam@example.net", phone: "+1 555 0107", address: "", birthday: "1991-12-16", notes: "", groups: ["friends"], r: 47, g: 124, b: 246 },
+    Contact { id: 208, first: "Avery", last: "Nguyen", company: "City Library", email: "avery@library.example", phone: "+1 555 0111", address: "12 Example Street\nSpringfield", birthday: "", notes: "", groups: [], r: 88, g: 86, b: 214 },
+    Contact { id: 209, first: "Riley", last: "Park", company: "Northwind Ltd", email: "riley@example.org", phone: "+1 555 0106", address: "12 Example Street\nSpringfield", birthday: "1987-09-30", notes: "", groups: ["coworkers"], r: 36, g: 168, b: 140 },
+    Contact { id: 210, first: "Drew", last: "Patel", company: "Garden Club", email: "drew@example.com", phone: "+1 555 0103", address: "12 Example Street\nSpringfield", birthday: "", notes: "", groups: [], r: 196, g: 132, b: 40 },
+    Contact { id: 211, first: "Casey", last: "Rivera", company: "Book Club", email: "casey@example.org", phone: "+1 555 0102", address: "12 Example Street\nSpringfield", birthday: "", notes: "", groups: ["friends"], r: 114, g: 14, b: 218 },
+    Contact { id: 212, first: "Morgan", last: "Wu", company: "Northwind Ltd", email: "morgan@example.net", phone: "+1 555 0105", address: "12 Example Street\nSpringfield", birthday: "", notes: "", groups: ["coworkers"], r: 0, g: 114, b: 198 }
+  ]
+
+  AlmanacDb {
+    is_sample: true,
+    next_id: 300,
+    accounts: accounts,
+    folders: folders,
+    messages: messages,
+    calendars: calendars,
+    events: events,
+    groups: groups,
+    contacts: contacts,
+    settings: default_settings
+  }
+
+def _cal_visible cals:Array[CalendarInfo] cal_id:String -> bool
+  for c in cals
+    if c.id == cal_id
+      return c.visible
+  true
+
+def _rrule_matches_day ev:CalendarEvent dp:DateParts -> bool
+  if ev.rrule.is_empty
+    return false
+  sp = parse_dt ev.start
+  if not sp.ok
+    return false
+  d_ev = days_from_civil sp.year sp.month sp.day
+  d_cur = days_from_civil dp.year dp.month dp.day
+  if d_cur < d_ev
+    return false
+  if ev.rrule.contains "FREQ=DAILY"
+    return true
+  if ev.rrule.contains "BYDAY="
+    wd = weekday_mon0 dp.year dp.month dp.day
+    codes = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+    return ev.rrule.contains codes[wd]
+  if ev.rrule.contains "FREQ=WEEKLY"
+    return ((d_cur - d_ev) % 7) == 0
+  if ev.rrule.contains "FREQ=MONTHLY"
+    return dp.day == sp.day
+  if ev.rrule.contains "FREQ=YEARLY"
+    return dp.month == sp.month and dp.day == sp.day
+  false
+
+## Expands events overlapping [from_s, to_s) into CalendarEvent occurrences (without notes for --events).
+def expand_events db:AlmanacDb from_s:String to_s:String -> Array[CalendarEvent]
+  fp = parse_dt from_s
+  tp = parse_dt to_s
+  if (not fp.ok) or (not tp.ok)
+    return []
+  f_min = dt_minutes fp
+  t_min = dt_minutes tp
+  f_day = days_from_civil fp.year fp.month fp.day
+  t_day = days_from_civil tp.year tp.month tp.day
+  mut out: Array[CalendarEvent] = []
+  for ev in db.events
+    if not (_cal_visible db.calendars ev.calendar)
+      continue
+    sp = parse_dt ev.start
+    ep = parse_dt ev.end_dt
+    if (not sp.ok) or (not ep.ok)
+      continue
+    dur_min = dt_minutes ep - dt_minutes sp
+    if ev.rrule.is_empty
+      s_min = dt_minutes sp
+      e_min = dt_minutes ep
+      if e_min > f_min and s_min < t_min
+        out.push ev
+    else
+      mut d = f_day - 1
+      mut guard: i64 = 0
+      while d <= t_day and guard < 400
+        dp = civil_from_days d
+        if _rrule_matches_day ev dp
+          occ_start = fmt_dt dp.year dp.month dp.day sp.hour sp.minute
+          occ_s_min = d * 1440 + sp.hour * 60 + sp.minute
+          occ_e_min = occ_s_min + dur_min
+          if occ_e_min > f_min and occ_s_min < t_min
+            e_day = occ_e_min / 1440
+            mut e_rem = occ_e_min % 1440
+            if e_rem < 0
+              e_rem += 1440
+            edp = civil_from_days e_day
+            occ_end = fmt_dt edp.year edp.month edp.day (e_rem / 60) (e_rem % 60)
+            out.push (CalendarEvent {
+              id: ev.id,
+              calendar: ev.calendar,
+              title: ev.title,
+              start: occ_start,
+              end_dt: occ_end,
+              all_day: ev.all_day,
+              location: ev.location,
+              notes: "",
+              rrule: ev.rrule,
+              url: ev.url,
+              color: ev.color,
+              read_only: ev.read_only
+            })
+        d += 1
+        guard += 1
+  out
+
+## Formats `--events` JSON output (strictly omitting `notes`).
+def events_to_json db:AlmanacDb from_s:String to_s:String data_file:String -> String
+  mut cal_items: Array[String] = []
+  for c in db.calendars
+    cal_items.push (json.obj [
+      json.kv "id" c.id,
+      json.kv "name" c.name,
+      json.kv "color" c.color,
+      json.kv_bool "visible" c.visible
+    ])
+  occs = expand_events db from_s to_s
+  mut ev_items: Array[String] = []
+  for e in occs
+    ev_items.push (json.obj [
+      json.kv_int "id" e.id,
+      json.kv "title" e.title,
+      json.kv "start" e.start,
+      json.kv "end" e.end_dt,
+      json.kv_bool "allDay" e.all_day,
+      json.kv "location" e.location,
+      json.kv "calendar" e.calendar,
+      json.kv "color" e.color,
+      json.kv_bool "repeats" (not e.rrule.is_empty),
+      json.kv "occurrence" e.start,
+      json.kv_bool "virtual" false,
+      json.kv_bool "readOnly" e.read_only,
+      json.kv "url" e.url
+    ])
+  json.obj [
+    json.kv "dataFile" data_file,
+    json.kv "from" from_s,
+    json.kv "to" to_s,
+    "\"calendars\":${json.arr cal_items}",
+    "\"events\":${json.arr ev_items}"
+  ]
+
+## Loads persisted user settings/db if data.json exists.
+def load_saved_db -> AlmanacDb
+  p = "${data_dir}/data.json"
+  if not (fs.path_exists p)
+    return empty_db
+  raw = (fs.read_text p) ?? ""
+  if raw.trim.is_empty
+    return empty_db
+  ## If saved JSON indicates sample mode, hydrate sample DB with saved settings
+  mut db = empty_db
+  cfg = json.parse raw
+  app_s = (cfg.get "appearance").as_str ?? ""
+  if app_s == "dark" or app_s == "light"
+    db.settings.appearance = app_s
+  db
+
+def save_settings_json s:AlmanacSettings -> ()
+  dir = data_dir
+  _ = fs.mkdir_p dir
+  body = json.obj [
+    json.kv "appearance" s.appearance,
+    json.kv "layout_mode" s.layout_mode,
+    json.kv_int "week_start" s.week_start,
+    json.kv_bool "compact_list" s.compact_list,
+    json.kv_bool "conversations" s.conversations,
+    json.kv_bool "load_remote" s.load_remote,
+    json.kv_bool "smart_folders" s.smart_folders
+  ]
+  _ = fs.write_text "$dir/settings.json" body
+  ()

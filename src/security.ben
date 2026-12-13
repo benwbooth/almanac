@@ -1,0 +1,322 @@
+## Pure-BenLang Security & Privacy: S/MIME, OpenPGP, Sign-In OTP Codes, Bayes Junk Filter, RFC 8058 Unsubscribe.
+## Covers almanac/src/{smime,pgp,signin_codes,junk,unsubscribe}.rs
+import data
+import string
+
+## ── S/MIME detection (smime.rs) ──────────────────────────────────────────────
+
+struct SmimeInfo
+  kind: String
+  looks_signed: bool
+  looks_encrypted: bool
+
+def smime_inspect attachments:Array[String] content_type:String -> SmimeInfo
+  ct = content_type.to_lower
+  mut is_signed = ct.contains "pkcs7-signature" or ct.contains "x-pkcs7-signature" or ct.contains "signed"
+  mut is_encrypted = ct.contains "pkcs7-mime" or ct.contains "enveloped-data"
+  for a in attachments
+    al = a.to_lower
+    if al.ends_with ".p7s" or al == "smime.p7s"
+      is_signed = true
+    if al.ends_with ".p7m" or al == "smime.p7m"
+      is_encrypted = true
+  mut kind = "none"
+  if is_encrypted
+    kind = "encrypted"
+  elif is_signed
+    kind = "signed"
+  SmimeInfo { kind: kind, looks_signed: is_signed, looks_encrypted: is_encrypted }
+
+## ── OpenPGP detection (pgp.rs) ───────────────────────────────────────────────
+
+struct PgpInfo
+  looks_signed: bool
+  looks_encrypted: bool
+  has_public_key: bool
+  looks_armored: bool
+
+def pgp_inspect body:String attachments:Array[String] -> PgpInfo
+  mut is_signed = body.contains "-----BEGIN PGP SIGNED MESSAGE-----"
+  mut is_encrypted = body.contains "-----BEGIN PGP MESSAGE-----"
+  mut pubkey = body.contains "-----BEGIN PGP PUBLIC KEY BLOCK-----"
+  for a in attachments
+    al = a.to_lower
+    if al == "signature.asc" or al.ends_with ".sig"
+      is_signed = true
+    if al.ends_with ".pgp" or al.ends_with ".gpg"
+      is_encrypted = true
+    if al.ends_with ".asc" and not is_signed
+      pubkey = true
+  PgpInfo {
+    looks_signed: is_signed,
+    looks_encrypted: is_encrypted,
+    has_public_key: pubkey,
+    looks_armored: is_signed or is_encrypted or pubkey
+  }
+
+## ── Sign-in OTP code extractor (signin_codes.rs) ─────────────────────────────
+
+def _is_alnum b:i64 -> bool
+  (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+
+def _is_digit b:i64 -> bool
+  b >= 48 and b <= 57
+
+def _is_upper b:i64 -> bool
+  b >= 65 and b <= 90
+
+def _has_otp_keyword s:String -> bool
+  low = s.to_lower
+  kws = [
+    "code", "passcode", "pin", "one-time", "one time", "otp",
+    "verification", "verify", "security", "sign-in", "sign in",
+    "log-in", "log in", "login", "confirm", "authenticate", "2fa", "two-factor"
+  ]
+  for k in kws
+    if low.contains k
+      return true
+  false
+
+def _plausible_otp raw:String -> String
+  mut clean = ""
+  mut digits: i64 = 0
+  mut uppers: i64 = 0
+  mut i: i64 = 0
+  while i < raw.length
+    b = str_byte_at raw i
+    if _is_alnum b
+      clean += str_from_byte b
+      if _is_digit b
+        digits += 1
+      elif _is_upper b
+        uppers += 1
+    i += 1
+  n = clean.length
+  if n < 4 or n > 8
+    return ""
+  if digits == n
+    if n == 4 and (clean.starts_with "19" or clean.starts_with "20")
+      return ""
+    return clean
+  if n >= 6 and digits >= 2 and uppers >= 1
+    return clean
+  ""
+
+def _find_otp_in_text text:String -> String
+  n = text.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at text i
+    if _is_alnum b
+      mut j = i
+      while j < n
+        c = str_byte_at text j
+        if _is_alnum c
+          j += 1
+        elif (c == 32 or c == 45) and (j - i == 3) and (j + 3 < n) and (_is_digit (str_byte_at text (j - 1))) and (_is_digit (str_byte_at text (j + 1)))
+          j += 1
+        else
+          break
+      prev_ok = i == 0 or (not (_is_alnum (str_byte_at text (i - 1))))
+      next_ok = j >= n or (not (_is_alnum (str_byte_at text j)))
+      if prev_ok and next_ok
+        cand = _plausible_otp text[i:j]
+        if not cand.is_empty
+          return cand
+      i = j
+    else
+      i += 1
+  ""
+
+def extract_signin_code subject:String body:String -> String
+  if _has_otp_keyword subject
+    c = _find_otp_in_text subject
+    if not c.is_empty
+      return c
+  if not (_has_otp_keyword body) and not (_has_otp_keyword subject)
+    return ""
+  mut lim = body.length
+  if lim > 20000
+    lim = 20000
+  _find_otp_in_text body[0:lim]
+
+## ── Bayesian Junk Filter (junk.rs) ───────────────────────────────────────────
+
+struct WordCount
+  word: String
+  count: i64
+
+struct BayesModel
+  spam_docs: i64
+  ham_docs: i64
+  spam_total: i64
+  ham_total: i64
+  spam_words: Array[WordCount]
+  ham_words: Array[WordCount]
+
+def bayes_new -> BayesModel
+  BayesModel {
+    spam_docs: 0,
+    ham_docs: 0,
+    spam_total: 0,
+    ham_total: 0,
+    spam_words: [],
+    ham_words: []
+  }
+
+def tokenize_message m:data.MailMessage -> Array[String]
+  raw = "subj:${m.subject} from:${m.from_email} ${m.body}".to_lower
+  mut toks: Array[String] = []
+  mut i: i64 = 0
+  n = raw.length
+  while i < n
+    b = str_byte_at raw i
+    if (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 58
+      mut j = i + 1
+      while j < n
+        c = str_byte_at raw j
+        if (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 58 or c == 95 or c == 45
+          j += 1
+        else
+          break
+      w = raw[i:j]
+      if w.length >= 3 and w.length <= 32
+        mut seen = false
+        for t in toks
+          if t == w
+            seen = true
+            break
+        if not seen
+          toks.push w
+      i = j
+    else
+      i += 1
+  toks
+
+def _inc_word inout list:Array[WordCount] w:String -> ()
+  mut i: i64 = 0
+  while i < list.length
+    if list[i].word == w
+      mut wc = list[i]
+      wc.count += 1
+      list.set i wc
+      return ()
+    i += 1
+  list.push (WordCount { word: w, count: 1 })
+
+def _get_count list:Array[WordCount] w:String -> i64
+  for wc in list
+    if wc.word == w
+      return wc.count
+  0
+
+def bayes_learn inout model:BayesModel m:data.MailMessage is_spam:bool -> ()
+  toks = tokenize_message m
+  if is_spam
+    model.spam_docs += 1
+    for t in toks
+      _inc_word model.spam_words t
+      model.spam_total += 1
+  else
+    model.ham_docs += 1
+    for t in toks
+      _inc_word model.ham_words t
+      model.ham_total += 1
+
+def bayes_score_percent model:BayesModel m:data.MailMessage -> i64
+  if model.spam_docs == 0 or model.ham_docs == 0
+    return 0
+  toks = tokenize_message m
+  mut spam_hits: i64 = 0
+  mut ham_hits: i64 = 0
+  for t in toks
+    sc = _get_count model.spam_words t
+    hc = _get_count model.ham_words t
+    if sc > hc
+      spam_hits += 1
+    elif hc > sc
+      ham_hits += 1
+  total = spam_hits + ham_hits
+  if total == 0
+    return 50
+  (spam_hits * 100) / total
+
+## ── RFC 2369 / RFC 8058 List-Unsubscribe (unsubscribe.rs) ────────────────────
+
+struct ListUnsubscribeInfo
+  can_unsubscribe: bool
+  list_name: String
+  list_key: String
+  one_click_url: String
+  mailto_url: String
+  https_url: String
+
+def _header_val headers:String target:String -> String
+  tlow = target.to_lower
+  mut val = ""
+  mut found = false
+  for line_raw in headers.lines
+    line = line_raw.replace "\r" ""
+    if line.is_empty
+      break
+    if line.starts_with " " or line.starts_with "\t"
+      if found
+        val = "$val ${line.trim}"
+      continue
+    if found
+      break
+    col = line.find ":" ?? -1
+    if col > 0
+      k = line[0:col].trim.to_lower
+      if k == tlow
+        val = line[(col + 1):].trim
+        found = true
+  val
+
+def parse_list_unsubscribe headers:String from_email:String -> ListUnsubscribeInfo
+  unsub = _header_val headers "List-Unsubscribe"
+  if unsub.is_empty
+    return ListUnsubscribeInfo { can_unsubscribe: false, list_name: "", list_key: "", one_click_url: "", mailto_url: "", https_url: "" }
+  post = _header_val headers "List-Unsubscribe-Post"
+  mut mailto_u = ""
+  mut https_u = ""
+  for part in unsub.split ","
+    mut p = part.trim
+    if p.starts_with "<"
+      p = p[1:]
+    if p.ends_with ">"
+      p = p[0:(p.length - 1)]
+    p = p.trim
+    low = p.to_lower
+    if low.starts_with "mailto:" and mailto_u.is_empty
+      mailto_u = p
+    elif low.starts_with "https://" and https_u.is_empty
+      https_u = p
+  mut one_click = ""
+  post_clean = string.replace post.to_lower " " ""
+  if post_clean.contains "list-unsubscribe=one-click"
+    one_click = https_u
+  can = (not one_click.is_empty) or (not mailto_u.is_empty) or (not https_u.is_empty)
+  list_id = _header_val headers "List-Id"
+  mut lname = from_email
+  mut lkey = from_email.trim.to_lower
+  if not list_id.is_empty
+    lt = list_id.find "<" ?? -1
+    gt = list_id.find ">" ?? -1
+    if lt >= 0 and gt > lt
+      nm = string.replace list_id[0:lt].trim "\"" ""
+      id_s = list_id[(lt + 1):gt].trim.to_lower
+      if not id_s.is_empty
+        lkey = id_s
+      if not nm.is_empty
+        lname = nm
+      elif not id_s.is_empty
+        lname = id_s
+  ListUnsubscribeInfo {
+    can_unsubscribe: can,
+    list_name: lname,
+    list_key: lkey,
+    one_click_url: one_click,
+    mailto_url: mailto_u,
+    https_url: https_u
+  }

@@ -1,0 +1,393 @@
+## Auto-ported from FormatPickers.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml_import QtQuick . Dialogs
+# qml:FormatPickers.qml:13 (RowLayout)
+ui.Row
+  id = pickers
+  mut target: Any = None
+  spacing = 2
+  font: Any = target ? target.cursorSelection.font : Qt.font({ }
+  # qml:FormatPickers.qml:19
+  def setFont change:Any -> Any
+    { var f = target.cursorSelection.font change(f) target.cursorSelection.font = f target.forceActiveFocus() }
+  PickerButton:
+    # qml:FormatPickers.qml:26 (Rectangle)
+    ui.Rect
+      id = pb
+      mut label: Any = lbl.text
+      mut labelFont: Any = lbl.font
+      mut tip: String = ""
+      mut showChevron: bool = true
+      # signal clicked()
+      implicitHeight = 28
+      radius = 7
+      color = pba.pressed ? Theme.pressed :(pba.containsMouse ? Theme.hover : "transparent")
+      border.color = Theme.border
+      # qml:FormatPickers.qml:37 (Text)
+      ui.Label
+        id = lbl
+        anchors.left = parent.left
+        anchors.leftMargin = 8
+        anchors.right = parent.right
+        anchors.rightMargin = pb.showChevron ? 22 : 8
+        anchors.verticalCenter = parent.verticalCenter
+        color = Theme.text
+        elide = Text.ElideRight
+        font.pixelSize = Theme.base
+      # qml:FormatPickers.qml:46 (Icon)
+      ui.Icon
+        visible = pb.showChevron
+        anchors.right = parent.right
+        anchors.rightMargin = 7
+        anchors.verticalCenter = parent.verticalCenter
+        width = 10
+        height = 10
+        name = "chevronDown"
+        color = Theme.secondary
+        stroke = 2
+      # qml:FormatPickers.qml:47 (MouseArea)
+      ui.MouseArea
+        id = pba
+        anchors.fill = parent
+        hoverEnabled = true
+        cursorShape = Qt.PointingHandCursor
+        onClicked = pb.clicked()
+      ToolTip.visible = pba.containsMouse and pb.tip != = ""
+      ToolTip.delay = 600
+      ToolTip.text = pb.tip
+  PickerPopup:
+    # qml:FormatPickers.qml:53 (Popup)
+    ui.Dialog
+      padding = 6
+      background:
+        # qml:FormatPickers.qml:55 (Rectangle)
+        ui.Rect
+          radius = 9
+          color = Theme.popup
+          border.color = Theme.border
+  # qml:FormatPickers.qml:59 (PickerButton)
+  ui.PickerButton
+    id = fontButton
+    Layout.preferredWidth = 150
+    tip = "Font"
+    label = pickers.font.family or "Default"
+    labelFont.family = pickers.font.family
+    onClicked = { fontSearch.text = ""; fontPop.open(); fontSearch.forceActiveFocus() }
+    # qml:FormatPickers.qml:66 (PickerPopup)
+    ui.PickerPopup
+      id = fontPop
+      y = parent.height + 3
+      width = 280
+      height = 380
+      families: Any = Qt.fontFamilies()
+      shown: Any = { var q = fontSearch.text.trim().toLowerCase() return q ? families.filter(function(f) { return f.toLowerCase().indexOf(q) >= 0 }) : families }
+      # qml:FormatPickers.qml:76 (ColumnLayout)
+      ui.Column
+        anchors.fill = parent
+        spacing = 6
+        # qml:FormatPickers.qml:79 (FieldX)
+        ui.FieldX
+          id = fontSearch
+          Layout.fillWidth = true
+          placeholderText = "Search fonts"
+          selectByMouse = true
+          Keys.onReturnPressed = if(fontPop.shown.length) { var f = fontPop.shown[0]; pickers.setFont(function(x) { x.family = f }); fontPop.close() }
+        # qml:FormatPickers.qml:81 (ListView)
+        ui.List
+          id = fontList
+          # qml:FormatPickers.qml:83 (Momentum)
+          ui.Momentum
+            flick = fontList
+          Layout.fillWidth = true
+          Layout.fillHeight = true
+          clip = true
+          model = fontPop.opened ? fontPop.shown :[]
+          boundsBehavior = Flickable.StopAtBounds
+          ScrollBar.vertical:
+            # qml:FormatPickers.qml:89 (ScrollBar)
+            ui.ScrollBar
+          delegate:
+            # qml:FormatPickers.qml:90 (ItemDelegate)
+            ui.ItemDelegate
+              mut modelData: String = None
+              width = ListView.view.width - 8
+              height = 30
+              hoverEnabled = true
+              background:
+                # qml:FormatPickers.qml:95 (Rectangle)
+                ui.Rect
+                  radius = 5
+                  color = parent.hovered ? Theme.hover :(modelData == = pickers.font.family ? Theme.accentSoft : "transparent")
+              contentItem:
+                # qml:FormatPickers.qml:96 (Text)
+                ui.Label
+                  text = modelData
+                  font.family = modelData
+                  font.pixelSize = 15
+                  color = Theme.text
+                  elide = Text.ElideRight
+                  verticalAlignment = Text.AlignVCenter
+              onClicked = { var f = modelData; pickers.setFont(function(x) { x.family = f }); fontPop.close() }
+  # qml:FormatPickers.qml:112 (PickerButton)
+  ui.PickerButton
+    id = sizeButton
+    Layout.preferredWidth = 58
+    tip = "Size"
+    px: i64 = pickers.font.pixelSize > 0 ? pickers.font.pixelSize : Math.round((pickers.font.pointSize > 0 ? pickers.font.pointSize : 10.5) * 4 / 3)
+    label = px
+    onClicked = { sizeEdit.text = px; sizePop.open() }
+    # qml:FormatPickers.qml:119 (PickerPopup)
+    ui.PickerPopup
+      id = sizePop
+      y = parent.height + 3
+      width = 110
+      height = 400
+      sizes: Any = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72]
+      # qml:FormatPickers.qml:125 (ColumnLayout)
+      ui.Column
+        anchors.fill = parent
+        spacing = 6
+        # qml:FormatPickers.qml:129 (FieldX)
+        ui.FieldX
+          id = sizeEdit
+          Layout.fillWidth = true
+          placeholderText = "Size"
+          validator:
+            # qml:FormatPickers.qml:133 (IntValidator)
+            ui.IntValidator
+              bottom = 6
+              top = 200
+          selectByMouse = true
+          onAccepted = { var n = parseInt(text); if(n > 0) { pickers.setFont(function(x) { x.pixelSize = n }); sizePop.close() } }
+        # qml:FormatPickers.qml:137 (ListView)
+        ui.List
+          id = sizeList
+          # qml:FormatPickers.qml:139 (Momentum)
+          ui.Momentum
+            flick = sizeList
+          Layout.fillWidth = true
+          Layout.fillHeight = true
+          clip = true
+          model = sizePop.sizes
+          boundsBehavior = Flickable.StopAtBounds
+          ScrollBar.vertical:
+            # qml:FormatPickers.qml:145 (ScrollBar)
+            ui.ScrollBar
+          delegate:
+            # qml:FormatPickers.qml:146 (ItemDelegate)
+            ui.ItemDelegate
+              mut modelData: i64 = None
+              width = ListView.view.width - 8
+              height = Math.max(26, Math.min(modelData, 40) + 10)
+              hoverEnabled = true
+              background:
+                # qml:FormatPickers.qml:152 (Rectangle)
+                ui.Rect
+                  radius = 5
+                  color = parent.hovered ? Theme.hover :(modelData == = sizeButton.px ? Theme.accentSoft : "transparent")
+              contentItem:
+                # qml:FormatPickers.qml:153 (Text)
+                ui.Label
+                  text = modelData
+                  font.pixelSize = Math.min(modelData, 40)
+                  font.family = pickers.font.family
+                  color = Theme.text
+                  verticalAlignment = Text.AlignVCenter
+              onClicked = { var n = modelData; pickers.setFont(function(x) { x.pixelSize = n }); sizePop.close() }
+  # qml:FormatPickers.qml:168 (PickerButton)
+  ui.PickerButton
+    id = colorButton
+    Layout.preferredWidth = 40
+    showChevron = true
+    tip = "Text Colour"
+    label = ""
+    # qml:FormatPickers.qml:175 (Text)
+    ui.Label
+      x = 8
+      y = 3
+      text = "A"
+      font.pixelSize = 14
+      font.bold = true
+      color = Theme.text
+    # qml:FormatPickers.qml:176 (Rectangle)
+    ui.Rect
+      x = 6
+      y = 20
+      width = 14
+      height = 4
+      radius = 1
+      color = pickers.target ? pickers.target.cursorSelection.color : Theme.text
+      border.color = Theme.border
+    onClicked = colorPop.open()
+    # qml:FormatPickers.qml:178 (PickerPopup)
+    ui.PickerPopup
+      id = colorPop
+      y = parent.height + 3
+      width = grid.implicitWidth + 12
+      height = colorCol.implicitHeight + 12
+      hues: Any = [0, 25, 45, 60, 120, 165, 200, 220, 265, 300]
+      shades: Any = [0.92, 0.8, 0.65, 0.5, 0.38, 0.26]
+      # qml:FormatPickers.qml:186
+      def swatch col:Any row:Any -> Any
+        { if(col == = 0) return Qt.hsla(0, 0,[1, 0.85, 0.65, 0.45, 0.25, 0][row], 1) return Qt.hsla(hues[col - 1] / 360, 0.75, shades[row], 1) }
+      # qml:FormatPickers.qml:190 (ColumnLayout)
+      ui.Column
+        id = colorCol
+        anchors.fill = parent
+        spacing = 8
+        # qml:FormatPickers.qml:194 (Grid)
+        ui.Grid
+          id = grid
+          columns = 11
+          spacing = 3
+          # qml:FormatPickers.qml:198 (Repeater)
+          ui.List
+            model = 66
+            delegate:
+              # qml:FormatPickers.qml:200 (Rectangle)
+              ui.Rect
+                mut index: i64 = None
+                c: String = colorPop.swatch(index % 11, Math.floor(index / 11))
+                width = 20
+                height = 20
+                radius = 4
+                color = c
+                border.color = sw.containsMouse ? Theme.text : Qt.rgba(0, 0, 0, 0.12)
+                border.width = sw.containsMouse ? 2 : 1
+                # qml:FormatPickers.qml:207 (MouseArea)
+                ui.MouseArea
+                  id = sw
+                  anchors.fill = parent
+                  hoverEnabled = true
+                  cursorShape = Qt.PointingHandCursor
+                  onClicked = { pickers.target.cursorSelection.color = parent.c; colorPop.close(); pickers.target.forceActiveFocus() }
+        # qml:FormatPickers.qml:212 (RowLayout)
+        ui.Row
+          Layout.fillWidth = true
+          # qml:FormatPickers.qml:214 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Automatic"
+            onClicked = { pickers.target.cursorSelection.color = Theme.text; colorPop.close(); pickers.target.forceActiveFocus() }
+          # qml:FormatPickers.qml:215 (Item)
+          ui.Box
+            Layout.fillWidth = true
+          # qml:FormatPickers.qml:216 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Other Colour…"
+            onClicked = { colorPop.close(); colorDialog.selectedColor = pickers.target.cursorSelection.color; colorDialog.open() }
+    # qml:FormatPickers.qml:220 (ColorDialog)
+    ui.ColorDialog
+      id = colorDialog
+      title = "Text Colour"
+      onAccepted = { pickers.target.cursorSelection.color = selectedColor; pickers.target.forceActiveFocus() }
+  # qml:FormatPickers.qml:228 (ToolButtonX)
+  ui.ToolButtonX
+    id = tableButton
+    implicitWidth = 30
+    icon = "table"
+    tip = "Insert Table"
+    onClicked = { tablePop.rows = 0; tablePop.cols = 0; tablePop.open() }
+    # qml:FormatPickers.qml:234 (PickerPopup)
+    ui.PickerPopup
+      id = tablePop
+      y = parent.height + 3
+      focus = true
+      mut rows: i64 = 0
+      mut cols: i64 = 0
+      gridRows: i64 = Math.min(20, Math.max(8, rows + 1))
+      gridCols: i64 = Math.min(20, Math.max(8, cols + 1))
+      onRowsChanged = rowsField.text = rows > 0 ? String(rows) : ""
+      onColsChanged = colsField.text = cols > 0 ? String(cols) : ""
+      # qml:FormatPickers.qml:246
+      def insertTyped -> Any
+        { var r = parseInt(rowsField.text), c = parseInt(colsField.text) if(!(r > 0 and c > 0)) return pickers.insertTable(r, c) close() }
+      width = Math.max(tableGrid.implicitWidth, sizeRow.implicitWidth) + 12
+      height = tableGrid.implicitHeight + tableLabel.implicitHeight + sizeRow.implicitHeight + 26
+      # qml:FormatPickers.qml:254 (Column)
+      ui.Column
+        anchors.fill = parent
+        spacing = 6
+        # qml:FormatPickers.qml:257 (Grid)
+        ui.Grid
+          id = tableGrid
+          columns = tablePop.gridCols
+          spacing = 2
+          # qml:FormatPickers.qml:261 (Repeater)
+          ui.List
+            model = tablePop.gridRows * tablePop.gridCols
+            delegate:
+              # qml:FormatPickers.qml:263 (Rectangle)
+              ui.Rect
+                mut index: i64 = None
+                r: i64 = Math.floor(index / tablePop.gridCols) + 1
+                c: i64 = index % tablePop.gridCols + 1
+                width = 18
+                height = 18
+                radius = 2
+                color = r <= tablePop.rows and c <= tablePop.cols ? Theme.accentSoft : Theme.field
+                border.color = r <= tablePop.rows and c <= tablePop.cols ? Theme.accent : Theme.border
+                # qml:FormatPickers.qml:270 (MouseArea)
+                ui.MouseArea
+                  anchors.fill = parent
+                  hoverEnabled = true
+                  onEntered = { tablePop.rows = parent.r; tablePop.cols = parent.c }
+                  onClicked = { pickers.insertTable(parent.r, parent.c); tablePop.close() }
+        # qml:FormatPickers.qml:279 (Text)
+        ui.Label
+          id = tableLabel
+          width = parent.width
+          horizontalAlignment = Text.AlignHCenter
+          text = tablePop.rows ? tablePop.rows + " × " + tablePop.cols + " table" : "Choose a size, or type one"
+          color = Theme.secondary
+          font.pixelSize = 12
+        # qml:FormatPickers.qml:288 (Row)
+        ui.Row
+          id = sizeRow
+          anchors.horizontalCenter = parent.horizontalCenter
+          spacing = 6
+          # qml:FormatPickers.qml:292 (FieldX)
+          ui.FieldX
+            id = rowsField
+            width = 56
+            placeholderText = "Rows"
+            horizontalAlignment = TextInput.AlignHCenter
+            validator:
+              # qml:FormatPickers.qml:297 (IntValidator)
+              ui.IntValidator
+                bottom = 1
+                top = 1000
+            onAccepted = tablePop.insertTyped()
+          # qml:FormatPickers.qml:300 (Text)
+          ui.Label
+            text = "×"
+            color = Theme.secondary
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:FormatPickers.qml:301 (FieldX)
+          ui.FieldX
+            id = colsField
+            width = 56
+            placeholderText = "Cols"
+            horizontalAlignment = TextInput.AlignHCenter
+            validator:
+              # qml:FormatPickers.qml:306 (IntValidator)
+              ui.IntValidator
+                bottom = 1
+                top = 100
+            onAccepted = tablePop.insertTyped()
+          # qml:FormatPickers.qml:309 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Insert"
+            primary = true
+            anchors.verticalCenter = parent.verticalCenter
+            enabled = parseInt(rowsField.text) > 0 and parseInt(colsField.text) > 0
+            onClicked = tablePop.insertTyped()
+  # qml:FormatPickers.qml:321
+  def openPicker which:Any -> Any
+    { if(which == = "font") fontButton.clicked() else if(which == = "size") sizeButton.clicked() else if(which == = "color") colorButton.clicked() else if(which == = "table") { tableButton.clicked(); tablePop.rows = 3; tablePop.cols = 4 } else if(which == = "table-big") { tableButton.clicked(); tablePop.rows = 12; tablePop.cols = 9 } }
+  # qml:FormatPickers.qml:330
+  def insertTable rows:Any cols:Any -> Any
+    { var at = target.cursorPosition var html = ' < table border = "1" cellspacing = "0" cellpadding = "6" width = "100%" style = "border-collapse:collapse; border-color:#c8c8ce;" > ' for(var r = 0; r < rows; r + +) { html += "<tr>" for(var c = 0; c < cols; c + +) html += "<td>&nbsp;</td>" html += "</tr>" } html += "</table><p></p>" target.insert(at, html) target.forceActiveFocus() target.cursorPosition = at + 1 }

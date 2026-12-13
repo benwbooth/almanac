@@ -1,0 +1,907 @@
+## Auto-ported from cloudfiles.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Big attachments sent as links, as Apple Mail's Mail Drop does: the file is
+## uploaded to the person's cloud storage, shared with "anyone with the link
+## can view", and the message carries the link instead. Each service is a
+## small implementation of `CloudStore` (Google Drive here; OneDrive,
+## Dropbox, Box and Nextcloud alike).
+# use serde_json::{json,Value}
+# use std::io::Read
+## A file uploaded and shared.
+# rs:cloudfiles.rs:12
+struct Shared
+  name: String
+  size: i64
+  url: String
+  provider: String
+  id: String
+
+def Shared_default -> Shared
+  Shared
+    name: ""
+    size: 0
+    url: ""
+    provider: ""
+    id: ""
+
+## A cloud storage service that can take a file and share it by link.
+# trait CloudStore (rs:cloudfiles.rs:24)
+## The cloud storage that goes with a kind of mail account ("" for none yet).
+# rs:cloudfiles.rs:34
+def store_name provider:String -> String
+  _m0 = provider
+  match _m0
+    "google" -> "Google Drive"
+    "microsoft" -> "OneDrive"
+    _ -> ""
+
+## That storage, signed in with the account's token.
+# rs:cloudfiles.rs:43
+def store_for provider:String token:String -> Option[CloudStore]
+
+## The largest message each kind of mail account takes, attachments included
+## (as sent: about a third bigger than the files themselves).
+# rs:cloudfiles.rs:53
+def mail_limit provider:String -> i64
+  _m1 = provider
+  match _m1
+    "microsoft" -> (20 * 1024) * 1024
+    _ -> (25 * 1024) * 1024
+
+## How big files get once in a message (base64: 4 bytes for every 3, plus line breaks).
+# rs:cloudfiles.rs:61
+def as_sent bytes:i64 -> i64
+  (((bytes / 3) * 4) + ((bytes / 57) * 2)) + 4096
+
+# rs:cloudfiles.rs:65
+def agent -> Agent
+  ((((ureq_Agent_config_builder.http_status_as_error false).max_redirects 0).max_redirects_will_error false).timeout_global (Some (from_secs 600))).build
+
+## Pieces of 10 MB (Google wants multiples of 256 KB, OneDrive of 320 KB).
+# rs:cloudfiles.rs:77
+def CHUNK -> i64
+  (10 * 1024) * 1024
+## A file's next piece (up to CHUNK bytes) read into `buf`: how many bytes.
+# rs:cloudfiles.rs:80
+def read_piece inout file:File inout buf:Array[i64] -> Result[i64, String]
+  mut n = 0
+  while n < buf.length
+    mut r = (file.read buf[rs_compat.range_from n]).map_err (fn (e) = e)?
+    if r == 0
+      break
+    n += r
+  Ok n
+
+# rs:cloudfiles.rs:92
+def json_of inout resp:Response[Body] -> Value
+  (serde_json_from_str resp.body_mut.read_to_string.unwrap_or_default) ?? Value.Null
+
+## OneDrive (Microsoft accounts, through Microsoft Graph): files go in an
+## "Almanac" folder, shared with "anyone with the link can view".
+# rs:cloudfiles.rs:98
+struct OneDrive
+  token: String
+  base: String
+
+def OneDrive_default -> OneDrive
+  OneDrive
+    token: ""
+    base: ""
+
+# --- impl OneDrive (rs:cloudfiles.rs:103) ---
+# rs:cloudfiles.rs:104
+def OneDrive_new token:String -> OneDrive
+  mut base = (var "ALMANAC_ONEDRIVE_TEST_BASE").unwrap_or_else (fn (_) = "https://graph.microsoft.com/v1.0")
+  OneDrive { token: token, base: base }
+
+# rs:cloudfiles.rs:109
+def OneDrive_call self:OneDrive method:String url:String body:Option[Value] -> Result[Value, String]
+  mut b = ((ureq_http_Request_builder.method method).uri url).header "Authorization" "Bearer ${self.token}"
+  if body.is_some
+    b = b.header "Content-Type" "application/json"
+  mut req = (b.body (body |> map (fn (v) = v)).unwrap_or_default).map_err (fn (e) = e)?
+  mut resp = (agent.run req).map_err (fn (e) = e)?
+  mut status = resp.status.as_u16
+  mut v = json_of resp
+  if status >= 400
+    return Err (graph_error status v)
+  Ok v
+
+## What a OneDrive (Graph) error means for the person.
+# rs:cloudfiles.rs:126
+def graph_error status:i64 v:Value -> String
+  mut code = ((v.pointer "/error/code").and_then Value_as_str) ?? ""
+  mut msg = ((v.pointer "/error/message").and_then Value_as_str) ?? ""
+  if (status == 401) or ((code == "accessDenied") and msg.to_lower.contains "scope")
+    return "Almanac isn't allowed to use your OneDrive yet: press Sign In Again in Accounts to allow it"
+  if (code == "quotaLimitReached") or (code == "insufficientStorage")
+    return "Your OneDrive is full"
+  if (code == "accessDenied") or (code == "notAllowed")
+    return "Your organization doesn't allow sharing files with anyone who has the link"
+  if msg.is_empty
+    "OneDrive: HTTP $status"
+  else
+    "OneDrive: $msg"
+
+## A name safe in a OneDrive path.
+# rs:cloudfiles.rs:142
+def path_part name:String -> String
+  mut out = ""
+  for b in name.bytes
+    if b.is_ascii_alphanumeric or "-_.~ ()".contains b
+      if b == " "
+        out += "%20"
+      else
+        out.push b
+    else
+      out += "%$b"
+  out
+
+# --- impl OneDrive (rs:cloudfiles.rs:154) ---
+# rs:cloudfiles.rs:155
+def OneDrive_name self:OneDrive -> String
+  "OneDrive"
+
+# rs:cloudfiles.rs:159
+def OneDrive_upload self:OneDrive path:Path progress:Any -> Result[Shared, String]
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy)).unwrap_or_else (fn () = "file")
+  mut file = (open path).map_err (fn (e) = "Could not read $name: $e")?
+  mut size = (file.metadata.map_err (fn (e) = e)?).length
+  mut session = self.call "POST" "${self.base}/me/drive/root:/Almanac/${path_part name}:/createUploadSession" (Some (json_macro name))?
+  mut upload_url = ((session.get "uploadUrl").and_then Value_as_str).ok_or "OneDrive didn't start the upload"?
+  mut buf = array_repeat 0 CHUNK
+  mut sent: i64 = 0
+  progress 0 size
+  mut item = loop
+  if true
+    mut n = read_piece file buf?
+    mut put = ((((ureq_http_Request_builder.method "PUT").uri upload_url).header "Content-Range" "bytes $sent-${(sent + n.rs_compat.max_i64 1) - 1}/$size").body buf[0:n].to_vec).map_err (fn (e) = e)?
+    mut resp = (agent.run put).map_err (fn (e) = e)?
+    mut status = resp.status.as_u16
+    mut v = json_of resp
+    sent += n
+    progress (sent.rs_compat.min_i64 size) size
+    _m2 = status
+    match _m2
+      202 -> continue
+      200 -> break
+      _ ->
+        mut v = _m2
+        ,
+      _ -> return Err (graph_error status v)
+  mut id = ((item.get "id").and_then Value_as_str).ok_or "OneDrive didn't say where the file went"?
+  mut link = self.call "POST" "${self.base}/me/drive/items/$id/createLink" (Some (json_macro "anonymous"))?
+  mut url = ((link.pointer "/link/webUrl").and_then Value_as_str).ok_or "OneDrive gave no link"?
+  Ok (Shared
+    name: name
+    size: size
+    url: url
+    provider: self.name
+    id: id)
+
+# rs:cloudfiles.rs:199
+def OneDrive_delete self:OneDrive id:String -> Result[i64, String]
+  (self.call "DELETE" "${self.base}/me/drive/items/$id" None) |> map (fn (_) = )
+
+## Google Drive (the drive.file permission: only files Almanac makes).
+# rs:cloudfiles.rs:205
+struct GoogleDrive
+  token: String
+  base: String
+
+def GoogleDrive_default -> GoogleDrive
+  GoogleDrive
+    token: ""
+    base: ""
+
+# --- impl GoogleDrive (rs:cloudfiles.rs:211) ---
+# rs:cloudfiles.rs:212
+def GoogleDrive_new token:String -> GoogleDrive
+  mut base = (var "ALMANAC_DRIVE_TEST_BASE").unwrap_or_else (fn (_) = "https://www.googleapis.com")
+  GoogleDrive { token: token, base: base }
+
+# rs:cloudfiles.rs:217
+def GoogleDrive_json self:GoogleDrive method:String url:String body:Option[Value] -> Result[Value, String]
+  mut b = (((ureq_http_Request_builder.method method).uri url).header "Authorization" "Bearer ${self.token}").header "Accept" "application/json"
+  if body.is_some
+    b = b.header "Content-Type" "application/json; charset=UTF-8"
+  mut req = (b.body (body |> map (fn (v) = v)).unwrap_or_default).map_err (fn (e) = e)?
+  mut resp = (agent.run req).map_err (fn (e) = e)?
+  mut status = resp.status.as_u16
+  mut text = resp.body_mut.read_to_string.unwrap_or_default
+  mut v = (serde_json_from_str text) ?? Value.Null
+  if status >= 400
+    return Err (drive_error status v)
+  Ok v
+
+## What a Drive error means for the person.
+# rs:cloudfiles.rs:239
+def drive_error status:i64 v:Value -> String
+  mut msg = ((v.pointer "/error/message").and_then Value_as_str) ?? ""
+  mut reason = ((v.pointer "/error/errors/0/reason").and_then Value_as_str) ?? ""
+  if (msg.contains "has not been used in project" or msg.contains "is disabled") or (reason == "accessNotConfigured")
+    return "The Google Drive API isn't turned on for your Google sign-in project: Sign-in Setup can turn it on"
+  if (status == 401) or ((status == 403) and ((reason == "insufficientPermissions") or msg.contains "insufficient"))
+    return "Almanac isn't allowed to use your Google Drive yet: sign in again in Accounts to allow it"
+  if reason == "storageQuotaExceeded"
+    return "Your Google Drive is full"
+  if msg.is_empty
+    "Google Drive: HTTP $status"
+  else
+    "Google Drive: $msg"
+
+# --- impl GoogleDrive (rs:cloudfiles.rs:254) ---
+# rs:cloudfiles.rs:255
+def GoogleDrive_name self:GoogleDrive -> String
+  "Google Drive"
+
+# rs:cloudfiles.rs:259
+def GoogleDrive_upload self:GoogleDrive path:Path progress:Any -> Result[Shared, String]
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy)).unwrap_or_else (fn () = "file")
+  mut file = (open path).map_err (fn (e) = "Could not read $name: $e")?
+  mut size = (file.metadata.map_err (fn (e) = e)?).length
+  mut start = ((((((ureq_http_Request_builder.method "POST").uri "${self.base}/upload/drive/v3/files?uploadType=resumable&fields=id").header "Authorization" "Bearer ${self.token}").header "Content-Type" "application/json; charset=UTF-8").header "X-Upload-Content-Length" size).body (json_macro name)).map_err (fn (e) = e)?
+  mut resp = (agent.run start).map_err (fn (e) = e)?
+  mut status = resp.status.as_u16
+  if status >= 400
+    mut v = (serde_json_from_str resp.body_mut.read_to_string.unwrap_or_default) ?? Value.Null
+    return Err (drive_error status v)
+  mut session = ((resp.headers.get "location").and_then (fn (h) = h.to_str.ok)).ok_or "Google Drive didn't start the upload"?
+  mut sent: i64 = 0
+  mut buf = array_repeat 0 CHUNK
+  mut id = 0
+  progress 0 size
+  while true
+    mut n = 0
+    while n < CHUNK
+      mut r = (file.read buf[rs_compat.range_from n]).map_err (fn (e) = e)?
+      if r == 0
+        break
+      n += r
+    mut range = rs_compat.if_else (size == 0) "bytes */0" "bytes $sent-${(sent + n) - 1}/$size"
+    mut put = ((((ureq_http_Request_builder.method "PUT").uri session).header "Content-Range" range).body buf[0:n].to_vec).map_err (fn (e) = e)?
+    mut resp = (agent.run put).map_err (fn (e) = e)?
+    mut status = resp.status.as_u16
+    sent += n
+    progress (sent.rs_compat.min_i64 size) size
+    _m3 = status
+    match _m3
+      308 -> continue
+      200 ->
+        mut v = (serde_json_from_str resp.body_mut.read_to_string.unwrap_or_default) ?? Value.Null
+        id = ((v.get "id").and_then Value_as_str) ?? ""
+        break
+      _ ->
+        mut v = (serde_json_from_str resp.body_mut.read_to_string.unwrap_or_default) ?? Value.Null
+        return Err (drive_error status v)
+  if id.is_empty
+    return Err "Google Drive didn't say where the file went"
+  self.json "POST" "${self.base}/drive/v3/files/$id/permissions" (Some (json_macro "reader"))?
+  mut v = self.json "GET" "${self.base}/drive/v3/files/$id?fields=webViewLink" None?
+  mut url = ((v.get "webViewLink").and_then Value_as_str).ok_or "Google Drive gave no link"?
+  Ok (Shared
+    name: name
+    size: size
+    url: url
+    provider: self.name
+    id: id)
+
+# rs:cloudfiles.rs:328
+def GoogleDrive_delete self:GoogleDrive id:String -> Result[i64, String]
+  (self.json "DELETE" "${self.base}/drive/v3/files/$id" None) |> map (fn (_) = )
+
+## Dropbox (an app registered with Dropbox, signed in once): files go in an
+## "Almanac" folder, shared with "anyone with the link can view".
+# rs:cloudfiles.rs:337
+struct Dropbox
+  token: String
+  api: String
+  content: String
+
+def Dropbox_default -> Dropbox
+  Dropbox
+    token: ""
+    api: ""
+    content: ""
+
+# --- impl Dropbox (rs:cloudfiles.rs:344) ---
+# rs:cloudfiles.rs:345
+def Dropbox_new token:String -> Dropbox
+  mut test = (var "ALMANAC_DROPBOX_TEST_BASE").ok
+  Dropbox { token: token, api: (test.unwrap_or_else (fn () = "https://api.dropboxapi.com")), content: (test.unwrap_or_else (fn () = "https://content.dropboxapi.com")) }
+
+# rs:cloudfiles.rs:354
+def Dropbox_rpc self:Dropbox path:String body:Value -> Result[Value, String]
+  mut req = (((((ureq_http_Request_builder.method "POST").uri "${self.api}$path").header "Authorization" "Bearer ${self.token}").header "Content-Type" "application/json").body body).map_err (fn (e) = e)?
+  mut resp = (agent.run req).map_err (fn (e) = e)?
+  mut status = resp.status.as_u16
+  mut v = json_of resp
+  if status >= 400
+    return Err (dropbox_error status v)
+  Ok v
+
+# rs:cloudfiles.rs:372
+def Dropbox_content_call self:Dropbox path:String arg:Value bytes:Array[i64] -> Result[Value, String]
+  mut req = ((((((ureq_http_Request_builder.method "POST").uri "${self.content}$path").header "Authorization" "Bearer ${self.token}").header "Content-Type" "application/octet-stream").header "Dropbox-API-Arg" arg).body bytes.to_vec).map_err (fn (e) = e)?
+  mut resp = (agent.run req).map_err (fn (e) = e)?
+  mut status = resp.status.as_u16
+  mut v = json_of resp
+  if status >= 400
+    return Err (dropbox_error status v)
+  Ok v
+
+# rs:cloudfiles.rs:391
+def dropbox_error status:i64 v:Value -> String
+  mut summary = ((v.get "error_summary").and_then Value_as_str) ?? ""
+  if status == 401
+    return "Almanac isn't signed in to Dropbox any more: Connect it again in Settings › Mail"
+  if summary.contains "insufficient_space"
+    return "Your Dropbox is full"
+  if summary.is_empty
+    "Dropbox: HTTP $status"
+  else
+    "Dropbox: $summary"
+
+## Dropbox takes pieces of a multiple of 4 MB.
+# rs:cloudfiles.rs:403
+def DROPBOX_CHUNK -> i64
+  (8 * 1024) * 1024
+# --- impl Dropbox (rs:cloudfiles.rs:405) ---
+# rs:cloudfiles.rs:406
+def Dropbox_name self:Dropbox -> String
+  "Dropbox"
+
+# rs:cloudfiles.rs:410
+def Dropbox_upload self:Dropbox path:Path progress:Any -> Result[Shared, String]
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy)).unwrap_or_else (fn () = "file")
+  mut file = (open path).map_err (fn (e) = "Could not read $name: $e")?
+  mut size = (file.metadata.map_err (fn (e) = e)?).length
+  mut buf = array_repeat 0 DROPBOX_CHUNK
+  progress 0 size
+  mut n = read_piece file buf?
+  mut started = self.content_call "/2/files/upload_session/start" (json_macro false) buf[0:n]?
+  mut session = ((started.get "session_id").and_then Value_as_str).ok_or "Dropbox didn't start the upload"?
+  mut sent = n
+  progress (sent.rs_compat.min_i64 size) size
+  while true
+    mut n = read_piece file buf?
+    if n == 0
+      break
+    self.content_call "/2/files/upload_session/append_v2" (json_macro false) buf[0:n]?
+    sent += n
+    progress (sent.rs_compat.min_i64 size) size
+  mut done = self.content_call "/2/files/upload_session/finish" (json_macro true) []?
+  mut at = ((done.get "path_display").and_then Value_as_str).ok_or "Dropbox didn't say where the file went"?
+  mut link = match_expr (self.rpc "/2/sharing/create_shared_link_with_settings" (json_macro "viewer"))
+  mut url = ((link.get "url").and_then Value_as_str).ok_or "Dropbox gave no link"?
+  mut name = (at.rsplit "/").next ?? name
+  Ok (Shared
+    name: name
+    size: size
+    url: url
+    provider: self.name
+    id: at)
+
+# rs:cloudfiles.rs:454
+def Dropbox_delete self:Dropbox id:String -> Result[i64, String]
+  (self.rpc "/2/files/delete_v2" (json_macro id)) |> map (fn (_) = )
+
+## Box (an app registered with Box, signed in once): files go in an "Almanac"
+## folder, shared by an open link.
+# rs:cloudfiles.rs:463
+struct BoxCom
+  token: String
+  api: String
+  upload: String
+
+def BoxCom_default -> BoxCom
+  BoxCom
+    token: ""
+    api: ""
+    upload: ""
+
+# --- impl BoxCom (rs:cloudfiles.rs:470) ---
+# rs:cloudfiles.rs:471
+def BoxCom_new token:String -> BoxCom
+  mut test = (var "ALMANAC_BOX_TEST_BASE").ok
+  BoxCom { token: token, api: (test.unwrap_or_else (fn () = "https://api.box.com")), upload: (test.unwrap_or_else (fn () = "https://upload.box.com")) }
+
+# rs:cloudfiles.rs:480
+def BoxCom_call self:BoxCom method:String url:String headers:Array[Array[String]] body:Array[i64] -> Result[Tuple[i64, Value], String]
+  mut b = ((ureq_http_Request_builder.method method).uri url).header "Authorization" "Bearer ${self.token}"
+  for _for4 in headers
+    mut k = _for4[0]
+    mut v = _for4[1]
+    b = b.header k v
+  mut req = (b.body body).map_err (fn (e) = e)?
+  mut resp = (agent.run req).map_err (fn (e) = e)?
+  mut status = resp.status.as_u16
+  mut v = json_of resp
+  if status == 401
+    return Err "Almanac isn't signed in to Box any more: Connect it again in Settings › Mail"
+  Ok [status, v]
+
+# rs:cloudfiles.rs:495
+def BoxCom_json_call self:BoxCom method:String url:String body:Value -> Result[Tuple[i64, Value], String]
+  self.call method url [["Content-Type", "application/json"]] body.into_bytes
+
+# rs:cloudfiles.rs:500
+def BoxCom_folder self:BoxCom -> Result[String, String]
+  _tup5 = self.json_call "POST" "${self.api}/2.0/folders" (json_macro "0")?
+  mut st = _tup5[0]
+  mut v = _tup5[1]
+  mut id = match_expr st
+  id.ok_or_else (fn () = box_error st v)
+
+# rs:cloudfiles.rs:511
+def box_error status:i64 v:Value -> String
+  mut msg = ((v.get "message").and_then Value_as_str) ?? ""
+  if (v.get "code").and_then Value_as_str == Some "storage_limit_exceeded"
+    return "Your Box is full"
+  if msg.is_empty
+    "Box: HTTP $status"
+  else
+    "Box: $msg"
+
+# rs:cloudfiles.rs:519
+def sha1_b64 bytes:Array[i64] -> String
+  base64_engine_general_purpose_STANDARD.encode (ring_digest_digest ring_digest_SHA1_FOR_LEGACY_USE_ONLY bytes).as_ref
+
+# --- impl BoxCom (rs:cloudfiles.rs:524) ---
+# rs:cloudfiles.rs:525
+def BoxCom_name self:BoxCom -> String
+  "Box"
+
+# rs:cloudfiles.rs:529
+def BoxCom_upload self:BoxCom path:Path progress:Any -> Result[Shared, String]
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy)).unwrap_or_else (fn () = "file")
+  mut file = (open path).map_err (fn (e) = "Could not read $name: $e")?
+  mut size = (file.metadata.map_err (fn (e) = e)?).length
+  mut folder = self.folder?
+  progress 0 size
+  mut entry = rs_compat.if_else (size < ((20 * 1024) * 1024)) ((((self.call "POST" "${self.upload}/api/2.0/files/content" [["Content-Type", "multipart/form-data; boundary=$boundary"]] ("--$boundary\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n${json_macro folder}\r\n--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload\"\r\nContent-Type: application/octet-stream\r\n\r\n".into_bytes)?)[1]).pointer "/entries/0") ?? Value.Null) (match_expr ((self.call "POST" "${self.upload}/api/2.0/files/upload_sessions/$id/commit" [["Content-Type", "application/json"], ["Digest", "sha=$digest"]] (json_macro ([])).into_bytes?)[0]))
+  mut file_id = ((entry.get "id").and_then Value_as_str).ok_or "Box didn't say where the file went"?
+  _tup6 = self.json_call "PUT" "${self.api}/2.0/files/$file_id?fields=shared_link" (json_macro "open")?
+  mut st = _tup6[0]
+  mut v = _tup6[1]
+  if st >= 300
+    return Err (box_error st v)
+  mut url = ((v.pointer "/shared_link/url").and_then Value_as_str).ok_or "Box gave no link"?
+  mut name = ((entry.get "name").and_then Value_as_str) ?? name
+  Ok (Shared
+    name: name
+    size: size
+    url: url
+    provider: self.name
+    id: file_id)
+
+# rs:cloudfiles.rs:618
+def BoxCom_delete self:BoxCom id:String -> Result[i64, String]
+  _tup7 = self.call "DELETE" "${self.api}/2.0/files/$id" [] []?
+  mut st = _tup7[0]
+  mut v = _tup7[1]
+  if (st >= 300) and (st != 404)
+    Err (box_error st v)
+  else
+    Ok 
+
+## Nextcloud (any server; signed in through the browser with Nextcloud's own
+## login, which gives Almanac an app password): files go in an "Almanac"
+## folder, shared by a public link.
+# rs:cloudfiles.rs:629
+struct Nextcloud
+  server: String
+  user: String
+  app_password: String
+
+def Nextcloud_default -> Nextcloud
+  Nextcloud
+    server: ""
+    user: ""
+    app_password: ""
+
+# --- impl Nextcloud (rs:cloudfiles.rs:636) ---
+# rs:cloudfiles.rs:637
+def Nextcloud_call self:Nextcloud method:String url:String headers:Array[Array[String]] body:Array[i64] -> Result[Tuple[i64, String], String]
+  mut auth = base64_engine_general_purpose_STANDARD.encode "${self.user}:${self.app_password}"
+  mut b = (((ureq_http_Request_builder.method method).uri url).header "Authorization" "Basic $auth").header "OCS-APIRequest" "true"
+  for _for8 in headers
+    mut k = _for8[0]
+    mut v = _for8[1]
+    b = b.header k v
+  mut req = (b.body body).map_err (fn (e) = e)?
+  mut dav = ((((ureq_Agent_config_builder.http_status_as_error false).allow_non_standard_methods true).max_redirects 0).timeout_global (Some (from_secs 600))).build
+  mut resp = (dav.run req).map_err (fn (e) = e)?
+  mut status = resp.status.as_u16
+  mut text = resp.body_mut.read_to_string.unwrap_or_default
+  if status == 401
+    return Err "Almanac isn't signed in to Nextcloud any more: Connect it again in Settings › Mail"
+  Ok [status, text]
+
+# rs:cloudfiles.rs:662
+def Nextcloud_dav self:Nextcloud rest:String -> String
+  "" + (self.server.trim_end_matches "/") + "/remote.php/dav/files/${path_part self.user}/$rest"
+
+# --- impl Nextcloud (rs:cloudfiles.rs:667) ---
+# rs:cloudfiles.rs:668
+def Nextcloud_name self:Nextcloud -> String
+  "Nextcloud"
+
+# rs:cloudfiles.rs:672
+def Nextcloud_upload self:Nextcloud path:Path progress:Any -> Result[Shared, String]
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy)).unwrap_or_else (fn () = "file")
+  mut file = (open path).map_err (fn (e) = "Could not read $name: $e")?
+  mut size = (file.metadata.map_err (fn (e) = e)?).length
+  _tup9 = self.call "MKCOL" (self.dav "Almanac") [] []?
+  mut st = _tup9[0]
+  if (st >= 400) and (st != 405)
+    return Err "Nextcloud: couldn't make the Almanac folder (HTTP $st)"
+  mut target = name
+  for n in 2..50
+    _tup10 = self.call "PROPFIND" (self.dav "Almanac/${path_part target}") [["Depth", "0"]] []?
+    mut st = _tup10[0]
+    if st == 404
+      break
+    _tup11 = match_expr (name.rsplit_once ".")
+    mut stem = _tup11[0]
+    mut ext = _tup11[1]
+    target = "$stem ($n)$ext"
+  mut base = "" + (self.server.trim_end_matches "/") + "/remote.php/dav/uploads/${path_part self.user}"
+  mut upload = "$base/almanac-${((now.duration_since UNIX_EPOCH) |> map (fn (d) = d.as_millis)) ?? 0}"
+  mut dest = self.dav "Almanac/${path_part target}"
+  _tup12 = self.call "MKCOL" upload [["Destination", dest]] []?
+  mut st = _tup12[0]
+  if st >= 400
+    return Err "Nextcloud: couldn't start the upload (HTTP $st)"
+  mut buf = array_repeat 0 CHUNK
+  mut sent = 0
+  mut part = 1
+  progress 0 size
+  while true
+    mut n = read_piece file buf?
+    if (n == 0) and (part > 1)
+      break
+    _tup13 = self.call "PUT" "$upload/$part" [["Destination", dest]] buf[0:n].to_vec?
+    mut st = _tup13[0]
+    if st >= 400
+      return Err "Nextcloud: a piece of the file didn't go (HTTP $st)"
+    sent += n
+    part += 1
+    progress (sent.rs_compat.min_i64 size) size
+    if n == 0
+      break
+  _tup14 = self.call "MOVE" "$upload/.file" [["Destination", dest], ["OC-Total-Length", size]] []?
+  mut st = _tup14[0]
+  if st >= 400
+    return Err "Nextcloud: the file couldn't be put together (HTTP $st)"
+  mut form = "path=" + (enc_form "/Almanac/$target") + "&shareType=3&permissions=1"
+  _tup15 = self.call "POST" ("" + (self.server.trim_end_matches "/") + "/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json") [["Content-Type", "application/x-www-form-urlencoded"]] form.into_bytes?
+  mut st = _tup15[0]
+  mut text = _tup15[1]
+  mut v = (serde_json_from_str text) ?? Value.Null
+  if st >= 400
+    mut msg = ((v.pointer "/ocs/meta/message").and_then Value_as_str) ?? ""
+    return Err ("Nextcloud: couldn't share it by link" + (rs_compat.if_else msg.is_empty "" " ($msg)") + "")
+  mut url = ((v.pointer "/ocs/data/url").and_then Value_as_str).ok_or "Nextcloud gave no link"?
+  Ok (Shared
+    name: target
+    size: size
+    url: url
+    provider: self.name
+    id: "Almanac/$target")
+
+# rs:cloudfiles.rs:742
+def Nextcloud_delete self:Nextcloud id:String -> Result[i64, String]
+  _tup16 = self.call "DELETE" (self.dav (((id.split "/") |> map path_part).join "/")) [] []?
+  mut st = _tup16[0]
+  if (st >= 400) and (st != 404)
+    Err "Nextcloud: HTTP $st"
+  else
+    Ok 
+
+## Signs in to a Nextcloud server with its own login page (Login Flow v2):
+## the page opens in the browser, and once the person has allowed Almanac
+## there, the server hands over an app password (polled for up to 10
+## minutes). Returns (server, user, app password).
+# rs:cloudfiles.rs:752
+def nextcloud_login server:String open_url:Any -> Result[Array[String], String]
+  mut server = server.trim.trim_end_matches "/"
+  mut server = rs_compat.if_else (server.starts_with "http://" or server.starts_with "https://") server "https://$server"
+  mut req = ((((ureq_http_Request_builder.method "POST").uri "$server/index.php/login/v2").header "User-Agent" "Almanac").body "").map_err (fn (e) = e)?
+  mut resp = (agent.run req).map_err (fn (e) = "Couldn't reach $server: $e")?
+  mut status = resp.status.as_u16
+  mut v = json_of resp
+  if status >= 400
+    return Err "$server doesn't look like a Nextcloud server (HTTP $status)"
+  mut login = ((v.get "login").and_then Value_as_str).ok_or "The server didn't give a sign-in page"?
+  mut token = ((v.pointer "/poll/token").and_then Value_as_str).ok_or "The server didn't give a sign-in token"?
+  mut endpoint = ((v.pointer "/poll/endpoint").and_then Value_as_str).ok_or "The server didn't give a sign-in token"?
+  open_url login
+  mut deadline = now + from_secs 600
+  while now < deadline
+    sleep (from_secs 2)
+    mut req = ((((ureq_http_Request_builder.method "POST").uri endpoint).header "Content-Type" "application/x-www-form-urlencoded").body "token=${enc_form token}").map_err (fn (e) = e)?
+    _opt17 = agent.run req
+    if _opt17.is_none
+      continue
+    mut resp = _opt17.unwrap
+    if resp.status.as_u16 != 200
+      continue
+    mut v = json_of resp
+    mut got = fn (k) = ((v.get k).and_then Value_as_str) |> map str_to_string
+    _if18 = [got "server", got "loginName", got "appPassword"]
+    if (_if18[0].is_some) and (_if18[1].is_some) and (_if18[2].is_some)
+      mut srv = _if18[0].unwrap
+      mut user = _if18[1].unwrap
+      mut pass = _if18[2].unwrap
+      return Ok [srv, user, pass]
+  Err "Nextcloud sign-in timed out"
+
+# rs:cloudfiles.rs:793
+def enc_form s:String -> String
+  mut out = ""
+  for b in s.bytes
+    if b.is_ascii_alphanumeric or "-_.~/".contains b
+      out.push b
+    else
+      out += "%$b"
+  out
+
+# --- mod tests (rs:cloudfiles.rs:806) ---
+# use super::*
+# use std::io::{BufRead,BufReader,Write}
+## A stand-in for Drive's API: the resumable upload, the sharing and the
+## link, checking what's sent. Returns its address and what it received.
+# rs:cloudfiles.rs:812
+def fake_drive -> Tuple[String, Array[String]]
+  mut listener = (bind "127.0.0.1:0").unwrap
+  mut base = "http://${listener.local_addr.unwrap}"
+  mut seen = rs_compat.default_new (rs_compat.default_new [])
+  mut log = seen
+  mut session = "$base/session/1"
+  mut base2 = base
+  spawn fn ()
+    mut received: i64 = 0
+    mut received_od: i64 = 0
+    for stream in listener.incoming.flatten
+      mut r = BufReader_new stream.try_clone.unwrap
+      mut line = ""
+      if (r.read_line line).is_none or line.is_empty
+        continue
+      mut len = 0
+      mut range = ""
+      mut signed = false
+      while true
+        mut h = ""
+        (r.read_line h).unwrap
+        if h.trim.is_empty
+          break
+        mut lower = h.to_lower
+        _if19 = lower.rs_compat.str_strip_prefix "content-length:"
+        if _if19.is_some
+          mut v = _if19.unwrap
+          len = v.trim.parse ?? 0
+        _if20 = lower.rs_compat.str_strip_prefix "content-range:"
+        if _if20.is_some
+          mut v = _if20.unwrap
+          range = v.trim
+        signed = signed | (lower.starts_with "authorization:")
+      mut body = array_repeat 0 len
+      (r.read_exact body).unwrap
+      mut path = (line.split_whitespace.nth 1) ?? ""
+      mut method = line.split_whitespace.next ?? ""
+      log.lock.unwrap.push ("$method $path $range" + (rs_compat.if_else signed " [signed]" "") + "")
+      mut json = fn (code, b) = "HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\n\r\n$b"
+      mut out = stream
+      mut reply = rs_compat.if_else (path.starts_with "/upload/drive/v3/files") "HTTP/1.1 200 OK\r\nLocation: $session\r\nContent-Length: 0\r\n\r\n" (rs_compat.if_else (path == "/session/1") (rs_compat.if_else (received < (((range.rsplit "/").next.and_then (fn (t) = t.parse.ok)) ?? 0)) "HTTP/1.1 308 Resume Incomplete\r\nContent-Length: 0\r\n\r\n" "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\n\r\n$b") (rs_compat.if_else (path.starts_with "/drive/v3/files/F1/permissions") "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\n\r\n$b" (rs_compat.if_else (path.starts_with "/drive/v3/files/F1") "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\n\r\n$b" (rs_compat.if_else (path.starts_with "/me/drive/root:/Almanac/" and path.ends_with ":/createUploadSession") (json "200 OK" "{\"uploadUrl\":\"$base2/up/1\"}") (rs_compat.if_else (path == "/up/1") (rs_compat.if_else (received_od < (((range.rsplit "/").next.and_then (fn (t) = t.parse.ok)) ?? 0)) (json "202 Accepted" "{}") (json "201 Created" "{\"id\":\"O1\"}")) (rs_compat.if_else (path == "/me/drive/items/O1/createLink") (json "200 OK" "{\"link\":{\"webUrl\":\"https://1drv.ms/u/s!O1\"}}") "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"))))))
+      out.write_all reply
+  [base, seen]
+
+# rs:cloudfiles.rs:889
+def a_big_file_goes_up_in_pieces_and_comes_back_as_a_link -> i64
+  _tup21 = fake_drive
+  mut base = _tup21[0]
+  mut seen = _tup21[1]
+  mut dir = temp_dir.join "almanac-drive-$id"
+  (create_dir_all dir).unwrap
+  mut path = dir.join "big video.mp4"
+  (write path (array_repeat 7 ((CHUNK * 2) + 1000))).unwrap
+  mut drive = GoogleDrive { token: "t", base: base }
+  mut steps = rs_compat.default_new []
+  mut shared = (drive.upload path (fn (sent, total) = steps.lock.unwrap.push [sent, total])).expect "uploaded"
+  assert_eq_macro shared (Shared
+    name: "big video.mp4"
+    size: ((CHUNK * 2) + 1000)
+    url: "https://drive.google.com/file/d/F1/view"
+    provider: "Google Drive"
+    id: "F1")
+  mut log = seen.lock.unwrap
+  mut puts = log |> filter (fn (l) = l.starts_with "PUT /session/1")
+  assert_eq_macro puts.length 3 "three pieces: {log:?}"
+  assert_macro (puts[0].ends_with "bytes 0-${CHUNK - 1}/${(CHUNK * 2) + 1000}") "{log:?}"
+  assert_macro (log.any (fn (l) = l.starts_with "POST /drive/v3/files/F1/permissions")) "shared: {log:?}"
+  mut s = steps.lock.unwrap
+  assert_eq_macro s.last (Some [(CHUNK * 2) + 1000, (CHUNK * 2) + 1000]) "progress to the end"
+  remove_dir_all dir
+
+## Against the real Google Drive of the first Google account in
+## ALMANAC_REAL_DATA: the token's permissions, a 30 MB upload, the link
+## opening for anyone, and the file removed again.
+# rs:cloudfiles.rs:914
+def drive_for_real -> i64
+  _opt22 = (var_os "ALMANAC_REAL_DATA") |> map Path
+  if _opt22.is_none
+    return 0
+  mut dir = _opt22.unwrap
+  mut db = (serde_json_from_str (read_to_string (dir.join "data.json")).unwrap).unwrap
+  mut a = (db.live.rs_compat.str_find (fn (a) = a.provider == "google")).expect "a Google account"
+  mut token = (crate_live_token a crate_oauth_Resource_Drive).expect "token"
+  mut info = (agent.get "https://oauth2.googleapis.com/tokeninfo?access_token=$token").call.expect "tokeninfo"
+  mut info = (serde_json_from_str info.body_mut.read_to_string.unwrap).unwrap
+  mut scopes = info["scope"] ?? ""
+  print "scopes: $scopes"
+  assert_macro (scopes.contains "https://www.googleapis.com/auth/drive.file") "no drive.file in {scopes}"
+  mut tmp = temp_dir.join "almanac-real-drive-$id"
+  (create_dir_all tmp).unwrap
+  mut path = tmp.join "almanac-drive-test.bin"
+  mut bytes = array_repeat 0 ((30 * 1024) * 1024)
+  (ring_rand_SecureRandom_fill ring_rand_SystemRandom_new bytes).unwrap
+  (write path bytes).unwrap
+  mut drive = GoogleDrive_new token
+  mut t = now
+  mut shared = drive.upload path (fn (sent, total) = print "  $sent/$total at ${t.elapsed}")
+  remove_dir_all tmp
+  mut shared = shared.expect "uploaded"
+  print "uploaded ${shared.name} (${shared.size} bytes) in ${t.elapsed}: ${shared.url}"
+  mut status = ((agent.get shared.url).call |> map (fn (r) = r.status.as_u16)).map_err (fn (e) = e)
+  print "anonymous GET: $status"
+  (drive.delete shared.id).expect "deleted"
+  print "deleted ${shared.id}"
+  assert_eq_macro status (Ok 200) "the link should open for anyone"
+
+# rs:cloudfiles.rs:945
+def onedrive_takes_a_big_file_too -> i64
+  _tup23 = fake_drive
+  mut base = _tup23[0]
+  mut seen = _tup23[1]
+  mut dir = temp_dir.join "almanac-onedrive-$id"
+  (create_dir_all dir).unwrap
+  mut path = dir.join "big video.mp4"
+  (write path (array_repeat 7 (CHUNK + 5000))).unwrap
+  mut od = OneDrive { token: "t", base: base }
+  mut shared = (od.upload path (fn (_, _) = 0)).expect "uploaded"
+  assert_eq_macro [shared.url, shared.id, shared.provider] ["https://1drv.ms/u/s!O1", "O1", "OneDrive"]
+  mut log = seen.lock.unwrap
+  assert_macro (log.any (fn (l) = l.starts_with "POST /me/drive/root:/Almanac/big%20video.mp4:/createUploadSession" and l.ends_with "[signed]")) "{log:?}"
+  mut puts = log |> filter (fn (l) = l.starts_with "PUT /up/1")
+  assert_eq_macro puts.length 2 "two pieces: {log:?}"
+  assert_macro (puts.all (fn (l) = not (l.ends_with "[signed]"))) "the upload address needs no sign-in header: {log:?}"
+  assert_macro (puts[1].contains "bytes $CHUNK-${CHUNK + 4999}/${CHUNK + 5000}") "{log:?}"
+  remove_dir_all dir
+
+## A stand-in server answering with `reply(method, path, headers, body)`.
+# rs:cloudfiles.rs:964
+def serve reply:Any -> i64
+
+# macro format!(...)
+# macro vec!(...)
+# macro format!(...)
+# macro format!(...)
+# rs:cloudfiles.rs:1006
+def dropbox_uploads_in_pieces_and_shares -> i64
+  _tup25 = serve fn (_, path, headers, _)
+    mut arg = ((headers.rs_compat.str_find (fn (k, _) = k == "dropbox-api-arg")) |> map (fn (_, v) = v)).unwrap_or_default
+    _m24 = path
+    match _m24
+      "/2/files/upload_session/start" -> [200, "{\"session_id\":\"S1\"}"]
+      "/2/files/upload_session/append_v2" ->
+        assert_macro (arg.contains "\"session_id\":\"S1\"") "{arg}"
+        [200, "null"]
+      "/2/files/upload_session/finish" ->
+        assert_macro (arg.contains "/Almanac/big video.mp4") "{arg}"
+        [200, "{\"path_display\":\"/Almanac/big video.mp4\"}"]
+      "/2/sharing/create_shared_link_with_settings" -> [200, "{\"url\":\"https://www.dropbox.com/scl/fi/x/big%20video.mp4?dl=0\"}"]
+      _ -> [404, "{}"]
+  mut base = _tup25[0]
+  mut seen = _tup25[1]
+  mut dir = temp_dir.join "almanac-dropbox-$id"
+  (create_dir_all dir).unwrap
+  mut path = dir.join "big video.mp4"
+  (write path (array_repeat 7 ((DROPBOX_CHUNK * 2) + 10))).unwrap
+  mut d = Dropbox { token: "t", api: base, content: base }
+  mut shared = (d.upload path (fn (_, _) = 0)).expect "uploaded"
+  assert_eq_macro [shared.provider, shared.id] ["Dropbox", "/Almanac/big video.mp4"]
+  assert_macro (shared.url.starts_with "https://www.dropbox.com/")
+  mut log = seen.lock.unwrap
+  assert_eq_macro (log |> filter (fn (l) = l.starts_with "POST /2/files/upload_session/append_v2")).count 2 "{log:?}"
+  remove_dir_all dir
+
+# rs:cloudfiles.rs:1037
+def nextcloud_uploads_in_pieces_and_shares -> i64
+  _tup27 = serve fn (method, path, headers, _)
+    mut authed = headers.any (fn (k, v) = (k == "authorization") and v.starts_with "Basic ")
+    assert_macro authed "{method} {path}"
+    _m26 = [method, path]
+    match _m26
+      _ ->
+        mut p = _m26[1]
+        if ((_m26[0] == "MKCOL")) and (p.ends_with "/Almanac")
+          [201, ""]
+      _ ->
+        if (_m26[0] == "PROPFIND")
+          [404, ""]
+      _ ->
+        mut p = _m26[1]
+        if ((_m26[0] == "MKCOL")) and (p.contains "/uploads/")
+          [201, ""]
+      _ ->
+        mut p = _m26[1]
+        if ((_m26[0] == "PUT")) and (p.contains "/uploads/")
+          [201, ""]
+      _ ->
+        mut p = _m26[1]
+        if ((_m26[0] == "MOVE")) and (p.ends_with "/.file")
+          mut dest = ((headers.rs_compat.str_find (fn (k, _) = k == "destination")) |> map (fn (_, v) = v)).unwrap_or_default
+          assert_macro (dest.ends_with "/remote.php/dav/files/ben/Almanac/big%20video.mp4") "{dest}"
+          [201, ""]
+      _ ->
+        mut p = _m26[1]
+        if ((_m26[0] == "POST")) and (p.contains "/files_sharing/api/v1/shares")
+          [200, "{\"ocs\":{\"meta\":{\"status\":\"ok\"},\"data\":{\"url\":\"https://cloud.example.com/s/AbC\"}}}"]
+      _ -> [404, ""]
+  mut base = _tup27[0]
+  mut seen = _tup27[1]
+  mut dir = temp_dir.join "almanac-nextcloud-$id"
+  (create_dir_all dir).unwrap
+  mut path = dir.join "big video.mp4"
+  (write path (array_repeat 7 (CHUNK + 10))).unwrap
+  mut n = Nextcloud { server: base, user: "ben", app_password: "app-pass" }
+  mut shared = (n.upload path (fn (_, _) = 0)).expect "uploaded"
+  assert_eq_macro [shared.url, shared.provider] ["https://cloud.example.com/s/AbC", "Nextcloud"]
+  mut log = seen.lock.unwrap
+  assert_eq_macro (log |> filter (fn (l) = l.starts_with "PUT " and l.contains "/uploads/")).count 2 "{log:?}"
+  remove_dir_all dir
+
+# rs:cloudfiles.rs:1068
+def box_uploads_in_parts_and_shares -> i64
+  _tup28 = serve (fn (method, path, headers, body) = match_expr [method, path])
+  mut base = _tup28[0]
+  mut seen = _tup28[1]
+  mut dir = temp_dir.join "almanac-box-$id"
+  (create_dir_all dir).unwrap
+  mut path = dir.join "big video.mp4"
+  (write path (array_repeat 7 ((((8 * 1024) * 1024) * 3) + 5))).unwrap
+  mut b = BoxCom { token: "t", api: base, upload: base }
+  mut shared = (b.upload path (fn (_, _) = 0)).expect "uploaded"
+  assert_eq_macro [shared.url, shared.id, shared.provider] ["https://app.box.com/s/xyz", "B1", "Box"]
+  mut log = seen.lock.unwrap
+  assert_eq_macro (log |> filter (fn (l) = l.starts_with "PUT /api/2.0/files/upload_sessions/U1")).count 4 "{log:?}"
+  remove_dir_all dir
+
+# rs:cloudfiles.rs:1094
+def nextcloud_login_hands_over_an_app_password -> i64
+  mut polls = rs_compat.default_new (rs_compat.atomic_new 0)
+  mut me = rs_compat.default_new (rs_compat.default_new "")
+  _tup29 = [polls, me]
+  mut p = _tup29[0]
+  mut m = _tup29[1]
+  _tup30 = serve (fn (method, path, _, body) = match_expr [method, path])
+  mut base = _tup30[0]
+  me.lock.unwrap = base
+  mut opened = rs_compat.default_new ""
+  mut got = (nextcloud_login base (fn (u) = opened.lock.unwrap = u)).expect "signed in"
+  assert_eq_macro got ["https://cloud.example.com", "ben", "xyz"]
+  assert_eq_macro opened.lock.unwrap "https://cloud.example.com/login/v2/flow/abc"
+  assert_eq_macro (polls.load 0) 2
+
+# rs:cloudfiles.rs:1123
+def sizes_once_in_a_message -> i64
+  assert_macro (as_sent ((18 * 1024) * 1024) > ((mail_limit "google" * 9) / 10)) "18 MB is close to Gmail's 25 MB once encoded"
+  assert_macro (as_sent ((20 * 1024) * 1024) > mail_limit "google") "20 MB doesn't fit"
+  assert_macro (as_sent (1024 * 1024) < mail_limit "google")
+

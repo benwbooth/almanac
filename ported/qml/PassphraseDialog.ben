@@ -1,0 +1,96 @@
+## Auto-ported from PassphraseDialog.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:PassphraseDialog.qml:9 (Popup)
+ui.Dialog
+  id = dlg
+  mut title: String = ""
+  mut text: String = ""
+  mut yesText: String = "OK"
+  mut error: String = ""
+  mut choosing: bool = false
+  mut onPass: Any = null
+  valid: bool = pass.text.length > 0 and(!choosing or pass.text == = again.text)
+  # qml:PassphraseDialog.qml:18
+  def ask t:Any body:Any yes:Any choose:Any fn:Any err:Any -> Any
+    { title = t; text = body; yesText = yes; choosing = !!choose; onPass = fn; error = err or "" pass.text = ""; again.text = "" open() }
+  # qml:PassphraseDialog.qml:23
+  def accept -> Any
+    { if(!valid) return var p = pass.text, fn = onPass pass.text = ""; again.text = "" close() if(fn) fn(p) }
+  parent = Overlay.overlay
+  anchors.centerIn = parent
+  width = 380
+  modal = true
+  padding = 20
+  closePolicy = Popup.CloseOnEscape
+  background:
+    # qml:PassphraseDialog.qml:36 (Rectangle)
+    ui.Rect
+      radius = 12
+      color = Theme.popup
+      border.color = Theme.border
+  onClosed = { pass.text = ""; again.text = "" }
+  contentItem:
+    # qml:PassphraseDialog.qml:38 (ColumnLayout)
+    ui.Column
+      spacing = 10
+      # qml:PassphraseDialog.qml:40 (Text)
+      ui.Label
+        Layout.fillWidth = true
+        text = dlg.title
+        wrapMode = Text.WordWrap
+        font.pixelSize = 15
+        font.weight = Font.DemiBold
+        color = Theme.text
+      # qml:PassphraseDialog.qml:41 (Text)
+      ui.Label
+        Layout.fillWidth = true
+        visible = dlg.text != = ""
+        text = dlg.text
+        wrapMode = Text.WordWrap
+        font.pixelSize = Theme.base
+        color = Theme.secondary
+      # qml:PassphraseDialog.qml:42 (FieldX)
+      ui.FieldX
+        id = pass
+        Layout.fillWidth = true
+        echoMode = TextInput.Password
+        placeholderText = "Passphrase"
+        onAccepted = dlg.choosing ? again.forceActiveFocus() : dlg.accept()
+      # qml:PassphraseDialog.qml:49 (FieldX)
+      ui.FieldX
+        id = again
+        visible = dlg.choosing
+        Layout.fillWidth = true
+        echoMode = TextInput.Password
+        placeholderText = "Passphrase again"
+        onAccepted = dlg.accept()
+      # qml:PassphraseDialog.qml:57 (Text)
+      ui.Label
+        Layout.fillWidth = true
+        visible = text != = ""
+        text = dlg.choosing and again.text != = "" and pass.text != = again.text ? "The two don't match" : dlg.error
+        wrapMode = Text.WordWrap
+        font.pixelSize = 12
+        color = Theme.red
+      # qml:PassphraseDialog.qml:63 (RowLayout)
+      ui.Row
+        Layout.topMargin = 6
+        Layout.fillWidth = true
+        # qml:PassphraseDialog.qml:66 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:PassphraseDialog.qml:67 (ToolButtonX)
+        ui.ToolButtonX
+          text = "Cancel"
+          onClicked = dlg.close()
+        # qml:PassphraseDialog.qml:68 (ToolButtonX)
+        ui.ToolButtonX
+          text = dlg.yesText
+          primary = true
+          enabled = dlg.valid
+          onClicked = dlg.accept()
+  onOpened = pass.forceActiveFocus()

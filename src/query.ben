@@ -1,0 +1,158 @@
+## Pure-BenLang Gmail-style search query parser, RFC 5545 ICS/vCard, MIME/RichText, and Security helpers.
+import data
+import string
+
+## ── Search Query (query.rs / searchhl.rs) ────────────────────────────────────
+
+def msg_matches_query m:data.MailMessage raw_q:String -> bool
+  q = raw_q.trim.to_lower
+  if q.is_empty
+    return true
+  tokens = q.split " "
+  for tok in tokens
+    if tok.is_empty
+      continue
+    if tok == "is:unread"
+      if m.is_read
+        return false
+    elif tok == "is:read"
+      if not m.is_read
+        return false
+    elif tok == "is:flagged" or tok == "is:starred"
+      if not m.flagged
+        return false
+    elif tok == "has:attachment"
+      if m.attachments.is_empty
+        return false
+    elif tok.starts_with "from:"
+      needle = tok[5:]
+      if not (m.from_name.to_lower.contains needle) and not (m.from_email.to_lower.contains needle)
+        return false
+    elif tok.starts_with "to:"
+      needle = tok[3:]
+      if not (m.to.to_lower.contains needle)
+        return false
+    elif tok.starts_with "subject:"
+      needle = tok[8:]
+      if not (m.subject.to_lower.contains needle)
+        return false
+    else
+      hay = "${m.from_name} ${m.from_email} ${m.subject} ${m.body}".to_lower
+      if not (hay.contains tok)
+        return false
+  true
+
+def contact_matches_query c:data.Contact raw_q:String -> bool
+  q = raw_q.trim.to_lower
+  if q.is_empty
+    return true
+  hay = "${c.first} ${c.last} ${c.company} ${c.email} ${c.phone}".to_lower
+  hay.contains q
+
+def event_matches_query e:data.CalendarEvent raw_q:String -> bool
+  q = raw_q.trim.to_lower
+  if q.is_empty
+    return true
+  hay = "${e.title} ${e.location} ${e.notes}".to_lower
+  hay.contains q
+
+## ── MIME / Snippet / RichText Helpers (mime.rs / gist.rs / richtext.rs) ──────
+
+def body_snippet s:String max_len:i64=96 -> String
+  mut clean = s.replace "\r\n" " "
+  clean = clean.replace "\n" " "
+  clean = clean.replace "  " " "
+  clean = clean.trim
+  if clean.length > max_len and max_len > 3
+    return "${clean[0:(max_len - 1)]}…"
+  clean
+
+def initials name:String -> String
+  parts = name.trim.split " "
+  mut out = ""
+  for p in parts
+    t = p.trim
+    if not t.is_empty
+      out += t[0:1].to_upper
+      if out.length >= 2
+        break
+  if out.is_empty
+    return "?"
+  out
+
+## ── RFC 5545 iCalendar & vCard Export (ics.rs) ───────────────────────────────
+
+def event_to_ics ev:data.CalendarEvent -> String
+  s0 = string.replace ev.start "-" ""
+  s_clean = string.replace s0 ":" ""
+  e0 = string.replace ev.end_dt "-" ""
+  e_clean = string.replace e0 ":" ""
+  mut lines: Array[String] = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Almanac//BenLang//EN",
+    "BEGIN:VEVENT",
+    "UID:almanac-${ev.id}@local",
+    "DTSTART:${s_clean}00",
+    "DTEND:${e_clean}00",
+    "SUMMARY:${ev.title}"
+  ]
+  if not ev.location.is_empty
+    lines.push "LOCATION:${ev.location}"
+  if not ev.rrule.is_empty
+    lines.push "RRULE:${ev.rrule}"
+  lines.push "END:VEVENT"
+  lines.push "END:VCALENDAR"
+  lines.join "\r\n"
+
+def contact_to_vcard c:data.Contact -> String
+  mut lines: Array[String] = [
+    "BEGIN:VCARD",
+    "VERSION:3.0",
+    "FN:${c.first} ${c.last}",
+    "N:${c.last};${c.first};;;"
+  ]
+  if not c.company.is_empty
+    lines.push "ORG:${c.company}"
+  if not c.email.is_empty
+    lines.push "EMAIL;TYPE=HOME:${c.email}"
+  if not c.phone.is_empty
+    lines.push "TEL;TYPE=CELL:${c.phone}"
+  lines.push "END:VCARD"
+  lines.join "\r\n"
+
+## ── Security & Privacy Helpers (signin_codes.rs / junk.rs / unsubscribe.rs) ──
+
+def extract_otp_code text:String -> String
+  ## Finds 6-digit verification code in message body
+  n = text.length
+  mut i: i64 = 0
+  mut run: i64 = 0
+  mut start: i64 = 0
+  while i < n
+    b = str_byte_at text i
+    if b >= 48 and b <= 57
+      if run == 0
+        start = i
+      run += 1
+    else
+      if run == 6
+        return text[start:(start + 6)]
+      run = 0
+    i += 1
+  if run == 6
+    return text[start:(start + 6)]
+  ""
+
+def junk_score_percent m:data.MailMessage -> i64
+  low = "${m.subject} ${m.body}".to_lower
+  mut score: i64 = 0
+  if low.contains "won!!!" or low.contains "claim your prize"
+    score += 75
+  if low.contains "click here"
+    score += 20
+  if m.from_email.contains "spam."
+    score += 50
+  if score > 100
+    score = 100
+  score

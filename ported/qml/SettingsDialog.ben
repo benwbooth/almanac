@@ -1,0 +1,779 @@
+## Auto-ported from SettingsDialog.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml_import QtQuick . Dialogs
+# qml:SettingsDialog.qml:7 (Popup)
+ui.Dialog
+  id = dlg
+  mut store: Any = None
+  mut accountsDialog: Any = None
+  mut rulesDialog: Any = None
+  mut signaturesDialog: Any = None
+  mut tab: String = "general"
+  mut s: Any = { store.revision; return visible ? JSON.parse(store.settings()) :({ }) }
+  mut lists: Any = { store.revision; return visible ? JSON.parse(store.blockedAndVips()) :({ vips :[], blocked :[] }) }
+  mut cals: Any = { store.revision; return visible ? JSON.parse(store.calendars()).filter(function(c) { return !c.readOnly }) :[] }
+  modal = true
+  anchors.centerIn = Overlay.overlay
+  width = Math.min(780, parent ? parent.width - 40 : 780)
+  height = Math.min(parent ? parent.height - 60 : 620, 620)
+  padding = 0
+  background:
+    # qml:SettingsDialog.qml:23 (Rectangle)
+    ui.Rect
+      radius = 14
+      color = Theme.popup
+      border.color = Theme.border
+  # qml:SettingsDialog.qml:25
+  def set key:Any value:Any -> Any
+    { store.setSetting(key, JSON.stringify(value)) }
+  Row2:
+    # qml:SettingsDialog.qml:27 (RowLayout)
+    ui.Row
+      mut label: Any = lbl.text
+      mut content: Any = holder.data
+      Layout.fillWidth = true
+      spacing = 12
+      # qml:SettingsDialog.qml:32 (Text)
+      ui.Label
+        id = lbl
+        Layout.preferredWidth = Math.min(200, dlg.width * 0.3)
+        Layout.alignment = Qt.AlignTop
+        topPadding = 4
+        horizontalAlignment = Text.AlignRight
+        color = Theme.text
+        font.pixelSize = Theme.base
+        wrapMode = Text.WordWrap
+      # qml:SettingsDialog.qml:33 (RowLayout)
+      ui.Row
+        id = holder
+        Layout.fillWidth = true
+        Layout.minimumWidth = 0
+  contentItem:
+    # qml:SettingsDialog.qml:36 (ColumnLayout)
+    ui.Column
+      spacing = 0
+      # qml:SettingsDialog.qml:39 (Rectangle)
+      ui.Rect
+        Layout.fillWidth = true
+        Layout.preferredHeight = 74
+        color = Theme.toolbar
+        radius = 14
+        # qml:SettingsDialog.qml:44 (Rectangle)
+        ui.Rect
+          anchors.bottom = parent.bottom
+          width = parent.width
+          height = 14
+          color = Theme.toolbar
+        # qml:SettingsDialog.qml:45 (Row)
+        ui.Row
+          anchors.centerIn = parent
+          spacing = 6
+          # qml:SettingsDialog.qml:48 (Repeater)
+          ui.List
+            model = [["general", "gear", "General"],["mail", "mail", "Mail"],["privacy", "bellOff", "Privacy"],["calendar", "calendar", "Calendar"],["contacts", "contacts", "Contacts"],["accounts", "people", "Accounts"]]
+            delegate:
+              # qml:SettingsDialog.qml:51 (Rectangle)
+              ui.Rect
+                mut modelData: Any = None
+                width = 84
+                height = 56
+                radius = 8
+                color = dlg.tab == = modelData[0] ? Theme.segmentOn :(tabArea.containsMouse ? Theme.hover : "transparent")
+                # qml:SettingsDialog.qml:55 (Column)
+                ui.Column
+                  anchors.centerIn = parent
+                  spacing = 3
+                  # qml:SettingsDialog.qml:58 (Icon)
+                  ui.Icon
+                    anchors.horizontalCenter = parent.horizontalCenter
+                    name = modelData[1]
+                    width = 22
+                    height = 22
+                    color = dlg.tab == = modelData[0] ? Theme.accent : Theme.secondary
+                  # qml:SettingsDialog.qml:59 (Text)
+                  ui.Label
+                    anchors.horizontalCenter = parent.horizontalCenter
+                    text = modelData[2]
+                    font.pixelSize = 12
+                    color = Theme.text
+                # qml:SettingsDialog.qml:61 (MouseArea)
+                ui.MouseArea
+                  id = tabArea
+                  anchors.fill = parent
+                  hoverEnabled = true
+                  onClicked = { if(modelData[0] == = "accounts") { dlg.close(); dlg.store.openAccounts("") } else dlg.tab = modelData[0] }
+        # qml:SettingsDialog.qml:68 (Rectangle)
+        ui.Rect
+          anchors.bottom = parent.bottom
+          width = parent.width
+          height = 1
+          color = Theme.border
+      # qml:SettingsDialog.qml:71 (Flickable)
+      ui.Scroll
+        Layout.fillWidth = true
+        Layout.fillHeight = true
+        clip = true
+        contentHeight = body.implicitHeight + 40
+        # qml:SettingsDialog.qml:76 (ColumnLayout)
+        ui.Column
+          id = body
+          x = 24
+          y = 20
+          width = dlg.width - 48
+          spacing = 12
+          # qml:SettingsDialog.qml:83 (ColumnLayout)
+          ui.Column
+            visible = dlg.tab == = "general"
+            Layout.fillWidth = true
+            spacing = 12
+            # qml:SettingsDialog.qml:87 (Row2)
+            ui.Row2
+              label = "Appearance:"
+              # qml:SettingsDialog.qml:89 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 200
+                model = ["Light", "Dark", "Match System"]
+                currentIndex = ["light", "dark", "system"].indexOf(dlg.store.theme)
+                onActivated = dlg.store.chooseTheme(["light", "dark", "system"][currentIndex])
+            # qml:SettingsDialog.qml:96 (Row2)
+            ui.Row2
+              label = "Open at start:"
+              # qml:SettingsDialog.qml:98 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 200
+                model = ["Mail", "Calendar", "Contacts"]
+                currentIndex = Math.max(0,["mail", "calendar", "contacts"].indexOf(dlg.s.start_section))
+                onActivated = dlg.set("start_section",["mail", "calendar", "contacts"][currentIndex])
+            # qml:SettingsDialog.qml:105 (Row2)
+            ui.Row2
+              label = "Check for new mail and changes:"
+              # qml:SettingsDialog.qml:107 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 200
+                mins: Any = [1, 5, 15, 30, 60, 0]
+                model = ["Every minute", "Every 5 minutes", "Every 15 minutes", "Every 30 minutes", "Every hour", "Manually"]
+                currentIndex = Math.max(0, mins.indexOf(dlg.s.check_minutes))
+                onActivated = dlg.set("check_minutes", mins[currentIndex])
+            # qml:SettingsDialog.qml:115 (Row2)
+            ui.Row2
+              label = "Notifications:"
+              # qml:SettingsDialog.qml:117 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                # qml:SettingsDialog.qml:119 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "New mail"
+                  checked = !!dlg.s.notify_mail
+                  onToggled = dlg.set("notify_mail", checked)
+                # qml:SettingsDialog.qml:120 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Calendar alerts and reminders"
+                  checked = !!dlg.s.notify_alerts
+                  onToggled = dlg.set("notify_alerts", checked)
+            # qml:SettingsDialog.qml:124 (Row2)
+            ui.Row2
+              label = "Try them:"
+              # qml:SettingsDialog.qml:126 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Test Alert"
+                tip = "Show an alert for a made-up event (\"Test Event\", in 5 minutes), as real ones are shown"
+                onClicked = dlg.store.testAlert()
+              # qml:SettingsDialog.qml:127 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Test New Mail"
+                tip = "Show a made-up new-mail notification, as real ones are shown"
+                onClicked = dlg.store.testMailNotification()
+            # qml:SettingsDialog.qml:129 (Row2)
+            ui.Row2
+              label = "Sample data:"
+              # qml:SettingsDialog.qml:131 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Try Sample Data"
+                onClicked = dlg.store.useSampleData()
+              # qml:SettingsDialog.qml:132 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Remove Sample Data"
+                onClicked = dlg.store.clearSampleData()
+            # qml:SettingsDialog.qml:134 (Row2)
+            ui.Row2
+              label = "Setup guide:"
+              # qml:SettingsDialog.qml:136 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Show Setup Guide"
+                onClicked = { dlg.close(); dlg.store.onboarded = false }
+          # qml:SettingsDialog.qml:141 (ColumnLayout)
+          ui.Column
+            visible = dlg.tab == = "mail"
+            Layout.fillWidth = true
+            spacing = 12
+            # qml:SettingsDialog.qml:145 (Row2)
+            ui.Row2
+              label = "Viewing:"
+              # qml:SettingsDialog.qml:147 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                # qml:SettingsDialog.qml:149 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Organise by conversation"
+                  checked = !!dlg.s.conversations
+                  onToggled = dlg.set("conversations", checked)
+                # qml:SettingsDialog.qml:150 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Classic layout (message list above the message)"
+                  checked = dlg.s.mail_layout == = "classic"
+                  onToggled = dlg.set("mail_layout", checked ? "classic" : "standard")
+                # qml:SettingsDialog.qml:151 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Show messages as formatted by the sender"
+                  checked = !!dlg.s.show_formatted
+                  onToggled = dlg.set("show_formatted", checked)
+                # qml:SettingsDialog.qml:152 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Use dark backgrounds for messages (in dark mode)"
+                  checked = !!dlg.s.dark_messages
+                  onToggled = dlg.set("dark_messages", checked)
+                # qml:SettingsDialog.qml:153 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  Layout.leftMargin = 24
+                  enabled = !!dlg.s.dark_messages
+                  text = "Make dark logos readable in dark mode"
+                  checked = dlg.s.readable_logos != = false
+                  onToggled = dlg.set("readable_logos", checked)
+                # qml:SettingsDialog.qml:154 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Write new messages as plain text (no formatting)"
+                  checked = !!dlg.s.plain_compose
+                  onToggled = dlg.set("plain_compose", checked)
+                # qml:SettingsDialog.qml:155 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Turn Markdown into formatting as I type (**bold**, # heading, - list…)"
+                  checked = dlg.s.markdown_compose != = false
+                  onToggled = dlg.set("markdown_compose", checked)
+                # qml:SettingsDialog.qml:156 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Check spelling while typing"
+                  checked = dlg.s.spell_check != = false
+                  onToggled = dlg.set("spell_check", checked)
+                # qml:SettingsDialog.qml:157 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  enabled = dlg.s.spell_check != = false
+                  text = "Check grammar with spelling"
+                  checked = dlg.s.grammar_check != = false
+                  onToggled = dlg.set("grammar_check", checked)
+                # qml:SettingsDialog.qml:158 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Mark messages as read when opened"
+                  checked = !!dlg.s.mark_read_on_open
+                  onToggled = dlg.set("mark_read_on_open", checked)
+                # qml:SettingsDialog.qml:159 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Keep all mail on this computer (for offline reading and full search)"
+                  checked = dlg.s.download_all_mail != = false
+                  onToggled = { dlg.set("download_all_mail", checked); if(checked) dlg.store.refreshAll() }
+            # qml:SettingsDialog.qml:162 (Row2)
+            ui.Row2
+              label = "Undo Send delay:"
+              # qml:SettingsDialog.qml:164 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 200
+                secs: Any = [0, 5, 8, 10, 20, 30]
+                model = ["Off", "5 seconds", "8 seconds", "10 seconds", "20 seconds", "30 seconds"]
+                currentIndex = Math.max(0, secs.indexOf(dlg.s.undo_seconds))
+                onActivated = dlg.set("undo_seconds", secs[currentIndex])
+            # qml:SettingsDialog.qml:172 (Row2)
+            ui.Row2
+              label = "Composing:"
+              # qml:SettingsDialog.qml:174 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Signatures…"
+                onClicked = { dlg.close(); dlg.signaturesDialog.open() }
+              # qml:SettingsDialog.qml:175 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Rules…"
+                onClicked = { dlg.close(); dlg.rulesDialog.open() }
+            # qml:SettingsDialog.qml:177 (Row2)
+            ui.Row2
+              label = "When sending:"
+              # qml:SettingsDialog.qml:179 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                # qml:SettingsDialog.qml:181 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Ask when there's no subject"
+                  checked = dlg.s.warn_no_subject != = false
+                  onToggled = dlg.set("warn_no_subject", checked)
+                # qml:SettingsDialog.qml:182 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Ask when an attachment is mentioned but none is attached"
+                  checked = dlg.s.warn_missing_attachment != = false
+                  onToggled = dlg.set("warn_missing_attachment", checked)
+            # qml:SettingsDialog.qml:186 (Row2)
+            ui.Row2
+              label = "Big attachments:"
+              # qml:SettingsDialog.qml:188 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 320
+                model = ["Ask to send them through cloud storage", "Always send them through cloud storage", "Send them as they are"]
+                currentIndex = Math.max(0,["ask", "always", "never"].indexOf(dlg.s.cloud_attachments or "ask"))
+                onActivated = dlg.set("cloud_attachments",["ask", "always", "never"][currentIndex])
+            # qml:SettingsDialog.qml:196 (Row2)
+            ui.Row2
+              label = "Junk mail:"
+              # qml:SettingsDialog.qml:198 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 320
+                model = ["Mark mail that looks like junk", "Move mail that looks like junk to Junk", "Leave it to the mail server"]
+                currentIndex = Math.max(0,["mark", "move", "off"].indexOf(dlg.s.junk_filter or "mark"))
+                onActivated = dlg.set("junk_filter",["mark", "move", "off"][currentIndex])
+            # qml:SettingsDialog.qml:207 (Row2)
+            ui.Row2
+              id = storeRow
+              label = "Send them through:"
+              info: Any = { store.revision; return dlg.visible ? JSON.parse(store.cloudStores()) :({ }) }
+              choices: Any = { var c =[["account", "The mail account's own (Drive, OneDrive)"]] if(info.dropbox and info.dropbox.connected) c.push(["dropbox", "Dropbox"]) if(info.box and info.box.connected) c.push(["box", "Box"]) if(info.nextcloud and info.nextcloud.connected) c.push(["nextcloud", "Nextcloud"]) return c }
+              # qml:SettingsDialog.qml:218 (RowLayout)
+              ui.Row
+                spacing = 10
+                # qml:SettingsDialog.qml:220 (ComboX)
+                ui.ComboX
+                  Layout.preferredWidth = 320
+                  model = storeRow.choices.map(function(c) { return c[1] }
+                  currentIndex = Math.max(0, storeRow.choices.map(function(c) { return c[0] }
+                  onActivated = dlg.set("cloud_store", storeRow.choices[currentIndex][0])
+                # qml:SettingsDialog.qml:226 (ToolButtonX)
+                ui.ToolButtonX
+                  text = "Set Up Storage…"
+                  tip = "Dropbox, Box, Nextcloud and the mail accounts' own: Accounts › Cloud Storage"
+                  onClicked = { dlg.close(); dlg.accountsDialog.open() }
+            # qml:SettingsDialog.qml:233 (Row2)
+            ui.Row2
+              label = "VIPs:"
+              # qml:SettingsDialog.qml:235 (Text)
+              ui.Label
+                Layout.fillWidth = true
+                wrapMode = Text.WordWrap
+                color = Theme.secondary
+                text = dlg.lists.vips.length ? dlg.lists.vips.join(", ") : "None. Right-click a message: Add Sender to VIPs."
+            # qml:SettingsDialog.qml:237 (Row2)
+            ui.Row2
+              label = "Blocked senders:"
+              # qml:SettingsDialog.qml:239 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                # qml:SettingsDialog.qml:241 (Text)
+                ui.Label
+                  visible = dlg.lists.blocked.length == = 0
+                  color = Theme.secondary
+                  text = "None"
+                # qml:SettingsDialog.qml:242 (Repeater)
+                ui.List
+                  model = dlg.lists.blocked
+                  delegate:
+                    # qml:SettingsDialog.qml:244 (RowLayout)
+                    ui.Row
+                      mut modelData: String = None
+                      # qml:SettingsDialog.qml:246 (Text)
+                      ui.Label
+                        text = modelData
+                        color = Theme.text
+                      # qml:SettingsDialog.qml:247 (ToolButtonX)
+                      ui.ToolButtonX
+                        text = "Unblock"
+                        onClicked = dlg.store.toggleBlocked(modelData)
+          # qml:SettingsDialog.qml:255 (ColumnLayout)
+          ui.Column
+            visible = dlg.tab == = "privacy"
+            Layout.fillWidth = true
+            spacing = 12
+            # qml:SettingsDialog.qml:260 (Row2)
+            ui.Row2
+              id = pgpRow
+              label = "OpenPGP:"
+              info: Any = { dlg.store.revision; return dlg.visible ? JSON.parse(dlg.store.pgpKeys()) :({ gpg : false, keys :[] }) }
+              job: Any = { try { return JSON.parse(dlg.store.pgpStatusJson or "{}") } catch(e) { return { } } }
+              busy: bool = !!job.busy and job.op != = "unlock"
+              # qml:SettingsDialog.qml:267 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                spacing = 6
+                # qml:SettingsDialog.qml:270 (Text)
+                ui.Label
+                  visible = !pgpRow.info.gpg
+                  Layout.fillWidth = true
+                  wrapMode = Text.WordWrap
+                  color = Theme.secondary
+                  text = "Install GnuPG to sign and encrypt mail (Gpg4win on Windows, GPG Suite on macOS)."
+                # qml:SettingsDialog.qml:271 (Repeater)
+                ui.List
+                  model = pgpRow.info.gpg ? pgpRow.info.keys :[]
+                  delegate:
+                    # qml:SettingsDialog.qml:273 (RowLayout)
+                    ui.Row
+                      mut modelData: Any = None
+                      Layout.fillWidth = true
+                      spacing = 8
+                      # qml:SettingsDialog.qml:277 (Text)
+                      ui.Label
+                        text = modelData.email
+                        color = Theme.text
+                        font.pixelSize = Theme.base
+                      # qml:SettingsDialog.qml:278 (Text)
+                      ui.Label
+                        Layout.fillWidth = true
+                        text = modelData.fingerprint ? "Key " + modelData.fingerprint.slice(- 16).replace(/(.{ 4 }
+                        ) = "No key"
+                        color = Theme.secondary
+                        font.pixelSize = 12
+                        elide = Text.ElideRight
+                      # qml:SettingsDialog.qml:283 (ToolButtonX)
+                      ui.ToolButtonX
+                        visible = !modelData.fingerprint
+                        text = "Create Key…"
+                        tip = "Make a key for this address (you'll be asked to choose a passphrase)"
+                        enabled = !pgpRow.busy
+                        onClicked = { var who = modelData; passDlg.ask("Choose a passphrase for your key", "It protects the key for " + who.email + ". Almanac asks for it when you sign or read encrypted mail, then remembers it for a few minutes.", "Create Key", true, function(p) { dlg.store.pgpCreateKey(who.name, who.email, p) }) }
+                      # qml:SettingsDialog.qml:285 (ToolButtonX)
+                      ui.ToolButtonX
+                        visible = !!modelData.fingerprint
+                        text = "Publish…"
+                        tip = "Upload your public key to keys.openpgp.org so people can find it to encrypt to you"
+                        onClicked = publishConfirm.ask("Publish your key?", "Your public key and " + modelData.email + " are sent to keys.openpgp.org, which emails you to confirm before anyone can find it.", "Publish", function() { dlg.store.pgpPublishKey(modelData.fingerprint) }
+                # qml:SettingsDialog.qml:293 (RowLayout)
+                ui.Row
+                  visible = !!pgpRow.job.op and pgpRow.job.op != = "unlock"
+                  Layout.fillWidth = true
+                  spacing = 8
+                  # qml:SettingsDialog.qml:297 (Spinner)
+                  ui.Spinner
+                    visible = pgpRow.busy
+                    running = pgpRow.busy
+                    Layout.preferredWidth = 20
+                    Layout.preferredHeight = 20
+                  # qml:SettingsDialog.qml:298 (Text)
+                  ui.Label
+                    Layout.fillWidth = true
+                    wrapMode = Text.WordWrap
+                    font.pixelSize = 12
+                    color = pgpRow.busy ? Theme.secondary :(pgpRow.job.ok ? Theme.text : Theme.red)
+                    text = (pgpRow.job.ok or pgpRow.busy ? "" : "Couldn't do that: ") +(pgpRow.job.text or "")
+                # qml:SettingsDialog.qml:306 (RowLayout)
+                ui.Row
+                  visible = pgpRow.info.gpg
+                  spacing = 8
+                  # qml:SettingsDialog.qml:309 (ToolButtonX)
+                  ui.ToolButtonX
+                    text = "Import Key…"
+                    tip = "Add keys from a file: yours, or the people you write to"
+                    onClicked = keyFile.open()
+                  # qml:SettingsDialog.qml:310 (FieldX)
+                  ui.FieldX
+                    id = lookUpField
+                    Layout.preferredWidth = 200
+                    placeholderText = "someone@example.com"
+                  # qml:SettingsDialog.qml:311 (ToolButtonX)
+                  ui.ToolButtonX
+                    text = "Look Up Key"
+                    tip = "Find this person's key (their mail provider, then keys.openpgp.org)"
+                    onClicked = if(lookUpField.text.indexOf("@") > 0) dlg.store.pgpLookUp(lookUpField.text)
+            # qml:SettingsDialog.qml:317 (Row2)
+            ui.Row2
+              id = smimeRow
+              label = "S/MIME:"
+              info: Any = { dlg.store.revision; return dlg.visible ? JSON.parse(dlg.store.smimeCerts()) :({ available : false, mine :[], others :[] }) }
+              job: Any = { try { return JSON.parse(dlg.store.pgpStatusJson or "{}") } catch(e) { return { } } }
+              # qml:SettingsDialog.qml:322 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                spacing = 6
+                # qml:SettingsDialog.qml:325 (Text)
+                ui.Label
+                  visible = !smimeRow.info.available
+                  Layout.fillWidth = true
+                  wrapMode = Text.WordWrap
+                  color = Theme.secondary
+                  text = "Install OpenSSL to sign and encrypt with certificates."
+                # qml:SettingsDialog.qml:326 (Text)
+                ui.Label
+                  visible = smimeRow.info.available and smimeRow.info.mine.length == = 0
+                  Layout.fillWidth = true
+                  wrapMode = Text.WordWrap
+                  color = Theme.secondary
+                  font.pixelSize = 12
+                  text = "No certificate of yours yet: import the .p12 / .pfx file your certificate authority gave you."
+                # qml:SettingsDialog.qml:328 (Repeater)
+                ui.List
+                  model = smimeRow.info.mine or[]
+                  delegate:
+                    # qml:SettingsDialog.qml:330 (RowLayout)
+                    ui.Row
+                      mut modelData: Any = None
+                      Layout.fillWidth = true
+                      spacing = 8
+                      # qml:SettingsDialog.qml:334 (Text)
+                      ui.Label
+                        text = modelData.email
+                        color = Theme.text
+                        font.pixelSize = Theme.base
+                      # qml:SettingsDialog.qml:335 (Text)
+                      ui.Label
+                        Layout.fillWidth = true
+                        text = (modelData.name ? modelData.name + " · " : "") + "until " + modelData.ends
+                        color = Theme.secondary
+                        font.pixelSize = 12
+                        elide = Text.ElideRight
+                      # qml:SettingsDialog.qml:336 (ToolButtonX)
+                      ui.ToolButtonX
+                        text = "Remove"
+                        onClicked = removeConfirm.ask("Remove your certificate for " + modelData.email + "?", "Signed and encrypted mail can't be sent with it any more, and mail encrypted to it can't be read here unless you import it again.", "Remove", function() { dlg.store.smimeRemove(true, modelData.email) }
+                # qml:SettingsDialog.qml:339 (RowLayout)
+                ui.Row
+                  visible = smimeRow.info.available
+                  spacing = 8
+                  # qml:SettingsDialog.qml:342 (ToolButtonX)
+                  ui.ToolButtonX
+                    text = "Import Certificate…"
+                    tip = "Your certificate and key from a .p12 / .pfx file (asks for its password, kept in the keychain)"
+                    onClicked = p12File.open()
+                  # qml:SettingsDialog.qml:343 (Spinner)
+                  ui.Spinner
+                    visible = !!smimeRow.job.busy and smimeRow.job.op == = "smime-import"
+                    running = visible
+                    Layout.preferredWidth = 20
+                    Layout.preferredHeight = 20
+                  # qml:SettingsDialog.qml:344 (Text)
+                  ui.Label
+                    visible = smimeRow.job.op == = "smime-import" and !smimeRow.job.busy
+                    text = (smimeRow.job.ok ? "" : "Couldn't import it: ") +(smimeRow.job.text or "")
+                    color = smimeRow.job.ok ? Theme.text : Theme.red
+                    font.pixelSize = 12
+                # qml:SettingsDialog.qml:350 (Text)
+                ui.Label
+                  visible = (smimeRow.info.others or[]).length > 0
+                  text = "Others' certificates (from their signed mail; used to encrypt to them):"
+                  color = Theme.secondary
+                  font.pixelSize = 12
+                # qml:SettingsDialog.qml:355 (Repeater)
+                ui.List
+                  model = smimeRow.info.others or[]
+                  delegate:
+                    # qml:SettingsDialog.qml:357 (RowLayout)
+                    ui.Row
+                      mut modelData: Any = None
+                      Layout.fillWidth = true
+                      spacing = 8
+                      # qml:SettingsDialog.qml:361 (Text)
+                      ui.Label
+                        text = modelData.email
+                        color = Theme.text
+                        font.pixelSize = 12
+                      # qml:SettingsDialog.qml:362 (Text)
+                      ui.Label
+                        Layout.fillWidth = true
+                        text = (modelData.name ? modelData.name + " · " : "") + "until " + modelData.ends
+                        color = Theme.secondary
+                        font.pixelSize = 12
+                        elide = Text.ElideRight
+                      # qml:SettingsDialog.qml:363 (ToolButtonX)
+                      ui.ToolButtonX
+                        text = "Remove"
+                        onClicked = dlg.store.smimeRemove(false, modelData.email)
+            # qml:SettingsDialog.qml:368 (Row2)
+            ui.Row2
+              label = "Remote content:"
+              # qml:SettingsDialog.qml:370 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                spacing = 6
+                # qml:SettingsDialog.qml:373 (CheckX)
+                ui.CheckX
+                  Layout.fillWidth = true
+                  text = "Always load remote content in messages"
+                  checked = !!dlg.s.load_remote
+                  onToggled = dlg.set("load_remote", checked)
+                # qml:SettingsDialog.qml:374 (Text)
+                ui.Label
+                  Layout.fillWidth = true
+                  Layout.maximumWidth = 460
+                  wrapMode = Text.WordWrap
+                  color = Theme.secondary
+                  font.pixelSize = 12
+                  text = "Pictures and styles that an email fetches from the internet. Loading them lets the sender see that and when you " + "opened the message, and your internet address (roughly where you are). Apple Mail's “Protect Mail Activity” " + "hides this by loading them through Apple's servers; Almanac has no such relay, so it asks first unless you " + "turn this on. Pictures sent inside the email always show."
+            # qml:SettingsDialog.qml:386 (Row2)
+            ui.Row2
+              label = "Always load from:"
+              # qml:SettingsDialog.qml:388 (ColumnLayout)
+              ui.Column
+                Layout.fillWidth = true
+                spacing = 4
+                # qml:SettingsDialog.qml:391 (Text)
+                ui.Label
+                  visible = !(dlg.s.remote_senders and dlg.s.remote_senders.length)
+                  text = "No senders yet. Choose “Always from This Sender” on a message."
+                  color = Theme.tertiary
+                  font.pixelSize = 12
+                # qml:SettingsDialog.qml:396 (Repeater)
+                ui.List
+                  model = dlg.s.remote_senders or[]
+                  delegate:
+                    # qml:SettingsDialog.qml:398 (RowLayout)
+                    ui.Row
+                      mut modelData: String = None
+                      mut index: i64 = None
+                      spacing = 8
+                      # qml:SettingsDialog.qml:402 (Text)
+                      ui.Label
+                        text = modelData
+                        color = Theme.text
+                        font.pixelSize = Theme.base
+                        Layout.preferredWidth = 260
+                        elide = Text.ElideRight
+                      # qml:SettingsDialog.qml:403 (ToolButtonX)
+                      ui.ToolButtonX
+                        icon = "close"
+                        tip = "Stop loading remote content from this sender"
+                        onClicked = { var l = dlg.s.remote_senders.slice(); l.splice(index, 1); dlg.set("remote_senders", l) }
+          # qml:SettingsDialog.qml:414 (ColumnLayout)
+          ui.Column
+            visible = dlg.tab == = "calendar"
+            Layout.fillWidth = true
+            spacing = 12
+            # qml:SettingsDialog.qml:418 (Row2)
+            ui.Row2
+              label = "Default calendar:"
+              # qml:SettingsDialog.qml:420 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 220
+                model = dlg.cals.map(function(c) { return c.name }
+                currentIndex = Math.max(0, dlg.cals.findIndex(function(c) { return c.id == = dlg.s.default_calendar }
+                onActivated = dlg.set("default_calendar", dlg.cals[currentIndex].id)
+            # qml:SettingsDialog.qml:427 (Row2)
+            ui.Row2
+              label = "Default alert:"
+              # qml:SettingsDialog.qml:429 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 220
+                mins: Any = [null, 0, 5, 10, 15, 30, 60, 1440]
+                model = ["None", "At time of event", "5 minutes before", "10 minutes before", "15 minutes before", "30 minutes before", "1 hour before", "1 day before"]
+                currentIndex = Math.max(0, mins.indexOf(dlg.s.default_alert == = undefined ? null : dlg.s.default_alert))
+                onActivated = dlg.set("default_alert", mins[currentIndex])
+            # qml:SettingsDialog.qml:437 (Row2)
+            ui.Row2
+              label = "Alerts:"
+              # qml:SettingsDialog.qml:439 (ToolButtonX)
+              ui.ToolButtonX
+                text = "Send Test Alert"
+                tip = "Show an alert for a made-up event (\"Test Event\", in 5 minutes): the desktop notification and the alert in the window, as real ones are shown"
+                onClicked = dlg.store.testAlert()
+            # qml:SettingsDialog.qml:441 (Row2)
+            ui.Row2
+              label = "New events last:"
+              # qml:SettingsDialog.qml:443 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 220
+                mins: Any = [15, 30, 45, 60, 90, 120]
+                model = ["15 minutes", "30 minutes", "45 minutes", "1 hour", "1½ hours", "2 hours"]
+                currentIndex = Math.max(0, mins.indexOf(dlg.s.event_minutes))
+                onActivated = dlg.set("event_minutes", mins[currentIndex])
+            # qml:SettingsDialog.qml:451 (Row2)
+            ui.Row2
+              label = "Start week on:"
+              # qml:SettingsDialog.qml:453 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 220
+                days: Any = [- 1, 0, 1, 6]
+                model = ["As the system does", "Sunday", "Monday", "Saturday"]
+                currentIndex = Math.max(0, days.indexOf(dlg.s.week_start))
+                onActivated = dlg.set("week_start", days[currentIndex])
+            # qml:SettingsDialog.qml:461 (Row2)
+            ui.Row2
+              label = "Default view:"
+              # qml:SettingsDialog.qml:463 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 220
+                model = ["Day", "Week", "Month", "Year"]
+                currentIndex = Math.max(0,["day", "week", "month", "year"].indexOf(dlg.s.calendar_view))
+                onActivated = dlg.set("calendar_view",["day", "week", "month", "year"][currentIndex])
+            # qml:SettingsDialog.qml:470 (Row2)
+            ui.Row2
+              label = "Time zones:"
+              # qml:SettingsDialog.qml:472 (CheckX)
+              ui.CheckX
+                Layout.fillWidth = true
+                text = "Show time zone in the event editor"
+                checked = !!dlg.s.time_zone_support
+                onToggled = dlg.set("time_zone_support", checked)
+          # qml:SettingsDialog.qml:477 (ColumnLayout)
+          ui.Column
+            visible = dlg.tab == = "contacts"
+            Layout.fillWidth = true
+            spacing = 12
+            # qml:SettingsDialog.qml:481 (Row2)
+            ui.Row2
+              label = "Sort by:"
+              # qml:SettingsDialog.qml:483 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 200
+                model = ["Last name", "First name"]
+                currentIndex = dlg.s.contacts_sort_first ? 1 : 0
+                onActivated = dlg.set("contacts_sort_first", currentIndex == = 1)
+            # qml:SettingsDialog.qml:490 (Row2)
+            ui.Row2
+              label = "Show names as:"
+              # qml:SettingsDialog.qml:492 (ComboX)
+              ui.ComboX
+                Layout.preferredWidth = 200
+                model = ["First Last", "Last, First"]
+                currentIndex = dlg.s.contacts_last_first ? 1 : 0
+                onActivated = dlg.set("contacts_last_first", currentIndex == = 1)
+      # qml:SettingsDialog.qml:502 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        Layout.margins = 14
+        # qml:SettingsDialog.qml:505 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:SettingsDialog.qml:506 (ToolButtonX)
+        ui.ToolButtonX
+          text = "Done"
+          primary = true
+          onClicked = dlg.close()
+  # qml:SettingsDialog.qml:509 (Confirm)
+  ui.Confirm
+    id = publishConfirm
+  # qml:SettingsDialog.qml:510 (PassphraseDialog)
+  ui.PassphraseDialog
+    id = passDlg
+  # qml:SettingsDialog.qml:511 (Confirm)
+  ui.Confirm
+    id = removeConfirm
+  # qml:SettingsDialog.qml:512 (FileDialog)
+  ui.FileDialog
+    id = p12File
+    title = "Import Your S/MIME Certificate"
+    nameFilters = ["Certificates with their key (*.p12 *.pfx)", "All files (*)"]
+    onAccepted = { var f = selectedFile.toString() passDlg.ask("The certificate file's password", "The password it was exported (or issued) with. Almanac keeps it in the system keychain, to sign and to read encrypted mail.", "Import", false, function(pass) { dlg.store.smimeImport(f, pass) }) }
+  # qml:SettingsDialog.qml:522 (FileDialog)
+  ui.FileDialog
+    id = keyFile
+    title = "Import OpenPGP Keys"
+    nameFilters = ["OpenPGP keys (*.asc *.gpg *.pgp *.key)", "All files (*)"]
+    onAccepted = dlg.store.pgpImportKeys(selectedFile.toString())

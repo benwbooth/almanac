@@ -1,0 +1,628 @@
+## Auto-ported from cloud.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Calendars and contacts for Google (Calendar API, People API) and
+## Microsoft (Graph: Outlook.com, Microsoft 365). Mail for both goes through
+## IMAP/SMTP with the same sign-in (see live.rs).
+# use crate::data::*
+# use crate::live::LiveAccount
+# use crate::tz
+# use chrono::{DateTime,Duration,NaiveDateTime,Utc}
+# use serde_json::{json,Value}
+# rs:cloud.rs:11
+def agent -> Agent
+  ((ureq_Agent_config_builder.http_status_as_error false).timeout_global (Some (from_secs 90))).build
+
+# rs:cloud.rs:19
+def enc s:String -> String
+  mut out = ""
+  for b in s.bytes
+    if b.is_ascii_alphanumeric or "-_.~".contains b
+      out.push b
+    else
+      out += "%$b"
+  out
+
+## One JSON request. Returns the parsed body (Null for empty bodies).
+# rs:cloud.rs:32
+def api token:String method:String url:String body:Option[Value] extra:Array[Array[String]] -> Result[Value, String]
+  mut b = (((ureq_http_Request_builder.method method).uri url).header "Authorization" "Bearer $token").header "Accept" "application/json"
+  for _for0 in extra
+    mut k = _for0[0]
+    mut v = _for0[1]
+    b = b.header k v
+  mut text = (body |> map (fn (v) = v)).unwrap_or_default
+  if body.is_some
+    b = b.header "Content-Type" "application/json"
+  mut req = (b.body text).map_err (fn (e) = e)?
+  mut resp = (agent.run req).map_err (fn (e) = "$url: $e")?
+  mut status = resp.status.as_u16
+  mut out = resp.body_mut.read_to_string.unwrap_or_default
+  mut v = rs_compat.if_else out.trim.is_empty Value.Null ((serde_json_from_str out) ?? Value.Null)
+  if status >= 400
+    mut msg = (((v.pointer "/error/message").and_then Value_as_str) |> map String_from).unwrap_or_else (fn () = "HTTP $status")
+    return Err msg
+  Ok v
+
+## All items of a paged list (Google "nextPageToken" or Graph "@odata.nextLink").
+# rs:cloud.rs:62
+def list_all token:String url:String items_key:String extra:Array[Array[String]] -> Result[Array[Value], String]
+  mut out = []
+  mut next = Some url
+  mut guard = 0
+  while true
+    _wl1 = next.take
+    if _wl1.is_none
+      break
+    mut u = _wl1.unwrap
+    mut v = api token "GET" u None extra?
+    _if2 = (v.get items_key).and_then Value_as_array
+    if _if2.is_some
+      mut a = _if2.unwrap
+      out.extend a
+    _if3 = (v.get "@odata.nextLink").and_then Value_as_str
+    if _if3.is_some
+      mut link = _if3.unwrap
+      next = Some link
+    else
+      _if4 = (v.get "nextPageToken").and_then Value_as_str
+      if _if4.is_some
+        mut tok = _if4.unwrap
+        mut base = (url.split "&pageToken=").next ?? url
+        next = Some ("$base" + (rs_compat.if_else (base.contains "?") "&" "?") + "pageToken=${enc tok}")
+    guard += 1
+    if guard > 200
+      break
+  Ok out
+
+# rs:cloud.rs:85
+def s v:Value k:String -> String
+  ((v.get k).and_then Value_as_str) ?? ""
+
+# rs:cloud.rs:89
+def utc_rfc3339 t:NaiveDateTime -> String
+  t.format "%Y-%m-%dT%H:%M:%SZ"
+
+## An RFC 3339 time ("2026-11-03T09:00:00-08:00") as UTC.
+# rs:cloud.rs:94
+def parse_rfc3339 v:String -> Option[NaiveDateTime]
+  (DateTime_parse_from_rfc3339 v).ok |> map (fn (d) = (d.with_timezone Utc).naive_utc)
+
+# rs:cloud.rs:100
+def GCAL -> String
+  "https://www.googleapis.com/calendar/v3"
+# rs:cloud.rs:101
+def PEOPLE -> String
+  "https://people.googleapis.com/v1"
+# rs:cloud.rs:103
+def g_time v:Value zone:String -> Option[Tuple[NaiveDateTime, bool]]
+  _if5 = (v.get "date").and_then Value_as_str
+  if _if5.is_some
+    mut d = _if5.unwrap
+    return (parse_dt d) |> map (fn (t) = [t, true])
+  mut utc = parse_rfc3339 (v.get "dateTime"?)??
+  Some [tz_utc_to_wall utc zone, false]
+
+# rs:cloud.rs:111
+def g_status s:String -> String
+  _m6 = s
+  match _m6
+    "accepted" -> "ACCEPTED"
+    "tentative" -> "TENTATIVE"
+    "declined" -> "DECLINED"
+    _ -> "NEEDS-ACTION"
+  .
+  into
+
+# rs:cloud.rs:121
+def google_sync_calendars a:LiveAccount token:String inout imp:Imported progress:Any -> Result[i64, String]
+  mut cals = list_all token "$GCAL/users/me/calendarList?maxResults=250" "items" []?
+  mut r_from = utc_rfc3339 (Utc_now.naive_utc - Duration_days 400)
+  mut to = utc_rfc3339 (Utc_now.naive_utc + Duration_days 800)
+  for c in cals
+    mut cid = s c "id"
+    mut name = rs_compat.if_else (s c "summaryOverride").is_empty (s c "summary") (s c "summaryOverride")
+    progress "${a.name}: reading calendar $name…"
+    mut cal_zone = tz_canonical (s c "timeZone")
+    mut defaults = (((c.get "defaultReminders").and_then Value_as_array) |> map (fn (r) = r |> filter_map (fn (x) = (x.get "minutes").and_then Value_as_i64))).unwrap_or_default
+    mut cal_id = "${a.source}:google:$cid"
+    imp.calendars.push (Calendar
+      id: cal_id
+      name: name
+      color: (s c "backgroundColor")
+      visible: (((c.get "selected").and_then Value_as_bool) ?? true)
+      source: a.source
+      url: "google:$cid"
+      account: a.id)
+    mut url = "$GCAL/calendars/${enc cid}/events?maxResults=2500&singleEvents=false&timeMin=${enc r_from}&timeMax=${enc to}"
+    mut items = match_expr (list_all token url "items" [])
+    mut evs: Array[Event] = []
+    mut cancelled: Array[Array[String]] = []
+    for it in items
+      mut z = ((it.pointer "/start/timeZone").and_then Value_as_str) ?? ""
+      mut zone = rs_compat.if_else z.is_empty cal_zone (tz_canonical z)
+      mut master_id = s it "recurringEventId"
+      mut orig = ((it.get "originalStartTime").and_then (fn (o) = g_time o zone)) |> map (fn (t, _) = fmt_dt t)
+      if s it "status" == "cancelled"
+        _if7 = [master_id.is_empty, orig]
+        if (_if7[1].is_some)
+          mut false = _if7[0]
+          mut w = _if7[1].unwrap
+          cancelled.push [master_id, w]
+        continue
+      _opt8 = (it.get "start").and_then (fn (t) = g_time t zone)
+      if _opt8.is_none
+        continue
+      _tu9 = _opt8.unwrap
+      mut start = _tu9[0]
+      mut all_day = _tu9[1]
+      mut r_end = (((it.get "end").and_then (fn (t) = g_time t zone)) |> map (fn (t, _) = t)) ?? start + Duration_hours 1
+      mut rrule = ""
+      mut exdates = []
+      for r in ((it.get "recurrence").and_then Value_as_array).unwrap_or_default
+        mut line = r ?? ""
+        _if10 = line.rs_compat.str_strip_prefix "RRULE:"
+        if _if10.is_some
+          mut x = _if10.unwrap
+          rrule = x
+        elif line.starts_with "EXDATE"
+          mut fake = "BEGIN:VEVENT\nDTSTART:20000101T000000Z\n$line\nEND:VEVENT\n"
+          _if11 = (crate_ics_parse_vevents fake).next
+          if _if11.is_some
+            mut ev = _if11.unwrap
+            for x in ev.exdates
+              _if12 = parse_dt x
+              if _if12.is_some
+                mut t = _if12.unwrap
+                exdates.push (fmt_dt (tz_utc_to_wall t (rs_compat.if_else zone.is_empty "UTC" zone)))
+      mut reminders = (it.get "reminders") ?? Value.Null
+      mut alarms = rs_compat.if_else (((reminders.get "useDefault").and_then Value_as_bool) ?? true) defaults (((reminders.get "overrides").and_then Value_as_array) |> map (fn (r) = r |> filter_map (fn (x) = (x.get "minutes").and_then Value_as_i64))).unwrap_or_default
+      mut attendees = (((it.get "attendees").and_then Value_as_array) |> map (fn (l) = l |> map (fn (x) = Attendee { email: (s x "email"), name: (s x "displayName"), status: (g_status (s x "responseStatus")) }))).unwrap_or_default
+      evs.push (Event
+        calendar: cal_id
+        title: (rs_compat.if_else (s it "summary").is_empty "(No title)" (s it "summary"))
+        start: (fmt_dt start)
+        r_end: (fmt_dt r_end)
+        all_day: all_day
+        location: (s it "location")
+        notes: (crate_mime_html_to_text (s it "description"))
+        notes_html: (rs_compat.if_else ((s it "description").contains "<") (s it "description") "")
+        url: (rs_compat.if_else (s it "hangoutLink").is_empty ((((it.pointer "/conferenceData/entryPoints").and_then Value_as_array).and_then (fn (l) = l.rs_compat.str_find (fn (p) = s p "entryPointType" == "video"))) |> map (fn (p) = s p "uri")).unwrap_or_default (s it "hangoutLink"))
+        rrule: rrule
+        source: a.source
+        tz: (rs_compat.if_else all_day "" zone)
+        exdates: exdates
+        uid: (rs_compat.if_else master_id.is_empty (s it "id") master_id)
+        href: (s it "id")
+        etag: (s it "etag")
+        alarms: alarms
+        attendees: attendees
+        organizer: (((it.pointer "/organizer/email").and_then Value_as_str) ?? "")
+        recurrence_id: (rs_compat.if_else master_id.is_empty "" orig.unwrap_or_default))
+    mut changed = (evs |> filter (fn (e) = not e.recurrence_id.is_empty)) |> map (fn (e) = [e.uid, e.recurrence_id])
+    for _for13 in cancelled.chain changed
+      mut mid = _for13[0]
+      mut w = _for13[1]
+      _if14 = evs.iter_mut.rs_compat.str_find (fn (m) = (m.uid == mid) and m.recurrence_id.is_empty)
+      if _if14.is_some
+        mut m = _if14.unwrap
+        if not (m.exdates.contains w)
+          m.exdates.push w
+    imp.events.extend evs
+  Ok 
+
+# rs:cloud.rs:253
+def g_event_body e:Event with_recurrence:bool -> Value
+  mut zone = rs_compat.if_else e.tz.is_empty tz_system_zone e.tz
+  mut t = fn (w)
+    if e.all_day
+      json_macro ((w.get (0..10)) ?? w)
+    else
+      json_macro zone
+  mut v = json_macro ,
+  if not e.attendees.is_empty
+    v["attendees"] = json_macro (e.attendees |> map (fn (a) = json_macro a.name))
+  if with_recurrence and not e.rrule.is_empty
+    mut rec = ["RRULE:${e.rrule}"]
+    for x in e.exdates
+      _if15 = parse_dt x
+      if _if15.is_some
+        mut t = _if15.unwrap
+        rec.push (rs_compat.if_else e.all_day ("EXDATE;VALUE=DATE:" + (t.format "%Y%m%d") + "") ("EXDATE;TZID=$zone:" + (t.format "%Y%m%dT%H%M%S") + ""))
+    v["recurrence"] = json_macro rec
+  v
+
+## The id of one occurrence of a Google series (to change just that one).
+# rs:cloud.rs:291
+def g_instance_id token:String cal:String master:Event wall:String -> Result[String, String]
+  mut t = (parse_dt wall).ok_or "bad time"?
+  mut zone = rs_compat.if_else master.all_day "" master.tz
+  mut utc = tz_wall_to_utc t zone
+  mut url = "$GCAL/calendars/${enc cal}/events/${enc master.href}/instances?timeMin=${enc (utc_rfc3339 (utc - Duration_minutes 1))}&timeMax=${enc (utc_rfc3339 (utc + Duration_days 1))}&maxResults=5"
+  mut v = api token "GET" url None []?
+  (((((v.get "items").and_then Value_as_array).and_then (fn (a) = a.first)) |> map (fn (x) = s x "id")) |> filter (fn (x) = not x.is_empty)).ok_or_else (fn () = "That occurrence was not found on the server")
+
+# rs:cloud.rs:311
+def google_push_event token:String cal:String master:Event overrides:Array[Event] -> Result[Array[String], String]
+  mut base = "$GCAL/calendars/${enc cal}/events"
+  mut body = g_event_body master true
+  mut r = rs_compat.if_else master.href.is_empty (api token "POST" "$base?sendUpdates=all" (Some body) []?) (api token "PUT" "$base/${enc master.href}?sendUpdates=all" (Some body) []?)
+  mut m = master
+  m.href = s r "id"
+  for o in overrides
+    mut id = rs_compat.if_else (not o.href.is_empty and (o.href != master.href)) o.href (g_instance_id token cal m o.recurrence_id?)
+    api token "PUT" "$base/${enc id}?sendUpdates=all" (Some (g_event_body o false)) []?
+  Ok [s r "id", s r "etag"]
+
+# rs:cloud.rs:328
+def google_delete_event token:String cal:String id:String -> Result[i64, String]
+  (api token "DELETE" "$GCAL/calendars/${enc cal}/events/${enc id}?sendUpdates=all" None []) |> map (fn (_) = )
+
+# rs:cloud.rs:332
+def google_create_calendar a:LiveAccount token:String name:String color:String -> Result[Calendar, String]
+  mut body = json_macro tz_system_zone
+  mut r = api token "POST" "$GCAL/calendars" (Some body) []?
+  mut cid = s r "id"
+  if cid.is_empty
+    return Err "Google didn't return a calendar id"
+  mut final_color = color
+  if not color.is_empty
+    mut patch = json_macro "#ffffff"
+    _if16 = api token "PATCH" "$GCAL/users/me/calendarList/${enc cid}?colorRgbFormat=true" (Some patch) []
+    if _if16.is_some
+      mut c = _if16.unwrap
+      mut bg = s c "backgroundColor"
+      if not bg.is_empty
+        final_color = bg
+  Ok (Calendar
+    id: "${a.source}:google:$cid"
+    name: name
+    color: final_color
+    visible: true
+    source: a.source
+    url: "google:$cid"
+    account: a.id)
+
+# rs:cloud.rs:360
+def google_sync_contacts a:LiveAccount token:String inout imp:Imported progress:Any -> Result[i64, String]
+  progress "${a.name}: reading contacts…"
+  mut fields = "names,nicknames,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,urls,photos"
+  mut people = list_all token "$PEOPLE/people/me/connections?pageSize=1000&personFields=$fields" "connections" []?
+  mut group_id = "${a.source}:google-contacts"
+  imp.groups.push (Group
+    id: group_id
+    name: "Contacts (${a.name})"
+    source: a.source
+    url: "google:contacts")
+  for p in people
+    mut first_of = fn (k) = (((p.get k).and_then Value_as_array).and_then (fn (a) = a.first)) ?? Value.Null
+    mut name = first_of "names"
+    mut org = first_of "organizations"
+    mut labeled = fn (k) = (((p.get k).and_then Value_as_array) |> map (fn (a) = a |> map (fn (x) = Labeled { label: (rs_compat.if_else (s x "type").is_empty "other" (s x "type")), value: (s x "value") }))).unwrap_or_default
+    mut bday = first_of "birthdays"
+    mut birthday = ((bday.get "date").and_then fn (d)
+      _tup17 = [(d.get "year"?).as_i64 ?? 1604, (d.get "month"?).as_i64?, (d.get "day"?).as_i64?]
+      mut y = _tup17[0]
+      mut m = _tup17[1]
+      mut dd = _tup17[2]
+      Some "$y-$m-$dd").unwrap_or_default
+    mut photo_url = ((((p.get "photos").and_then Value_as_array).and_then (fn (a) = a.rs_compat.str_find (fn (x) = not (((x.get "default").and_then Value_as_bool) ?? false)))) |> map (fn (x) = s x "url")).unwrap_or_default
+    mut photo = rs_compat.if_else photo_url.is_empty "" (((agent.get photo_url).call.ok.and_then (fn (r) = r.body_mut.read_to_vec.ok)) |> map (fn (b) = crate_ics_store_photo b)).unwrap_or_default
+    imp.contacts.push (Contact
+      first: (s name "givenName")
+      last: (s name "familyName")
+      nickname: (s (first_of "nicknames") "value")
+      company: (s org "name")
+      job_title: (s org "title")
+      emails: (labeled "emailAddresses")
+      phones: (labeled "phoneNumbers")
+      urls: (labeled "urls")
+      address: (s (first_of "addresses") "formattedValue")
+      birthday: birthday
+      notes: (s (first_of "biographies") "value")
+      groups: [group_id]
+      source: a.source
+      href: (s p "resourceName")
+      etag: (s p "etag")
+      photo: photo)
+  Ok 
+
+# rs:cloud.rs:424
+def g_person c:Contact -> Value
+  mut v = json_macro ,
+  if c.birthday.length >= 10
+    mut y = c.birthday[0:4].parse ?? 0
+    mut m = c.birthday[5:7].parse ?? 1
+    mut d = c.birthday[8:10].parse ?? 1
+    v["birthdays"] = json_macro [rs_compat.if_else (y > 1604) (json_macro d) (json_macro d)]
+  v
+
+# rs:cloud.rs:444
+def google_push_contact token:String c:Contact -> Result[Array[String], String]
+  mut body = g_person c
+  mut r = rs_compat.if_else c.href.is_empty (api token "POST" "$PEOPLE/people:createContact" (Some body) []?) (api token "PATCH" "$PEOPLE/${c.href}:updateContact?updatePersonFields=$fields" (Some body) []?)
+  Ok [s r "resourceName", s r "etag"]
+
+# rs:cloud.rs:456
+def google_delete_contact token:String href:String -> Result[i64, String]
+  (api token "DELETE" "$PEOPLE/$href:deleteContact" None []) |> map (fn (_) = )
+
+# rs:cloud.rs:462
+def GRAPH -> String
+  "https://graph.microsoft.com/v1.0"
+# rs:cloud.rs:463
+def UTC_PREF -> Array[String]
+  ["Prefer", "outlook.timezone=\"UTC\""]
+# rs:cloud.rs:465
+def DAYS -> Array[Array[String]]
+  [["monday", "MO"], ["tuesday", "TU"], ["wednesday", "WE"], ["thursday", "TH"], ["friday", "FR"], ["saturday", "SA"], ["sunday", "SU"]]
+# rs:cloud.rs:474
+def INDEX -> Array[Tuple[String, i64]]
+  [["first", 1], ["second", 2], ["third", 3], ["fourth", 4], ["last", -1]]
+## Graph recurrence → RRULE.
+# rs:cloud.rs:477
+def graph_to_rrule r:Value -> String
+  mut p = (r.get "pattern") ?? Value.Null
+  mut interval = (((p.get "interval").and_then Value_as_i64) ?? 1).rs_compat.max_i64 1
+  mut days = (((p.get "daysOfWeek").and_then Value_as_array) |> map (fn (a) = (a |> filter_map (fn (d) = d)) |> filter_map (fn (d) = (DAYS.rs_compat.str_find (fn (x) = x[0] == d.to_lower)) |> map (fn (x) = x[1])))).unwrap_or_default
+  mut idx = ((INDEX.rs_compat.str_find (fn (x) = x[0] == s p "index")) |> map (fn (x) = x[1])) ?? 1
+  mut byday_n = (days |> map (fn (d) = "$idx$d")).join ","
+  mut rule = match_expr (s p "type")
+  mut range = (r.get "range") ?? Value.Null
+  _m18 = s range "type"
+  match _m18
+    "endDate" -> rule += ";UNTIL=" + ((s range "endDate").replace ["-", ""]) + ""
+    "numbered" -> rule += ";COUNT=" + (((range.get "numberOfOccurrences").and_then Value_as_i64) ?? 1) + ""
+    _ ->
+      0
+  rule
+
+## RRULE → Graph recurrence (start date needed for the range).
+# rs:cloud.rs:510
+def rrule_to_graph rule:String start:String zone:String -> Value
+  mut freq = ""
+  mut interval = 1
+  mut byday: Array[String] = []
+  mut monthday: Option[i64] = None
+  mut month: Option[i64] = None
+  mut count: Option[i64] = None
+  mut until = ""
+  for part in rule.split ";"
+    _tup19 = (part.split_once "=") ?? [part, ""]
+    mut k = _tup19[0]
+    mut v = _tup19[1]
+    _m20 = k.to_upper
+    match _m20
+      "FREQ" -> freq = v
+      "INTERVAL" -> interval = v.parse ?? 1
+      "BYDAY" -> byday = (v.split ",") |> map String_from
+      "BYMONTHDAY" -> monthday = (v.split ",").next.and_then (fn (x) = x.parse.ok)
+      "BYMONTH" -> month = (v.split ",").next.and_then (fn (x) = x.parse.ok)
+      "COUNT" -> count = v.parse.ok
+      "UNTIL" -> until = ((v.get (0..8)) |> map (fn (d) = "${d[0:4]}-${d[4:6]}-${d[6:8]}")).unwrap_or_default
+      _ ->
+        0
+  mut day_name = fn (d) = ((DAYS.rs_compat.str_find (fn (x) = d.ends_with x[1])) |> map (fn (x) = x[0])) ?? "monday"
+  mut ord = (byday.first |> map (fn (d) = (d.trim_end_matches (fn (c) = c.is_ascii_alphabetic)).parse ?? 0)) ?? 0
+  mut index = ((INDEX.rs_compat.str_find (fn (x) = x[1] == ord)) |> map (fn (x) = x[0])) ?? "first"
+  mut start_date = (start.get (0..10)) ?? start
+  mut sd = parse_dt start
+  mut pattern = match_expr freq.to_upper
+  mut range = rs_compat.if_else (not until.is_empty) (json_macro zone) (rs_compat.if_else count.is_some (json_macro zone) (json_macro zone))
+  json_macro range
+
+# rs:cloud.rs:563
+def m_time v:Value zone:String all_day:bool -> Option[NaiveDateTime]
+  mut t = s v "dateTime"
+  mut t = (t.get (0..19)) ?? t
+  mut utc = (NaiveDateTime_parse_from_str t "%Y-%m-%dT%H:%M:%S").ok?
+  if all_day
+    return Some utc
+  Some (tz_utc_to_wall utc zone)
+
+# rs:cloud.rs:574
+def m_status r:String -> String
+  _m21 = r
+  match _m21
+    "accepted" -> "ACCEPTED"
+    "tentativelyAccepted" -> "TENTATIVE"
+    "declined" -> "DECLINED"
+    _ -> "NEEDS-ACTION"
+  .
+  into
+
+# rs:cloud.rs:584
+def m_event it:Value cal_id:String a:LiveAccount -> Option[Event]
+  mut all_day = ((it.get "isAllDay").and_then Value_as_bool) ?? false
+  mut zone = rs_compat.if_else all_day "" (tz_canonical (s it "originalStartTimeZone"))
+  mut zone = rs_compat.if_else (zone.is_empty and not all_day) "UTC" zone
+  mut start = m_time (it.get "start"?) zone all_day?
+  mut r_end = ((it.get "end").and_then (fn (e) = m_time e zone all_day)) ?? start + Duration_hours 1
+  mut body = ((it.pointer "/body/content").and_then Value_as_str) ?? ""
+  mut notes = rs_compat.if_else ((it.pointer "/body/contentType").and_then Value_as_str == Some "html") (crate_mime_html_to_text body) body
+  mut attendees = (((it.get "attendees").and_then Value_as_array) |> map (fn (l) = l |> map (fn (x) = Attendee { email: (((x.pointer "/emailAddress/address").and_then Value_as_str) ?? ""), name: (((x.pointer "/emailAddress/name").and_then Value_as_str) ?? ""), status: (m_status (((x.pointer "/status/response").and_then Value_as_str) ?? "")) }))).unwrap_or_default
+  mut alarms = rs_compat.if_else (((it.get "isReminderOn").and_then Value_as_bool) ?? false) [((it.get "reminderMinutesBeforeStart").and_then Value_as_i64) ?? 15] []
+  Some (Event
+    calendar: cal_id
+    title: (rs_compat.if_else (s it "subject").is_empty "(No title)" (s it "subject"))
+    start: (fmt_dt start)
+    r_end: (fmt_dt r_end)
+    all_day: all_day
+    location: (((it.pointer "/location/displayName").and_then Value_as_str) ?? "")
+    notes: notes.trim
+    rrule: (((it.get "recurrence") |> filter (fn (r) = not r.is_null)) |> map graph_to_rrule).unwrap_or_default
+    source: a.source
+    tz: zone
+    uid: (s it "id")
+    href: (s it "id")
+    etag: (s it "@odata.etag")
+    alarms: alarms
+    attendees: attendees
+    organizer: (((it.pointer "/organizer/emailAddress/address").and_then Value_as_str) ?? "")
+    notes_html: (rs_compat.if_else ((it.pointer "/body/contentType").and_then Value_as_str == Some "html") body "")
+    url: ((((it.pointer "/onlineMeeting/joinUrl").and_then Value_as_str).or_else (fn () = (it.get "onlineMeetingUrl").and_then Value_as_str)) ?? ""))
+
+# rs:cloud.rs:634
+def graph_sync_calendars a:LiveAccount token:String inout imp:Imported progress:Any -> Result[i64, String]
+  mut cals = list_all token "$GRAPH/me/calendars?\$top=100" "value" []?
+  mut r_from = utc_rfc3339 (Utc_now.naive_utc - Duration_days 400)
+  mut to = utc_rfc3339 (Utc_now.naive_utc + Duration_days 800)
+  for _for22 in cals.enumerate
+    mut i = _for22[0]
+    mut c = _for22[1]
+    mut cid = s c "id"
+    mut name = s c "name"
+    progress "${a.name}: reading calendar $name…"
+    mut cal_id = "${a.source}:graph:$cid"
+    mut color = s c "hexColor"
+    imp.calendars.push (Calendar
+      id: cal_id
+      name: name
+      color: (rs_compat.if_else color.is_empty ["#2f7cf6", "#e8453c", "#34a853", "#f5a623", "#9b59d0", "#1abc9c"][i % 6] color)
+      visible: true
+      source: a.source
+      url: "graph:$cid"
+      account: a.id)
+    mut items = list_all token "$GRAPH/me/calendars/$cid/events?\$top=200" "value" [UTC_PREF]?
+    mut evs: Array[Event] = items |> filter_map (fn (it) = m_event it cal_id a)
+    mut view = (list_all token "$GRAPH/me/calendars/$cid/calendarView?startDateTime=${enc r_from}&endDateTime=${enc to}&\$top=500" "value" [UTC_PREF]).unwrap_or_default
+    for it in view |> filter (fn (x) = s x "type" == "exception")
+      mut master = s it "seriesMasterId"
+      _opt23 = m_event it cal_id a
+      if _opt23.is_none
+        continue
+      mut e = _opt23.unwrap
+      mut zone = ((evs.rs_compat.str_find (fn (m) = m.uid == master)) |> map (fn (m) = m.tz)) ?? e.tz
+      mut orig = ((((it.get "originalStart").and_then Value_as_str).and_then parse_rfc3339) |> map (fn (u) = fmt_dt (rs_compat.if_else e.all_day u (tz_utc_to_wall u zone)))).unwrap_or_default
+      e.uid = master
+      e.recurrence_id = orig
+      e.rrule.clear
+      _if24 = evs.iter_mut.rs_compat.str_find (fn (m) = (m.uid == master) and m.recurrence_id.is_empty)
+      if _if24.is_some
+        mut m = _if24.unwrap
+        if not (m.exdates.contains orig)
+          m.exdates.push orig
+      evs.push e
+    imp.events.extend evs
+  Ok 
+
+# rs:cloud.rs:689
+def m_event_body e:Event with_recurrence:bool -> Value
+  mut zone = rs_compat.if_else (e.all_day or e.tz.is_empty) tz_system_zone e.tz
+  mut t = fn (w) = json_macro zone
+  mut v = json_macro ,
+  if not e.attendees.is_empty
+    v["attendees"] = json_macro (e.attendees |> map (fn (a) = json_macro "required"))
+  if with_recurrence and not e.rrule.is_empty
+    v["recurrence"] = rrule_to_graph e.rrule e.start zone
+  v
+
+# rs:cloud.rs:715
+def m_instance_id token:String master:Event wall:String -> Result[String, String]
+  mut t = (parse_dt wall).ok_or "bad time"?
+  mut utc = tz_wall_to_utc t (rs_compat.if_else master.all_day "" master.tz)
+  mut url = "$GRAPH/me/events/${master.href}/instances?startDateTime=${enc (utc_rfc3339 (utc - Duration_minutes 1))}&endDateTime=${enc (utc_rfc3339 (utc + Duration_days 1))}"
+  mut v = api token "GET" url None [UTC_PREF]?
+  (((((v.get "value").and_then Value_as_array).and_then (fn (a) = a.first)) |> map (fn (x) = s x "id")) |> filter (fn (x) = not x.is_empty)).ok_or_else (fn () = "That occurrence was not found on the server")
+
+# rs:cloud.rs:733
+def graph_push_event token:String cal:String master:Event overrides:Array[Event] -> Result[Array[String], String]
+  mut body = m_event_body master true
+  mut r = rs_compat.if_else master.href.is_empty (api token "POST" "$GRAPH/me/calendars/$cal/events" (Some body) []?) (api token "PATCH" "$GRAPH/me/events/${master.href}" (Some body) []?)
+  mut m = master
+  m.href = s r "id"
+  for o in overrides
+    mut id = rs_compat.if_else (not o.href.is_empty and (o.href != master.href)) o.href (m_instance_id token m o.recurrence_id?)
+    api token "PATCH" "$GRAPH/me/events/$id" (Some (m_event_body o false)) []?
+  Ok [s r "id", s r "@odata.etag"]
+
+# rs:cloud.rs:749
+def graph_delete token:String path:String -> Result[i64, String]
+  (api token "DELETE" "$GRAPH/me/$path" None []) |> map (fn (_) = )
+
+# rs:cloud.rs:753
+def graph_create_calendar a:LiveAccount token:String name:String color:String -> Result[Calendar, String]
+  mut body = json_macro name
+  mut r = api token "POST" "$GRAPH/me/calendars" (Some body) []?
+  mut cid = s r "id"
+  if cid.is_empty
+    return Err "Microsoft didn't return a calendar id"
+  Ok (Calendar
+    id: "${a.source}:graph:$cid"
+    name: name
+    color: (rs_compat.if_else color.is_empty "#2f7cf6" color)
+    visible: true
+    source: a.source
+    url: "graph:$cid"
+    account: a.id)
+
+# rs:cloud.rs:771
+def graph_sync_contacts a:LiveAccount token:String inout imp:Imported progress:Any -> Result[i64, String]
+  progress "${a.name}: reading contacts…"
+  mut list = list_all token "$GRAPH/me/contacts?\$top=500" "value" []?
+  mut group_id = "${a.source}:graph-contacts"
+  imp.groups.push (Group
+    id: group_id
+    name: "Contacts (${a.name})"
+    source: a.source
+    url: "graph:contacts")
+  for p in list
+    mut phones: Array[Labeled] = []
+    if not (s p "mobilePhone").is_empty
+      phones.push (Labeled { label: "mobile", value: (s p "mobilePhone") })
+    for _for25 in [["homePhones", "home"], ["businessPhones", "work"]]
+      mut k = _for25[0]
+      mut label = _for25[1]
+      for x in ((p.get k).and_then Value_as_array).unwrap_or_default
+        _if26 = x
+        if _if26.is_some
+          mut v = _if26.unwrap
+          phones.push (Labeled { label: label, value: v })
+    mut addr = (p.get "homeAddress") ?? Value.Null
+    mut address = ((["street", "city", "state", "postalCode", "countryOrRegion"] |> map (fn (k) = s addr k)) |> filter (fn (x) = not x.is_empty)).join "\n"
+    mut homepage = s p "businessHomePage"
+    imp.contacts.push (Contact
+      first: (s p "givenName")
+      last: (s p "surname")
+      nickname: (s p "nickName")
+      company: (s p "companyName")
+      job_title: (s p "jobTitle")
+      emails: (((p.get "emailAddresses").and_then Value_as_array) |> map (fn (a) = a |> map (fn (e) = Labeled { label: "email", value: (s e "address") }))).unwrap_or_default
+      phones: phones
+      urls: (rs_compat.if_else homepage.is_empty [] [Labeled { label: "homepage", value: homepage }])
+      address: address
+      birthday: (((s p "birthday").get (0..10)) ?? "")
+      notes: (s p "personalNotes")
+      groups: [group_id]
+      source: a.source
+      href: (s p "id")
+      etag: (s p "@odata.etag"))
+  Ok 
+
+# rs:cloud.rs:822
+def graph_push_contact token:String c:Contact -> Result[Array[String], String]
+  mut mobile = ((c.phones.rs_compat.str_find (fn (p) = p.label == "mobile")) |> map (fn (p) = p.value)).unwrap_or_default
+  mut home = (c.phones |> filter (fn (p) = p.label == "home")) |> map (fn (p) = p.value)
+  mut work = (c.phones |> filter (fn (p) = (p.label != "home") and (p.label != "mobile"))) |> map (fn (p) = p.value)
+  mut body = json_macro ,
+  if c.birthday.length >= 10
+    body["birthday"] = json_macro "${c.birthday[0:10]}T00:00:00Z"
+  mut r = rs_compat.if_else c.href.is_empty (api token "POST" "$GRAPH/me/contacts" (Some body) []?) (api token "PATCH" "$GRAPH/me/contacts/${c.href}" (Some body) []?)
+  Ok [s r "id", s r "@odata.etag"]
+
+# --- mod tests (rs:cloud.rs:846) ---
+# use super::*
+# rs:cloud.rs:850
+def graph_recurrence_round_trip -> i64
+  mut g = json_macro 5
+  mut r = graph_to_rrule g
+  assert_eq_macro r "FREQ=MONTHLY;INTERVAL=1;BYDAY=2TU;COUNT=5"
+  mut back = rrule_to_graph r "2026-01-13T10:00" "Europe/Berlin"
+  assert_eq_macro back["pattern"]["type"] "relativeMonthly"
+  assert_eq_macro back["pattern"]["index"] "second"
+  assert_eq_macro back["range"]["numberOfOccurrences"] 5
+

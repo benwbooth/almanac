@@ -1,0 +1,811 @@
+## Auto-ported from sources.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+import ex
+
+## Readers for data kept by other mail apps on this computer:
+## Thunderbird profiles (mbox folders, address books, local calendars) and
+## Mailspring (its sync engine's SQLite database).
+## 
+## Imports are read-only: nothing is written back to those apps.
+# use crate::data::*
+# use crate::{ics,mime}
+# use chrono::{TimeZone,Utc}
+# use serde_json::Value
+# use std::collections::HashMap
+# use std::io::{Read,Seek,SeekFrom}
+# use std::path::{Path,PathBuf}
+# rs:sources.rs:15
+def MAX_PER_FOLDER -> i64
+  400
+# rs:sources.rs:16
+def TAIL_BYTES -> i64
+  (12 * 1024) * 1024
+# rs:sources.rs:18
+def home -> Path
+  (((var_os "HOME").or_else (fn () = var_os "USERPROFILE")) |> map Path).unwrap_or_default
+
+# rs:sources.rs:25
+def appdata -> Option[Path]
+  (var_os "APPDATA") |> map Path
+
+## Copies an SQLite file (and its write-ahead log) somewhere private so it
+## can be read while the other app is running.
+# rs:sources.rs:31
+def open_copy path:Path -> Option[Tuple[Connection, Path]]
+  if not path.exists
+    return None
+  mut dir = temp_dir.join "almanac-import-$id"
+  (create_dir_all dir).ok?
+  mut name = path.file_name?.to_string_lossy
+  mut dest = dir.join name
+  (copy path dest).ok?
+  for ext in ["-wal", "-shm"]
+    mut side = Path "${path.display}$ext"
+    mut dside = Path "${dest.display}$ext"
+    remove_file dside
+    if side.exists and (ext == "-wal")
+      copy side dside
+  mut conn = (rusqlite_Connection_open dest).ok?
+  Some [conn, dest]
+
+# rs:sources.rs:52
+def cleanup dest:Path -> i64
+  remove_file dest
+  remove_file "${dest.display}-wal"
+  remove_file "${dest.display}-shm"
+
+# rs:sources.rs:58
+def color_for i:i64 -> String
+  # rs:sources.rs:59
+  COLORS = ["#2f7cf6", "#e8453c", "#34a853", "#f5a623", "#9b59d0", "#1abc9c", "#e67e22", "#7f8c8d"]
+  COLORS[i % COLORS.length]
+
+# rs:sources.rs:65
+def thunderbird_profile -> Option[Path]
+  mut h = home
+  mut bases = [h.join ".thunderbird", h.join ".var/app/org.mozilla.Thunderbird/.thunderbird", h.join "snap/thunderbird/common/.thunderbird", h.join "Library/Thunderbird"]
+  _if0 = appdata
+  if _if0.is_some
+    mut a = _if0.unwrap
+    bases.insert 0 (a.join "Thunderbird")
+  for base in bases
+    mut ini = base.join "profiles.ini"
+    _opt1 = read_to_string ini
+    if _opt1.is_none
+      continue
+    mut text = _opt1.unwrap
+    mut install_default: Option[String] = None
+    mut profiles: Array[Tuple[String, bool, bool]] = []
+    mut section = ""
+    _tup2 = ["", true, false]
+    mut path = _tup2[0]
+    mut rel = _tup2[1]
+    mut r_def = _tup2[2]
+    mut flush = fn (section, path_in, rel, r_def, profiles_in)
+      mut path = path_in
+      mut profiles = profiles_in
+      if section.starts_with "Profile" and not path.is_empty
+        profiles.push [take path, rel, r_def]
+    for line in text.lines |> map str_trim
+      if line.starts_with "["
+        flush section path rel r_def profiles
+        section = line.trim_matches (fn (c) = (c == "[") or (c == "]"))
+        path.clear
+        rel = true
+        r_def = false
+      else
+        _if3 = line.split_once "="
+        if _if3.is_some
+          _tu4 = _if3.unwrap
+          mut k = _tu4[0]
+          mut v = _tu4[1]
+          _m5 = k
+          match _m5
+            "Path" -> path = v
+            "IsRelative" -> rel = v == "1"
+            "Default" ->
+              if section.starts_with "Install"
+                install_default = Some v
+            "Default" -> r_def = v == "1"
+            _ ->
+              0
+    flush section path rel r_def profiles
+    mut resolve = fn (p, rel) = rs_compat.if_else rel (base.join p) (Path p)
+    _if6 = install_default
+    if _if6.is_some
+      mut d = _if6.unwrap
+      mut p = base.join d
+      if p.exists
+        return Some p
+    _if7 = profiles.rs_compat.str_find (fn (x) = x[2])
+    if _if7.is_some
+      _tu8 = _if7.unwrap
+      mut p = _tu8[0]
+      mut r = _tu8[1]
+      return Some (resolve p r)
+    _if9 = profiles.first
+    if _if9.is_some
+      _tu10 = _if9.unwrap
+      mut p = _tu10[0]
+      mut r = _tu10[1]
+      return Some (resolve p r)
+  None
+
+## user_pref("key", value); lines of prefs.js
+# rs:sources.rs:124
+def read_prefs profile:Path -> Map[String, String]
+  mut out = Dict {}
+  _opt11 = read_to_string (profile.join "prefs.js")
+  if _opt11.is_none
+    return out
+  mut text = _opt11.unwrap
+  for line in text.lines
+    _opt12 = line.trim.rs_compat.str_strip_prefix "user_pref(\""
+    if _opt12.is_none
+      continue
+    mut rest = _opt12.unwrap
+    _opt13 = rest.rs_compat.str_find "\","
+    if _opt13.is_none
+      continue
+    mut kend = _opt13.unwrap
+    mut key = rest[0:kend]
+    mut val = ((rest[rs_compat.range_from (kend + 2)].trim.trim_end_matches ";").trim.trim_end_matches ")").trim
+    mut val = rs_compat.if_else ((val.starts_with "\"" and val.ends_with "\"") and (val.length >= 2)) ((val[1:val.length - 1].replace ["\\\"", "\""]).replace ["\\\\", "\\"]) val
+    out.insert key val
+  out
+
+# rs:sources.rs:142
+def read_tail path:Path -> Option[Tuple[Array[i64], bool, i64]]
+  mut f = (open path).ok?
+  mut len = f.metadata.ok?.length
+  mut start = len.rs_compat.saturating_sub TAIL_BYTES
+  (f.seek (SeekFrom.Start start)).ok?
+  mut buf = []
+  (f.read_to_end buf).ok?
+  Some [buf, start > 0, start]
+
+## Splits mbox text into messages (without the "From " separator line).
+# rs:sources.rs:153
+def mbox_messages buf:Array[i64] partial:bool -> Array[Array[i64]]
+  mut starts = []
+  if not partial and buf.starts_with "From "
+    starts.push 0
+  mut i = 0
+  while (i + 6) < buf.length
+    if (buf[i] == "\n") and (buf[(i + 1):i + 6] == "From ")
+      starts.push (i + 1)
+    i += 1
+  mut out = []
+  for _for14 in starts.enumerate
+    mut n = _for14[0]
+    mut s = _for14[1]
+    mut e = (starts.get (n + 1)) ?? buf.length
+    mut chunk = buf[s:e]
+    mut body_start = ((chunk.position (fn (c) = c == "\n")) |> map (fn (p) = p + 1)) ?? chunk.length
+    out.push chunk[rs_compat.range_from body_start]
+  out
+
+# rs:sources.rs:175
+def walk_mbox dir:Path rel:String inout out:Array[Tuple[Path, String]] -> i64
+  _opt15 = read_dir dir
+  if _opt15.is_none
+    return 0
+  mut rd = _opt15.unwrap
+  mut entries: Array[_] = rd.flatten
+  entries.sort_by_key (fn (e) = e.file_name)
+  for e in entries
+    mut p = e.path
+    mut name = e.file_name.to_string_lossy
+    if p.is_dir
+      _if16 = name.rs_compat.str_strip_suffix ".sbd"
+      if _if16.is_some
+        mut base = _if16.unwrap
+        mut sub = rs_compat.if_else rel.is_empty base "$rel/$base"
+        walk_mbox p sub out
+    elif not (name.contains ".") or (Path "${p.display}.msf").exists
+      if (name.ends_with ".msf" or name.ends_with ".dat") or name.ends_with ".json"
+        continue
+      mut full = rs_compat.if_else rel.is_empty name "$rel/$name"
+      out.push [p, full]
+
+# rs:sources.rs:197
+def pretty_folder rel:String -> String
+  mut last = (rel.rsplit "/").next ?? rel
+  if last.eq_ignore_ascii_case "inbox"
+    "Inbox"
+  else
+    (rel.trim_start_matches "[Gmail]/").trim_start_matches "[Google Mail]/"
+
+# rs:sources.rs:206
+def import_thunderbird profile:Path progress:Any -> Result[Imported, String]
+  mut src = "thunderbird"
+  mut imp = Imported { source: src }
+  mut prefs = read_prefs profile
+  mut servers: Array[Array[String]] = []
+  for _for17 in prefs
+    mut k = _for17[0]
+    mut v = _for17[1]
+    _if18 = (k.rs_compat.str_strip_prefix "mail.server.").and_then (fn (r) = r.rs_compat.str_strip_suffix ".directory-rel")
+    if _if18.is_some
+      mut key = _if18.unwrap
+      mut dir = v.replace ["[ProfD]", ""]
+      mut name = (prefs.get "mail.server.$key.name").unwrap_or_else (fn () = dir)
+      mut user = (prefs.get "mail.server.$key.userName").unwrap_or_default
+      servers.push [dir, name, user]
+  if servers.is_empty
+    for top in ["ImapMail", "Mail"]
+      _if19 = read_dir (profile.join top)
+      if _if19.is_some
+        mut rd = _if19.unwrap
+        for e in rd.flatten |> filter (fn (e) = e.path.is_dir)
+          mut n = e.file_name.to_string_lossy
+          servers.push ["$top/$n", n, ""]
+  servers.sort
+  for _for20 in servers
+    mut dir = _for20[0]
+    mut name = _for20[1]
+    mut user = _for20[2]
+    mut path = profile.join dir
+    if not path.is_dir
+      continue
+    mut files = []
+    walk_mbox path "" files
+    if files.is_empty
+      continue
+    mut account = "$src:$dir"
+    imp.accounts.push (Account
+      id: account
+      name: name
+      email: user
+      source: src)
+    for _for21 in files
+      mut file = _for21[0]
+      mut rel = _for21[1]
+      progress "Reading Thunderbird mail: $name / $rel"
+      mut folder_id = "$account/$rel"
+      mut kind = guess_kind rel
+      imp.folders.push (Folder
+        id: folder_id
+        account: account
+        name: (pretty_folder rel)
+        kind: kind)
+      _opt22 = read_tail file
+      if _opt22.is_none
+        continue
+      _tu23 = _opt22.unwrap
+      mut buf = _tu23[0]
+      mut partial = _tu23[1]
+      mut file_start = _tu23[2]
+      mut msgs = mbox_messages buf partial
+      mut skip = msgs.length.rs_compat.saturating_sub (MAX_PER_FOLDER * 2)
+      mut got = []
+      for raw in msgs.skip skip
+        mut offset = file_start + (raw.as_ptr - buf.as_ptr)
+        mut raw_ref = "mbox:${file.display}:$offset:${raw.length}"
+        mut p = mime_parse raw
+        mut status = p.mozilla_status ?? 0
+        if (status & 0x0008) != 0
+          continue
+        got.push (Message
+          id: 0
+          folder: folder_id
+          from_name: p.from_name
+          from_email: p.from_email
+          to: p.to
+          cc: p.cc
+          subject: p.subject
+          body: p.body
+          date: p.date
+          read: (((status & 0x0001) != 0) or p.mozilla_status.is_none)
+          flagged: ((status & 0x0004) != 0)
+          source: src
+          attachments: p.attachments
+          html: p.html
+          invite: p.invite
+          message_id: p.message_id
+          in_reply_to: p.in_reply_to
+          references: p.references
+          reply_to: p.reply_to
+          raw_ref: raw_ref)
+      mut skip = got.length.rs_compat.saturating_sub MAX_PER_FOLDER
+      imp.messages.extend (got.skip skip)
+  progress "Reading Thunderbird calendars…"
+  mut cal_names: Map[String, Tuple[String, String, bool]] = Dict {}
+  for _for24 in prefs
+    mut k = _for24[0]
+    mut v = _for24[1]
+    _if25 = k.rs_compat.str_strip_prefix "calendar.registry."
+    if _if25.is_some
+      mut rest = _if25.unwrap
+      _if26 = rest.split_once "."
+      if _if26.is_some
+        _tu27 = _if26.unwrap
+        mut id = _tu27[0]
+        mut field = _tu27[1]
+        mut e = (cal_names.entry id).or_insert ["", "", false]
+        _m28 = field
+        match _m28
+          "name" -> e[0] = v
+          "color" -> e[1] = v
+          "disabled" -> e[2] = v == "true"
+          _ ->
+            0
+  mut seen_cals: Array[String] = []
+  for file in ["calendar-data/local.sqlite", "calendar-data/cache.sqlite"]
+    _opt29 = open_copy (profile.join file)
+    if _opt29.is_none
+      continue
+    _tu30 = _opt29.unwrap
+    mut conn = _tu30[0]
+    mut dest = _tu30[1]
+    mut props = fn (item, cal, key) = (conn.query_row "SELECT value FROM cal_properties WHERE item_id=?1 AND cal_id=?2 AND key=?3" [item, cal, key] (fn (r) = r.get 0)).unwrap_or_default
+    mut recurrence = fn (item, cal)
+      mut rule = ""
+      mut ex = []
+      _if31 = conn.prepare "SELECT icalString FROM cal_recurrence WHERE item_id=?1 AND cal_id=?2"
+      if _if31.is_some
+        mut st = _if31.unwrap
+        _if32 = st.query_map [item, cal] (fn (r) = r.get 0)
+        if _if32.is_some
+          mut rows = _if32.unwrap
+          for s in rows.flatten
+            mut s = s.trim
+            _if33 = s.rs_compat.str_strip_prefix "RRULE:"
+            if _if33.is_some
+              mut r = _if33.unwrap
+              if rule.is_empty
+                rule = r.trim
+            elif s.starts_with "EXDATE"
+              ex.push s
+      [rule, ex]
+    mut wall = fn (us, zone, all_day)
+      mut utc = ((Utc.timestamp_opt (us.div_euclid 1000000) 0).single |> map (fn (d) = d.naive_utc)).unwrap_or_default
+      if (all_day or (zone == "floating")) or zone.is_empty
+        utc
+      else
+        crate_tz_utc_to_wall utc zone
+    r_type
+    Row = [String, String, String, i64, i64, String, i64, ((Option < i64) > ))]
+    mut rows = ((conn.prepare "SELECT cal_id, id, COALESCE(title,''), event_start, COALESCE(event_end, event_start), \\n                 COALESCE(event_stzone,''), COALESCE(flags,0), recurrence_id FROM cal_events").and_then fn (st_in)
+      mut st = st_in
+      (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?, r.get 3?, r.get 4?, r.get 5?, r.get 6?, r.get 7?])) |> map (fn (it) = it.flatten)).unwrap_or_default
+    mut changed: Map[Array[String], Array[i64]] = Dict {}
+    for r in rows |> filter (fn (r) = r[7].is_some)
+      (changed.entry [r[1], r[0]]).or_default.push (r[7] ?? 0)
+    for _for34 in rows
+      mut cal = _for34[0]
+      mut id = _for34[1]
+      mut title = _for34[2]
+      mut s = _for34[3]
+      mut e = _for34[4]
+      mut stzone = _for34[5]
+      mut flags = _for34[6]
+      mut rid = _for34[7]
+      mut all_day = (flags & 8) != 0
+      mut zone = rs_compat.if_else (all_day or (stzone == "floating")) "" (crate_tz_canonical stzone)
+      mut zone_ref = rs_compat.if_else ((zone.is_empty and not all_day) and (stzone != "floating")) "UTC" zone
+      mut zone_store = rs_compat.if_else ((zone_ref == "UTC") and zone.is_empty) "UTC" zone
+      _tup35 = rs_compat.if_else rid.is_none (recurrence id cal) ["", []]
+      mut rule = _tup35[0]
+      mut ex_lines = _tup35[1]
+      mut exdates: Array[String] = []
+      for l in ex_lines
+        mut fake = "BEGIN:VEVENT\nDTSTART:20000101T000000Z\n$l\nEND:VEVENT\n"
+        _if36 = (ics_parse_vevents fake).next
+        if _if36.is_some
+          mut ev = _if36.unwrap
+          for x in ev.exdates
+            _if37 = parse_dt x
+            if _if37.is_some
+              mut t = _if37.unwrap
+              exdates.push (fmt_dt (crate_tz_utc_to_wall t zone_ref))
+      _if38 = changed.get [id, cal]
+      if _if38.is_some
+        mut times = _if38.unwrap
+        if rid.is_none
+          for us in times
+            exdates.push (fmt_dt (wall us zone_ref all_day))
+      mut start_wall = wall s zone_ref all_day
+      mut end_wall = wall e zone_ref all_day
+      mut cal_id = "$src:$cal"
+      if not (seen_cals.contains cal_id)
+        _tup39 = (cal_names.get cal).unwrap_or_default
+        mut name = _tup39[0]
+        mut color = _tup39[1]
+        mut disabled = _tup39[2]
+        imp.calendars.push (Calendar
+          id: cal_id
+          name: (rs_compat.if_else name.is_empty "Thunderbird" name)
+          color: (rs_compat.if_else color.is_empty (color_for (seen_cals.length + 3)) color)
+          visible: (not disabled)
+          source: src)
+        seen_cals.push cal_id
+      imp.events.push (Event
+        id: 0
+        calendar: cal_id
+        title: title
+        start: (fmt_dt start_wall)
+        r_end: (fmt_dt end_wall)
+        all_day: all_day
+        location: (props id cal "LOCATION")
+        notes: (props id cal "DESCRIPTION")
+        rrule: rule
+        source: src
+        tz: zone_store
+        exdates: exdates
+        uid: id)
+    drop conn
+    cleanup dest
+  progress "Reading Thunderbird address books…"
+  mut books: Array[Array[String]] = []
+  for _for40 in prefs
+    mut k = _for40[0]
+    mut v = _for40[1]
+    _if41 = (k.rs_compat.str_strip_prefix "ldap_2.servers.").and_then (fn (r) = r.rs_compat.str_strip_suffix ".filename")
+    if _if41.is_some
+      mut key = _if41.unwrap
+      if v.ends_with ".sqlite"
+        mut name = (prefs.get "ldap_2.servers.$key.description").unwrap_or_else (fn () = v)
+        books.push [v, name]
+  for _for42 in [["abook.sqlite", "Personal Address Book"], ["history.sqlite", "Collected Addresses"]]
+    mut f = _for42[0]
+    mut n = _for42[1]
+    if not (books.any (fn (b) = b[0] == f))
+      books.push [f, n]
+  books.sort
+  for _for43 in books
+    mut file = _for43[0]
+    mut name = _for43[1]
+    _opt44 = open_copy (profile.join file)
+    if _opt44.is_none
+      continue
+    _tu45 = _opt44.unwrap
+    mut conn = _tu45[0]
+    mut dest = _tu45[1]
+    mut group_id = "$src:$file"
+    mut cards: Map[String, Map[String, String]] = Dict {}
+    _if46 = conn.prepare "SELECT card, name, value FROM properties"
+    if _if46.is_some
+      mut st = _if46.unwrap
+      _if47 = st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, (r.get 2).unwrap_or_default])
+      if _if47.is_some
+        mut rows = _if47.unwrap
+        for _for48 in rows.flatten
+          mut card = _for48[0]
+          mut k = _for48[1]
+          mut v = _for48[2]
+          (cards.entry card).or_default.insert k v
+    drop conn
+    cleanup dest
+    if cards.is_empty
+      continue
+    imp.groups.push (Group { id: group_id, name: name, source: src })
+    mut keys: Array[_] = cards.keys
+    keys.sort
+    for key in keys.take 3000
+      mut p = cards[key]
+      mut g = fn (k) = (p.get k).unwrap_or_default
+      mut c = Contact { groups: [group_id], source: src }
+      _if49 = (p.get "_vCard") |> filter (fn (v) = v.contains "BEGIN:VCARD")
+      if _if49.is_some
+        mut vc = _if49.unwrap
+        mut v = ics_parse_vcard vc
+        c.first = v.first
+        c.last = v.last
+        c.company = v.org
+        c.job_title = v.title
+        c.emails = v.emails |> map (fn (label, value) = Labeled { label: label, value: value })
+        c.phones = v.phones |> map (fn (label, value) = Labeled { label: label, value: value })
+        c.address = v.address
+        c.birthday = v.birthday
+        c.notes = v.notes
+        if c.first.is_empty and c.last.is_empty
+          c.first = g "DisplayName"
+      else
+        c.first = g "FirstName"
+        c.last = g "LastName"
+        if c.first.is_empty and c.last.is_empty
+          c.first = g "DisplayName"
+        c.company = g "Company"
+        c.job_title = g "JobTitle"
+        for _for50 in [["PrimaryEmail", "home"], ["SecondEmail", "other"]]
+          mut k = _for50[0]
+          mut label = _for50[1]
+          mut v = g k
+          if not v.is_empty
+            c.emails.push (Labeled { label: label, value: v })
+        for _for51 in [["CellularNumber", "mobile"], ["HomePhone", "home"], ["WorkPhone", "work"]]
+          mut k = _for51[0]
+          mut label = _for51[1]
+          mut v = g k
+          if not v.is_empty
+            c.phones.push (Labeled { label: label, value: v })
+        c.address = ([g "HomeAddress", g "HomeCity", g "HomeZipCode", g "HomeCountry"] |> filter (fn (s) = not s.is_empty)).join "\n"
+        c.notes = g "Notes"
+      if ((c.first.is_empty and c.last.is_empty) and c.emails.is_empty) and c.company.is_empty
+        continue
+      imp.contacts.push c
+  Ok imp
+
+# rs:sources.rs:532
+def mailspring_dir -> Option[Path]
+  mut h = home
+  mut dirs = [h.join ".config/Mailspring", h.join ".var/app/com.getmailspring.Mailspring/config/Mailspring", h.join "snap/mailspring/common/.config/Mailspring", h.join "Library/Application Support/Mailspring"]
+  _if52 = appdata
+  if _if52.is_some
+    mut a = _if52.unwrap
+    dirs.insert 0 (a.join "Mailspring")
+  dirs.rs_compat.str_find (fn (d) = (d.join "edgehill.db").exists)
+
+# rs:sources.rs:546
+def find_accounts v:Value inout out:Array[Array[String]] -> i64
+  _m53 = v
+  match _m53
+    Value.Object(map) ->
+      _if54 = [(map.get "id").and_then Value_as_str, (map.get "emailAddress").and_then Value_as_str]
+      if (_if54[0].is_some) and (_if54[1].is_some)
+        mut id = _if54[0].unwrap
+        mut email = _if54[1].unwrap
+        mut label = ((map.get "label").and_then Value_as_str) ?? email
+        if not (out.any (fn (a) = a[0] == id))
+          out.push [id, label, email]
+      for x in map.values
+        find_accounts x out
+    Value.Array(a) -> a.for_each (fn (x) = find_accounts x out)
+    _ ->
+      0
+
+# rs:sources.rs:567
+def role_kind role:String path:String -> String
+  _m55 = role
+  match _m55
+    "inbox" -> "inbox"
+    "sent" -> "sent"
+    "drafts" -> "drafts"
+    "trash" -> "trash"
+    "spam" -> "junk"
+    "all" -> "archive"
+    _ -> guess_kind path
+
+# rs:sources.rs:579
+def s v:Value k:String -> String
+  ((v.get k).and_then Value_as_str) ?? ""
+
+# rs:sources.rs:583
+def people v:Value k:String -> String
+  (((v.get k).and_then Value_as_array) |> map fn (a)
+    (a |> map fn (p)
+      _tup56 = [s p "name", s p "email"]
+      mut n = _tup56[0]
+      mut e = _tup56[1]
+      if n.is_empty
+        e
+      else
+        "$n <$e>").join ", ").unwrap_or_default
+
+# rs:sources.rs:598
+def find_vcard v:Value -> Option[String]
+  _m57 = v
+  match _m57
+    Value.String(s) ->
+      if s.contains "BEGIN:VCARD"
+        Some s
+    Value.Object(m) -> m.values.find_map find_vcard
+    Value.Array(a) -> a.find_map find_vcard
+    _ -> None
+
+# rs:sources.rs:607
+def import_mailspring dir:Path progress:Any -> Result[Imported, String]
+  mut src = "mailspring"
+  mut imp = Imported { source: src }
+  _tup58 = (open_copy (dir.join "edgehill.db")).ok_or "Could not open Mailspring's database"?
+  mut conn = _tup58[0]
+  mut dest = _tup58[1]
+  mut accts = []
+  _if59 = read_to_string (dir.join "config.json")
+  if _if59.is_some
+    mut text = _if59.unwrap
+    _if60 = serde_json_from_str text
+    if _if60.is_some
+      mut v = _if60.unwrap
+      find_accounts v accts
+  mut account_id = fn (a) = "$src:$a"
+  mut known_accounts: Array[String] = []
+  mut ensure_account = fn (imp_in, a)
+    mut imp = imp_in
+    if known_accounts.any (fn (x) = x == a)
+      return 0
+    known_accounts.push a
+    _tup61 = ((accts.rs_compat.str_find (fn (x) = x[0] == a)) |> map (fn (x) = [x[1], x[2]])).unwrap_or_else (fn () = ["Mailspring", ""])
+    mut name = _tup61[0]
+    mut email = _tup61[1]
+    imp.accounts.push (Account
+      id: (account_id a)
+      name: name
+      email: email
+      source: src)
+  progress "Reading Mailspring folders…"
+  mut folder_kind: Map[String, Array[String]] = Dict {}
+  for table in ["Folder", "Label"]
+    mut rows = ((conn.prepare "SELECT id, accountId, data FROM $table").and_then fn (st_in)
+      mut st = st_in
+      (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, (r.get 2).unwrap_or_default])) |> map (fn (it) = it.flatten)).unwrap_or_default
+    for _for62 in rows
+      mut id = _for62[0]
+      mut acct = _for62[1]
+      mut data = _for62[2]
+      mut v = (serde_json_from_str data) ?? Value.Null
+      mut path = s v "path"
+      mut role = s v "role"
+      mut kind = role_kind role path
+      folder_kind.insert id [kind, acct]
+      if (table == "Label") and (kind == "other")
+        continue
+      ensure_account imp acct
+      mut name = rs_compat.if_else (kind == "inbox") "Inbox" (pretty_folder path)
+      imp.folders.push (Folder
+        id: "$src:$id"
+        account: (account_id acct)
+        name: name
+        kind: kind)
+  progress "Reading Mailspring messages…"
+  mut rows = ((conn.prepare "SELECT id, data FROM Message ORDER BY date DESC LIMIT 4000").and_then fn (st_in)
+    mut st = st_in
+    (st.query_map [] (fn (r) = Ok [r.get 0?, (r.get 1).unwrap_or_default])) |> map (fn (it) = it.flatten)).unwrap_or_default
+  mut body_q = (conn.prepare "SELECT value FROM MessageBody WHERE id=?1").ok
+  mut per_folder: Map[String, i64] = Dict {}
+  for _for63 in rows
+    mut id = _for63[0]
+    mut data = _for63[1]
+    mut v = (serde_json_from_str data) ?? Value.Null
+    mut folder = ((v.get "folder") |> map (fn (f) = s f "id")).unwrap_or_default
+    mut fkind = ((folder_kind.get folder) |> map (fn (x) = x[0])).unwrap_or_default
+    if ((fkind == "archive") or (fkind == "other")) or fkind.is_empty
+      _if64 = (v.get "labels").and_then Value_as_array
+      if _if64.is_some
+        mut labels = _if64.unwrap
+        for l in labels
+          mut lid = s l "id"
+          _if65 = folder_kind.get lid
+          if _if65.is_some
+            _tu66 = _if65.unwrap
+            mut k = _tu66[0]
+            if ["inbox", "sent", "drafts", "trash", "junk"].contains k
+              folder = lid
+              break
+    if folder.is_empty or not (folder_kind.contains_key folder)
+      continue
+    mut n = (per_folder.entry folder).or_insert 0
+    n += 1
+    if n > (MAX_PER_FOLDER * 2)
+      continue
+    mut html = (body_q.as_mut.and_then (fn (q) = (q.query_row [id] (fn (r) = r.get 0)).ok)).unwrap_or_default
+    mut clean = rs_compat.if_else (html.contains "<") (mime_clean_html html) ""
+    mut files = (((v.get "files").and_then Value_as_array) |> map (fn (a) = (a |> map (fn (f) = [s f "filename", s f "id"])) |> filter (fn (n, i) = not n.is_empty and (i.length > 4)))).unwrap_or_default
+    mut raw_ref = rs_compat.if_else files.is_empty "" ("msfiles:" + ((dir.join "files").display) + "")
+    mut body = rs_compat.if_else html.is_empty (s v "snippet") (rs_compat.if_else (html.contains "<") (mime_html_to_text html) html)
+    _tup67 = ((((v.get "from").and_then Value_as_array).and_then (fn (a) = a.first)) |> map (fn (p) = [s p "name", s p "email"])).unwrap_or_default
+    mut from_name = _tup67[0]
+    mut from_email = _tup67[1]
+    imp.messages.push (Message
+      id: 0
+      folder: "$src:$folder"
+      from_name: from_name
+      from_email: from_email
+      to: (people v "to")
+      cc: (people v "cc")
+      subject: (s v "subject")
+      body: (body.rs_compat.str_chars.take 60000)
+      date: (((v.get "date").and_then Value_as_i64) ?? 0)
+      read: (not (((v.get "unread").and_then Value_as_bool) ?? false))
+      flagged: (((v.get "starred").and_then Value_as_bool) ?? false)
+      source: src
+      attachments: (((v.get "files").and_then Value_as_array) |> map (fn (a) = ((a |> filter (fn (f) = (f.get "contentId").map_or true (fn (c) = c.is_null))) |> map (fn (f) = s f "filename")) |> filter (fn (n) = not n.is_empty))).unwrap_or_default
+      html: (rs_compat.if_else (clean.length > 400000) "" clean)
+      raw_ref: raw_ref)
+  drop body_q
+  progress "Reading Mailspring calendars…"
+  mut cals = ((conn.prepare "SELECT id, data FROM Calendar").and_then fn (st_in)
+    mut st = st_in
+    (st.query_map [] (fn (r) = Ok [r.get 0?, (r.get 1).unwrap_or_default])) |> map (fn (it) = it.flatten)).unwrap_or_default
+  for _for68 in cals.enumerate
+    mut i = _for68[0]
+    mut id = _for68[1][0]
+    mut data = _for68[1][1]
+    mut v = (serde_json_from_str data) ?? Value.Null
+    mut name = s v "name"
+    imp.calendars.push (Calendar
+      id: "$src:$id"
+      name: (rs_compat.if_else name.is_empty "Mailspring" name)
+      color: (color_for (i + 1))
+      visible: true
+      source: src)
+  mut evs = ((conn.prepare "SELECT calendarId, data FROM Event").and_then fn (st_in)
+    mut st = st_in
+    (st.query_map [] (fn (r) = Ok [(r.get 0).unwrap_or_default, (r.get 1).unwrap_or_default])) |> map (fn (it) = it.flatten)).unwrap_or_default
+  for _for69 in evs
+    mut cal = _for69[0]
+    mut data = _for69[1]
+    mut v = (serde_json_from_str data) ?? Value.Null
+    mut text = s v "ics"
+    mut cal_id = "$src:$cal"
+    if not (imp.calendars.any (fn (c) = c.id == cal_id))
+      imp.calendars.push (Calendar
+        id: cal_id
+        name: "Mailspring"
+        color: (color_for (imp.calendars.length + 1))
+        visible: true
+        source: src)
+    mut vevents = ics_parse_vevents text
+    mut overrides = vevents |> filter_map (fn (e) = e.recurrence_id |> map fmt_dt)
+    for e in vevents
+      mut is_override = e.recurrence_id.is_some
+      mut exdates = e.exdates
+      if not is_override
+        exdates.extend overrides
+      imp.events.push (Event
+        id: 0
+        calendar: cal_id
+        title: (rs_compat.if_else e.title.is_empty "(No title)" e.title)
+        start: (fmt_dt e.start.unwrap_or_default)
+        r_end: (fmt_dt e.r_end.unwrap_or_default)
+        all_day: e.all_day
+        location: e.location
+        notes: e.notes
+        rrule: (rs_compat.if_else is_override "" e.rrule)
+        source: src
+        tz: e.zone
+        exdates: (rs_compat.if_else is_override [] exdates)
+        uid: e.uid)
+  progress "Reading Mailspring contacts…"
+  mut contacts = (((conn.prepare "SELECT accountId, data FROM Contact ORDER BY refs DESC LIMIT 3000").or_else (fn (_) = conn.prepare "SELECT accountId, data FROM Contact LIMIT 3000")).and_then fn (st_in)
+    mut st = st_in
+    (st.query_map [] (fn (r) = Ok [(r.get 0).unwrap_or_default, (r.get 1).unwrap_or_default])) |> map (fn (it) = it.flatten)).unwrap_or_default
+  for _for70 in contacts
+    mut acct = _for70[0]
+    mut data = _for70[1]
+    mut v = (serde_json_from_str data) ?? Value.Null
+    mut group_id = "$src:contacts:$acct"
+    if not (imp.groups.any (fn (g) = g.id == group_id))
+      mut label = ((accts.rs_compat.str_find (fn (a) = a[0] == acct)) |> map (fn (a) = a[2])).unwrap_or_else (fn () = "Mailspring")
+      imp.groups.push (Group { id: group_id, name: label, source: src })
+    mut c = Contact { groups: [group_id], source: src }
+    _if71 = find_vcard v
+    if _if71.is_some
+      mut vc = _if71.unwrap
+      mut card = ics_parse_vcard vc
+      c.first = card.first
+      c.last = card.last
+      c.company = card.org
+      c.job_title = card.title
+      c.emails = card.emails |> map (fn (label, value) = Labeled { label: label, value: value })
+      c.phones = card.phones |> map (fn (label, value) = Labeled { label: label, value: value })
+      c.address = card.address
+      c.birthday = card.birthday
+      c.notes = card.notes
+    else
+      mut name = s v "name"
+      mut it = name.rsplitn 2 " "
+      mut last = it.next ?? ""
+      _m72 = it.next
+      match _m72
+        Some ->
+          mut first = _m72.unwrap
+          c.first = first
+          c.last = last
+        None -> c.first = last
+    mut email = s v "email"
+    if not email.is_empty and not (c.emails.any (fn (e) = e.value == email))
+      c.emails.insert 0 (Labeled { label: "email", value: email })
+    if (c.first.is_empty and c.last.is_empty) and c.emails.is_empty
+      continue
+    imp.contacts.push c
+  drop conn
+  cleanup dest
+  Ok imp
+

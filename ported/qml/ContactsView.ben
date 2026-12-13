@@ -1,0 +1,898 @@
+## Auto-ported from ContactsView.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Qt . labs . platform as P
+# qml_import QtQuick . Layouts
+# qml_import QtQuick . Dialogs
+# qml:ContactsView.qml:9 (Item)
+ui.Box
+  id = page
+  mut store: Any = None
+  mut sidebarShown: bool = true
+  mut query: String = ""
+  # signal focusSearch()
+  # signal composeRequested(var payload)
+  mut group: String = ""
+  mut selectedId: Any = - 1
+  mut paneSizes: Any = ({ }
+  # signal panesChanged()
+  # qml:ContactsView.qml:21
+  def notePanes -> Any
+    { if(!visible or width <= 0 or !paneKeeper.settled) return var p = Object.assign({ }, paneSizes) if(sidebarShown and sidebarPane.width > 60) p.sideW = sidebarPane.width if(listPane.width > 120) p.listW = listPane.width paneSizes = p panesChanged() }
+  # qml:ContactsView.qml:29 (Connections)
+  ui.Connections
+    target = sidebarPane
+    # qml:ContactsView.qml:29
+    def onWidthChanged -> Any
+      { page.notePanes() }
+  # qml:ContactsView.qml:30 (Connections)
+  ui.Connections
+    target = listPane
+    # qml:ContactsView.qml:30
+    def onWidthChanged -> Any
+      { page.notePanes() }
+  # qml:ContactsView.qml:31
+  def saveState -> Any
+    { notePanes() return { sidebar : sidebarShown, group : group, selectedId : selectedId, sideW : paneSizes.sideW, listW : paneSizes.listW } }
+  # qml:ContactsView.qml:35
+  def restoreState s:Any -> Any
+    { if(!s) return paneSizes = { sideW : s.sideW, listW : s.listW } sidebarShown = s.sidebar != = false if(s.group != = undefined) group = s.group if(s.selectedId != = undefined) selectedId = s.selectedId paneKeeper.restore(paneSizes) }
+  # qml:ContactsView.qml:44 (PaneKeeper)
+  ui.PaneKeeper
+    id = paneKeeper
+    item = page
+    resizing = paneSplit.resizing
+    apply = function(s, W, H) { if(s.sideW > 60) sidebarPane.SplitView.preferredWidth = Math.min(s.sideW, W * 0.4) if(s.listW > 120) listPane.SplitView.preferredWidth = Math.min(s.listW, Math.max(220, W - Math.min(s.sideW or 0, W * 0.4) - 320)) }
+  mut editing: bool = false
+  mut draft: Any = null
+  groupName: String = { for(var i = 0; i < groups.length; i + +) if(groups[i].id == = group) return groups[i].name return "All Contacts" }
+  # qml:ContactsView.qml:62 (Column)
+  ui.Column
+    z = 3
+    visible = page.list.length == = 0 and page.group == = "" and page.query == = "" and !page.editing
+    anchors.centerIn = parent
+    spacing = 12
+    # qml:ContactsView.qml:67 (Icon)
+    ui.Icon
+      anchors.horizontalCenter = parent.horizontalCenter
+      name = "contacts"
+      width = 54
+      height = 54
+      color = Theme.tertiary
+    # qml:ContactsView.qml:68 (Text)
+    ui.Label
+      anchors.horizontalCenter = parent.horizontalCenter
+      text = "No contacts yet"
+      font.pixelSize = 22
+      font.weight = Font.Bold
+      color = Theme.text
+    # qml:ContactsView.qml:69 (Text)
+    ui.Label
+      anchors.horizontalCenter = parent.horizontalCenter
+      text = "Add a card, import a vCard file, or add an account with contacts."
+      color = Theme.secondary
+    # qml:ContactsView.qml:70 (Row)
+    ui.Row
+      anchors.horizontalCenter = parent.horizontalCenter
+      spacing = 8
+      # qml:ContactsView.qml:73 (ToolButtonX)
+      ui.ToolButtonX
+        text = "New Contact"
+        primary = true
+        onClicked = page.newContact()
+      # qml:ContactsView.qml:74 (ToolButtonX)
+      ui.ToolButtonX
+        text = "Import vCard…"
+        onClicked = page.importCards()
+  # qml:ContactsView.qml:78 (SmartGroupDialog)
+  ui.SmartGroupDialog
+    id = smartGroupDialog
+    store = page.store
+    onSaved = function(id) { page.group = id }
+  # qml:ContactsView.qml:79 (DuplicatesDialog)
+  ui.DuplicatesDialog
+    id = duplicatesDialog
+    store = page.store
+  # qml:ContactsView.qml:80 (Component)
+  ui.Component
+    id = photoDialogComp
+    # qml:ContactsView.qml:82 (FileDialog)
+    ui.FileDialog
+      title = "Choose a Photo"
+      nameFilters = ["Pictures (*.jpg *.jpeg *.png)"]
+      onAccepted = { store.setContactPhoto(page.draft.id, selectedFile.toString()) var c = JSON.parse(store.contact(page.draft.id)) if(c) page.draft.photo = c.photo page.refreshDraft() destroy() }
+      onRejected = destroy()
+  # qml:ContactsView.qml:97 (Component)
+  ui.Component
+    id = importDialogComp
+    # qml:ContactsView.qml:99 (FileDialog)
+    ui.FileDialog
+      title = "Import Cards"
+      nameFilters = ["vCard files (*.vcf *.vcard)", "All files (*)"]
+      onAccepted = { store.importVcards(selectedFile.toString(), page.group); destroy() }
+      onRejected = destroy()
+  # qml:ContactsView.qml:106 (Component)
+  ui.Component
+    id = exportDialogComp
+    # qml:ContactsView.qml:108 (FileDialog)
+    ui.FileDialog
+      title = "Export Cards"
+      fileMode = FileDialog.SaveFile
+      defaultSuffix = "vcf"
+      nameFilters = ["vCard files (*.vcf)"]
+      onAccepted = { store.exportVcards(page.group, selectedFile.toString()); destroy() }
+      onRejected = destroy()
+  # qml:ContactsView.qml:117
+  def newContact -> Any
+    { selectedId = - 1; startEdit(null) }
+  # qml:ContactsView.qml:118
+  def newGroup -> Any
+    { groupPopup.renameId = ""; groupPopup.open() }
+  # qml:ContactsView.qml:119
+  def newSmartGroup -> Any
+    { smartGroupDialog.openFor(null) }
+  # qml:ContactsView.qml:120
+  def findDuplicates -> Any
+    { duplicatesDialog.open() }
+  # qml:ContactsView.qml:121
+  def goToMyCard -> Any
+    { group = ""; var me = list.filter(function(c) { return c.isMe }); if(me.length) selectedId = me[0].id; else store.statusText = "No card is set as My Card yet." }
+  # qml:ContactsView.qml:122
+  def printCards onlyCurrent:Any -> Any
+    { var esc = function(t) { return(t or "").replace(/ & / g, "&amp;").replace(/ < / g, "&lt;").replace(/ \ n / g, "<br>") } var ids = onlyCurrent ?[selectedId] : list.map(function(c) { return c.id }) var h = "" for(var i = 0; i < ids.length and i < 500; i + +) { var c = JSON.parse(store.contact(ids[i])) if(!c) continue h += "<h3>" + esc(c.name) + "</h3><p>" if(c.company or c.job_title) h += esc([c.job_title, c.company].filter(function(x) { return x }).join(", ")) + "<br>" c.phones.forEach(function(x) { h += esc(x.label) + ": " + esc(x.value) + "<br>" }) c.emails.forEach(function(x) { h += esc(x.label) + ": " + esc(x.value) + "<br>" }) if(c.address) h += esc(c.address) + "<br>" if(c.birthday) h += "birthday: " + esc(c.birthday) h += "</p><hr>" } store.printHtml(onlyCurrent and current ? current.name : page.groupName, h) }
+  # qml:ContactsView.qml:139
+  def importCards -> Any
+    { importDialogComp.createObject(page).open() }
+  # qml:ContactsView.qml:140
+  def exportCards -> Any
+    { exportDialogComp.createObject(page).open() }
+  mut tools: Component = Component { RowLayout { spacing : 4 Column { readonly property real minW : 90 Layout.preferredWidth : 160 Layout.maximumWidth : 160 Layout.fillWidth : true Layout.minimumWidth : 90 clip : true Text { text : page.groupName; font.pixelSize : 14; font.weight : Font.Bold; color : Theme.text; elide : Text.ElideRight; width : parent.width } Text { text : page.list.length +(page.list.length == = 1 ? " card" : " cards"); font.pixelSize : 11; color : Theme.secondary } } ToolButtonX { priority : 2; icon : "plus"; tip : "New Contact (Ctrl+N)"; onClicked : { page.selectedId = - 1; page.startEdit(null) } } Item { Layout.fillWidth : true } Item { width : 6 } SearchBox { id : search Layout.preferredWidth : collapsed ? 30 : 220 Layout.maximumWidth : collapsed ? 30 : 220 Layout.fillWidth : true Layout.minimumWidth : collapsed ? 30 : 84 readonly property real minW : 84 text : page.query onTextChanged : page.query = text Connections { target : page; function onFocusSearch() { search.focusField() } } } } }
+  mut groups: Any = { store.revision; return JSON.parse(store.contactGroups()) }
+  mut list: Any = { store.revision; return JSON.parse(store.contacts(group, query)) }
+  mut current: Any = { store.revision; return selectedId >= 0 ? JSON.parse(store.contact(selectedId)) : null }
+  onListChanged = { var idx = - 1 for(var i = 0; i < list.length; i + +) if(list[i].id == = selectedId) idx = i if(idx < 0 and !editing) selectedId = list.length ? list[0].id : - 1 }
+  # qml:ContactsView.qml:183
+  def startEdit c:Any -> Any
+    { var d = JSON.parse(JSON.stringify(c or { id : 0, first : "", last : "", company : "", job_title : "", emails :[], phones :[], address : "", birthday : "", notes : "", groups :[], nickname : "", urls :[], photo : "" })) if(!d.urls) d.urls =[] if(!c and page.group != = "") d.groups =[page.group] if(!d.emails.length) d.emails.push({ label : "home", value : "" }) if(!d.phones.length) d.phones.push({ label : "mobile", value : "" }) draft = d editing = true }
+  # qml:ContactsView.qml:192
+  def finishEdit -> Any
+    { if(!draft) { editing = false; return } var filled = function(list) { return(list or[]).some(function(x) { return(x.value or "").trim() != = "" }) } var blank = !(draft.first or "").trim() and !(draft.last or "").trim() and !(draft.company or "").trim() and !filled(draft.emails) and !filled(draft.phones) and !draft.id if(blank) { cancelEdit(); return } var id = store.saveContact(JSON.stringify(draft)) editing = false draft = null selectedId = id }
+  # qml:ContactsView.qml:203
+  def cancelEdit -> Any
+    { editing = false; draft = null }
+  # qml:ContactsView.qml:204
+  def refreshDraft -> Any
+    { draft = JSON.parse(JSON.stringify(draft)) }
+  # qml:ContactsView.qml:206 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+N"
+    enabled = page.visible
+    onActivated = { page.selectedId = - 1; page.startEdit(null) }
+  # qml:ContactsView.qml:207 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+F"
+    enabled = page.visible
+    onActivated = page.focusSearch()
+  # qml:ContactsView.qml:208 (Confirm)
+  ui.Confirm
+    id = confirm
+  mut lastFirst: bool = { store.revision; return !!JSON.parse(store.settings()).contacts_last_first }
+  # qml:ContactsView.qml:212 (Popup)
+  ui.Dialog
+    id = groupPopup
+    mut renameId: String = ""
+    anchors.centerIn = Overlay.overlay
+    modal = true
+    padding = 18
+    background:
+      # qml:ContactsView.qml:218 (Rectangle)
+      ui.Rect
+        radius = 12
+        color = Theme.popup
+        border.color = Theme.border
+    contentItem:
+      # qml:ContactsView.qml:219 (ColumnLayout)
+      ui.Column
+        spacing = 10
+        # qml:ContactsView.qml:221 (Text)
+        ui.Label
+          text = groupPopup.renameId ? "Rename Group" : "New Group"
+          font.pixelSize = 15
+          font.weight = Font.Bold
+          color = Theme.text
+        # qml:ContactsView.qml:222 (FieldX)
+        ui.FieldX
+          id = groupName
+          Layout.preferredWidth = 260
+          placeholderText = "Group name"
+          onAccepted = addBtn.clicked()
+        # qml:ContactsView.qml:223 (RowLayout)
+        ui.Row
+          # qml:ContactsView.qml:224 (Item)
+          ui.Box
+            Layout.fillWidth = true
+          # qml:ContactsView.qml:225 (ToolButtonX)
+          ui.ToolButtonX
+            text = "Cancel"
+            onClicked = groupPopup.close()
+          # qml:ContactsView.qml:226 (ToolButtonX)
+          ui.ToolButtonX
+            id = addBtn
+            text = groupPopup.renameId ? "Rename" : "Add"
+            primary = true
+            onClicked = { if(groupName.text.trim()) { if(groupPopup.renameId) store.renameGroup(groupPopup.renameId, groupName.text.trim()) else page.group = store.addGroup(groupName.text.trim()) } groupPopup.close() }
+    onOpened = { var g = page.groups.filter(function(x) { return x.id == = groupPopup.renameId }) groupName.text = g.length ? g[0].name : "" groupName.forceActiveFocus() }
+  # qml:ContactsView.qml:247 (PaneGrip)
+  ui.PaneGrip
+    pane = sidebarPane
+    keeper = paneKeeper
+  # qml:ContactsView.qml:248 (PaneGrip)
+  ui.PaneGrip
+    pane = listPane
+    keeper = paneKeeper
+  # qml:ContactsView.qml:251 (SplitView)
+  ui.Split
+    id = paneSplit
+    anchors.fill = parent
+    orientation = Qt.Horizontal
+    handle:
+      # qml:ContactsView.qml:255 (Rectangle)
+      ui.Rect
+        implicitWidth = 1
+        color = SplitHandle.pressed or SplitHandle.hovered ? Theme.accent : Theme.border
+    # qml:ContactsView.qml:261 (Rectangle)
+    ui.Rect
+      id = sidebarPane
+      visible = page.sidebarShown
+      SplitView.preferredWidth = 220
+      SplitView.minimumWidth = 150
+      gradient = Theme.sidebarGradient
+      # qml:ContactsView.qml:267 (Flickable)
+      ui.Scroll
+        id = scroller2
+        # qml:ContactsView.qml:270 (Momentum)
+        ui.Momentum
+          flick = scroller2
+        anchors.fill = parent
+        anchors.margins = 10
+        anchors.topMargin = 14
+        anchors.bottomMargin = 44 + activity.height
+        contentHeight = gcol.implicitHeight
+        clip = true
+        # qml:ContactsView.qml:277 (Column)
+        ui.Column
+          id = gcol
+          width = parent.width
+          spacing = 1
+          # qml:ContactsView.qml:281 (Text)
+          ui.Label
+            text = "Contacts"
+            color = Theme.tertiary
+            font.pixelSize = 11
+            font.weight = Font.DemiBold
+            leftPadding = 8
+            bottomPadding = 2
+          # qml:ContactsView.qml:282 (Repeater)
+          ui.List
+            model = page.groups
+            delegate:
+              # qml:ContactsView.qml:284 (SidebarItem)
+              ui.SidebarItem
+                mut modelData: Any = None
+                mut index: i64 = None
+                icon = index == = 0 ? "contacts" :(modelData.smart ? "gear" : "folder")
+                label = modelData.name
+                badge = modelData.count
+                selected = page.group == = modelData.id
+                onClicked = { page.group = modelData.id; page.selectedId = - 1 }
+                onRightClicked = if(index > 0) { groupMenu.target = modelData; groupMenu.popup() }
+                onDoubleClicked = if(modelData.smart) smartGroupDialog.openFor(modelData)
+      # qml:ContactsView.qml:299 (ActivityPanel)
+      ui.ActivityPanel
+        id = activity
+        store = page.store
+        anchors.left = parent.left
+        anchors.right = parent.right
+        anchors.bottom = parent.bottom
+      # qml:ContactsView.qml:306 (ToolButtonX)
+      ui.ToolButtonX
+        anchors.left = parent.left
+        anchors.bottom = activity.top
+        anchors.margins = 10
+        icon = "plus"
+        text = "New Group"
+        onClicked = { groupPopup.renameId = ""; groupPopup.open() }
+      # qml:ContactsView.qml:313 (AMenu)
+      ui.AMenu
+        id = groupMenu
+        mut target: Any = ({ }
+        # qml:ContactsView.qml:316 (MacMenuItem)
+        ui.MacMenuItem
+          icon.name = "document-edit"
+          visible = !!groupMenu.target.smart
+          text = "Edit Smart Group…"
+          onTriggered = smartGroupDialog.openFor(groupMenu.target)
+        # qml:ContactsView.qml:317 (MacMenuItem)
+        ui.MacMenuItem
+          icon.name = "edit-rename"
+          visible = !groupMenu.target.smart
+          text = "Rename Group…"
+          onTriggered = { groupPopup.renameId = groupMenu.target.id; groupPopup.open() }
+        # qml:ContactsView.qml:318 (MacMenuItem)
+        ui.MacMenuItem
+          icon.name = "user-group-delete"
+          text = "Delete Group"
+          onTriggered = { var g = groupMenu.target confirm.ask("Delete the group “" + g.name + "”?", g.smart ? "The cards in it stay." : "The cards in it stay in All Contacts.", "Delete Group", function() { if(g.smart) store.deleteSmartGroup(g.id) else store.deleteGroup(g.id) if(page.group == = g.id) page.group = "" }) }
+    # qml:ContactsView.qml:334 (ColumnLayout)
+    ui.Column
+      id = listPane
+      SplitView.preferredWidth = 280
+      SplitView.minimumWidth = 220
+      spacing = 0
+      # qml:ContactsView.qml:339 (ListView)
+      ui.List
+        # qml:ContactsView.qml:341 (Momentum)
+        ui.Momentum
+          flick = contactList
+        id = contactList
+        Layout.fillWidth = true
+        Layout.fillHeight = true
+        clip = true
+        model = page.list
+        boundsBehavior = Flickable.StopAtBounds
+        ScrollBar.vertical:
+          # qml:ContactsView.qml:348 (ScrollBar)
+          ui.ScrollBar
+        focus = true
+        keyNavigationEnabled = true
+        currentIndex = { for(var i = 0; i < page.list.length; i + +) if(page.list[i].id == = page.selectedId) return i; return - 1 }
+        Keys.onUpPressed = if(currentIndex > 0 and !page.editing) page.selectedId = page.list[currentIndex - 1].id
+        Keys.onDownPressed = if(currentIndex < page.list.length - 1 and !page.editing) page.selectedId = page.list[currentIndex + 1].id
+        Keys.onPressed = function(ev) { if(page.editing or !page.list.length) return var step = Math.max(1, Math.floor(height / 44)), i = - 1 if(ev.key == = Qt.Key_Home) i = 0 else if(ev.key == = Qt.Key_End) i = page.list.length - 1 else if(ev.key == = Qt.Key_PageDown) i = Math.min(page.list.length - 1, Math.max(0, currentIndex) + step) else if(ev.key == = Qt.Key_PageUp) i = Math.max(0, currentIndex - step) if(i < 0) return page.selectedId = page.list[i].id positionViewAtIndex(i, ListView.Contain) ev.accepted = true }
+        section.property = "section"
+        section.criteria = ViewSection.FullString
+        section.delegate:
+          # qml:ContactsView.qml:370 (Rectangle)
+          ui.Rect
+            mut section: String = None
+            width = ListView.view.width
+            height = 24
+            color = Theme.window
+            # qml:ContactsView.qml:375 (Text)
+            ui.Label
+              x = 16
+              anchors.verticalCenter = parent.verticalCenter
+              text = section
+              color = Theme.secondary
+              font.pixelSize = 12
+              font.weight = Font.Bold
+            # qml:ContactsView.qml:376 (Rectangle)
+            ui.Rect
+              anchors.bottom = parent.bottom
+              x = 16
+              width = parent.width - 16
+              height = 1
+              color = Theme.borderSoft
+        delegate:
+          # qml:ContactsView.qml:378 (Rectangle)
+          ui.Rect
+            mut modelData: Any = None
+            mut sel: bool = modelData.id == = page.selectedId
+            width = ListView.view.width
+            height = 30
+            color = sel ? Theme.accentFill : Theme.window
+            # qml:ContactsView.qml:384 (Text)
+            ui.Label
+              x = 16
+              width = parent.width - 24
+              anchors.verticalCenter = parent.verticalCenter
+              textFormat = Text.StyledText
+              elide = Text.ElideRight
+              color = parent.sel ? "white" : Theme.text
+              font.pixelSize = Theme.base
+              text = { var esc = function(s) { return(s or "").replace(/ & / g, "&amp;").replace(/ < / g, "&lt;") } if(modelData.last and page.lastFirst) return "<b>" + esc(modelData.last) + "</b>" +(modelData.first ? ", " + esc(modelData.first) : "") if(modelData.last) return esc(modelData.first) + " <b>" + esc(modelData.last) + "</b>" return "<b>" + esc(modelData.name) + "</b>" }
+              # qml:ContactsView.qml:399 (HoverHandler)
+              ui.HoverHandler
+                id = nameHover
+              ToolTip.visible = nameHover.hovered and truncated
+              ToolTip.delay = 500
+              ToolTip.text = modelData.name or((modelData.first or "") + " " +(modelData.last or "")).trim()
+            # qml:ContactsView.qml:404 (MouseArea)
+            ui.MouseArea
+              anchors.fill = parent
+              onClicked = { if(page.editing) page.finishEdit(); page.selectedId = modelData.id; contactList.forceActiveFocus() }
+        # qml:ContactsView.qml:409 (Text)
+        ui.Label
+          anchors.centerIn = parent
+          visible = page.list.length == = 0
+          text = page.query ? "No Results" : "No Contacts"
+          color = Theme.tertiary
+          font.pixelSize = 16
+      # qml:ContactsView.qml:416 (Rectangle)
+      ui.Rect
+        Layout.fillWidth = true
+        Layout.preferredHeight = 26
+        color = Theme.toolbar
+        # qml:ContactsView.qml:420 (Text)
+        ui.Label
+          anchors.centerIn = parent
+          text = page.list.length +(page.list.length == = 1 ? " card" : " cards")
+          color = Theme.secondary
+          font.pixelSize = 11
+        # qml:ContactsView.qml:421 (Rectangle)
+        ui.Rect
+          width = parent.width
+          height = 1
+          color = Theme.border
+    # qml:ContactsView.qml:426 (Rectangle)
+    ui.Rect
+      SplitView.fillWidth = true
+      color = Theme.window
+      # qml:ContactsView.qml:430 (Text)
+      ui.Label
+        anchors.centerIn = parent
+        visible = !page.current and !page.editing
+        text = "No Card Selected"
+        color = Theme.tertiary
+        font.pixelSize = 20
+      # qml:ContactsView.qml:438 (Flickable)
+      ui.Scroll
+        id = scroller3
+        # qml:ContactsView.qml:441 (Momentum)
+        ui.Momentum
+          flick = scroller3
+        anchors.fill = parent
+        anchors.bottomMargin = 50
+        visible = page.current != = null and !page.editing
+        contentHeight = card.implicitHeight + 40
+        clip = true
+        # qml:ContactsView.qml:447 (ColumnLayout)
+        ui.Column
+          id = card
+          x = 40
+          y = 32
+          width = parent.width - 80
+          spacing = 14
+          # qml:ContactsView.qml:452 (RowLayout)
+          ui.Row
+            spacing = 18
+            # qml:ContactsView.qml:454 (Avatar)
+            ui.Avatar
+              name = page.current ? page.current.name : ""
+              photo = page.current ?(page.current.photo or "") : ""
+              size = 88
+            # qml:ContactsView.qml:455 (ColumnLayout)
+            ui.Column
+              spacing = 2
+              # qml:ContactsView.qml:457 (Text)
+              ui.Label
+                text = page.current ? page.current.name : ""
+                font.pixelSize = 26
+                font.weight = Font.Bold
+                color = Theme.text
+              # qml:ContactsView.qml:458 (Text)
+              ui.Label
+                visible = !!(page.current and page.current.nickname)
+                text = page.current ? "“" +(page.current.nickname or "") + "”" : ""
+                font.pixelSize = 14
+                color = Theme.secondary
+              # qml:ContactsView.qml:459 (Text)
+              ui.Label
+                visible = !!(page.current and page.current.isMe)
+                text = "My Card"
+                font.pixelSize = 12
+                color = Theme.accent
+              # qml:ContactsView.qml:460 (Text)
+              ui.Label
+                visible = text != = ""
+                text = page.current ?[page.current.job_title, page.current.company].filter(function(s) { return s }
+                ) = ""
+                font.pixelSize = 15
+                color = Theme.secondary
+              # qml:ContactsView.qml:466 (Row)
+              ui.Row
+                spacing = 10
+                topPadding = 8 component
+                Action:
+                  # qml:ContactsView.qml:469 (Column)
+                  ui.Column
+                    mut icon: String = ""
+                    mut label: String = ""
+                    mut on: bool = true
+                    # signal hit()
+                    spacing = 3
+                    opacity = on ? 1 : 0.35
+                    # qml:ContactsView.qml:476 (Rectangle)
+                    ui.Rect
+                      width = 46
+                      height = 34
+                      radius = 8
+                      color = actArea.containsMouse and parent.on ? Theme.accentSoft : Theme.segment
+                      anchors.horizontalCenter = parent.horizontalCenter
+                      # qml:ContactsView.qml:480 (Icon)
+                      ui.Icon
+                        anchors.centerIn = parent
+                        name = parent.parent.icon
+                        width = 18
+                        height = 18
+                        color = Theme.accent
+                      # qml:ContactsView.qml:481 (MouseArea)
+                      ui.MouseArea
+                        id = actArea
+                        anchors.fill = parent
+                        hoverEnabled = true
+                        enabled = parent.parent.on
+                        cursorShape = Qt.PointingHandCursor
+                        onClicked = parent.parent.hit()
+                    # qml:ContactsView.qml:483 (Text)
+                    ui.Label
+                      anchors.horizontalCenter = parent.horizontalCenter
+                      text = parent.label
+                      font.pixelSize = 11
+                      color = Theme.accent
+                # qml:ContactsView.qml:486 (Action)
+                ui.Action
+                  icon = "chat"
+                  label = "message"
+                  on = !!(page.current and page.current.phones.length)
+                  onHit = Qt.openUrlExternally("sms:" + page.current.phones[0].value.replace(/[^ 0 - 9 +] / g, ""))
+                # qml:ContactsView.qml:491 (Action)
+                ui.Action
+                  icon = "phone"
+                  label = "call"
+                  on = !!(page.current and page.current.phones.length)
+                  onHit = Qt.openUrlExternally("tel:" + page.current.phones[0].value.replace(/[^ 0 - 9 +] / g, ""))
+                # qml:ContactsView.qml:496 (Action)
+                ui.Action
+                  icon = "mail"
+                  label = "mail"
+                  on = !!(page.current and page.current.emails.length)
+                  onHit = page.composeRequested({ to : page.current.name + " <" + page.current.emails[0].value + ">" }
+                # qml:ContactsView.qml:501 (Action)
+                ui.Action
+                  icon = "export"
+                  label = "share"
+                  on = !!page.current
+                  onHit = { var f = store.cardFile(page.current.id) if(f) page.composeRequested({ subject : page.current.name, body : "", attachments :[f] }) }
+          # qml:ContactsView.qml:512 (Rectangle)
+          ui.Rect
+            Layout.fillWidth = true
+            Layout.preferredHeight = 1
+            color = Theme.borderSoft
+          # qml:ContactsView.qml:513 (GridLayout)
+          ui.Grid
+            columns = 2
+            columnSpacing = 14
+            rowSpacing = 10
+            # qml:ContactsView.qml:517 (Repeater)
+            ui.List
+              model = { var c = page.current if(!c) return[] var rows =[] c.phones.forEach(function(p) { rows.push({ k : p.label, v : p.value }) }) c.emails.forEach(function(e) { rows.push({ k : e.label, v : e.value, mail : true }) });(c.urls or[]).forEach(function(u) { rows.push({ k : u.label, v : u.value, link : true }) }) if(c.address) rows.push({ k : "address", v : c.address }) if(c.birthday) rows.push({ k : "birthday", v : new Date(Theme.parseDT(c.birthday)).toLocaleDateString(Qt.locale(), Locale.LongFormat) }) if(c.groupNames and c.groupNames.length) rows.push({ k : "groups", v : c.groupNames.join(", ") }) if(c.notes) rows.push({ k : "note", v : c.notes }) var out =[] rows.forEach(function(r) { out.push({ t : "k", s : r.k }); out.push({ t : "v", s : r.v, mail : !!r.mail, link : !!r.link }) }) return out }
+              delegate:
+                # qml:ContactsView.qml:533 (Text)
+                ui.Label
+                  mut modelData: Any = None
+                  Layout.alignment = Qt.AlignTop
+                  Layout.preferredWidth = modelData.t == = "k" ? 90 : - 1
+                  Layout.fillWidth = modelData.t == = "v"
+                  horizontalAlignment = modelData.t == = "k" ? Text.AlignRight : Text.AlignLeft
+                  text = modelData.s
+                  color = modelData.t == = "k" ? Theme.secondary :(modelData.mail or modelData.link ? Theme.accent : Theme.text)
+                  font.pixelSize = Theme.base +(modelData.t == = "k" ? 0 : 1)
+                  wrapMode = Text.WordWrap
+                  # qml:ContactsView.qml:543 (MouseArea)
+                  ui.MouseArea
+                    enabled = !!(modelData.mail or modelData.link)
+                    anchors.fill = parent
+                    cursorShape = Qt.PointingHandCursor
+                    onClicked = modelData.mail ? page.composeRequested({ to : page.current.name + " <" + modelData.s + ">" }
+                    ) = Qt.openUrlExternally(modelData.s.indexOf("://") > 0 ? modelData.s : "https://" + modelData.s)
+      # qml:ContactsView.qml:557 (Flickable)
+      ui.Scroll
+        id = scroller4
+        # qml:ContactsView.qml:560 (Momentum)
+        ui.Momentum
+          flick = scroller4
+        anchors.fill = parent
+        anchors.bottomMargin = 50
+        visible = page.editing and page.draft != = null
+        contentHeight = form.implicitHeight + 40
+        clip = true
+        # qml:ContactsView.qml:566 (ColumnLayout)
+        ui.Column
+          id = form
+          x = 40
+          y = 28
+          width = Math.min(parent.width - 80, 560)
+          spacing = 10
+          # qml:ContactsView.qml:571 (RowLayout)
+          ui.Row
+            spacing = 18
+            # qml:ContactsView.qml:573 (ColumnLayout)
+            ui.Column
+              Layout.alignment = Qt.AlignTop
+              # qml:ContactsView.qml:575 (Avatar)
+              ui.Avatar
+                name = page.draft ?(page.draft.first + " " + page.draft.last) : ""
+                photo = page.draft ?(page.draft.photo or "") : ""
+                size = 72
+              # qml:ContactsView.qml:576 (Text)
+              ui.Label
+                visible = page.draft and page.draft.id > 0
+                text = "Photo…"
+                color = Theme.accent
+                font.pixelSize = 12
+                # qml:ContactsView.qml:579 (MouseArea)
+                ui.MouseArea
+                  anchors.fill = parent
+                  cursorShape = Qt.PointingHandCursor
+                  onClicked = photoDialogComp.createObject(page).open()
+            # qml:ContactsView.qml:582 (ColumnLayout)
+            ui.Column
+              Layout.fillWidth = true
+              spacing = 6
+              # qml:ContactsView.qml:585 (FieldX)
+              ui.FieldX
+                Layout.fillWidth = true
+                placeholderText = "First name"
+                text = page.draft ? page.draft.first : ""
+                onTextEdited = page.draft.first = text
+                font.pixelSize = 16
+              # qml:ContactsView.qml:586 (FieldX)
+              ui.FieldX
+                Layout.fillWidth = true
+                placeholderText = "Last name"
+                text = page.draft ? page.draft.last : ""
+                onTextEdited = page.draft.last = text
+                font.pixelSize = 16
+              # qml:ContactsView.qml:587 (FieldX)
+              ui.FieldX
+                Layout.fillWidth = true
+                placeholderText = "Job title"
+                text = page.draft ? page.draft.job_title : ""
+                onTextEdited = page.draft.job_title = text
+              # qml:ContactsView.qml:588 (FieldX)
+              ui.FieldX
+                Layout.fillWidth = true
+                placeholderText = "Company"
+                text = page.draft ? page.draft.company : ""
+                onTextEdited = page.draft.company = text
+              # qml:ContactsView.qml:589 (FieldX)
+              ui.FieldX
+                Layout.fillWidth = true
+                placeholderText = "Nickname"
+                text = page.draft ?(page.draft.nickname or "") : ""
+                onTextEdited = page.draft.nickname = text
+          # qml:ContactsView.qml:592 (Text)
+          ui.Label
+            text = "Phone"
+            color = Theme.secondary
+            font.weight = Font.DemiBold
+            topPadding = 8
+          # qml:ContactsView.qml:593 (Repeater)
+          ui.List
+            model = page.draft ? page.draft.phones :[]
+            delegate:
+              # qml:ContactsView.qml:595 (RowLayout)
+              ui.Row
+                mut modelData: Any = None
+                mut index: i64 = None
+                Layout.fillWidth = true
+                # qml:ContactsView.qml:599 (ComboX)
+                ui.ComboX
+                  Layout.preferredWidth = 110
+                  editable = true
+                  model = ["mobile", "home", "work", "main", "other"]
+                  Component.onCompleted = { var i = find(modelData.label); if(i >= 0) currentIndex = i; else editText = modelData.label }
+                  onEditTextChanged = if(page.draft and page.draft.phones[index]) page.draft.phones[index].label = editText
+                # qml:ContactsView.qml:606 (FieldX)
+                ui.FieldX
+                  Layout.fillWidth = true
+                  placeholderText = "Phone"
+                  text = modelData.value
+                  onTextEdited = page.draft.phones[index].value = text
+                # qml:ContactsView.qml:607 (ToolButtonX)
+                ui.ToolButtonX
+                  icon = "minus"
+                  onClicked = { page.draft.phones.splice(index, 1); page.refreshDraft() }
+          # qml:ContactsView.qml:610 (ToolButtonX)
+          ui.ToolButtonX
+            icon = "plus"
+            text = "add phone"
+            onClicked = { page.draft.phones.push({ label : "mobile", value : "" }); page.refreshDraft() }
+          # qml:ContactsView.qml:611 (Text)
+          ui.Label
+            text = "Email"
+            color = Theme.secondary
+            font.weight = Font.DemiBold
+            topPadding = 8
+          # qml:ContactsView.qml:612 (Repeater)
+          ui.List
+            model = page.draft ? page.draft.emails :[]
+            delegate:
+              # qml:ContactsView.qml:614 (RowLayout)
+              ui.Row
+                mut modelData: Any = None
+                mut index: i64 = None
+                Layout.fillWidth = true
+                # qml:ContactsView.qml:618 (ComboX)
+                ui.ComboX
+                  Layout.preferredWidth = 110
+                  editable = true
+                  model = ["home", "work", "other"]
+                  Component.onCompleted = { var i = find(modelData.label); if(i >= 0) currentIndex = i; else editText = modelData.label }
+                  onEditTextChanged = if(page.draft and page.draft.emails[index]) page.draft.emails[index].label = editText
+                # qml:ContactsView.qml:625 (FieldX)
+                ui.FieldX
+                  Layout.fillWidth = true
+                  placeholderText = "Email"
+                  text = modelData.value
+                  onTextEdited = page.draft.emails[index].value = text
+                # qml:ContactsView.qml:626 (ToolButtonX)
+                ui.ToolButtonX
+                  icon = "minus"
+                  onClicked = { page.draft.emails.splice(index, 1); page.refreshDraft() }
+          # qml:ContactsView.qml:629 (ToolButtonX)
+          ui.ToolButtonX
+            icon = "plus"
+            text = "add email"
+            onClicked = { page.draft.emails.push({ label : "home", value : "" }); page.refreshDraft() }
+          # qml:ContactsView.qml:630 (Text)
+          ui.Label
+            text = "Web"
+            color = Theme.secondary
+            font.weight = Font.DemiBold
+            topPadding = 8
+          # qml:ContactsView.qml:631 (Repeater)
+          ui.List
+            model = page.draft ?(page.draft.urls or[]) :[]
+            delegate:
+              # qml:ContactsView.qml:633 (RowLayout)
+              ui.Row
+                mut modelData: Any = None
+                mut index: i64 = None
+                Layout.fillWidth = true
+                # qml:ContactsView.qml:637 (ComboX)
+                ui.ComboX
+                  Layout.preferredWidth = 110
+                  editable = true
+                  model = ["homepage", "work", "home", "other"]
+                  Component.onCompleted = { var i = find(modelData.label); if(i >= 0) currentIndex = i; else editText = modelData.label }
+                  onEditTextChanged = if(page.draft and page.draft.urls[index]) page.draft.urls[index].label = editText
+                # qml:ContactsView.qml:644 (FieldX)
+                ui.FieldX
+                  Layout.fillWidth = true
+                  placeholderText = "https://"
+                  text = modelData.value
+                  onTextEdited = page.draft.urls[index].value = text
+                # qml:ContactsView.qml:645 (ToolButtonX)
+                ui.ToolButtonX
+                  icon = "minus"
+                  onClicked = { page.draft.urls.splice(index, 1); page.refreshDraft() }
+          # qml:ContactsView.qml:648 (ToolButtonX)
+          ui.ToolButtonX
+            icon = "plus"
+            text = "add URL"
+            onClicked = { page.draft.urls.push({ label : "homepage", value : "" }); page.refreshDraft() }
+          # qml:ContactsView.qml:649 (Text)
+          ui.Label
+            text = "Address"
+            color = Theme.secondary
+            font.weight = Font.DemiBold
+            topPadding = 8
+          # qml:ContactsView.qml:650 (TextArea)
+          ui.TextArea
+            Layout.fillWidth = true
+            Layout.preferredHeight = 60
+            text = page.draft ? page.draft.address : ""
+            onTextChanged = if(page.draft) page.draft.address = text
+            background:
+              # qml:ContactsView.qml:655 (Rectangle)
+              ui.Rect
+                radius = 6
+                border.color = Theme.border
+          # qml:ContactsView.qml:657 (Text)
+          ui.Label
+            text = "Birthday (YYYY-MM-DD)"
+            color = Theme.secondary
+            font.weight = Font.DemiBold
+            topPadding = 8
+          # qml:ContactsView.qml:658 (FieldX)
+          ui.FieldX
+            Layout.preferredWidth = 160
+            text = page.draft ? page.draft.birthday : ""
+            placeholderText = "1990-01-31"
+            onTextEdited = page.draft.birthday = text
+          # qml:ContactsView.qml:659 (Text)
+          ui.Label
+            text = "Groups"
+            color = Theme.secondary
+            font.weight = Font.DemiBold
+            topPadding = 8
+            visible = page.groups.length > 1
+          # qml:ContactsView.qml:660 (Flow)
+          ui.Flow
+            Layout.fillWidth = true
+            spacing = 6
+            # qml:ContactsView.qml:663 (Repeater)
+            ui.List
+              model = page.groups.slice(1)
+              delegate:
+                # qml:ContactsView.qml:665 (CheckX)
+                ui.CheckX
+                  mut modelData: Any = None
+                  text = modelData.name
+                  checked = page.draft ? page.draft.groups.indexOf(modelData.id) >= 0 : false
+                  onToggled = { var g = page.draft.groups, i = g.indexOf(modelData.id) if(checked and i < 0) g.push(modelData.id) if(!checked and i >= 0) g.splice(i, 1) }
+          # qml:ContactsView.qml:677 (Text)
+          ui.Label
+            text = "Note"
+            color = Theme.secondary
+            font.weight = Font.DemiBold
+            topPadding = 8
+          # qml:ContactsView.qml:678 (TextArea)
+          ui.TextArea
+            Layout.fillWidth = true
+            Layout.preferredHeight = 70
+            wrapMode = TextEdit.Wrap
+            text = page.draft ? page.draft.notes : ""
+            onTextChanged = if(page.draft) page.draft.notes = text
+            background:
+              # qml:ContactsView.qml:684 (Rectangle)
+              ui.Rect
+                radius = 6
+                border.color = Theme.border
+      # qml:ContactsView.qml:690 (Rectangle)
+      ui.Rect
+        anchors.bottom = parent.bottom
+        width = parent.width
+        height = 50
+        color = Theme.window
+        # qml:ContactsView.qml:695 (Rectangle)
+        ui.Rect
+          width = parent.width
+          height = 1
+          color = Theme.borderSoft
+        # qml:ContactsView.qml:696 (RowLayout)
+        ui.Row
+          anchors.fill = parent
+          anchors.leftMargin = 16
+          anchors.rightMargin = 16
+          # qml:ContactsView.qml:700 (ToolButtonX)
+          ui.ToolButtonX
+            icon = "plus"
+            tip = "New Contact (Ctrl+N)"
+            visible = !page.editing
+            onClicked = { page.selectedId = - 1; page.startEdit(null) }
+          # qml:ContactsView.qml:701 (ToolButtonX)
+          ui.ToolButtonX
+            visible = !page.editing and page.current != = null and page.current.emails.length > 0
+            icon = "mail"
+            tip = "Send Email"
+            onClicked = page.composeRequested({ to : page.current.name + " <" + page.current.emails[0].value + ">" }
+          # qml:ContactsView.qml:706 (ToolButtonX)
+          ui.ToolButtonX
+            visible = !page.editing and page.current != = null and !page.current.isMe
+            text = "Make This My Card"
+            onClicked = store.setMyCard(page.current.id)
+          # qml:ContactsView.qml:711 (Item)
+          ui.Box
+            Layout.fillWidth = true
+          # qml:ContactsView.qml:712 (ToolButtonX)
+          ui.ToolButtonX
+            visible = !page.editing and page.current != = null
+            icon = "trash"
+            tip = "Delete Card"
+            onClicked = { var id = page.selectedId, name = page.current.name confirm.ask("Delete the card for " + name + "?", "This can't be undone.", "Delete Card", function() { page.selectedId = - 1; store.deleteContact(id) }) }
+          # qml:ContactsView.qml:720 (ToolButtonX)
+          ui.ToolButtonX
+            visible = page.editing
+            text = "Cancel"
+            onClicked = page.cancelEdit()
+          # qml:ContactsView.qml:721 (ToolButtonX)
+          ui.ToolButtonX
+            visible = page.editing or page.current != = null
+            text = page.editing ? "Done" : "Edit"
+            primary = page.editing
+            onClicked = page.editing ? page.finishEdit() : page.startEdit(page.current)

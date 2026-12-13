@@ -1,0 +1,199 @@
+## Auto-ported from AddressBox.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Qt . labs . platform as P
+# qml:AddressBox.qml:9 (FocusScope)
+ui.FocusScope
+  id = box
+  mut text: String = ""
+  mut cursorPosition: i64 = 0
+  # signal textEdited()
+  mut chips: Any = []
+  mut pending: Any = input.text
+  mut selected: i64 = - 1
+  mut syncing: bool = false
+  implicitHeight = Math.max(34, flow.implicitHeight + 8)
+  # qml:AddressBox.qml:25
+  def split t:Any -> Any
+    { var out =[], cur = "", quoted = false, angle = false for(var i = 0; i < t.length; i + +) { var ch = t[i] if(ch == = """) quoted = !quoted else if(ch == = "<") angle = true else if(ch == = ">") angle = false if((ch == = "," or ch == = ";") and !quoted and !angle) { if(cur.trim()) out.push(cur.trim()); cur = ""; continue } cur += ch } return { done : out, rest : cur } }
+  # qml:AddressBox.qml:38
+  def publish -> Any
+    { syncing = true var all = chips.slice() if(input.text.trim()) all.push(input.text.trim()) text = all.join(", ") +(input.text == = "" and chips.length ? ", " : "") syncing = false }
+  onTextChanged = { if(syncing) return var s = split(text) if(s.rest.trim()) s.done.push(s.rest.trim()) chips = s.done syncing = true input.text = "" syncing = false selected = - 1 }
+  # qml:AddressBox.qml:59
+  def commit -> Any
+    { var s = split(input.text + ",") if(!s.done.length) return false chips = chips.concat(s.done) syncing = true input.text = "" syncing = false publish() return true }
+  # qml:AddressBox.qml:69
+  def removeAt i:Any -> Any
+    { var c = chips.slice() c.splice(i, 1) chips = c selected = Math.min(i, chips.length - 1) if(chips.length == = 0) selected = - 1 publish() input.forceActiveFocus() }
+  mut editing: i64 = - 1
+  # qml:AddressBox.qml:81
+  def editAt i:Any -> Any
+    { selected = - 1 editing = i }
+  # qml:AddressBox.qml:85
+  def finishEdit i:Any t:Any keepTyping:Any -> Any
+    { if(editing != = i) return editing = - 1 var s = split(t + ",") var c = chips.slice() c.splice.apply(c,[i, 1].concat(s.done)) chips = c publish() if(keepTyping) input.forceActiveFocus() }
+  # qml:AddressBox.qml:95
+  def cancelEdit -> Any
+    { editing = - 1 input.forceActiveFocus() }
+  # qml:AddressBox.qml:100
+  def nameOf a:Any -> Any
+    { var m = / ^ \ s * "?([^" <] * ?) "?\s*<([^>]+)>\s*$/.exec(a)
+        return m && m[1] ? m[1] : (m ? m[2] : a)
+    }
+    function emailOf(a) {
+        var m = /<([^>]+)>/.exec(a)
+        return m ? m[1].trim() : a.trim()
+    }
+
+    TextEdit { id: clip; visible: false }
+
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.IBeamCursor
+        onClicked: { box.selected = -1; input.forceActiveFocus() }
+    }
+    Flow {
+        id: flow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 4
+        Repeater {
+            model: box.chips
+            delegate: Rectangle {
+                id: chip
+                required property string modelData
+                required property int index
+                readonly property bool on: box.selected === index
+                readonly property bool editing: box.editing === index
+                readonly property bool valid: /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(box.emailOf(modelData))
+                height: 24
+                width: editing ? Math.min(flow.width, Math.max(160, editor.contentWidth + 24)) : Math.min(chipText.implicitWidth + 18, flow.width)
+                radius: 12
+                color: editing ? Theme.field : (on ? Theme.accentFill : (chipHover.hovered ? Theme.hover : Theme.segment))
+                border.color: editing ? Theme.accent : (valid ? " transparent " : Theme.red)
+                // The address being edited, in the chip's place.
+                TextInput {
+                    id: editor
+                    visible: chip.editing
+                    anchors.fill: parent
+                    leftPadding: 10; rightPadding: 10
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: Theme.text
+                    font.pixelSize: Theme.base
+                    selectByMouse: true
+                    selectionColor: Theme.accentFill
+                    selectedTextColor: Theme.accentInk
+                    clip: true
+                    property bool cancelled: false
+                    onVisibleChanged: if (visible) { cancelled = false; text = chip.modelData; forceActiveFocus(); selectAll() }
+                    Keys.onReturnPressed: box.finishEdit(chip.index, text, true)
+                    Keys.onEnterPressed: box.finishEdit(chip.index, text, true)
+                    Keys.onEscapePressed: { cancelled = true; box.cancelEdit() }
+                    onActiveFocusChanged: if (!activeFocus && chip.editing && !cancelled) box.finishEdit(chip.index, text, false)
+                }
+                Text {
+                    id: chipText
+                    visible: !chip.editing
+                    anchors.centerIn: parent
+                    width: Math.min(implicitWidth, flow.width - 18)
+                    elide: Text.ElideRight
+                    text: box.nameOf(chip.modelData)
+                    color: chip.on ? Theme.accentInk : (chip.valid ? Theme.text : Theme.red)
+                    font.pixelSize: Theme.base
+                }
+                HoverHandler { id: chipHover }
+                ToolTip.visible: chipHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: chip.valid ? box.emailOf(chip.modelData) : box.emailOf(chip.modelData) + " doesn 't look like an email address "
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: !chip.editing
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: function(ev) {
+                        box.selected = chip.index
+                        box.forceActiveFocus()
+                        keys.forceActiveFocus()
+                        if (ev.button === Qt.RightButton) { menu.at = chip.index; menu.popup() }
+                    }
+                    onDoubleClicked: box.editAt(chip.index)
+                }
+            }
+        }
+        TextInput {
+            id: input
+            focus: true
+            Keys.onReturnPressed: function(ev) { ev.accepted = box.commit() }
+            Keys.onEnterPressed: function(ev) { ev.accepted = box.commit() }
+            width: Math.min(flow.width, Math.max(box.chips.length ? 140 : flow.width, contentWidth + 24))
+            height: 24
+            verticalAlignment: TextInput.AlignVCenter
+            color: Theme.text
+            font.pixelSize: Theme.base
+            selectByMouse: true
+            selectionColor: Theme.accentFill
+            selectedTextColor: Theme.accentInk
+            clip: true
+            onTextEdited: {
+                box.selected = -1
+                // A comma or semicolon finishes an address.
+                if (/[,;]/.test(text)) box.commit()
+                box.publish()
+                box.cursorPosition = box.text.length
+                box.textEdited()
+            }
+            onActiveFocusChanged: if (!activeFocus && text.trim() && !menu.visible) box.commit()
+            Keys.onPressed: function(ev) {
+                // Backspace at the start: the last chip is selected (again: removed).
+                if ((ev.key === Qt.Key_Backspace) && input.cursorPosition === 0 && input.selectedText === " " && box.chips.length) {
+                    box.selected = box.chips.length - 1
+                    keys.forceActiveFocus()
+                    ev.accepted = true
+                } else if ((ev.key === Qt.Key_Left) && input.cursorPosition === 0 && box.chips.length) {
+                    box.selected = box.chips.length - 1
+                    keys.forceActiveFocus()
+                    ev.accepted = true
+                }
+            }
+        }
+    }
+    // Keys while a chip is selected.
+    Item {
+        id: keys
+        focus: false
+        Keys.onPressed: function(ev) {
+            if (box.selected < 0) return
+            if (ev.key === Qt.Key_Backspace || ev.key === Qt.Key_Delete) { box.removeAt(box.selected); ev.accepted = true }
+            else if (ev.key === Qt.Key_Left) { box.selected = Math.max(0, box.selected - 1); ev.accepted = true }
+            else if (ev.key === Qt.Key_Right) {
+                if (box.selected >= box.chips.length - 1) { box.selected = -1; input.forceActiveFocus() } else box.selected++
+                ev.accepted = true
+            }
+            else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) { box.editAt(box.selected); ev.accepted = true }
+            else if (ev.key === Qt.Key_Escape) { box.selected = -1; input.forceActiveFocus(); ev.accepted = true }
+            else if (ev.text && ev.text.length && (ev.modifiers === Qt.NoModifier || ev.modifiers === Qt.ShiftModifier)) {
+                // Typing goes on after the chips.
+                box.selected = -1
+                input.forceActiveFocus()
+                if (ev.text && ev.text.length) { input.insert(input.cursorPosition, ev.text); box.publish(); box.textEdited() }
+                ev.accepted = true
+            }
+        }
+    }
+    onActiveFocusChanged: if (!activeFocus) selected = -1
+    // Right-click on an address.
+    AMenu {
+        id: menu
+        property int at: -1
+        MacMenuItem { icon.name: " edit - copy "; text: " Copy Address "; onTriggered: { clip.text = box.emailOf(box.chips[menu.at]); clip.selectAll(); clip.copy() } }
+        MacMenuItem { icon.name: " document - edit "; text: " Edit Address "; onTriggered: box.editAt(menu.at) }
+        MacMenuItem { icon.name: " list - remove "; text: " Remove Address "; onTriggered: box.removeAt(menu.at) }
+    }
+
+    // Focus on the box means typing in it.
+    onFocusChanged: if (focus && selected < 0) input.forceActiveFocus()
+}
+"

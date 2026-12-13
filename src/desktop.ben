@@ -1,0 +1,271 @@
+## Pure-BenLang Desktop Integration, Rules/Smart Mailboxes, Thunderbird/Mailspring Import, and Store Persistence.
+## Covers almanac/src/{instance,sources,extras,kwin,accounts,store,store_more,store_accounts}.rs
+import data
+from data import MailAccount
+import dirs
+import env
+import fs
+import json
+import string
+
+## ── Mail Rules & Smart Mailboxes (extras.rs) ─────────────────────────────────
+
+struct RuleCondition
+  field: String
+  op: String
+  value: String
+
+struct RuleAction
+  kind: String
+  value: String
+
+struct MailRule
+  id: String
+  name: String
+  enabled: bool
+  match_all: bool
+  conditions: Array[RuleCondition]
+  actions: Array[RuleAction]
+
+struct SmartMailbox
+  id: String
+  name: String
+  match_all: bool
+  conditions: Array[RuleCondition]
+
+def _text_match hay:String c:RuleCondition -> bool
+  h = hay.to_lower
+  v = c.value.to_lower
+  if c.op == "not_contains"
+    return not (h.contains v)
+  if c.op == "is"
+    return h.trim == v.trim
+  if c.op == "begins"
+    return h.starts_with v
+  if c.op == "ends"
+    return h.ends_with v
+  h.contains v
+
+def message_matches_condition m:data.MailMessage c:RuleCondition -> bool
+  if c.field == "from"
+    return _text_match "${m.from_name} ${m.from_email}" c
+  if c.field == "to"
+    return _text_match m.to c
+  if c.field == "cc"
+    return _text_match m.cc c
+  if c.field == "subject"
+    return _text_match m.subject c
+  if c.field == "body"
+    return _text_match m.body c
+  if c.field == "any"
+    return _text_match "${m.from_name} ${m.from_email} ${m.to} ${m.subject} ${m.body}" c
+  if c.field == "unread"
+    return not m.is_read
+  if c.field == "flagged"
+    return m.flagged
+  if c.field == "attachments"
+    return not m.attachments.is_empty
+  false
+
+def rule_matches_message m:data.MailMessage conds:Array[RuleCondition] match_all:bool -> bool
+  if conds.is_empty
+    return false
+  if match_all
+    for c in conds
+      if not (message_matches_condition m c)
+        return false
+    return true
+  for c in conds
+    if message_matches_condition m c
+      return true
+  false
+
+def apply_mail_rules inout db:data.AlmanacDb rules:Array[MailRule] -> i64
+  mut affected: i64 = 0
+  for r in rules
+    if not r.enabled
+      continue
+    mut i: i64 = 0
+    while i < db.messages.length
+      mut m = db.messages[i]
+      if rule_matches_message m r.conditions r.match_all
+        for act in r.actions
+          if act.kind == "move" and (not act.value.is_empty)
+            m.folder = act.value
+          elif act.kind == "flag"
+            m.flagged = true
+          elif act.kind == "read"
+            m.is_read = true
+          elif act.kind == "junk"
+            m.folder = "local/junk"
+          elif act.kind == "delete"
+            m.folder = "local/trash"
+        db.messages.set i m
+        affected += 1
+      i += 1
+  affected
+
+def default_mail_rules -> Array[MailRule]
+  [
+    MailRule {
+      id: "rule-newsletters",
+      name: "Newsletters to Archive",
+      enabled: false,
+      match_all: false,
+      conditions: [RuleCondition { field: "subject", op: "contains", value: "newsletter" }],
+      actions: [RuleAction { kind: "move", value: "local/archive" }]
+    },
+    MailRule {
+      id: "rule-urgent",
+      name: "Flag Urgent Messages",
+      enabled: true,
+      match_all: false,
+      conditions: [RuleCondition { field: "subject", op: "contains", value: "urgent" }],
+      actions: [RuleAction { kind: "flag", value: "" }]
+    }
+  ]
+
+## ── Thunderbird / Mailspring Import (sources.rs) ─────────────────────────────
+
+struct ImportedAccountHint
+  name: String
+  email: String
+  hostname: String
+  source: String
+
+def thunderbird_base_dirs -> Array[String]
+  h = env.get_env_or "HOME" "/tmp"
+  [
+    "$h/.thunderbird",
+    "$h/.var/app/org.mozilla.Thunderbird/.thunderbird",
+    "$h/snap/thunderbird/common/.thunderbird"
+  ]
+
+def thunderbird_profile_path -> String
+  for base in thunderbird_base_dirs
+    ini = "$base/profiles.ini"
+    if fs.path_exists ini
+      txt = (fs.read_text ini) ?? ""
+      for line in txt.lines
+        t = line.trim
+        if t.starts_with "Path="
+          rel = t[5:].trim
+          if rel.starts_with "/"
+            if fs.path_exists rel
+              return rel
+          else
+            cand = "$base/$rel"
+            if fs.path_exists cand
+              return cand
+  ""
+
+def mailspring_config_dir -> String
+  h = env.get_env_or "HOME" "/tmp"
+  cands = ["$h/.config/Mailspring", "$h/.var/app/com.getmailspring.Mailspring/config/Mailspring"]
+  for c in cands
+    if fs.path_exists c
+      return c
+  ""
+
+def _extract_js_pref_str line:String -> String
+  q1 = line.find ", \"" ?? -1
+  if q1 < 0
+    return ""
+  rest = line[(q1 + 3):]
+  q2 = rest.find "\"" ?? -1
+  if q2 < 0
+    return ""
+  rest[0:q2]
+
+def parse_thunderbird_prefs prefs_js:String -> Array[ImportedAccountHint]
+  mut out: Array[ImportedAccountHint] = []
+  mut emails: Array[String] = []
+  mut names: Array[String] = []
+  mut hosts: Array[String] = []
+  for raw in prefs_js.lines
+    line = raw.trim
+    if line.contains "mail.identity." and line.contains ".useremail"
+      em = _extract_js_pref_str line
+      if not em.is_empty
+        emails.push em
+    elif line.contains "mail.identity." and line.contains ".fullName"
+      nm = _extract_js_pref_str line
+      if not nm.is_empty
+        names.push nm
+    elif line.contains "mail.server." and line.contains ".hostname"
+      hn = _extract_js_pref_str line
+      if not hn.is_empty
+        hosts.push hn
+  mut i: i64 = 0
+  while i < emails.length
+    mut nm = emails[i]
+    if i < names.length
+      nm = names[i]
+    mut hn = ""
+    if i < hosts.length
+      hn = hosts[i]
+    out.push (ImportedAccountHint { name: nm, email: emails[i], hostname: hn, source: "Thunderbird" })
+    i += 1
+  out
+
+## ── Single-Instance & KWin Desktop Integration (instance.rs / kwin.rs) ───────
+
+def instance_lock_path -> String
+  rt = env.get_env_or "XDG_RUNTIME_DIR" "/tmp"
+  "$rt/almanac-ben.lock"
+
+def instance_socket_path -> String
+  rt = env.get_env_or "XDG_RUNTIME_DIR" "/tmp"
+  "$rt/almanac-ben.sock"
+
+def kwin_desktop_entry exec_path:String -> String
+  "[Desktop Entry]\nType=Application\nName=Almanac\nComment=Mail, Calendar and Contacts\nExec=${exec_path} %u\nIcon=almanac\nCategories=Office;Email;Calendar;ContactManagement;\nMimeType=x-scheme-handler/mailto;text/calendar;text/vcard;\nStartupNotify=true\n"
+
+## ── Full Store Persistence (store.rs / accounts.rs) ──────────────────────────
+
+def save_accounts_json accts:Array[MailAccount] -> ()
+  dir = data.data_dir
+  _ = fs.mkdir_p dir
+  mut lines: Array[String] = []
+  for a in accts
+    lines.push (json.obj [
+      json.kv "id" a.id,
+      json.kv "name" a.name,
+      json.kv "email" a.email,
+      json.kv "source" a.source,
+      json.kv "provider" a.provider,
+      json.kv_int "messages" a.messages,
+      json.kv_int "events" a.events,
+      json.kv_int "contacts" a.contacts,
+      json.kv "last_sync" a.last_sync
+    ])
+  _ = fs.write_text "$dir/accounts.jsonl" (lines.join "\n")
+  ()
+
+def load_accounts_json -> Array[MailAccount]
+  p = "${data.data_dir}/accounts.jsonl"
+  if not (fs.path_exists p)
+    return []
+  raw = (fs.read_text p) ?? ""
+  mut out: Array[MailAccount] = []
+  for line_raw in raw.lines
+    line = line_raw.trim
+    if line.is_empty
+      continue
+    v = json.parse line
+    id = (v.get "id").as_str ?? ""
+    email = (v.get "email").as_str ?? ""
+    if not id.is_empty and not email.is_empty
+      out.push (MailAccount {
+        id: id,
+        name: (v.get "name").as_str ?? email,
+        email: email,
+        source: (v.get "source").as_str ?? "local",
+        provider: (v.get "provider").as_str ?? "imap",
+        messages: (v.get "messages").as_i64 ?? 0,
+        events: (v.get "events").as_i64 ?? 0,
+        contacts: (v.get "contacts").as_i64 ?? 0,
+        last_sync: (v.get "last_sync").as_str ?? "",
+        last_error: ""
+      })
+  out

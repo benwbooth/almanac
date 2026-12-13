@@ -1,0 +1,239 @@
+## Pure-BenLang port of almanac/qml/Main.qml (WelcomeGuide, MailView, CalendarView, ContactsView, ComposeSheet, SettingsDialog, AppMenu).
+import controller
+import data
+import ui
+import ui_calendar_view
+import ui_contacts_view
+import ui_dialogs
+import ui_mail_view
+import ui_theme
+import ui_welcome_view
+
+def _window_chrome th:ui_theme.AlmanacTheme -> ui.El
+  ui.Row spacing=6 width=78 height=26 children=[
+    ui.Icon "window-minimize-symbolic|go-down-symbolic" width=22 height=22 fg=th.secondary action="window:minimize",
+    ui.Icon "window-maximize-symbolic|go-up-symbolic" width=22 height=22 fg=th.secondary action="window:maximize",
+    ui.Icon "window-close-symbolic|window-close" width=22 height=22 fg=th.secondary action="window:close"
+  ]
+
+def _section_switcher ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  is_m = ctl.section == "mail"
+  is_c = ctl.section == "calendar"
+  is_p = ctl.section == "contacts"
+
+  mut m_bg = ui.rgba 0 0 0 0
+  mut m_fg = th.secondary
+  if is_m
+    m_bg = th.segment_on
+    m_fg = th.accent
+
+  mut c_bg = ui.rgba 0 0 0 0
+  mut c_fg = th.secondary
+  if is_c
+    c_bg = th.segment_on
+    c_fg = th.accent
+
+  mut p_bg = ui.rgba 0 0 0 0
+  mut p_fg = th.secondary
+  if is_p
+    p_bg = th.segment_on
+    p_fg = th.accent
+
+  mut m_lbl = "Mail"
+  if is_m
+    m_lbl = "Mail"
+  mut c_lbl = "Calendar"
+  if not is_c
+    c_lbl = "Cal"
+  mut p_lbl = "Contacts"
+  if not is_p
+    p_lbl = "People"
+
+  ui.Row spacing=2 pad=3 height=32 radius=16 has_bg=true bg=th.segment children=[
+    ui.Button m_lbl height=26 pad=12 radius=13 size=12 primary=is_m has_bg=true bg=m_bg has_fg=true fg=m_fg action="nav:mail",
+    ui.Button c_lbl height=26 pad=12 radius=13 size=12 primary=is_c has_bg=true bg=c_bg has_fg=true fg=c_fg action="nav:calendar",
+    ui.Button p_lbl height=26 pad=12 radius=13 size=12 primary=is_p has_bg=true bg=p_bg has_fg=true fg=p_fg action="nav:contacts"
+  ]
+
+def _seg_tab label:String active:bool width:i64 action:String th:ui_theme.AlmanacTheme -> ui.El
+  mut bg = ui.rgba 0 0 0 0
+  mut fg = th.secondary
+  if active
+    bg = th.segment_on
+    fg = th.fg
+  ui.Button label width=width height=24 pad=8 radius=12 size=12 primary=active has_bg=true bg=bg has_fg=true fg=fg action=action
+
+def _search_pill ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  focused = ctl.focused_field == "search"
+  mut bdr = th.border
+  if focused
+    bdr = th.accent
+  mut txt = ctl.search_query
+  mut fg = th.fg
+  if txt.is_empty
+    txt = "Search"
+    fg = th.tertiary
+  elif focused
+    txt = "${txt}|"
+  ui.Card pad=6 spacing=6 width=165 height=30 radius=10 bg=th.field_idle border=bdr action="focus:search" children=[
+    ui.Row spacing=6 height=18 children=[
+      _tb_icon "edit-find-symbolic" 14 th.tertiary "focus:search" ctl.active_sheet.is_empty,
+      ui.Label txt size=12 flex=1 height=16 fg=fg action="focus:search"
+    ]
+  ]
+
+def _tb_icon name:String sz:i64 fg:ui.Color act:String show:bool -> ui.El
+  if show
+    return ui.Icon name width=sz height=sz fg=fg action=act
+  ui.Label " " width=sz height=sz action=act
+
+def _toolbar ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  si = ctl.active_sheet.is_empty
+  mut kids: Array[ui.El] = [
+    _tb_icon "application-menu-symbolic" 26 th.fg "menu:toggle_app" si,
+    _tb_icon "sidebar-show-symbolic" 26 th.secondary "sidebar:toggle" si,
+    _section_switcher ctl th
+  ]
+
+  if ctl.section == "mail"
+    msgs = controller.visible_messages ctl
+    mut unread_cnt: i64 = 0
+    for m in msgs
+      if not m.is_read
+        unread_cnt += 1
+    kids.push (ui.Column spacing=0 width=170 children=[
+      ui.Label "Inbox" size=14 bold=true height=18 fg=th.fg action="window:drag",
+      ui.Label "${msgs.length} conversations, ${unread_cnt} unread" size=11 height=14 fg=th.tertiary action="window:drag"
+    ])
+    kids.push (ui.Button "@icon:mail-message-new-symbolic|document-edit-symbolic" width=30 height=28 pad=6 radius=14 has_bg=true bg=th.segment_on has_fg=true fg=th.fg action="compose:open")
+    kids.push (ui.Spacer 1)
+    kids.push (_tb_icon "archive-insert-symbolic" 24 th.secondary "msg:archive" si)
+    kids.push (_tb_icon "edit-delete-symbolic" 24 th.secondary "msg:trash" si)
+    kids.push (_tb_icon "mail-mark-junk-symbolic" 24 th.secondary "msg:junk" si)
+    kids.push (_tb_icon "mail-reply-sender-symbolic" 24 th.secondary "msg:reply" si)
+    kids.push (_tb_icon "mail-reply-all-symbolic" 24 th.secondary "msg:reply_all" si)
+    kids.push (_tb_icon "mail-forward-symbolic" 24 th.secondary "msg:forward" si)
+    kids.push (_tb_icon "flag-symbolic" 24 th.secondary "msg:flag" si)
+    kids.push (_tb_icon "mail-unread-symbolic" 24 th.secondary "msg:unread" si)
+  elif ctl.section == "calendar"
+    kids.push (ui.Button "+" width=30 height=28 pad=0 radius=14 size=16 has_bg=true bg=th.segment_on has_fg=true fg=th.fg action="event:new")
+    kids.push (ui.Spacer 1)
+    kids.push (ui.Row spacing=2 pad=3 height=30 radius=15 has_bg=true bg=th.segment children=[
+      _seg_tab "Day" (ctl.cal_mode == "day") 56 "cal:mode:day" th,
+      _seg_tab "Week" (ctl.cal_mode == "week") 58 "cal:mode:week" th,
+      _seg_tab "Month" (ctl.cal_mode == "month") 62 "cal:mode:month" th,
+      _seg_tab "Year" (ctl.cal_mode == "year") 54 "cal:mode:year" th
+    ])
+    kids.push (ui.Spacer 1)
+    kids.push (ui.Button "‹" width=26 height=26 pad=0 radius=13 size=14 has_bg=true bg=th.segment has_fg=true fg=th.fg action="cal:prev")
+    kids.push (ui.Button "Today" width=58 height=26 pad=8 radius=13 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="cal:today")
+    kids.push (ui.Button "›" width=26 height=26 pad=0 radius=13 size=14 has_bg=true bg=th.segment has_fg=true fg=th.fg action="cal:next")
+  elif ctl.section == "contacts"
+    contacts = controller.visible_contacts ctl
+    kids.push (ui.Column spacing=0 width=170 children=[
+      ui.Label "All Contacts" size=14 bold=true height=18 fg=th.fg action="window:drag",
+      ui.Label "${contacts.length} cards" size=11 height=14 fg=th.tertiary action="window:drag"
+    ])
+    kids.push (ui.Button "+" width=30 height=28 pad=0 radius=14 size=16 has_bg=true bg=th.segment_on has_fg=true fg=th.fg action="contact:new")
+    kids.push (ui.Spacer 1)
+
+  kids.push (_search_pill ctl th)
+  kids.push (_window_chrome th)
+
+  ui.Row spacing=8 pad=10 height=50 has_bg=true bg=th.toolbar action="window:drag" children=kids
+
+def _sheet_dims name:String -> Array[i64]
+  if name == "compose" or name == "message_window"
+    return [680, 480]
+  if name == "settings"
+    return [540, 420]
+  if name == "sources"
+    return [520, 380]
+  if name == "event_editor"
+    return [460, 340]
+  if name == "google_wizard"
+    return [480, 320]
+  if name == "signin"
+    return [460, 300]
+  if name == "event_details"
+    return [440, 280]
+  [440, 230]
+
+def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  s = ctl.active_sheet
+  if s == "compose"
+    return ui_dialogs.ComposeSheet ctl th
+  if s == "message_window"
+    return ui_mail_view.MessageWindow ctl th
+  if s == "settings"
+    return ui_dialogs.SettingsDialog ctl th
+  if s == "sources"
+    return ui_dialogs.SourcesDialog ctl th
+  if s == "signin"
+    return ui_dialogs.SignInSetup ctl th
+  if s == "google_wizard"
+    return ui_dialogs.GoogleWizard ctl th
+  if s == "event_details"
+    return ui_calendar_view.EventDetails ctl th
+  if s == "event_editor"
+    return ui_calendar_view.EventEditor ctl th
+  if s == "smart_group"
+    return ui_contacts_view.SmartGroupDialog ctl th
+  if s == "duplicates"
+    return ui_contacts_view.DuplicatesDialog ctl th
+  if s == "signatures"
+    return ui_dialogs.SimpleInfoSheet "Signatures" "Your default signature is appended automatically to outgoing messages:\n\n${ctl.db.settings.signature}" th
+  if s == "rules"
+    return ui_dialogs.SimpleInfoSheet "Mail Rules" "Configure automatic sorting, flagging and forwarding rules for incoming messages." th
+  if s == "smart_mailbox"
+    return ui_dialogs.SimpleInfoSheet "Smart Mailbox" "Smart Mailboxes dynamically filter messages using Gmail-style queries such as is:flagged or has:attachment." th
+  if s == "outbox"
+    return ui_dialogs.SimpleInfoSheet "Outbox" "No messages waiting to send." th
+  if s == "passphrase"
+    return ui_dialogs.SimpleInfoSheet "Passphrase" "Enter your OpenPGP or S/MIME certificate passphrase." th
+  if s == "activity"
+    return ui_dialogs.SimpleInfoSheet "Activity" "All synced accounts are idle." th
+  ui_dialogs.SimpleInfoSheet "Cloud Storage" "Mail Drop uploads attachments over 20 MB to configured cloud storage." th
+
+## Referenced views: MailView, MessagePage, MessageWindow, ComposeSheet, RichEditor,
+## CalendarView, EventEditor, ContactsView, SmartGroupDialog, SettingsDialog, SourcesDialog
+def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scroll_y:i64 -> ui.UiTree
+  th = ui_theme.theme_for_mode ctl.appearance
+
+  mut root_kids: Array[ui.El] = []
+  if ctl.section == "welcome"
+    root_kids.push (ui_welcome_view.qml_welcome_guide ctl th scroll_y)
+  else
+    root_kids.push (_toolbar ctl th)
+    root_kids.push ui.Divider
+    if ctl.section == "calendar"
+      root_kids.push (ui_calendar_view.CalendarView ctl th scroll_y)
+    elif ctl.section == "contacts"
+      root_kids.push (ui_contacts_view.ContactsView ctl th scroll_y)
+    else
+      root_kids.push (ui_mail_view.MailView ctl th scroll_y)
+
+  if not ctl.active_sheet.is_empty
+    dims = _sheet_dims ctl.active_sheet
+    sx = (win_w - dims[0]) / 2
+    sy = (win_h - dims[1]) / 2
+    root_kids.push (ui.Popup 0 0 width=win_w dismiss_action="sheet:close" children=[
+      ui.Card pad=0 spacing=0 width=win_w height=win_h radius=0 bg=(ui.rgba 0 0 0 110) border=(ui.rgba 0 0 0 0) action="sheet:close" children=[]
+    ])
+    root_kids.push (ui.Popup sx sy width=dims[0] dismiss_action="sheet:close" children=[_active_sheet ctl th])
+  elif ctl.open_menu == "app"
+    root_kids.push (ui_dialogs.AppMenu ctl win_w)
+  elif not ctl.toast_msg.is_empty
+    mut t_bg = ui.rgba 46 48 54 235
+    mut t_bdr = th.glass_border
+    if ctl.toast_error
+      t_bg = ui.rgba 140 36 34 240
+      t_bdr = th.red
+    root_kids.push (ui.Popup (win_w / 2 - 190) (win_h - 54) width=380 dismiss_action="toast:dismiss" children=[
+      ui.Card pad=10 spacing=6 width=380 height=36 radius=18 bg=t_bg border=t_bdr action="toast:dismiss" children=[
+        ui.Label ctl.toast_msg size=12 height=16 align=1 fg=(ui.rgb 245 245 250) action="toast:dismiss"
+      ]
+    ])
+
+  root = ui.Column spacing=0 pad=0 flex=1 has_bg=true bg=th.window children=root_kids
+  ui.build_themed root (ui_theme.to_ui_theme th) win_w win_h

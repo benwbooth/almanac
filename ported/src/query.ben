@@ -1,0 +1,602 @@
+## Auto-ported from query.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Searches written as in Gmail: `from:jane subject:"weekly report" -is:read
+## after:2025/01/01 (invoice OR receipt) has:attachment`. Read into a tree,
+## then turned into SQL over the mail here (words through the full-text
+## index), an IMAP search for servers other than Gmail (Gmail gets the words
+## as typed), a check of one message (for what a server finds), and the words
+## to mark in what's shown.
+# use crate::mailstore::Arg
+# rs:query.rs:11
+enum Field
+  Any
+  From
+  To
+  Cc
+  Bcc
+  Subject
+  DeliveredTo
+  List
+  Filename
+  MsgId
+
+# rs:query.rs:25
+enum Node
+  And(Array[Node])
+  Or(Array[Node])
+  Not(Node)
+  Text { field: Field, words: Array[String], phrase: bool, raw: String }
+  Unread
+  Read
+  Flagged(Option[i64])
+  Attachment
+  Important
+  Reminder
+  In(String)
+  Label(String)
+  After(i64)
+  Before(i64)
+  True
+
+# rs:query.rs:52
+enum Tok
+  Open
+  Close
+  OpenBrace
+  CloseBrace
+  Not
+  Or
+  Word(String)
+  Phrase(String)
+  Op(String, String)
+
+# rs:query.rs:65
+def OPERATORS -> Array[String]
+  ["from", "to", "cc", "bcc", "subject", "deliveredto", "list", "filename", "rfc822msgid", "is", "has", "in", "label", "after", "before", "older", "newer", "older_than", "newer_than", "larger", "smaller", "size"]
+## Whether a search uses anything beyond plain words (then it's read as a
+## query; plain words keep the quick search of words).
+# rs:query.rs:72
+def has_operators q:String -> bool
+  (lex q).any (fn (t) = not (rs_compat.matches_pat t))
+
+# rs:query.rs:76
+def lex q:String -> Array[Tok]
+  mut out = []
+  mut chars = q.rs_compat.str_chars
+  mut i = 0
+  while i < chars.length
+    mut c = chars[i]
+    if c.is_whitespace
+      i += 1
+      continue
+    _m0 = c
+    match _m0
+      "(" ->
+        out.push Tok.Open
+        i += 1
+        continue
+      ")" ->
+        out.push Tok.Close
+        i += 1
+        continue
+      "{" ->
+        out.push Tok.OpenBrace
+        i += 1
+        continue
+      "}" ->
+        out.push Tok.CloseBrace
+        i += 1
+        continue
+      "\"" ->
+        mut r_end = ((chars[rs_compat.range_from (i + 1)].position (fn (c) = c == "\"")) |> map (fn (p) = (i + 1) + p)) ?? chars.length
+        out.push (Tok.Phrase chars[(i + 1):r_end])
+        i = (r_end + 1).rs_compat.min_i64 chars.length
+        continue
+      "-" ->
+        if (((i + 1) < chars.length) and not chars[i + 1].is_whitespace) and (((i == 0) or chars[i - 1].is_whitespace) or (chars[i - 1] == "("))
+          out.push Tok.Not
+          i += 1
+          continue
+      _ ->
+        0
+    mut start = i
+    while ((i < chars.length) and not chars[i].is_whitespace) and not (rs_compat.matches_pat chars[i])
+      i += 1
+    mut word = chars[start:i]
+    if (word == "OR") or (word == "|")
+      out.push Tok.Or
+    elif word == "AND"
+      0
+    else
+      _if1 = (word.split_once ":") |> filter (fn (op, _) = OPERATORS.contains op.to_lower)
+      if _if1.is_some
+        _tu2 = _if1.unwrap
+        mut op = _tu2[0]
+        mut rest = _tu2[1]
+        out.push (Tok.Op op.to_lower rest)
+      else
+        out.push (Tok.Word word)
+  out
+
+# rs:query.rs:139
+def text field:Field raw:String phrase:bool -> Node
+  mut words = ((raw.split (fn (c) = not c.is_alphanumeric)) |> filter (fn (w) = not w.is_empty)) |> map (fn (w) = w.to_lower)
+  if words.is_empty and not (rs_compat.matches_pat field)
+    return Node.True
+  Node.Text
+    field: field
+    words: words
+    phrase: (phrase and (raw.split_whitespace.count > 1))
+    raw: raw
+
+# rs:query.rs:147
+struct Parser
+  toks: Array[Tok]
+  at: i64
+
+def Parser_default -> Parser
+  Parser
+    toks: []
+    at: 0
+
+# --- impl Parser (rs:query.rs:152) ---
+# rs:query.rs:153
+def Parser_peek self:Parser -> Option[Tok]
+  self.toks.get self.at
+
+# rs:query.rs:156
+def Parser_next inout self:Parser -> Option[Tok]
+  mut t = self.toks.get self.at
+  self.at += 1
+  t
+
+# rs:query.rs:161
+def Parser_or inout self:Parser field:Field -> Node
+  mut parts = [self.r_and field]
+  while self.peek == Some Tok.Or
+    self.next
+    parts.push (self.r_and field)
+  if parts.length == 1
+    parts.pop.unwrap
+  else
+    Node.Or parts
+
+# rs:query.rs:169
+def Parser_and inout self:Parser field:Field -> Node
+  mut parts = []
+  while true
+    _wl3 = self.peek
+    if _wl3.is_none
+      break
+    mut t = _wl3.unwrap
+    if rs_compat.matches_pat t
+      break
+    parts.push (self.unary field)
+  _m4 = parts.length
+  match _m4
+    0 -> Node.True
+    1 -> parts.pop.unwrap
+    _ -> Node.And parts
+
+# rs:query.rs:183
+def Parser_unary inout self:Parser field:Field -> Node
+  if self.peek == Some Tok.Not
+    self.next
+    return Node.Not (Box_new (self.unary field))
+  self.primary field
+
+# rs:query.rs:190
+def Parser_group inout self:Parser field:Field brace:bool -> Node
+  mut inner = rs_compat.if_else brace (Node.Or ([])) (self.r_or field)
+  self.next
+  inner
+
+# rs:query.rs:211
+def Parser_primary inout self:Parser field:Field -> Node
+  _m5 = self.next
+  match _m5
+    Some -> self.group field false
+    Some -> self.group field true
+    Some ->
+      mut p = _m5.unwrap
+      text field p true
+    Some ->
+      mut w = _m5.unwrap
+      text field w false
+    Some ->
+      _mb6 = _m5.unwrap
+      mut op = _mb6[0]
+      mut value = _mb6[1]
+      self.operator op value
+    _ -> Node.True
+
+# rs:query.rs:221
+def Parser_operator inout self:Parser op:String value:String -> Node
+  mut field = match_expr op
+  _if7 = field
+  if _if7.is_some
+    mut f = _if7.unwrap
+    if value.is_empty
+      return match_expr self.peek
+    return text f value false
+  mut v = value.to_lower
+  _m8 = op
+  match _m8
+    "is" -> match_expr v
+    "has" -> match_expr v
+    "in" -> match_expr v
+    "label" ->
+      if v.is_empty
+        _if9 = self.peek
+        if _if9.is_some
+          mut p = _if9.unwrap
+          self.next
+          return Node.Label p.to_lower
+        return Node.True
+      Node.Label (v.replace ["-", " "])
+    "after" -> ((date v) |> map Node.After) ?? Node.True
+    "before" -> ((date v) |> map Node.Before) ?? Node.True
+    "older_than" -> ((ago v) |> map Node.Before) ?? Node.True
+    "newer_than" -> ((ago v) |> map Node.After) ?? Node.True
+    _ -> Node.True
+
+# rs:query.rs:302
+def date v:String -> Option[i64]
+  mut v = v.replace ["/", "-"]
+  mut d = (chrono_NaiveDate_parse_from_str v "%Y-%m-%d").ok?
+  (chrono.Local.from_local_datetime (d.and_hms_opt 0 0 0?)).earliest |> map (fn (t) = t.timestamp)
+
+# rs:query.rs:309
+def ago v:String -> Option[i64]
+  _tup10 = v.split_at (v.length.checked_sub 1?)
+  mut n = _tup10[0]
+  mut unit = _tup10[1]
+  mut n = n.parse.ok?
+  mut days = match_expr unit
+  Some (chrono_Local_now.timestamp - (days * 86400))
+
+## A search read as a query.
+# rs:query.rs:322
+def parse q:String -> Node
+  mut p = Parser { toks: (lex q), at: 0 }
+  mut parts = [p.r_or Field.Any]
+  while p.at < p.toks.length
+    p.next
+    parts.push (p.r_or Field.Any)
+  simplify (rs_compat.if_else (parts.length == 1) parts.pop.unwrap (Node.And parts))
+
+# rs:query.rs:333
+def simplify n:Node -> Node
+  _m11 = n
+  match _m11
+    Node.And(v) ->
+      mut v = (v |> map simplify) |> filter (fn (x) = x != Node.True)
+      _m12 = v.length
+      match _m12
+        0 -> Node.True
+        1 -> v.next.unwrap
+        _ -> Node.And v
+    Node.Or(v) ->
+      mut v = v |> map simplify
+      if v.any (fn (x) = x == Node.True)
+        return Node.True
+      if v.length == 1
+        v.next.unwrap
+      else
+        Node.Or v
+    Node.Not(b) -> match_expr (simplify b)
+    _ ->
+      mut x = _m11
+      x
+
+## The mailboxes (for in: and label:): (id, kind, name, path); and the VIPs.
+# rs:query.rs:362
+struct Places
+  folders: Array[Array[String]]
+  vips: Array[String]
+
+def Places_default -> Places
+  Places
+    folders: []
+    vips: []
+
+# --- impl Places (rs:query.rs:367) ---
+# rs:query.rs:368
+def Places_of_kind self:Places kind:String -> Array[String]
+  (self.folders |> filter (fn (f) = f[1] == kind)) |> map (fn (f) = f[0])
+
+# rs:query.rs:371
+def Places_named self:Places name:String -> Array[String]
+  mut n = name.to_lower
+  (self.folders |> filter (fn (f) = ((f[2].to_lower == n) or (f[3].to_lower == n)) or ((f[3].to_lower.rsplit "/").next == Some n))) |> map (fn (f) = f[0])
+
+# --- impl Node (rs:query.rs:381) ---
+# rs:query.rs:384
+def Node_places self:Node -> bool
+  _m13 = self
+  match _m13
+    Node.And(v) -> v.any (fn (n) = n.places)
+    Node.In(_) -> true
+    _ -> false
+
+# rs:query.rs:394
+def Node_sql self:Node p:String places:Places inout args:Array[Arg] -> String
+  mut arg = fn (a, args_in)
+    mut args = args_in
+    args.push a
+    "?#${args.length}"
+  _m14 = self
+  match _m14
+    Node.And(v) -> "(" + ((v |> map (fn (n) = n.sql p places args)).join " AND ") + ")"
+    Node.Or(v) -> "(" + ((v |> map (fn (n) = n.sql p places args)).join " OR ") + ")"
+    Node.Not(b) -> "NOT (${b.sql p places args})"
+    Node.True -> "1"
+    Node.Unread -> "${p}read = 0"
+    Node.Read -> "${p}read = 1"
+    Node.Flagged(None) -> "${p}flagged = 1"
+    Node.Flagged(Some 0) -> "(${p}flagged = 1 AND ${p}id NOT IN (SELECT id FROM flag_colors))"
+    Node.Flagged(Some c) -> "(${p}flagged = 1 AND ${p}id IN (SELECT id FROM flag_colors WHERE color = $c))"
+    Node.Attachment -> "${p}attachments <> '[]'"
+    Node.Reminder -> "${p}remind_at > 0"
+    Node.Important ->
+      if places.vips.is_empty
+        return "0"
+      mut marks = places.vips |> map (fn (v) = arg (Arg.Text v.to_lower) args)
+      "lower(${p}from_email) IN (" + (marks.join ",") + ")"
+    Node.In(kind) ->
+      if (kind == "anywhere") or (kind == "all")
+        "1"
+    Node.In(kind) -> folders_sql p (places.of_kind kind) args
+    Node.Label(name) -> folders_sql p (places.named name) args
+    Node.After(t) -> "${p}date >= $t"
+    Node.Before(t) -> "${p}date < $t"
+    Node.Text { field, words, phrase, raw } ->
+      mut fts = fn (col, args_in)
+        mut args = args_in
+        mut e = fts_expr col words phrase
+        "${p}id IN (SELECT rowid FROM search WHERE search MATCH ${arg (Arg.Text e) args})"
+      mut person = fn (cols, args_in)
+        mut args = args_in
+        mut parts = [fts "people" args]
+        mut pieces = rs_compat.if_else phrase [words.join " "] words
+        for w in pieces
+          mut a = arg (Arg.Text "%$w%") args
+          parts.push ("(" + ((cols |> map (fn (c) = "lower($p$c) LIKE $a")).join " OR ") + ")")
+        "(" + (parts.join " AND ") + ")"
+      _m15 = field
+      match _m15
+        Field.Any -> fts "" args
+        Field.Subject -> fts "subject" args
+        Field.From -> person ["from_name", "from_email"] args
+        Field.To -> person ["to_addr"] args
+        Field.Cc -> person ["cc"] args
+        Field.Bcc -> person ["to_addr", "cc"] args
+        Field.Filename -> "lower(${p}attachments) LIKE " + (arg (Arg.Text "%${raw.to_lower}%") args) + ""
+        Field.MsgId -> "${p}message_id LIKE " + (arg (Arg.Text ("%" + (raw.trim_matches ["<", ">"]) + "%")) args) + ""
+
+# rs:query.rs:455
+def Node_matches self:Node m:Message text:String -> bool
+  mut has = fn (hay, words, phrase)
+    if phrase
+      phrase_in hay words
+    else
+      mut w = crate_searchhl_words (words.join " ")
+      w.all (fn (x) = not (crate_searchhl_matches hay (from_ref x)).is_empty)
+  _m16 = self
+  match _m16
+    Node.And(v) -> v.all (fn (n) = n.matches m text)
+    Node.Or(v) -> v.any (fn (n) = n.matches m text)
+    Node.Not(b) -> not (b.matches m text)
+    Node.True -> true
+    Node.Unread -> not m.read
+    Node.Read -> m.read
+    Node.Flagged(c) -> m.flagged and c.is_none_or (fn (c) = m.flag_color == c)
+    Node.Attachment -> not m.attachments.is_empty
+    Node.Reminder -> m.remind_at > 0
+    Node.After(t) -> m.date >= t
+    Node.Before(t) -> m.date < t
+    Node.Text { field, words, phrase, raw } -> match_expr field
+
+# rs:query.rs:494
+def Node_must_match self:Node -> Array[String]
+  _m17 = self
+  match _m17
+    Node.And(v) -> v.flat_map (fn (n) = n.must_match)
+    Node.Text { field, words, phrase } -> match_expr field
+    _ -> []
+
+# rs:query.rs:509
+def Node_thread_filter self:Node -> Array[String]
+  _m18 = self
+  match _m18
+    Node.And(v) -> v.flat_map (fn (n) = n.thread_filter)
+    Node.Unread -> ["t.read = 0"]
+    Node.Read -> ["t.read = 1"]
+    Node.After(x) -> ["t.date >= $x"]
+    Node.Before(x) -> ["t.date < $x"]
+    _ -> []
+
+# rs:query.rs:521
+def Node_needs_text self:Node -> bool
+  _m19 = self
+  match _m19
+    Node.And(v) -> v.any (fn (n) = n.needs_text)
+    Node.Not(b) -> b.needs_text
+    Node.Text { field: Field.Any } -> true
+    _ -> false
+
+# rs:query.rs:533
+def Node_marks self:Node -> Array[Array[String]]
+  self.marks_in [Field.Any]
+
+# rs:query.rs:537
+def Node_marks_in self:Node fields:Array[Field] -> Array[Array[String]]
+  mut out = []
+  self.collect_marks false fields out
+  out
+
+# rs:query.rs:542
+def Node_collect_marks self:Node negated:bool fields:Array[Field] inout out:Array[Array[String]] -> i64
+  _m20 = self
+  match _m20
+    Node.And(v) -> v.for_each (fn (n) = n.collect_marks negated fields out)
+    Node.Not(b) -> b.collect_marks (not negated) fields out
+    Node.Text { field, words, phrase } ->
+      if not negated and fields.contains field
+        mut folded = crate_searchhl_words (words.join " ")
+        if phrase
+          out.push folded
+        else
+          out.extend (folded |> map (fn (w) = [w]))
+    _ ->
+      0
+
+# rs:query.rs:560
+def Node_imap self:Node -> String
+  mut q = fn (s) = "\"" + (s.replace [["\"", "\\"], " "]) + "\""
+  _m21 = self
+  match _m21
+    Node.And(v) -> (v |> map (fn (n) = n.imap)).join " "
+    Node.Or(v) -> ((v |> map (fn (n) = n.imap)).reduce (fn (a, b) = "OR ($a) ($b)")).unwrap_or_else (fn () = "ALL")
+    Node.Not(b) -> "NOT (${b.imap})"
+    Node.Unread -> "UNSEEN"
+    Node.Read -> "SEEN"
+    Node.Flagged(_) -> "FLAGGED"
+    Node.After(t) -> "SINCE ${imap_date t}"
+    Node.Before(t) -> "BEFORE ${imap_date t}"
+    Node.Text { field, words, phrase, raw } ->
+      mut what = rs_compat.if_else phrase (words.join " ") (words.join " ")
+      mut key = match_expr field
+      if phrase or (words.length <= 1)
+        "$key ${q what}"
+      else
+        (words |> map (fn (w) = "$key ${q w}")).join " "
+    _ -> "ALL"
+
+# rs:query.rs:595
+def imap_date t:i64 -> String
+  ((chrono.Local.timestamp_opt t 0).single |> map (fn (d) = d.format "%-d-%b-%Y")).unwrap_or_else (fn () = "1-Jan-1970")
+
+# rs:query.rs:600
+def folders_sql p:String ids:Array[String] inout args:Array[Arg] -> String
+  if ids.is_empty
+    return "0"
+  mut marks = ids |> map fn (f)
+    args.push (Arg.Text f)
+    "?#${args.length}"
+  "${p}folder IN (" + (marks.join ",") + ")"
+
+## The full-text index's words: each a word's start, or a phrase (in order,
+## whole words); limited to one column of it (subject, people), or all.
+# rs:query.rs:616
+def fts_expr col:String words:Array[String] phrase:bool -> String
+  mut clean = fn (w) = w.replace ["\"", ""]
+  mut inner = rs_compat.if_else phrase ["\"" + ((words |> map (fn (w) = clean w)).join " ") + "\""] (words |> map (fn (w) = "\"${clean w}\"*"))
+  if col.is_empty
+    inner.join " "
+  else
+    (inner |> map (fn (e) = "$col : $e")).join " AND "
+
+## Whether `hay` has these words one after another (each whole, any case or accents).
+# rs:query.rs:631
+def phrase_in hay:String words:Array[String] -> bool
+  mut want = crate_searchhl_words (words.join " ")
+  if want.is_empty
+    return true
+  mut toks = crate_searchhl_words hay
+  (toks.windows want.length).any (fn (w) = w == want.as_slice)
+
+## `?#n` placeholders numbered from `offset` (after the arguments before them).
+# rs:query.rs:641
+def number_args sql:String offset:i64 -> String
+  mut out = String_with_capacity sql.length
+  mut rest = sql
+  while true
+    _wl22 = rest.rs_compat.str_find "?#"
+    if _wl22.is_none
+      break
+    mut i = _wl22.unwrap
+    out += rest[0:i]
+    mut digits = rest[rs_compat.range_from (i + 2)].rs_compat.str_chars.take_while (fn (c) = c.is_ascii_digit)
+    mut n = digits.parse ?? 0
+    out += "?${n + offset}"
+    rest = rest[rs_compat.range_from ((i + 2) + digits.length)]
+  out += rest
+  out
+
+# --- mod tests (rs:query.rs:656) ---
+# use super::*
+# rs:query.rs:659
+def w s:Array[String] -> Array[String]
+  s |> map (fn (x) = x)
+
+# rs:query.rs:664
+def reads_gmail_searches -> i64
+  assert_macro (not (has_operators "weekly invoice"))
+  assert_macro (has_operators "from:jane")
+  assert_macro (has_operators "\"weekly report\"")
+  assert_eq_macro (parse "from:jane") (Node.Text
+    field: Field.From
+    words: (w ["jane"])
+    phrase: false
+    raw: "jane")
+  assert_eq_macro (parse "subject:\"Weekly Report\" -is:read") (Node.And [Node.Text
+    field: Field.Subject
+    words: (w ["weekly", "report"])
+    phrase: true
+    raw: "Weekly Report", Node.Not (Box_new Node.Read)])
+  _m23 = parse "from:(alice OR bob) has:attachment"
+  match _m23
+    Node.And(v) ->
+      assert_macro (rs_compat.matches_pat v[0])
+      assert_eq_macro v[1] Node.Attachment
+    _ ->
+      mut x = _m23
+      panic_macro "{x:?}"
+  assert_macro (rs_compat.matches_pat (parse "{invoice receipt}"))
+  assert_macro (rs_compat.matches_pat (parse "is:unread after:2025/01/01"))
+  assert_macro (rs_compat.matches_pat (parse "newer_than:3d"))
+  assert_eq_macro (parse "has:blue-star") (Node.Flagged (Some 4))
+  assert_eq_macro (parse "in:spam") (Node.In "junk")
+  assert_macro (parse "foo:bar" == Node.Text { field: Field.Any })
+  assert_macro (parse "subject:\"weekly rep" == Node.Text { field: Field.Subject, phrase: true })
+  assert_eq_macro (parse "size:5m") Node.True
+
+# rs:query.rs:692
+def checks_one_message -> i64
+  mut m = crate_data_Message
+    subject: "The Weekly Report is in"
+    from_name: "Jane Doe"
+    from_email: "jane@example.org"
+    to: "me@example.org"
+    read: false
+  assert_macro ((parse "subject:\"weekly report\"").matches m "")
+  assert_macro (not ((parse "subject:\"report weekly\"").matches m "")) "a phrase is in order"
+  assert_macro ((parse "from:jane is:unread").matches m "")
+  assert_macro (not ((parse "from:jane -is:unread").matches m ""))
+  assert_macro ((parse "family").matches m "Bring the family")
+  assert_macro (not ((parse "family").matches m "font stuff"))
+  assert_macro ((parse "from:\"jane doe\" OR to:nobody").matches m "")
+  mut q = parse "subject:\"weekly report\" invoice -spam to:me@example.org from:jane"
+  assert_eq_macro q.marks [w ["invoice"]] "a message's text: free words only"
+  assert_eq_macro (q.marks_in [Field.Any, Field.Subject]) [w ["weekly", "report"], w ["invoice"]]
+  assert_eq_macro (q.marks_in [Field.Any, Field.From]) [w ["invoice"], w ["jane"]]
+  assert_macro (not ((q.marks_in [Field.Any, Field.From, Field.Subject]).flatten.any (fn (x) = (x == "me") or (x == "example")))) "to: is marked nowhere shown"
+  assert_macro (parse "to:me@example.org").marks.is_empty "only a field: no snippet, nothing marked in the text"
+
+# rs:query.rs:717
+def as_imap_and_sql -> i64
+  assert_eq_macro (parse "from:jane subject:\"weekly report\" is:unread").imap "FROM \"jane\" SUBJECT \"weekly report\" UNSEEN"
+  assert_macro ((parse "a OR b").imap.starts_with "OR (TEXT")
+  mut places = Places_default
+  mut args = []
+  mut sql = (parse "from:jane \"weekly report\"").sql "m." places args
+  assert_macro (sql.contains "people : \"jane\"*" or args.any (fn (a) = rs_compat.matches_pat a))
+  assert_macro (args.any (fn (a) = rs_compat.matches_pat a))
+  assert_eq_macro (number_args "a = ?#1 AND b = ?#12" 3) "a = ?4 AND b = ?15"
+

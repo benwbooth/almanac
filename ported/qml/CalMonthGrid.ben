@@ -1,0 +1,192 @@
+## Auto-ported from CalMonthGrid.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:CalMonthGrid.qml:6 (Item)
+ui.Box
+  mut cal: Any = None
+  id = mg
+  start: date = Theme.startOfWeek(new Date(cal.cursor.getFullYear(), cal.cursor.getMonth(), 1))
+  cw: i64 = width / 7
+  ch: i64 = (height - 24) / 6
+  # qml:CalMonthGrid.qml:14 (Rectangle)
+  ui.Rect
+    id = ghost
+    mut text: String = ""
+    visible = false
+    z = 100
+    width = Math.min(mg.cw - 8, 160)
+    height = 20
+    radius = 4
+    opacity = 0.9
+    # qml:CalMonthGrid.qml:23 (Text)
+    ui.Label
+      anchors.fill = parent
+      anchors.leftMargin = 6
+      verticalAlignment = Text.AlignVCenter
+      text = ghost.text
+      color = "white"
+      font.pixelSize = 11
+      font.weight = Font.DemiBold
+      elide = Text.ElideRight
+  # qml:CalMonthGrid.qml:25 (Row)
+  ui.Row
+    id = wdays
+    height = 24
+    # qml:CalMonthGrid.qml:28 (Repeater)
+    ui.List
+      model = 7
+      delegate:
+        # qml:CalMonthGrid.qml:30 (Text)
+        ui.Label
+          mut index: i64 = None
+          width = mg.cw
+          horizontalAlignment = Text.AlignRight
+          rightPadding = 10
+          text = Theme.dayName((Theme.firstDay() + index) % 7)
+          color = Theme.secondary
+          font.pixelSize = 12
+  # qml:CalMonthGrid.qml:40 (Rectangle)
+  ui.Rect
+    y = 24
+    width = parent.width
+    height = 1
+    color = Theme.border
+  # qml:CalMonthGrid.qml:42 (FontMetrics)
+  ui.FontMetrics
+    id = nameMetrics
+    font.pixelSize = 11
+  # qml:CalMonthGrid.qml:43 (FontMetrics)
+  ui.FontMetrics
+    id = timeMetrics
+    font.pixelSize = 10
+  # qml:CalMonthGrid.qml:44 (Repeater)
+  ui.List
+    model = 42
+    delegate:
+      # qml:CalMonthGrid.qml:46 (Rectangle)
+      ui.Rect
+        id = cell
+        mut index: i64 = None
+        mut day: date = Theme.addDays(mg.start, index)
+        mut inMonth: bool = day.getMonth() == = cal.cursor.getMonth()
+        mut isToday: bool = Theme.sameDay(day, cal.today)
+        mut evs: Any = cal.dayEvents(day)
+        # qml:CalMonthGrid.qml:55
+        def linesOf e:Any -> Any
+          { var w = width - 16 -(e.allDay ? 0 : 11) var time = e.allDay ? 0 : Math.ceil(timeMetrics.advanceWidth(Theme.fmtTime(Theme.parseDT(e.start)))) + 8 return Math.max(1, Math.ceil((nameMetrics.advanceWidth(e.title) * 1.08 + time) / Math.max(20, w))) }
+        mut fit: i64 = { var room = height - 30, n = 0 for(var i = 0; i < evs.length; i + +) { var h = linesOf(evs[i]) * 14 + 4 if(room - h <(i < evs.length - 1 ? 16 : 0) and n > 0) break room -= h n + + } return n }
+        x = (index % 7) * mg.cw
+        y = 25 + Math.floor(index / 7) * mg.ch
+        width = mg.cw
+        height = mg.ch
+        color = inMonth ? Theme.window : Theme.dim
+        clip = true
+        border.color = Theme.borderSoft
+        border.width = 0.5
+        # qml:CalMonthGrid.qml:80 (Rectangle)
+        ui.Rect
+          anchors.right = parent.right
+          anchors.rightMargin = 5
+          y = 4
+          width = Math.max(24, dayNum.implicitWidth + 10)
+          height = 22
+          radius = 11
+          color = cell.isToday ? Theme.red : "transparent"
+          # qml:CalMonthGrid.qml:85 (Text)
+          ui.Label
+            id = dayNum
+            anchors.centerIn = parent
+            text = (cell.day.getDate() == = 1 ? Theme.monthName(cell.day.getMonth()).substr(0, 3) + " " : "") + cell.day.getDate()
+            color = cell.isToday ? "white" :(cell.inMonth ? Theme.text : Theme.tertiary)
+            font.pixelSize = 13
+            font.weight = cell.isToday ? Font.Bold : Font.Normal
+        # qml:CalMonthGrid.qml:94 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+          onClicked = cal.cursor = cell.day
+          onDoubleClicked = { var d = new Date(cell.day); d.setHours(9); cal.newEvent(d, false) }
+        # qml:CalMonthGrid.qml:99 (Column)
+        ui.Column
+          x = 4
+          y = 28
+          width = parent.width - 8
+          spacing = 2
+          # qml:CalMonthGrid.qml:103 (Repeater)
+          ui.List
+            model = cell.evs.length > cell.fit ? cell.evs.slice(0, cell.fit) : cell.evs
+            delegate:
+              # qml:CalMonthGrid.qml:105 (Rectangle)
+              ui.Rect
+                mut modelData: Any = None
+                width = parent.width
+                height = Math.max(16, nameText.implicitHeight + 2)
+                radius = 4
+                color = modelData.allDay ? Theme.eventFill(Qt.color(modelData.color), 0.25) : "transparent"
+                # qml:CalMonthGrid.qml:111 (Row)
+                ui.Row
+                  x = 4
+                  y = 1
+                  spacing = 4
+                  width = parent.width - 8
+                  # qml:CalMonthGrid.qml:116 (Rectangle)
+                  ui.Rect
+                    visible = !modelData.allDay
+                    width = 7
+                    height = 7
+                    radius = 3.5
+                    color = modelData.color
+                    y = 4
+                  # qml:CalMonthGrid.qml:122 (Text)
+                  ui.Label
+                    id = nameText
+                    mut timeRoom: i64 = modelData.allDay ? 0 : Math.ceil(timeMetrics.advanceWidth(Theme.fmtTime(Theme.parseDT(modelData.start)))) + 8
+                    onTimeRoomChanged = forceLayout()
+                    width = parent.width - 12 -(maximumLineCount == = 1 ? timeRoom : 0)
+                    text = modelData.title
+                    wrapMode = Text.Wrap
+                    maximumLineCount = Math.max(1, Math.floor((cell.height - 30) / 14))
+                    elide = Text.ElideRight
+                    onLineLaidOut = function(line) { if(line.number == = 0 and maximumLineCount > 1) line.width = width - timeRoom }
+                    font.pixelSize = 11
+                    font.weight = modelData.allDay ? Font.DemiBold : Font.Normal
+                    color = modelData.allDay ? Theme.eventText(Qt.color(modelData.color)) : Theme.text
+                # qml:CalMonthGrid.qml:146 (Text)
+                ui.Label
+                  id = timeText
+                  visible = !modelData.allDay
+                  anchors.right = parent.right
+                  anchors.rightMargin = 3
+                  y = 2
+                  text = Theme.fmtTime(Theme.parseDT(modelData.start))
+                  font.pixelSize = 10
+                  color = Theme.tertiary
+                ToolTip.visible = monthArea.containsMouse and !monthArea.pressed
+                ToolTip.delay = 500
+                ToolTip.text = Theme.eventTip(modelData)
+                # qml:CalMonthGrid.qml:158 (MouseArea)
+                ui.MouseArea
+                  id = monthArea
+                  anchors.fill = parent
+                  hoverEnabled = true
+                  preventStealing = true
+                  cursorShape = moved ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                  mut start: point = None
+                  mut moved: bool = false
+                  onPressed = function(ev) { start = mapToItem(mg, ev.x, ev.y); moved = false }
+                  onPositionChanged = function(ev) { if(!pressed) return if(modelData.virtual or modelData.readOnly) return var p = mapToItem(mg, ev.x, ev.y) if(Math.abs(p.x - start.x) + Math.abs(p.y - start.y) > 6) moved = true if(moved) { ghost.text = modelData.title ghost.color = modelData.color ghost.x = p.x - ghost.width / 2 ghost.y = p.y - ghost.height / 2 ghost.visible = true } }
+                  onReleased = function(ev) { if(!moved) return var p = mapToItem(mg, ev.x, ev.y) var a = start ghost.visible = false moved = false var dayFrom = Math.floor(a.x / mg.cw) + 7 * Math.floor((a.y - 25) / mg.ch) var dayTo = Math.floor(p.x / mg.cw) + 7 * Math.floor((p.y - 25) / mg.ch) var d = dayTo - dayFrom if(d == = 0) return var s = Theme.parseDT(modelData.start), e = Theme.parseDT(modelData.end) cal.moveEvent(modelData, Theme.addDays(s, d), Theme.addDays(e, d)) }
+                  onClicked = if(!moved) cal.edit(modelData)
+          # qml:CalMonthGrid.qml:197 (Text)
+          ui.Label
+            visible = cell.evs.length > cell.fit
+            text = (cell.evs.length - cell.fit) + " more…"
+            font.pixelSize = 11
+            color = Theme.secondary
+            leftPadding = 4
+            # qml:CalMonthGrid.qml:201 (MouseArea)
+            ui.MouseArea
+              anchors.fill = parent
+              onClicked = { cal.cursor = cell.day; cal.view = "day" }

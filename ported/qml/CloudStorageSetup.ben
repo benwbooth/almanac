@@ -1,0 +1,212 @@
+## Auto-ported from CloudStorageSetup.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:CloudStorageSetup.qml:8 (ColumnLayout)
+ui.Column
+  id = cs
+  mut store: Any = None
+  mut accounts: Any = []
+  info: Any = { store.revision; return JSON.parse(store.cloudStores()) }
+  inUse: String = info.store or "account"
+  mut open: String = ""
+  spacing = 8
+  # qml:CloudStorageSetup.qml:19 (Text)
+  ui.Label
+    text = "Cloud Storage"
+    font.pixelSize = 15
+    font.weight = Font.DemiBold
+    color = Theme.text
+  # qml:CloudStorageSetup.qml:20 (Text)
+  ui.Label
+    Layout.fillWidth = true
+    wrapMode = Text.WordWrap
+    color = Theme.secondary
+    font.pixelSize = 12
+    text = "Attachments too big to send by mail go to one of these instead, and the message gets a link to them."
+  ServiceRow:
+    # qml:CloudStorageSetup.qml:26 (RowLayout)
+    ui.Row
+      id = srow
+      mut title: String = None
+      mut status: String = None
+      mut good: bool = false
+      mut warn: bool = false
+      mut key: String = ""
+      mut buttons: Any = btns.data
+      Layout.fillWidth = true
+      spacing = 8
+      # qml:CloudStorageSetup.qml:37 (ColumnLayout)
+      ui.Column
+        Layout.fillWidth = true
+        spacing = 1
+        # qml:CloudStorageSetup.qml:40 (RowLayout)
+        ui.Row
+          spacing = 6
+          # qml:CloudStorageSetup.qml:42 (Text)
+          ui.Label
+            text = srow.title
+            color = Theme.text
+            font.pixelSize = Theme.base
+            font.weight = Font.DemiBold
+          # qml:CloudStorageSetup.qml:43 (Text)
+          ui.Label
+            visible = srow.key != = "" and cs.inUse == = srow.key and srow.good
+            text = "In use for big attachments"
+            color = Theme.accent
+            font.pixelSize = 11
+        # qml:CloudStorageSetup.qml:48 (Text)
+        ui.Label
+          Layout.fillWidth = true
+          wrapMode = Text.WordWrap
+          text = srow.status
+          color = srow.warn ? Theme.orange : Theme.secondary
+          font.pixelSize = 12
+      # qml:CloudStorageSetup.qml:50 (RowLayout)
+      ui.Row
+        id = btns
+        spacing = 6
+      # qml:CloudStorageSetup.qml:51 (ToolButtonX)
+      ui.ToolButtonX
+        visible = srow.key != = "" and srow.good and cs.inUse != = srow.key
+        text = "Use for Big Attachments"
+        onClicked = cs.store.setSetting("cloud_store", JSON.stringify(srow.key))
+  # qml:CloudStorageSetup.qml:59 (Repeater)
+  ui.List
+    model = cs.accounts.filter(function(a) { return a.provider == = "google" or a.provider == = "microsoft" }
+    delegate:
+      # qml:CloudStorageSetup.qml:61 (ServiceRow)
+      ui.ServiceRow
+        mut modelData: Any = None
+        title = (modelData.provider == = "google" ? "Google Drive" : "OneDrive") + "  ·  " + modelData.email
+        key = "account"
+        good = modelData.provider != = "google" or modelData.driveAccess == = "yes"
+        warn = !good
+        status = modelData.provider == = "google" ?(modelData.driveAccess == = "yes" ? "Allowed ✓" : modelData.driveAccess == = "no" ? "Google Drive access wasn't allowed: Sign In Again and tick the Google Drive box on Google's page." : "Not allowed yet: Sign In Again to allow Google Drive (only files Almanac puts there).") : "With your Microsoft sign-in (Sign In Again if it isn't allowed yet)."
+        # qml:CloudStorageSetup.qml:72 (ToolButtonX)
+        ui.ToolButtonX
+          text = "Sign In Again"
+          enabled = !cs.store.busy
+          onClicked = cs.store.signInWith(modelData.provider, modelData.clientId, modelData.clientSecret, modelData.tenant)
+  # qml:CloudStorageSetup.qml:77 (Repeater)
+  ui.List
+    model = [["dropbox", "Dropbox"],["box", "Box"]]
+    delegate:
+      # qml:CloudStorageSetup.qml:79 (ColumnLayout)
+      ui.Column
+        id = appRow
+        mut modelData: Any = None
+        key: String = modelData[0]
+        it: Any = cs.info[key] or({ }
+        Layout.fillWidth = true
+        spacing = 6
+        # qml:CloudStorageSetup.qml:86 (ServiceRow)
+        ui.ServiceRow
+          title = appRow.modelData[1]
+          key = appRow.key
+          good = !!appRow.it.connected
+          status = appRow.it.connected ? "Connected ✓" : "Not connected"
+          # qml:CloudStorageSetup.qml:91 (ToolButtonX)
+          ui.ToolButtonX
+            visible = !appRow.it.connected and cs.open != = appRow.key
+            text = "Set Up…"
+            onClicked = cs.open = appRow.key
+          # qml:CloudStorageSetup.qml:92 (ToolButtonX)
+          ui.ToolButtonX
+            visible = !!appRow.it.connected
+            text = "Disconnect"
+            onClicked = cs.store.cloudDisconnect(appRow.key)
+        # qml:CloudStorageSetup.qml:94 (ColumnLayout)
+        ui.Column
+          visible = cs.open == = appRow.key or(!!appRow.it.connected and cs.open == = appRow.key + "-again")
+          Layout.fillWidth = true
+          Layout.leftMargin = 12
+          spacing = 6
+          # qml:CloudStorageSetup.qml:99 (Text)
+          ui.Label
+            Layout.fillWidth = true
+            wrapMode = Text.WordWrap
+            color = Theme.secondary
+            font.pixelSize = 12
+            text = appRow.key == = "dropbox" ? "Register an app at dropbox.com/developers (Scoped access; permissions files.content.write and sharing.write) with the redirect URI http://127.0.0.1:" + cs.info.port +
+            , then paste its App key here. = "Register an app at developer.box.com (Custom App, User Authentication (OAuth 2.0); Write all files and folders) with the redirect URI http://127.0.0.1:" + cs.info.port + ", then paste its Client ID and Client Secret here."
+          # qml:CloudStorageSetup.qml:105 (RowLayout)
+          ui.Row
+            spacing = 8
+            # qml:CloudStorageSetup.qml:107 (FieldX)
+            ui.FieldX
+              id = appKey
+              Layout.preferredWidth = 220
+              placeholderText = appRow.key == = "dropbox" ? "App key" : "Client ID"
+              text = appRow.it.clientId or ""
+            # qml:CloudStorageSetup.qml:108 (FieldX)
+            ui.FieldX
+              id = appSecret
+              visible = appRow.key == = "box"
+              Layout.preferredWidth = 180
+              placeholderText = "Client Secret"
+              echoMode = TextInput.Password
+            # qml:CloudStorageSetup.qml:109 (ToolButtonX)
+            ui.ToolButtonX
+              text = "Connect"
+              primary = true
+              enabled = appKey.text.trim() != = "" and(appRow.key != = "box" or appSecret.text != = "")
+              onClicked = { cs.store.cloudConnect(appRow.key, appKey.text, appSecret.text); cs.open = "" }
+            # qml:CloudStorageSetup.qml:115 (ToolButtonX)
+            ui.ToolButtonX
+              text = "Cancel"
+              onClicked = cs.open = ""
+  # qml:CloudStorageSetup.qml:122 (ColumnLayout)
+  ui.Column
+    id = ncRow
+    it: Any = cs.info.nextcloud or({ }
+    Layout.fillWidth = true
+    spacing = 6
+    # qml:CloudStorageSetup.qml:127 (ServiceRow)
+    ui.ServiceRow
+      title = "Nextcloud"
+      key = "nextcloud"
+      good = !!ncRow.it.connected
+      status = ncRow.it.connected ? "Connected ✓ as " + ncRow.it.user + " on " + ncRow.it.server : "Not connected"
+      # qml:CloudStorageSetup.qml:132 (ToolButtonX)
+      ui.ToolButtonX
+        visible = !ncRow.it.connected and cs.open != = "nextcloud"
+        text = "Set Up…"
+        onClicked = cs.open = "nextcloud"
+      # qml:CloudStorageSetup.qml:133 (ToolButtonX)
+      ui.ToolButtonX
+        visible = !!ncRow.it.connected
+        text = "Disconnect"
+        onClicked = cs.store.cloudDisconnect("nextcloud")
+    # qml:CloudStorageSetup.qml:135 (RowLayout)
+    ui.Row
+      visible = cs.open == = "nextcloud"
+      Layout.leftMargin = 12
+      spacing = 8
+      # qml:CloudStorageSetup.qml:139 (FieldX)
+      ui.FieldX
+        id = ncServer
+        Layout.preferredWidth = 260
+        placeholderText = "cloud.example.com"
+        text = ncRow.it.server or ""
+      # qml:CloudStorageSetup.qml:140 (ToolButtonX)
+      ui.ToolButtonX
+        text = "Connect"
+        primary = true
+        enabled = ncServer.text.trim() != = ""
+        onClicked = { cs.store.cloudConnect("nextcloud", ncServer.text, ""); cs.open = "" }
+      # qml:CloudStorageSetup.qml:146 (ToolButtonX)
+      ui.ToolButtonX
+        text = "Cancel"
+        onClicked = cs.open = ""
+    # qml:CloudStorageSetup.qml:148 (Text)
+    ui.Label
+      visible = cs.open == = "nextcloud"
+      Layout.leftMargin = 12
+      Layout.fillWidth = true
+      wrapMode = Text.WordWrap
+      color = Theme.secondary
+      font.pixelSize = 12
+      text = "Nextcloud's own sign-in opens in your browser; nothing to register."

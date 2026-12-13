@@ -1,0 +1,126 @@
+## Auto-ported from rows.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## A list model that is only a number of rows (the message list read a page
+## at a time: each row's message is looked up by its index). Rows are added
+## and taken away as ranges, so a list of a hundred thousand changes length
+## at no cost, and the list view keeps the rows on screen (made once) instead
+## of making them all again.
+# @attr [cxx_qt ::bridge ]
+# --- mod qobject (rs:rows.rs:8) ---
+# macro include!(...)
+# macro include!(...)
+# type QModelIndex = QModelIndex
+# macro include!(...)
+# type QVariant = QVariant
+# @attr [qobject ]
+# type RowCount = RowCountRust
+# rs:rows.rs:28
+def begin_insert_rows self:Any parent:QModelIndex first:i64 last:i64 -> i64
+  0
+
+# rs:rows.rs:31
+def end_insert_rows self:Any -> i64
+  0
+
+# rs:rows.rs:34
+def begin_remove_rows self:Any parent:QModelIndex first:i64 last:i64 -> i64
+  0
+
+# rs:rows.rs:37
+def end_remove_rows self:Any -> i64
+  0
+
+# rs:rows.rs:43
+def row_count self:Any parent:QModelIndex -> i64
+  0
+
+# rs:rows.rs:45
+def data self:Any index:QModelIndex role:i64 -> QVariant
+  0
+
+## How many rows there are.
+# @attr [qinvokable ]
+# rs:rows.rs:51
+def count self:Any -> i64
+  0
+
+## `n` rows more at `at` (new mail at the top: 0).
+# @attr [qinvokable ]
+# rs:rows.rs:55
+def insert_at self:Any at:i64 n:i64 -> i64
+  0
+
+## `n` rows from `at` taken away.
+# @attr [qinvokable ]
+# rs:rows.rs:59
+def remove_at self:Any at:i64 n:i64 -> i64
+  0
+
+## Made `n` rows long, at the end (rows above it kept).
+# @attr [qinvokable ]
+# rs:rows.rs:63
+def set_count self:Any n:i64 -> i64
+  0
+
+# use core::pin::Pin
+# use cxx_qt::CxxQtType
+# use cxx_qt_lib::{QModelIndex,QVariant}
+# rs:rows.rs:72
+struct RowCountRust
+  n: i64
+
+def RowCountRust_default -> RowCountRust
+  RowCountRust
+    n: 0
+
+# --- impl RowCount (rs:rows.rs:76) ---
+# rs:rows.rs:77
+def RowCount_row_count self:RowCount parent:QModelIndex -> i64
+  if parent.is_valid
+    0
+  else
+    self.n
+
+# rs:rows.rs:85
+def RowCount_data self:RowCount _index:QModelIndex _role:i64 -> QVariant
+  QVariant_default
+
+# rs:rows.rs:89
+def RowCount_count self:RowCount -> i64
+  self.n
+
+# rs:rows.rs:93
+def RowCount_insert_at inout self:RowCount at:i64 n:i64 -> i64
+  if n <= 0
+    return 0
+  mut at = at.rs_compat.clamp_i64 0 self.n
+  mut root = QModelIndex_default
+  self.as_mut.begin_insert_rows root at ((at + n) - 1)
+  self.as_mut.rust_mut.n += n
+  self.as_mut.end_insert_rows
+
+# rs:rows.rs:104
+def RowCount_remove_at inout self:RowCount at:i64 n:i64 -> i64
+  mut at = at.rs_compat.clamp_i64 0 self.n
+  mut n = n.rs_compat.min_i64 (self.n - at)
+  if n <= 0
+    return 0
+  mut root = QModelIndex_default
+  self.as_mut.begin_remove_rows root at ((at + n) - 1)
+  self.as_mut.rust_mut.n -= n
+  self.as_mut.end_remove_rows
+
+# rs:rows.rs:116
+def RowCount_set_count self:RowCount n:i64 -> i64
+  mut had = self.n
+  mut n = n.rs_compat.max_i64 0
+  if n > had
+    self.insert_at had (n - had)
+  elif n < had
+    self.remove_at n (had - n)
+

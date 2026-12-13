@@ -1,0 +1,321 @@
+## Auto-ported from store_accounts.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## The Store and Settings › Accounts (hearth's accounts service, see
+## accounts.rs): finding it, copying Almanac's accounts into it once, keeping
+## the account list in step with it, signing in again through it, and the
+## Accounts entry points opening Settings. Every D-Bus call runs on a thread
+## of its own; what comes back is applied on the window's thread.
+# use super::*
+# use crate::accounts::{self,Client,State}
+# use crate::live::LiveAccount
+## Almanac's keyring entry (background threads only).
+# rs:store_accounts.rs:12
+def own_secret key:String -> Option[String]
+  crate_live_password key
+
+# --- impl Store (rs:store_accounts.rs:16) ---
+# rs:store_accounts.rs:19
+def Store_find_accounts_service inout self:Store full:bool -> i64
+  if accounts_disabled
+    accounts_set_state State.Off
+    return 0
+  accounts_set_state State.Checking
+  mut thread = self.qt_thread
+  if full and not self.accounts_watching
+    self.as_mut.rust_mut.get_mut.accounts_watching = true
+    mut t2 = self.qt_thread
+    spawn fn ()
+      _if0 = Client_session
+      if _if0.is_some
+        mut c = _if0.unwrap
+        c.watch (fn (_running) = t2.queue (fn (store) = store.accounts_service_event))
+  spawn fn ()
+    mut on = accounts_detect
+    accounts_set_state (rs_compat.if_else on State.On State.Off)
+    print ("accounts: Settings › Accounts (hearth-accounts) " + (rs_compat.if_else on "found: accounts come from it" "not found: Almanac's own accounts") + "")
+    thread.queue fn (store_in)
+      mut store = store_in
+      store.as_mut.set_accounts_service on
+      if on and full
+        store.accounts_service_found
+
+# rs:store_accounts.rs:51
+def Store_accounts_service_event self:Store -> i64
+  mut was = accounts_is_on
+  mut thread = self.qt_thread
+  spawn fn ()
+    mut on = accounts_detect
+    accounts_set_state (rs_compat.if_else on State.On State.Off)
+    thread.queue fn (store_in)
+      mut store = store_in
+      store.as_mut.set_accounts_service on
+      if on and not was
+        store.accounts_service_found
+      elif on
+        store.refresh_service_accounts
+      else
+        store.changed
+
+# rs:store_accounts.rs:70
+def Store_accounts_service_found self:Store -> i64
+  if self.db.hearth_migrated
+    self.refresh_service_accounts
+  else
+    self.copy_accounts_to_service
+
+# rs:store_accounts.rs:81
+def Store_copy_accounts_to_service inout self:Store -> i64
+  if self.accounts_copying
+    return 0
+  self.as_mut.rust_mut.get_mut.accounts_copying = true
+  mut live = self.db.live |> filter (fn (a) = a.hearth.is_empty)
+  mut s = self.db.settings
+  mut cloud = accounts.CloudLocal
+    dropbox_client: (crate_oauth_builtin_client crate_oauth_DROPBOX)
+    box_client: (crate_oauth_builtin_client crate_oauth_BOX)
+    nextcloud_server: s.cloud_nextcloud_server
+    nextcloud_user: s.cloud_nextcloud_user
+  mut thread = self.qt_thread
+  spawn fn ()
+    mut result = Client_session |> map (fn (c) = accounts_migrate c live own_secret (fn (id) = crate_oauth_load_extra "$id:drive") cloud crate_oauth_builtin_client (crate_oauth_load_extra "google_project"))
+    thread.queue fn (store_in)
+      mut store = store_in
+      store.as_mut.rust_mut.get_mut.accounts_copying = false
+      mut done = match_expr result
+      for _for1 in done.linked
+        mut local = _for1[0]
+        mut sid = _for1[1]
+        _if2 = store.db.live_account local
+        if _if2.is_some
+          mut a = _if2.unwrap
+          mut a = a
+          a.hearth = sid
+          store.as_mut.db_mut.upsert_live a
+      print ("accounts: copied ${done.linked.length} to Settings › Accounts" + (rs_compat.if_else done.failed.is_empty "" ("; not copied (tried again next start): " + (done.failed.join "; ") + "")) + "")
+      if done.failed.is_empty
+        store.as_mut.db_mut.hearth_migrated = true
+      else
+        store.as_mut.set_status_text (QString_from ("Some accounts couldn't be copied to Settings › Accounts (tried again next start): " + (done.failed.join "; ") + ""))
+      store.as_mut.changed
+      store.refresh_service_accounts
+
+# rs:store_accounts.rs:140
+def Store_refresh_service_accounts inout self:Store -> i64
+  if self.accounts_copying
+    return 0
+  if self.accounts_reading
+    self.as_mut.rust_mut.get_mut.accounts_read_again = true
+    return 0
+  self.as_mut.rust_mut.get_mut.accounts_reading = true
+  mut thread = self.qt_thread
+  spawn fn ()
+    mut list = Client_session.and_then (fn (c) = c.list)
+    thread.queue fn (store_in)
+      mut store = store_in
+      store.as_mut.rust_mut.get_mut.accounts_reading = false
+      _m3 = list
+      match _m3
+        Ok ->
+          mut list = _m3.unwrap
+          store.as_mut.apply_service_accounts list
+        Err ->
+          mut e = _m3.unwrap
+          print "accounts: couldn't read Settings › Accounts: ${e.text}"
+      if store.accounts_read_again
+        store.as_mut.rust_mut.get_mut.accounts_read_again = false
+        store.refresh_service_accounts
+
+# rs:store_accounts.rs:166
+def Store_apply_service_accounts inout self:Store list:Array[Value] -> i64
+  mut plan = accounts_plan_sync self.db.live list
+  self.as_mut.rust_mut.get_mut.service_list = list
+  mut changed = false
+  mut start: Array[LiveAccount] = []
+  for a in plan.accounts
+    mut same = (self.db.live_account a.id).is_some_and (fn (w) = (serde_json_to_value w).ok == (serde_json_to_value a).ok)
+    if same
+      continue
+    if plan.added.contains a.id or plan.retry.contains a.id
+      start.push a
+    self.as_mut.db_mut.upsert_live a
+    changed = true
+  if not plan.retry.is_empty
+    accounts_forget_tokens
+  if not plan.link.is_empty
+    mut link = plan.link
+    spawn fn ()
+      _if4 = Client_session
+      if _if4.is_some
+        mut c = _if4.unwrap
+        for _for5 in link
+          mut sid = _for5[0]
+          mut local = _for5[1]
+          c.save (json_macro local)
+  mut asked = self.accounts_asked
+  mut gone = (plan.gone |> filter (fn (id) = not (asked.contains id))) |> filter_map (fn (id) = (self.db.live_account id) |> map (fn (a) = json_macro a.email))
+  mut gone_text = QString_from (Value.Array gone)
+  if gone_text != self.accounts_gone
+    self.as_mut.set_accounts_gone gone_text
+  if changed
+    self.as_mut.changed
+  for a in start |> filter (fn (a) = (not a.imap_host.is_empty and not a.is_pop) and not a.is_ews)
+    mut thread = self.qt_thread
+    mut id = a.id
+    crate_live_watch_inbox a fn (arrived)
+      mut id = id
+      thread.queue fn (store_in)
+        mut store = store_in
+        if arrived
+          store.as_mut.refresh_all
+        else
+          store.as_mut.inbox_changed id
+  if not start.is_empty and self.persist
+    self.start_jobs [] start
+
+# rs:store_accounts.rs:233
+def Store_forget_gone_account inout self:Store id:String remove:bool -> i64
+  mut id = id
+  self.as_mut.rust_mut.get_mut.accounts_asked.push id
+  if remove
+    crate_live_forget_password id
+    self.as_mut.db_mut.remove_live id
+  else
+    _if6 = self.db.live_account id
+    if _if6.is_some
+      mut a = _if6.unwrap
+      a.hearth.clear
+      a.last_error = "Removed in Settings › Accounts: kept here as Almanac's own account."
+      self.as_mut.db_mut.upsert_live a
+  mut left = ((serde_json_from_str self.accounts_gone).ok.and_then (fn (v) = v.as_array)).unwrap_or_default |> filter (fn (g) = (g.get "id").and_then Value_as_str != Some id)
+  self.as_mut.set_accounts_gone (QString_from (Value.Array left))
+  self.changed
+
+# rs:store_accounts.rs:258
+def Store_open_accounts inout self:Store mode:String -> i64
+  mut mode = mode
+  if not accounts_is_on
+    self.as_mut.ask_accounts_dialog mode
+    return 0
+  mut at = rs_compat.if_else (mode.rs_compat.str_strip_prefix "account:".is_some) ((self.db.live_account (mode.rs_compat.str_strip_prefix "account:".unwrap)) |> map (fn (a) = a.hearth)).unwrap_or_default (rs_compat.if_else ((mode.rs_compat.str_strip_prefix "mail:") |> filter (fn (p) = not (["google", "microsoft", "yahoo", "aol"].contains p)).is_some) "mail:$((mode.rs_compat.str_strip_prefix "mail:") |> filter (fn (p) = not (["google", "microsoft", "yahoo", "aol"].contains p)).unwrap)" (rs_compat.if_else mode.is_empty "" "add"))
+  mut thread = self.qt_thread
+  spawn fn ()
+    mut opened = (Client_session |> map (fn (c) = c.open_settings at)) ?? false
+    if not opened
+      thread.queue (fn (store) = store.ask_accounts_dialog mode)
+
+# rs:store_accounts.rs:284
+def Store_ask_accounts_dialog inout self:Store mode:String -> i64
+  mut n = self.accounts_asks + 1
+  self.as_mut.rust_mut.get_mut.accounts_asks = n
+  self.as_mut.set_accounts_fallback (QString_from "$mode\n$n")
+
+# rs:store_accounts.rs:293
+def Store_sign_in_again inout self:Store id:String -> bool
+  _opt7 = self.db.live_account id
+  if _opt7.is_none
+    return false
+  mut a = _opt7.unwrap
+  if (a.hearth.is_empty or not accounts_is_on) or a.provider.is_empty
+    return false
+  self.as_mut.set_signing_in (QString_from a.provider)
+  self.as_mut.set_status_text (QString_from "Opening the sign-in page in your browser…")
+  mut thread = self.qt_thread
+  spawn fn ()
+    mut c = Client_session
+    mut r = c.and_then (fn (c) = c.sign_in a.provider a.hearth)
+    mut result = match_expr r
+    if rs_compat.matches_pat result
+      _if8 = c
+      if _if8.is_some
+        mut c = _if8.unwrap
+        c.open_settings a.hearth
+    thread.queue fn (store_in)
+      mut store = store_in
+      store.as_mut.set_signing_in QString_default
+      _m9 = result
+      match _m9
+        Ok ->
+          mut email = _m9.unwrap
+          store.as_mut.set_status_text (QString_from "Signed in again as $email. Getting mail, calendars and contacts…")
+        Err ->
+          mut e = _m9.unwrap
+          if e.is_empty
+            0
+        Err ->
+          mut e = _m9.unwrap
+          store.as_mut.set_status_text (QString_from e)
+      store.refresh_service_accounts
+  true
+
+# rs:store_accounts.rs:332
+def Store_push_to_service self:Store a:LiveAccount secret:Option[String] -> i64
+  if not accounts_is_on or not self.persist
+    return 0
+  mut key_ok = fn (k) = rs_compat.if_else a.provider.is_empty (k == a.id) (k == "${a.id}:refresh")
+  mut rec = accounts_account_record a (fn (k) = rs_compat.if_else (key_ok k) secret None) ""
+  if not a.provider.is_empty and secret.is_none
+    _if10 = rec.as_object_mut
+    if _if10.is_some
+      mut m = _if10.unwrap
+      m.remove "grants"
+  mut thread = self.qt_thread
+  mut id = a.id
+  spawn fn ()
+    mut r = Client_session.and_then (fn (c) = c.save rec)
+    thread.queue (fn (store) = match_expr r)
+
+# rs:store_accounts.rs:364
+def Store_remove_from_service self:Store id:String -> i64
+  _opt11 = self.db.live_account id
+  if _opt11.is_none
+    return 0
+  mut a = _opt11.unwrap
+  if a.hearth.is_empty or not accounts_is_on
+    return 0
+  mut sid = a.hearth
+  spawn fn ()
+    _if12 = Client_session
+    if _if12.is_some
+      mut c = _if12.unwrap
+      c.remove sid
+
+# rs:store_accounts.rs:378
+def Store_service_storage self:Store kind:String -> Option[Value]
+  if not accounts_is_on
+    return None
+  accounts_storage_account self.service_list kind
+
+# rs:store_accounts.rs:386
+def Store_cloud_connect_service self:Store provider:String server:String -> i64
+  mut thread = self.qt_thread
+  spawn fn ()
+    mut name = match_expr provider
+    mut id = rs_compat.if_else (provider == "nextcloud") server ""
+    mut r = Client_session.and_then (fn (c) = c.sign_in provider id)
+    thread.queue fn (store_in)
+      mut store = store_in
+      _m13 = r
+      match _m13
+        Ok ->
+          mut v = _m13.unwrap
+          if (v.get "ok").and_then Value_as_bool == Some true
+            store.as_mut.db_mut.settings.cloud_store = provider
+            store.as_mut.set_status_text (QString_from "Connected to $name: big attachments go there now.")
+        Ok ->
+          mut v = _m13.unwrap
+          if (v.get "cancelled").and_then Value_as_bool == Some true
+            0
+        Ok ->
+          mut v = _m13.unwrap
+          store.as_mut.set_status_text (QString_from ("$name: " + (((v.get "error").and_then Value_as_str) ?? "sign-in failed") + ""))
+        Err ->
+          mut e = _m13.unwrap
+          store.as_mut.set_status_text (QString_from "$name: ${e.text}")
+      store.as_mut.changed
+      store.refresh_service_accounts
+

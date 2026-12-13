@@ -1,0 +1,110 @@
+## Auto-ported from Momentum.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls
+# qml:Momentum.qml:12 (WheelHandler)
+ui.WheelHandler
+  id = m
+  mut flick: Flickable = None
+  parent = flick
+  target = null
+  blocking = true
+  acceptedDevices = PointerDevice.Mouse | PointerDevice.TouchPad
+  mut velocity: i64 = 0
+  mut friction: i64 = 3.2
+  mut minimumVelocity: i64 = 30
+  mut maximumVelocity: i64 = 12000
+  mut maximumWheelVelocity: i64 = 6000
+  mut longestGlide: i64 = 2500
+  mut glideStartedAt: f64 = 0
+  mut swiping: bool = false
+  mut lastPixelAt: f64 = 0
+  mut swipeVelocity: i64 = 0
+  mut swipeSamples: i64 = 0
+  mut lastNotchAt: f64 = 0
+  mut burst: i64 = 0
+  mut pullable: bool = false
+  mut pull: i64 = 0
+  mut pullTrigger: i64 = 60
+  mut refreshing: bool = false
+  # signal refreshRequested()
+  mut atTopSince: f64 = 1
+  mut gestureFromTop: bool = false
+  mut lastRefreshAt: f64 = 0
+  mut lastWheelAt: f64 = 0
+  # qml:Momentum.qml:57
+  def atTop -> Any
+    { return flick.contentY <= lowest() + 0.5 }
+  # qml:Momentum.qml:58
+  def pullBy d:Any -> Any
+    { var resist = Math.max(0.15, 1 - pull / 140) pull = Math.max(0, Math.min(140, pull - d * 0.6 * resist)) }
+  # qml:Momentum.qml:63
+  def releasePull -> Any
+    { pullRelease.stop() if(pull >= pullTrigger and !refreshing and Date.now() - lastRefreshAt > 1500) { lastRefreshAt = Date.now() refreshRequested() } else if(pull > 2 and !refreshing) { refused(pull >= pullTrigger ? "pulled again too soon" : "let go at " + Math.round(pull) + " of " + pullTrigger + " px") } springTo() }
+  mut refusedWhy: String = ""
+  # qml:Momentum.qml:76
+  def refused why:Any -> Any
+    { var kind = why.replace(/[0 - 9] + / g, "") if(kind == = refusedWhy) return refusedWhy = kind console.warn("ALMANAC-PULL refused: " + why) }
+  # qml:Momentum.qml:84
+  def springTo -> Any
+    { springBack.stop(); springBack.to = refreshing ? 44 : 0; springBack.start() }
+  mut pullRelease: Timer = Timer { interval : 250; onTriggered : m.releasePull() }
+  mut springBack: NumberAnimation = NumberAnimation { target : m; property : "pull"; duration : 260; easing.type : Easing.OutCubic to : 0 }
+  onRefreshingChanged = if(!pullRelease.running) springTo()
+  mut moving: bool = false
+  mut lastSetY: i64 = NaN
+  # qml:Momentum.qml:97
+  def lowest -> Any
+    { return flick.originY - flick.topMargin }
+  # qml:Momentum.qml:98
+  def highest -> Any
+    { return Math.max(lowest(), flick.originY + flick.contentHeight - flick.height + flick.bottomMargin) }
+  # qml:Momentum.qml:99
+  def moveBy d:Any -> Any
+    { if(!isFinite(d) or d == = 0) return moving = true lastSetY = Math.max(lowest(), Math.min(highest(), flick.contentY + d)) flick.contentY = lastSetY moving = false showBar() }
+  bar: ScrollBar = flick.ScrollBar.vertical
+  # qml:Momentum.qml:110
+  def showBar -> Any
+    { if(!bar) return; bar.active = true; barTimer.restart() }
+  mut barTimer: Timer = Timer { interval : 300 onTriggered : if(m.bar and !m.bar.hovered and !m.bar.pressed) m.bar.active = false }
+  # qml:Momentum.qml:115
+  def stop why:Any -> Any
+    { if(glide.running) note("stop " +(why or "")); glide.stop(); velocity = 0 }
+  trace: bool = Qt.application.arguments.indexOf("--trace-scroll") >= 0
+  mut hist: Any = []
+  mut recent: Any = []
+  # qml:Momentum.qml:122
+  def note x:Any -> Any
+    { recent.push(Date.now() % 100000 + " " + x) if(recent.length > 40) recent.shift() if(!trace) return hist.push(Date.now() % 100000 + " " + x); if(!traceTimer.running) traceTimer.start() }
+  mut traceTimer: Timer = Timer { interval : 1500 onTriggered : { if(m.hist.length) console.warn("ALMANAC-SCROLL list " + m.hist.join(" ; ")); m.hist =[] } }
+  # qml:Momentum.qml:132
+  def addVelocity v:Any cap:Any -> Any
+    { if(!isFinite(v) or v == = 0) return if(velocity * v < 0) velocity = 0 var most = cap or maximumVelocity velocity = Math.max(- most, Math.min(most, velocity + v)) glideStartedAt = Date.now() if(!glide.running) glide.start() }
+  # qml:Momentum.qml:144
+  def beginSwipe -> Any
+    { swiping = true swipeVelocity = 0; swipeSamples = 0; lastPixelAt = 0 }
+  # qml:Momentum.qml:148
+  def swipeBy d:Any phased:Any -> Any
+    { if(!swiping) beginSwipe() if(glide.running and velocity * d < 0) stop("other way") var now = Date.now(), dt = now - lastPixelAt if(lastPixelAt > 0 and dt <= 120) { var sample = d /(Math.max(8, dt) / 1000) swipeVelocity = swipeSamples ? swipeVelocity * 0.35 + sample * 0.65 : sample } else swipeVelocity = d * 60 if(swipeVelocity * d < 0) swipeVelocity = 0 swipeSamples + + lastPixelAt = now moveBy(d) if(phased) releaseTimer.stop(); else releaseTimer.restart() }
+  # qml:Momentum.qml:163
+  def endSwipe -> Any
+    { releaseTimer.stop() if(!swiping) return swiping = false var v = swipeSamples >= 1 and Date.now() - lastPixelAt <= 200 ? swipeVelocity : 0 note("end v" + Math.round(v) + " n" + swipeSamples + " glide " + Math.round(velocity)) if(Math.abs(v) >= minimumVelocity) addVelocity(v) }
+  # qml:Momentum.qml:175
+  def notches steps:Any -> Any
+    { var now = Date.now(), dir = steps < 0 ? - 1 : 1 burst = now - lastNotchAt <= 250 and dir * velocity >= 0 ? Math.min(8, burst + Math.abs(steps)) : 0 lastNotchAt = now var accel = 1 + burst * 0.5 moveBy(steps * 50 * Math.min(2, accel)) addVelocity(steps * 70 * friction * accel, maximumWheelVelocity) }
+  # qml:Momentum.qml:185
+  def advance dt:Any -> Any
+    { if(velocity == = 0) { stop(); return } var age = Date.now() - glideStartedAt if(age > 2200 and !loggedLong) { loggedLong = true; console.warn("ALMANAC-SCROLL long glide v" + Math.round(velocity) + ": " + recent.join(" ; ")) } if(age > longestGlide) { stop("too long"); return } dt = Math.max(0.001, Math.min(0.05, dt)) var decay = Math.exp(- friction * dt) var before = flick.contentY moveBy(velocity *(1 - decay) / friction) velocity *= decay var atEdge = Math.abs(flick.contentY - before) < 0.01 and((velocity < 0 and flick.contentY <= lowest()) or(velocity > 0 and flick.contentY >= highest())) if(atEdge or Math.abs(velocity) < minimumVelocity) stop(atEdge ? "edge" : "slowed") }
+  onWheel = function(ev) { handle(ev) }
+  # qml:Momentum.qml:203
+  def handle ev:Any -> Any
+    { var phase = ev.phase note("w " +["none", "begin", "update", "end", "momentum"][phase] + " px" + ev.pixelDelta.y + " a" + ev.angleDelta.y +(ev.device and ev.device.type == = PointerDevice.TouchPad ? " pad" : " mouse") +(glide.running ? " g" + Math.round(velocity) : "")) if(phase == = Qt.ScrollEnd) { refusedWhy = "" if(pull > 0) { releasePull(); gestureFromTop = false; ev.accepted = true; return } var was = swiping; endSwipe(); ev.accepted = was; return } if(phase == = Qt.ScrollBegin) { gestureFromTop = pullable and atTop() and !glide.running; refusedWhy = "" } if(phase != = Qt.ScrollMomentum and Date.now() - lastWheelAt > 250) { gestureFromTop = pullable and atTop() and !glide.running; refusedWhy = "" } lastWheelAt = Date.now() if(phase == = Qt.ScrollMomentum) { stop() if(pull == = 0) moveBy(- ev.pixelDelta.y) else if(pullable and ev.pixelDelta.y > 0) refused("momentum (fingers lifted)") ev.accepted = ev.pixelDelta.y != = 0; return } var canScroll = flick.flickableDirection != = Flickable.HorizontalFlick and(flick.contentHeight > flick.height or pullable) if(!canScroll) { ev.accepted = false; return } if(phase == = Qt.ScrollBegin) beginSwipe() var touchpad = ev.device and ev.device.type == = PointerDevice.TouchPad var pixels = ev.pixelDelta.y != = 0 and(touchpad or phase != = Qt.NoScrollPhase or ev.angleDelta.y == = 0) var d = pixels ? - ev.pixelDelta.y : - ev.angleDelta.y if(d == = 0) { ev.accepted = phase == = Qt.ScrollBegin; return } if(pull > 0 and d > 0) { springBack.stop(); pull = Math.max(refreshing ? 44 : 0, pull - d); restartRelease(phase); ev.accepted = true; return } if(pullable and d < 0 and atTop()) { var still = Date.now() - atTopSince var settled = atTopSince > 0 and still >(pixels ? 100 : 400) if(glide.running and velocity < 0 and pull == = 0) { stop("top") refused("a glide ran into the top") } else if(gestureFromTop or settled) { if(swiping) { releaseTimer.stop(); swiping = false } stop() springBack.stop(); pullBy(pixels ? d : d / 120 * 22); restartRelease(phase); ev.accepted = true; return } else refused("only just at the top (" + Math.max(0, still) + " ms)") } if(pixels) swipeBy(d, phase != = Qt.NoScrollPhase) else notches(d / 120) ev.accepted = true }
+  # qml:Momentum.qml:259
+  def restartRelease phase:Any -> Any
+    { pullRelease.interval = phase == = Qt.NoScrollPhase ? 250 : 900 pullRelease.restart() }
+  mut loggedLong: bool = false
+  mut glide: FrameAnimation = FrameAnimation { onTriggered : m.advance(frameTime); onRunningChanged : if(running) m.loggedLong = false }
+  mut press: PointHandler = PointHandler { parent : m.flick target : null acceptedButtons : Qt.AllButtons onActiveChanged : if(active) m.stop("pressed") }
+  mut releaseTimer: Timer = Timer { interval : 60; onTriggered : m.endSwipe() }
+  mut watch: Connections = Connections { target : m.flick function onDraggingChanged() { if(m.flick.dragging) m.stop("dragged") } function onContentYChanged() { if(m.atTop()) { if(m.atTopSince < 0) m.atTopSince = Date.now() } else m.atTopSince = - 1 if(!m.moving and m.glide.running and Math.abs(m.flick.contentY - m.lastSetY) > 1) m.stop("moved by something else") } }

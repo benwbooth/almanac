@@ -1,0 +1,1772 @@
+## Auto-ported from mailstore.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Where mail is kept on disk: messages in an SQLite database
+## (`mail.sqlite`), attachments as ordinary files in a folder per message
+## (`attachments/<message id>/<file name>`). Everything else (accounts,
+## calendars, contacts, settings) stays in `data.json`.
+## 
+## Only what lists and sorting need is kept in memory (sender, subject, date,
+## flags, a short preview); the text, formatted text and invitations stay in
+## the database and are read when a message is opened. Searching the text uses
+## the database's full-text index. Saving writes only the rows that changed.
+# use crate::data::{data_dir,Message}
+# use rusqlite::{params,Connection}
+# use std::collections::HashMap
+# use std::hash::{Hash,Hasher}
+# use std::path::{Path,PathBuf}
+# use std::sync::Mutex
+## What each saved row looked like (a fingerprint per message id).
+# rs:mailstore.rs:19
+def SAVED -> Option[Map[i64, i64]]
+  rs_compat.mutex_new None
+## For messages in memory that are also saved: their folder, read and flagged
+## as saved (so the counts read from the database can be put right for
+## changes not saved yet).
+# rs:mailstore.rs:23
+def STATE -> Option[Map[i64, Tuple[String, bool, bool]]]
+  rs_compat.mutex_new None
+## Goes up with each save (counts read from the database are kept until then).
+# rs:mailstore.rs:25
+def SAVES -> AtomicU64
+  rs_compat.atomic_new 0
+## Raised when the search index must be built again from the stored mail.
+# rs:mailstore.rs:28
+def SEARCH_VERSION -> String
+  "2"
+# macro thread_local!(...)
+## Setting the database up (the first time, or after an update) is done by
+## one thread; the others wait for it.
+# rs:mailstore.rs:38
+def SETTING_UP -> i64
+  rs_compat.mutex_new 
+# rs:mailstore.rs:40
+def with_conn path:Path f:Any -> Result[T, String]
+  CONN.with fn (cell)
+    mut held = cell.borrow_mut
+    if (held.as_ref |> map (fn (p, _) = p != path)) ?? true
+      mut _one = SETTING_UP.lock.unwrap
+      mut c = open_at path?
+      held = Some [path.to_path_buf, c]
+    f held.as_mut.unwrap[1]
+
+## Sender, recipients and copies, for searching.
+# rs:mailstore.rs:55
+def people m:Message -> String
+  "${m.from_name} ${m.from_email} ${m.to} ${m.cc}"
+
+# rs:mailstore.rs:59
+def db_path -> Path
+  data_dir.join "mail.sqlite"
+
+# rs:mailstore.rs:63
+def attachments_root -> Path
+  data_dir.join "attachments"
+
+# rs:mailstore.rs:67
+def attachment_dir id:i64 -> Path
+  attachments_root.join id
+
+## A file name that is safe on every system.
+# rs:mailstore.rs:72
+def safe_name name:String -> String
+  mut n = name.rs_compat.str_chars |> map (fn (c) = rs_compat.if_else ("/\\:*?\"<>|".contains c or c.is_control) "_" c)
+  mut n = n.trim.trim_matches "."
+  if n.is_empty
+    "attachment"
+  else
+    n
+
+## The stored copy of one attachment, if it's been saved already.
+# rs:mailstore.rs:83
+def attachment_file id:i64 name:String -> Option[Path]
+  mut p = (attachment_dir id).join (safe_name name)
+  p.is_file.then_some p
+
+## Keeps one attachment as a file; returns where it is.
+# rs:mailstore.rs:89
+def store_attachment id:i64 name:String bytes:Array[i64] -> Result[Path, String]
+  mut dir = attachment_dir id
+  (create_dir_all dir).map_err (fn (e) = e)?
+  mut p = dir.join (safe_name name)
+  mut tmp = dir.join ".${safe_name name}.part"
+  (write tmp bytes).map_err (fn (e) = e)?
+  (rename tmp p).map_err (fn (e) = e)?
+  Ok p
+
+## Saves every attachment found in a whole original message.
+# rs:mailstore.rs:100
+def store_attachments_from id:i64 raw:Array[i64] names:Array[String] -> i64
+  for name in names
+    if (attachment_file id name).is_none
+      _if0 = crate_mime_extract_attachment raw name
+      if _if0.is_some
+        _tu1 = _if0.unwrap
+        mut bytes = _tu1[0]
+        store_attachment id name bytes
+
+# rs:mailstore.rs:110
+def open_at path:Path -> Result[Connection, String]
+  _if2 = path.parent
+  if _if2.is_some
+    mut d = _if2.unwrap
+    create_dir_all d
+  mut c = (Connection_open path).map_err (fn (e) = e)?
+  c.busy_timeout (from_secs 15)
+  (c.execute_batch "PRAGMA journal_mode=WAL;\n         PRAGMA synchronous=NORMAL;\n         -- (A row replaced, as messages with their text are saved, counts as\n         -- deleted too, so the folder counts' triggers see it go.)\n         PRAGMA recursive_triggers=ON;\n         CREATE TABLE IF NOT EXISTS messages(\n             id INTEGER PRIMARY KEY,\n             folder TEXT NOT NULL,\n             source TEXT NOT NULL DEFAULT '',\n             uid INTEGER NOT NULL DEFAULT 0,\n             date INTEGER NOT NULL DEFAULT 0,\n             from_name TEXT NOT NULL DEFAULT '',\n             from_email TEXT NOT NULL DEFAULT '',\n             to_addr TEXT NOT NULL DEFAULT '',\n             cc TEXT NOT NULL DEFAULT '',\n             subject TEXT NOT NULL DEFAULT '',\n             body TEXT NOT NULL DEFAULT '',\n             html TEXT NOT NULL DEFAULT '',\n             invite TEXT NOT NULL DEFAULT '',\n             read INTEGER NOT NULL DEFAULT 0,\n             flagged INTEGER NOT NULL DEFAULT 0,\n             attachments TEXT NOT NULL DEFAULT '[]',\n             raw_ref TEXT NOT NULL DEFAULT '',\n             remind_at INTEGER NOT NULL DEFAULT 0,\n             message_id TEXT NOT NULL DEFAULT '',\n             partial INTEGER NOT NULL DEFAULT 0,\n             in_reply_to TEXT NOT NULL DEFAULT '',\n             refs TEXT NOT NULL DEFAULT '',\n             reply_to TEXT NOT NULL DEFAULT ''\n         );\n         CREATE INDEX IF NOT EXISTS messages_by_folder ON messages(folder, date);\n         CREATE INDEX IF NOT EXISTS messages_by_server ON messages(source, folder, uid);\n         CREATE INDEX IF NOT EXISTS messages_by_message_id ON messages(message_id);\n         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);\n         -- Full-text search over subject, people and text (words, any language).\n         CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(subject, people, body,\n             content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');").map_err (fn (e) = e)?
+  for col in ["in_reply_to", "refs", "reply_to", "preview"]
+    c.execute_batch "ALTER TABLE messages ADD COLUMN $col TEXT NOT NULL DEFAULT ''"
+  c.execute_batch "ALTER TABLE messages ADD COLUMN flag_color INTEGER NOT NULL DEFAULT 0"
+  (c.execute_batch "CREATE TABLE IF NOT EXISTS flag_colors(id INTEGER PRIMARY KEY, color INTEGER NOT NULL)").map_err (fn (e) = e)?
+  (c.execute_batch "CREATE TABLE IF NOT EXISTS junk_tokens(token TEXT PRIMARY KEY, spam INTEGER NOT NULL, ham INTEGER NOT NULL) WITHOUT ROWID;\n         CREATE TABLE IF NOT EXISTS junk_learned(id INTEGER PRIMARY KEY, spam INTEGER NOT NULL);").map_err (fn (e) = e)?
+  (c.execute_batch "CREATE TABLE IF NOT EXISTS list_heads(id INTEGER PRIMARY KEY, heads TEXT NOT NULL)").map_err (fn (e) = e)?
+  (c.execute_batch "INSERT OR IGNORE INTO meta(key, value) SELECT 'list_heads_after', CAST(COALESCE(MAX(id), 0) AS TEXT) FROM messages").map_err (fn (e) = e)?
+  mut built = (c.query_row "SELECT value FROM meta WHERE key = 'search'" [] (fn (r) = r.get 0)).ok
+  if built.as_deref != Some SEARCH_VERSION
+    (c.execute_batch "BEGIN;\n             DELETE FROM search;\n             INSERT INTO search(rowid, subject, people, body)\n                 SELECT id, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc, body FROM messages;\n             COMMIT;").map_err (fn (e) = e)?
+    (c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('search', ?1)" (params_macro SEARCH_VERSION)).map_err (fn (e) = e)?
+  mut listed = (c.query_row "SELECT value FROM meta WHERE key = 'list'" [] (fn (r) = r.get 0)).ok
+  if (listed.as_deref != Some "1") and (listed.as_deref != Some "2")
+    mut st = (c.prepare "SELECT id, substr(body, 1, 1200) FROM messages WHERE preview = '' AND body <> ''").map_err (fn (e) = e)?
+    mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    mut missing = rows |> filter_map Result_ok
+    mut tx = c.unchecked_transaction.map_err (fn (e) = e)?
+    if true
+      mut up = (tx.prepare "UPDATE messages SET preview = ?1 WHERE id = ?2").map_err (fn (e) = e)?
+      for _for3 in missing
+        mut id = _for3[0]
+        mut body = _for3[1]
+        (up.execute (params_macro (crate_data_strip_preview body) id)).map_err (fn (e) = e)?
+    (tx.execute_batch "DROP INDEX IF EXISTS messages_for_list; CREATE INDEX messages_for_list ON messages($LIST_COLUMNS);").map_err (fn (e) = e)?
+    (tx.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('list', '1')" []).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)?
+  mut fixed = (c.query_row "SELECT value FROM meta WHERE key = 'html_text'" [] (fn (r) = r.get 0)).ok
+  if fixed.as_deref != Some "1"
+    mut st = (c.prepare "SELECT id, body, html FROM messages WHERE ltrim(body) LIKE '<%' OR ltrim(preview) LIKE '<%'").map_err (fn (e) = e)?
+    mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?])).map_err (fn (e) = e)?
+    mut wrong = (rows |> filter_map Result_ok) |> filter (fn (_, body, _) = crate_mime_looks_like_html body)
+    mut tx = c.unchecked_transaction.map_err (fn (e) = e)?
+    if true
+      mut up = (tx.prepare "UPDATE messages SET body = ?1, preview = ?2 WHERE id = ?3").map_err (fn (e) = e)?
+      for _for4 in wrong
+        mut id = _for4[0]
+        mut body = _for4[1]
+        mut html = _for4[2]
+        mut text = crate_mime_html_to_text (rs_compat.if_else html.is_empty body html)
+        (up.execute (params_macro text (crate_data_strip_preview text) id)).map_err (fn (e) = e)?
+    (tx.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('html_text', '1')" []).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)?
+  mut unwrapped = (c.query_row "SELECT value FROM meta WHERE key = 'stray_headers'" [] (fn (r) = r.get 0)).ok
+  if unwrapped.as_deref != Some "1"
+    mut st = (c.prepare "SELECT id, body FROM messages WHERE preview LIKE 'Content-%' OR preview LIKE 'MIME-Version%'").map_err (fn (e) = e)?
+    mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    mut wrong = rows |> filter_map Result_ok
+    mut tx = c.unchecked_transaction.map_err (fn (e) = e)?
+    if true
+      mut up = (tx.prepare "UPDATE messages SET body = ?1, preview = ?2 WHERE id = ?3").map_err (fn (e) = e)?
+      for _for5 in wrong
+        mut id = _for5[0]
+        mut body = _for5[1]
+        mut text = (crate_mime_drop_stray_headers body).trim
+        if text != body
+          (up.execute (params_macro text (crate_data_strip_preview text) id)).map_err (fn (e) = e)?
+    (tx.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('stray_headers', '1')" []).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)?
+  mut counted = (c.query_row "SELECT value FROM meta WHERE key = 'counts'" [] (fn (r) = r.get 0)).ok
+  if counted.as_deref != Some "2"
+    mut _t = crate_Timed_new "counting the mail once (for the sidebar)"
+    (c.execute_batch "BEGIN;\n             DROP TRIGGER IF EXISTS counts_add;\n             DROP TRIGGER IF EXISTS counts_drop;\n             DROP TRIGGER IF EXISTS counts_change;\n             DROP TABLE IF EXISTS folder_counts;\n             CREATE TABLE folder_counts(folder TEXT PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0,\n                                        unread INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0);\n             INSERT INTO folder_counts(folder, total, unread, flagged)\n                 SELECT folder, COUNT(*), SUM(read = 0), SUM(flagged = 1) FROM messages INDEXED BY messages_for_list GROUP BY folder;\n             CREATE TRIGGER counts_add AFTER INSERT ON messages BEGIN\n                 INSERT INTO folder_counts(folder) VALUES (NEW.folder) ON CONFLICT(folder) DO NOTHING;\n                 UPDATE folder_counts SET total = total + 1, unread = unread + (NEW.read = 0), flagged = flagged + (NEW.flagged = 1)\n                     WHERE folder = NEW.folder;\n             END;\n             CREATE TRIGGER counts_drop AFTER DELETE ON messages BEGIN\n                 UPDATE folder_counts SET total = total - 1, unread = unread - (OLD.read = 0), flagged = flagged - (OLD.flagged = 1)\n                     WHERE folder = OLD.folder;\n             END;\n             CREATE TRIGGER counts_change AFTER UPDATE OF folder, read, flagged ON messages BEGIN\n                 UPDATE folder_counts SET total = total - 1, unread = unread - (OLD.read = 0), flagged = flagged - (OLD.flagged = 1)\n                     WHERE folder = OLD.folder;\n                 INSERT INTO folder_counts(folder) VALUES (NEW.folder) ON CONFLICT(folder) DO NOTHING;\n                 UPDATE folder_counts SET total = total + 1, unread = unread + (NEW.read = 0), flagged = flagged + (NEW.flagged = 1)\n                     WHERE folder = NEW.folder;\n             END;\n             INSERT OR REPLACE INTO meta(key, value) VALUES('counts', '2');\n             COMMIT;").map_err (fn (e) = e)?
+  convs_ready c?
+  c.execute_batch "CREATE INDEX IF NOT EXISTS msg_threads_by_date ON msg_threads(folder, date, id)"
+  Ok c
+
+## A message's conversation, from its headers: the first message it refers
+## to (References, else In-Reply-To), else its own Message-ID.
+# rs:mailstore.rs:313
+def THREAD_KEY -> String
+  "lower(CASE\n    WHEN instr(refs, '<') > 0 THEN substr(refs, instr(refs, '<') + 1, instr(substr(refs, instr(refs, '<')), '>') - 2)\n    WHEN instr(in_reply_to, '<') > 0 THEN substr(in_reply_to, instr(in_reply_to, '<') + 1, instr(substr(in_reply_to, instr(in_reply_to, '<')), '>') - 2)\n    WHEN instr(message_id, '<') > 0 THEN substr(message_id, instr(message_id, '<') + 1, instr(substr(message_id, instr(message_id, '<')), '>') - 2)\n    WHEN trim(message_id) <> '' THEN trim(message_id)\n    ELSE '#' || date || '|' || from_email || '|' || subject END)"
+## Each message's conversation (folder, thread key, date, read) in a small
+## table of its own, and each folder's conversations (newest message, how
+## many, how many unread) in another, both kept right by the database itself,
+## so the message list can be read a page at a time anywhere with
+## conversations on. Here only what's instant: the tables and the triggers
+## that keep them right from now on. Filling them in for the mail already
+## here is `build_conversations`'s, in the background, a little at a time.
+# rs:mailstore.rs:327
+def convs_ready c:Connection -> Result[i64, String]
+  mut state = (c.query_row "SELECT value FROM meta WHERE key = 'convs'" [] (fn (r) = r.get 0)).ok
+  mut fixed = (c.query_row "SELECT value FROM meta WHERE key = 'threads_triggers'" [] (fn (r) = r.get 0)).ok
+  if ((state.as_deref == Some "2") or (state.as_deref == Some "building")) and (fixed.as_deref == Some "2")
+    return Ok 
+  if (state.as_deref == Some "2") or (state.as_deref == Some "building")
+    (c.execute_batch "BEGIN; $THREADS_TRIGGERS INSERT OR REPLACE INTO meta(key, value) VALUES('threads_triggers', '2'); COMMIT;").map_err (fn (e) = e)?
+    return Ok 
+  mut has_tk = (c.prepare "SELECT tk FROM messages LIMIT 0").is_some
+  if not has_tk
+    (c.execute_batch "ALTER TABLE messages ADD COLUMN tk TEXT GENERATED ALWAYS AS ($THREAD_KEY) VIRTUAL").map_err (fn (e) = e)?
+  (c.execute_batch "BEGIN;\n         -- (The first version's: an index over the messages, made in one go.)\n         DROP TRIGGER IF EXISTS convs_add;\n         DROP TRIGGER IF EXISTS convs_drop;\n         DROP TRIGGER IF EXISTS convs_change;\n         DROP INDEX IF EXISTS messages_by_thread;\n         DROP TABLE IF EXISTS convs;\n         CREATE TABLE IF NOT EXISTS msg_threads(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, tk TEXT NOT NULL,\n                                                date INTEGER NOT NULL, read INTEGER NOT NULL);\n         CREATE INDEX IF NOT EXISTS msg_threads_by_conv ON msg_threads(folder, tk, date);\n$THREADS_TRIGGERS\n         INSERT OR REPLACE INTO meta(key, value) VALUES('threads_triggers', '2');\n         INSERT OR REPLACE INTO meta(key, value) VALUES('convs', 'building');\n         COMMIT;").map_err (fn (e) = e)
+
+## The triggers that keep each message's conversation (msg_threads) right.
+# rs:mailstore.rs:363
+def THREADS_TRIGGERS -> String
+  "\n         DROP TRIGGER IF EXISTS threads_add;\n         DROP TRIGGER IF EXISTS threads_drop;\n         DROP TRIGGER IF EXISTS threads_change;\n         -- (Delete, then insert: inside a trigger an outer statement's own\n         -- conflict handling would win over OR REPLACE, and saving failed.)\n         CREATE TRIGGER threads_add AFTER INSERT ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = NEW.id;\n             INSERT INTO msg_threads VALUES (NEW.id, NEW.folder, NEW.tk, NEW.date, NEW.read);\n         END;\n         CREATE TRIGGER threads_drop AFTER DELETE ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = OLD.id;\n         END;\n         CREATE TRIGGER threads_change AFTER UPDATE OF folder, read, date, refs, in_reply_to, message_id ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = NEW.id;\n             INSERT INTO msg_threads VALUES (NEW.id, NEW.folder, NEW.tk, NEW.date, NEW.read);\n         END;\n"
+## Whether each folder's conversations are all worked out (so the list can be
+## read a page at a time with conversations on).
+# rs:mailstore.rs:384
+def conversations_ready -> bool
+  # rs:mailstore.rs:385
+  READY = rs_compat.atomic_new false
+  if READY.load 0
+    return true
+  mut path = db_path
+  if not path.exists
+    return false
+  mut ok = (with_conn path (fn (c) = Ok ((c.query_row "SELECT value FROM meta WHERE key = 'convs'" [] (fn (r) = r.get 0)).ok.as_deref == Some "2"))) ?? false
+  if ok
+    READY.store true 0
+  ok
+
+## Takes hidden parts (preview lines, comments) out of the text of mail
+## already here whose text came from its HTML (and so out of the search),
+## once, in the background: a few hundred messages at a time with pauses
+## between, carrying on where it stopped after a restart.
+# rs:mailstore.rs:405
+def drop_hidden_text -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  mut state = (with_conn path (fn (c) = Ok (c.query_row "SELECT value FROM meta WHERE key = 'hidden_text_2'" [] (fn (r) = r.get 0)).ok)) ?? None
+  if state.as_deref == Some "done"
+    return 0
+  mut _t = crate_Timed_new "taking hidden text out of the search (once, in the background)"
+  mut started = now
+  mut last: i64 = (state.and_then (fn (s) = s.parse.ok)) ?? 0
+  _tup6 = [0, 0]
+  mut looked = _tup6[0]
+  mut changed = _tup6[1]
+  while true
+    mut step = with_conn path fn (c)
+      mut st = (c.prepare_cached "SELECT id, body, html, preview, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc\n                         FROM messages WHERE id > ?1 AND html <> '' ORDER BY id LIMIT 300").map_err (fn (e) = e)?
+      mut rows = (st.query_map (params_macro last) (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?, r.get 3?, r.get 4?, r.get 5?])).map_err (fn (e) = e)?
+      mut rows = rows.flatten
+      _opt7 = rows.last |> map (fn (r) = r[0])
+      if _opt7.is_none
+        return Ok None
+      mut r_end = _opt7.unwrap
+      mut fixes = []
+      for _for8 in rows
+        mut id = _for8[0]
+        mut body = _for8[1]
+        mut html = _for8[2]
+        mut preview = _for8[3]
+        mut subject = _for8[4]
+        mut people = _for8[5]
+        mut shown = crate_mime_html_text html true
+        if (shown != body) and ((crate_mime_html_text html false == body) or (body.trim.is_empty and not shown.trim.is_empty))
+          mut was = crate_data_strip_preview body
+          mut preview = rs_compat.if_else (preview == was) (crate_data_strip_preview shown) preview
+          fixes.push [id, shown, preview, subject, people]
+      mut tx = c.transaction.map_err (fn (e) = e)?
+      if true
+        mut up = (tx.prepare_cached "UPDATE messages SET body = ?2, preview = ?3 WHERE id = ?1").map_err (fn (e) = e)?
+        mut unindex = (tx.prepare_cached "DELETE FROM search WHERE rowid = ?1").map_err (fn (e) = e)?
+        mut index = (tx.prepare_cached "INSERT INTO search(rowid, subject, people, body) VALUES(?1, ?2, ?3, ?4)").map_err (fn (e) = e)?
+        for _for9 in fixes
+          mut id = _for9[0]
+          mut body = _for9[1]
+          mut preview = _for9[2]
+          mut subject = _for9[3]
+          mut people = _for9[4]
+          (up.execute (params_macro id body preview)).map_err (fn (e) = e)?
+          (unindex.execute (params_macro id)).map_err (fn (e) = e)?
+          (index.execute (params_macro id subject people body)).map_err (fn (e) = e)?
+      (tx.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('hidden_text_2', ?1)" (params_macro r_end)).map_err (fn (e) = e)?
+      tx.commit.map_err (fn (e) = e)?
+      Ok (Some [r_end, rows.length, fixes.length])
+    _m10 = step
+    match _m10
+      Ok ->
+        last = r_end
+        looked += n
+        changed += f
+        if (looked % 30000) < 300
+          print "almanac: hidden text: $looked looked at, $changed changed (${started.elapsed.as_secs}s)"
+      Ok ->
+        mut None = _m10.unwrap
+        break
+      Err ->
+        mut e = _m10.unwrap
+        print "almanac: taking hidden text out: $e"
+        return 0
+    sleep (from_millis 40)
+  with_conn path (fn (c) = (c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('hidden_text_2', 'done')" []).map_err (fn (e) = e))
+  print "almanac: hidden text taken out of the search: $looked looked at, $changed changed, in ${started.elapsed.as_secs}s"
+
+## Summaries in the list made again (`data::fetched_preview`: from the HTML's
+## text when there is HTML, without web addresses or a forwarded message's
+## headers), once, in the background: a few hundred at a time,
+## carrying on where it stopped after a restart.
+# rs:mailstore.rs:484
+def unlink_previews -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  mut key = "previews_redone_4"
+  mut state = (with_conn path (fn (c) = Ok (c.query_row "SELECT value FROM meta WHERE key = ?1" (params_macro key) (fn (r) = r.get 0)).ok)) ?? None
+  if state.as_deref == Some "done"
+    return 0
+  mut _t = crate_Timed_new "making the list's summaries again (once, in the background)"
+  mut last: i64 = (state.and_then (fn (s) = s.parse.ok)) ?? 0
+  mut changed = 0
+  while true
+    mut step = with_conn path fn (c)
+      mut r_end = (c.query_row "SELECT max(id) FROM (SELECT id FROM messages WHERE id > ?1 ORDER BY id LIMIT 400)" (params_macro last) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+      _opt11 = r_end
+      if _opt11.is_none
+        return Ok None
+      mut r_end = _opt11.unwrap
+      mut st = (c.prepare_cached "SELECT id, body, html, preview FROM messages WHERE id > ?1 AND id <= ?2 AND preview <> ''\n                         AND (html <> '' OR preview LIKE '%<%' OR preview LIKE '%http%' OR preview LIKE '%www.%'\n                              OR preview LIKE '%mailto:%' OR preview LIKE '%Forwarded message%' OR preview LIKE '%Original Message%')").map_err (fn (e) = e)?
+      mut rows = (st.query_map (params_macro last r_end) (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?, r.get 3?])).map_err (fn (e) = e)?
+      mut rows = rows.flatten
+      mut tx = c.transaction.map_err (fn (e) = e)?
+      mut n = 0
+      if true
+        mut up = (tx.prepare_cached "UPDATE messages SET preview = ?2 WHERE id = ?1").map_err (fn (e) = e)?
+        for _for12 in rows
+          mut id = _for12[0]
+          mut body = _for12[1]
+          mut html = _for12[2]
+          mut preview = _for12[3]
+          mut made = crate_data_fetched_preview body html
+          if (made != preview) and not made.trim.is_empty
+            (up.execute (params_macro id made)).map_err (fn (e) = e)?
+            n += 1
+      (tx.execute "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)" (params_macro key r_end)).map_err (fn (e) = e)?
+      tx.commit.map_err (fn (e) = e)?
+      Ok (Some [r_end, n])
+    _m13 = step
+    match _m13
+      Ok ->
+        last = r_end
+        changed += n
+      Ok ->
+        mut None = _m13.unwrap
+        break
+      Err ->
+        mut e = _m13.unwrap
+        print "almanac: taking web addresses out of summaries: $e"
+        return changed
+    sleep (from_millis 30)
+  with_conn path (fn (c) = (c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, 'done')" (params_macro key)).map_err (fn (e) = e))
+  print "almanac: $changed summaries made again"
+  changed
+
+## Whether messages can be looked up by their conversation's key (the index
+## `index_thread_keys` makes): a message's conversation is then found in ms,
+## not by reading every message's References (seconds on a big mailbox).
+# rs:mailstore.rs:552
+def thread_keys_ready -> bool
+  THREAD_KEYS.load 0 and conversations_ready
+
+# rs:mailstore.rs:555
+def THREAD_KEYS -> AtomicBool
+  rs_compat.atomic_new false
+## Makes the index of conversations by key (once; a second or so on a few
+## hundred thousand messages), after the conversations are worked out. Run on
+## a thread of its own.
+# rs:mailstore.rs:560
+def index_thread_keys -> i64
+  mut path = db_path
+  if not path.exists or not conversations_ready
+    return 0
+  mut done = with_conn path fn (c)
+    mut there = (c.query_row "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'msg_threads_by_tk'" [] (fn (r) = r.get 0)).map_err (fn (e) = e)? > 0
+    if not there
+      mut _t = crate_Timed_new "indexing conversations by key (once, in the background)"
+      (c.execute_batch "CREATE INDEX IF NOT EXISTS msg_threads_by_tk ON msg_threads(tk, date)").map_err (fn (e) = e)?
+    Ok 
+  _m14 = done
+  match _m14
+    Ok ->
+      _mb15 = _m14.unwrap
+      THREAD_KEYS.store true 0
+    Err ->
+      mut e = _m14.unwrap
+      print "almanac: indexing conversations: $e"
+
+## The messages of the conversations with these keys (lower case), from
+## `since` on, oldest first, at most `limit`.
+# rs:mailstore.rs:584
+def by_thread_keys keys:Array[String] since:i64 limit:i64 -> Array[Message]
+  if keys.is_empty
+    return []
+  mut args: Array[Arg] = [Arg.Integer since]
+  mut marks = keys |> map fn (k)
+    args.push (Arg.Text k.to_lower)
+    "?${args.length}"
+  mut path = db_path
+  if not path.exists
+    return []
+  mut ids = (with_conn path fn (c)
+    mut sql = "SELECT id FROM msg_threads INDEXED BY msg_threads_by_tk WHERE tk IN (" + (marks.join ", ") + ") AND date >= ?1 ORDER BY date ASC LIMIT $limit"
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut found = (st.query_map (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    Ok (found |> filter_map Result_ok)).unwrap_or_default
+  by_ids ids
+
+## Works out the conversations of the mail already here (once), a couple of
+## thousand messages at a time so nothing else waits on the database for
+## long; then each folder's conversations, in one short step. Run on a
+## thread of its own; returns at once when it's done already.
+# rs:mailstore.rs:619
+def build_conversations -> i64
+  mut path = db_path
+  if not path.exists or conversations_ready
+    return 0
+  mut _t = crate_Timed_new "working out the mail's conversations (in the background)"
+  mut last: i64 = (with_conn path (fn (c) = (c.query_row "SELECT COALESCE(MAX(id), 0) FROM msg_threads" [] (fn (r) = r.get 0)).map_err (fn (e) = e))) ?? 0
+  if last > 0
+    mut gap = (with_conn path (fn (c) = (c.query_row "SELECT COUNT(*) FROM messages WHERE id <= ?1 AND id NOT IN (SELECT id FROM msg_threads)" (params_macro last) (fn (r) = r.get 0)).map_err (fn (e) = e))) ?? 0
+    if gap > 0
+      last = 0
+  while true
+    mut step = with_conn path fn (c)
+      mut upto = (c.query_row "SELECT id FROM messages WHERE id > ?1 ORDER BY id LIMIT 1 OFFSET 1999" (params_macro last) (fn (r) = r.get 0)).ok
+      mut upto = match_expr upto
+      (c.execute "INSERT OR IGNORE INTO msg_threads SELECT id, folder, tk, date, read FROM messages WHERE id > ?1 AND id <= ?2" (params_macro last upto)).map_err (fn (e) = e)?
+      Ok upto
+    _m16 = step
+    match _m16
+      Ok ->
+        mut upto = _m16.unwrap
+        if upto > last
+          last = upto
+      Ok -> break
+      Err ->
+        mut e = _m16.unwrap
+        print "almanac: working out conversations: $e"
+        return 0
+    sleep (from_millis 20)
+  mut redo = fn (x) = "DELETE FROM convs WHERE folder = $x.folder AND tkey = $x.tk;\n             INSERT INTO convs(folder, tkey, latest, top_id, n, unread)\n                 SELECT folder, tk, MAX(date), id, COUNT(*), TOTAL(read = 0) FROM msg_threads INDEXED BY msg_threads_by_conv\n                 WHERE folder = $x.folder AND tk = $x.tk GROUP BY folder, tk;"
+  mut done = with_conn path (fn (c) = (c.execute_batch ("BEGIN IMMEDIATE;\n             DROP TABLE IF EXISTS convs;\n             CREATE TABLE convs(folder TEXT NOT NULL, tkey TEXT NOT NULL, latest INTEGER NOT NULL, top_id INTEGER NOT NULL,\n                                n INTEGER NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(folder, tkey)) WITHOUT ROWID;\n             INSERT INTO convs(folder, tkey, latest, top_id, n, unread)\n                 SELECT folder, tk, MAX(date), id, COUNT(*), TOTAL(read = 0) FROM msg_threads INDEXED BY msg_threads_by_conv GROUP BY folder, tk;\n             CREATE INDEX convs_by_latest ON convs(folder, latest, top_id);\n             DROP TRIGGER IF EXISTS convs_add;\n             DROP TRIGGER IF EXISTS convs_drop;\n             DROP TRIGGER IF EXISTS convs_change;\n             CREATE TRIGGER convs_add AFTER INSERT ON msg_threads BEGIN " + (redo "NEW") + " END;\n             CREATE TRIGGER convs_drop AFTER DELETE ON msg_threads BEGIN " + (redo "OLD") + " END;\n             CREATE TRIGGER convs_change AFTER UPDATE ON msg_threads BEGIN " + (redo "OLD") + " " + (redo "NEW") + " END;\n             INSERT OR REPLACE INTO meta(key, value) VALUES('convs', '2');\n             COMMIT;")).map_err (fn (e) = e))
+  match done
+    Err e ->
+      print "almanac: working out conversations: $e"
+    _ -> 0
+
+## A page of a mailbox's conversations, newest first: (folder, thread key)
+## of each, skipping `offset`. `unread_or`: only those with unread mail (or
+## the conversation of that message, kept while it's open).
+# rs:mailstore.rs:704
+def conv_page folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 -> Array[Array[String]]
+  mut path = db_path
+  if not path.exists or folders.is_empty
+    return []
+  (with_conn path fn (c)
+    _tup17 = conv_filter c folders unread_or
+    mut filter = _tup17[0]
+    mut args = _tup17[1]
+    mut dir = rs_compat.if_else ascending "ASC" "DESC"
+    mut sql = "SELECT folder, tkey FROM convs WHERE $filter ORDER BY latest $dir, top_id $dir LIMIT $limit OFFSET $offset"
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut rows = (st.query_map (rusqlite_params_from_iter args) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    Ok (rows |> filter_map Result_ok)).unwrap_or_default
+
+## How many conversations a mailbox has (and with unread mail).
+# rs:mailstore.rs:721
+def conv_count folders:Array[String] unread_or:Option[i64] -> Array[i64]
+  mut path = db_path
+  if not path.exists or folders.is_empty
+    return [0, 0]
+  (with_conn path fn (c)
+    _tup18 = conv_filter c folders unread_or
+    mut filter = _tup18[0]
+    mut args = _tup18[1]
+    mut n = (c.query_row "SELECT COUNT(*) FROM convs WHERE $filter" (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    _tup19 = conv_filter c folders None
+    mut filter = _tup19[0]
+    mut args = _tup19[1]
+    mut u = (c.query_row "SELECT COUNT(*) FROM convs WHERE $filter AND unread > 0" (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    Ok [n, u]) ?? [0, 0]
+
+## Where message `id`'s conversation is in a mailbox's list (how many come
+## before it), or None when it's not in it.
+# rs:mailstore.rs:740
+def conv_position folders:Array[String] unread_or:Option[i64] ascending:bool id:i64 -> Option[i64]
+  mut path = db_path
+  if not path.exists or folders.is_empty
+    return None
+  (with_conn path fn (c)
+    _tup20 = (c.query_row "SELECT folder, tk FROM msg_threads WHERE id = ?1" (params_macro id) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    mut folder = _tup20[0]
+    mut tk = _tup20[1]
+    if not (folders.contains folder)
+      return Err "not here"
+    _tup21 = (c.query_row "SELECT latest, top_id FROM convs WHERE folder = ?1 AND tkey = ?2" (params_macro folder tk) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    mut latest = _tup21[0]
+    mut top = _tup21[1]
+    _tup22 = conv_filter c folders unread_or
+    mut filter = _tup22[0]
+    mut args = _tup22[1]
+    args.push (Arg.Integer latest)
+    args.push (Arg.Integer top)
+    _tup23 = [args.length - 1, args.length]
+    mut a = _tup23[0]
+    mut b = _tup23[1]
+    (c.query_row (rs_compat.if_else ascending "SELECT COUNT(*) FROM convs WHERE $filter AND (latest < ?$a OR (latest = ?$a AND top_id < ?$b))" "SELECT COUNT(*) FROM convs WHERE $filter AND (latest > ?$a OR (latest = ?$a AND top_id > ?$b))") (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)).ok
+
+# rs:mailstore.rs:771
+def conv_filter c:Connection folders:Array[String] unread_or:Option[i64] -> Tuple[String, Array[Arg]]
+  mut args: Array[Arg] = folders |> map (fn (f) = Arg.Text f)
+  mut marks = ((1..=folders.length) |> map (fn (i) = "?$i")).join ","
+  mut filter = "folder IN ($marks)"
+  _if24 = unread_or
+  if _if24.is_some
+    mut keep = _if24.unwrap
+    mut kept = (c.query_row "SELECT folder, tk FROM msg_threads WHERE id = ?1" (params_macro keep) (fn (r) = Ok [r.get 0?, r.get 1?])).ok
+    _m25 = kept
+    match _m25
+      Some ->
+        _mb26 = _m25.unwrap
+        mut f = _mb26[0]
+        mut t = _mb26[1]
+        args.push (Arg.Text f)
+        args.push (Arg.Text t)
+        filter = "$filter AND (unread > 0 OR (folder = ?${args.length - 1} AND tkey = ?${args.length}))"
+      None -> filter = "$filter AND unread > 0"
+  [filter, args]
+
+## A list's order as SQL: over messages, and over conversations (convs `c`,
+## by their newest message).
+# rs:mailstore.rs:791
+def list_orders sort_by:String ascending:bool -> Array[String]
+  mut dir = rs_compat.if_else ascending "ASC" "DESC"
+  mut key = match_expr sort_by
+  if key.is_empty
+    return ["date $dir, id $dir", "c.latest $dir, c.top_id $dir"]
+  mut conv_key = rs_compat.if_else (sort_by == "unread") "(c.unread > 0)" "$key /*s.k*/"
+  ["$key $dir, date DESC, id DESC", "$conv_key $dir, c.latest DESC, c.top_id DESC"]
+
+## The conversations with a message the filter matches (SQL over messages),
+## with `s.k` to sort them by when the order needs it.
+# rs:mailstore.rs:813
+def filtered_convs filter:String order:String -> String
+  mut join = rs_compat.if_else (order.contains "/*s.k*/") "JOIN messages ON messages.id = c.top_id" ""
+  "convs c $join WHERE (c.folder, c.tkey) IN (SELECT t.folder, t.tk FROM msg_threads t WHERE t.id IN\n             (SELECT id FROM messages INDEXED BY messages_for_list WHERE $filter))"
+
+## A search of mailboxes, by date: driven from the full-text index (`expr`,
+## see `match_expr`) and the small table of each message's folder, date and
+## conversation, never the whole list's index (tens of ms on a mailbox of
+## hundreds of thousands, where reading every row took a second).
+## `unread_or`: only unread messages (or that one). Gives the rows in order
+## (message ids, or conversations (folder, thread key) with `threaded`) and
+## how many of them have unread mail.
+# rs:mailstore.rs:828
+enum SearchRows
+  Messages(Array[i64])
+  Conversations(Array[Array[String]])
+
+# rs:mailstore.rs:833
+def search_rows folders:Array[String] expr:String extra:Array[i64] unread_or:Option[i64] threaded:bool ascending:bool -> Tuple[SearchRows, i64]
+  mut empty = fn () = rs_compat.if_else threaded (SearchRows.Conversations []) (SearchRows.Messages [])
+  mut path = db_path
+  if (not path.exists or folders.is_empty) or expr.is_empty
+    return [empty, 0]
+  (with_conn path fn (c)
+    _tup27 = search_rows_sql folders expr extra unread_or threaded ascending
+    mut sql = _tup27[0]
+    mut args = _tup27[1]
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut unread = 0
+    if threaded
+      mut rows = (st.query_map (rusqlite_params_from_iter args) (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?])).map_err (fn (e) = e)?
+      mut out = []
+      for _for28 in rows |> filter_map Result_ok
+        mut f = _for28[0]
+        mut t = _for28[1]
+        mut u = _for28[2]
+        unread += u > 0
+        out.push [f, t]
+      Ok [SearchRows.Conversations out, unread]
+    else
+      mut rows = (st.query_map (rusqlite_params_from_iter args) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+      mut out = []
+      for _for29 in rows |> filter_map Result_ok
+        mut id = _for29[0]
+        mut read = _for29[1]
+        unread += read == 0
+        out.push id
+      Ok [SearchRows.Messages out, unread]).unwrap_or_else (fn (_) = [empty, 0])
+
+## A query's messages in these folders, by date (`cond`: SQL over the
+## messages table as `m`, its arguments as ?#n, see `query::number_args`):
+## the rows and how many have unread mail, as `search_rows`.
+# rs:mailstore.rs:869
+def query_rows folders:Array[String] cond:String cond_args:Array[Arg] must:Array[String] unread_or:Option[i64] threaded:bool ascending:bool -> Tuple[SearchRows, i64]
+  mut empty = fn () = rs_compat.if_else threaded (SearchRows.Conversations []) (SearchRows.Messages [])
+  mut path = db_path
+  if not path.exists or folders.is_empty
+    return [empty, 0]
+  (with_conn path fn (c)
+    mut args: Array[Arg] = []
+    mut marks = folders |> map fn (f)
+      args.push (Arg.Text f)
+      "?${args.length}"
+    mut found = "t.folder IN (" + (marks.join ",") + ")"
+    _if30 = unread_or
+    if _if30.is_some
+      mut k = _if30.unwrap
+      args.push (Arg.Integer k)
+      found += " AND (t.read = 0 OR t.id = ?${args.length})"
+    for f in must |> filter (fn (m) = m.starts_with "t.")
+      found += " AND $f"
+    mut must = must |> filter (fn (m) = not (m.starts_with "t."))
+    if not must.is_empty
+      args.push (Arg.Text (must.join " AND "))
+      found += " AND t.id IN (SELECT rowid FROM search WHERE search MATCH ?${args.length})"
+    found += " AND EXISTS (SELECT 1 FROM messages m INDEXED BY messages_for_list WHERE m.date = t.date AND m.id = t.id AND (${crate_query_number_args cond args.length}))"
+    args.extend cond_args
+    mut dir = rs_compat.if_else ascending "ASC" "DESC"
+    mut r_from = "msg_threads t WHERE $found"
+    mut unread = 0
+    if threaded
+      mut sql = "SELECT c.folder, c.tkey, c.unread FROM convs c WHERE (c.folder, c.tkey) IN (SELECT t.folder, t.tk FROM $r_from) ORDER BY c.latest $dir, c.top_id $dir"
+      mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+      mut rows = (st.query_map (rusqlite_params_from_iter args) (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?])).map_err (fn (e) = e)?
+      mut out = []
+      for _for31 in rows |> filter_map Result_ok
+        mut f = _for31[0]
+        mut t = _for31[1]
+        mut u = _for31[2]
+        unread += u > 0
+        out.push [f, t]
+      Ok [SearchRows.Conversations out, unread]
+    else
+      mut sql = "SELECT t.id, t.read FROM $r_from ORDER BY t.date $dir, t.id $dir"
+      mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+      mut rows = (st.query_map (rusqlite_params_from_iter args) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+      mut out = []
+      for _for32 in rows |> filter_map Result_ok
+        mut id = _for32[0]
+        mut read = _for32[1]
+        unread += read == 0
+        out.push id
+      Ok [SearchRows.Messages out, unread]).unwrap_or_else fn (e)
+    print "almanac: search: $e"
+    [empty, 0]
+
+# rs:mailstore.rs:942
+def search_rows_sql folders:Array[String] expr:String extra:Array[i64] unread_or:Option[i64] threaded:bool ascending:bool -> Tuple[String, Array[Arg]]
+  mut args: Array[Arg] = [Arg.Text expr]
+  mut marks = folders |> map fn (f)
+    args.push (Arg.Text f)
+    "?${args.length}"
+  mut words = rs_compat.if_else extra.is_empty "t.id IN (SELECT rowid FROM search WHERE search MATCH ?1)" "(t.id IN (SELECT rowid FROM search WHERE search MATCH ?1) OR t.id IN (SELECT value FROM json_each(?${args.length})))"
+  mut found = "$words AND t.folder IN (" + (marks.join ",") + ")"
+  _if33 = unread_or
+  if _if33.is_some
+    mut k = _if33.unwrap
+    args.push (Arg.Integer k)
+    found += " AND (t.read = 0 OR t.id = ?${args.length})"
+  mut dir = rs_compat.if_else ascending "ASC" "DESC"
+  mut sql = rs_compat.if_else threaded "SELECT c.folder, c.tkey, c.unread FROM convs c WHERE (c.folder, c.tkey) IN (SELECT t.folder, t.tk FROM msg_threads t WHERE $found)\n             ORDER BY c.latest $dir, c.top_id $dir" "SELECT t.id, t.read FROM msg_threads t WHERE $found ORDER BY t.date $dir, t.id $dir"
+  [sql, args]
+
+## A page of the conversations with a message the filter matches.
+# rs:mailstore.rs:976
+def filtered_conv_page filter:String args:Array[Arg] order:String offset:i64 limit:i64 -> Array[Array[String]]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut sql = "SELECT c.folder, c.tkey FROM ${filtered_convs filter order} ORDER BY $order LIMIT $limit OFFSET $offset"
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut rows = (st.query_map (rusqlite_params_from_iter args) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    Ok (rows |> filter_map Result_ok)).unwrap_or_default
+
+## How many conversations have a message the filter matches (and with unread mail).
+# rs:mailstore.rs:991
+def filtered_conv_count filter:String args:Array[Arg] -> Array[i64]
+  mut path = db_path
+  if not path.exists
+    return [0, 0]
+  (with_conn path fn (c)
+    mut n = (c.query_row ("SELECT COUNT(*) FROM " + (filtered_convs filter "") + "") (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    mut u = (c.query_row ("SELECT COUNT(*) FROM " + (filtered_convs filter "") + " AND c.unread > 0") (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    Ok [n, u]) ?? [0, 0]
+
+## The row of message `id`'s conversation among those the filter matches.
+# rs:mailstore.rs:1009
+def filtered_conv_position filter:String args:Array[Arg] order:String id:i64 -> Option[i64]
+  mut path = db_path
+  if not path.exists
+    return None
+  (with_conn path fn (c)
+    _tup34 = (c.query_row "SELECT folder, tk FROM msg_threads WHERE id = ?1" (params_macro id) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    mut folder = _tup34[0]
+    mut tk = _tup34[1]
+    mut a = args.to_vec
+    a.push (Arg.Text folder)
+    a.push (Arg.Text tk)
+    _tup35 = [a.length - 1, a.length]
+    mut f = _tup35[0]
+    mut t = _tup35[1]
+    (c.query_row "SELECT n FROM (SELECT c.folder, c.tkey, ROW_NUMBER() OVER (ORDER BY $order) - 1 AS n FROM ${filtered_convs filter order}) WHERE folder = ?$f AND tkey = ?$t" (rusqlite_params_from_iter a) (fn (r) = r.get 0)).map_err (fn (e) = e)).ok
+
+## The row of message `id` among the messages the filter matches.
+# rs:mailstore.rs:1034
+def filtered_position filter:String args:Array[Arg] order:String id:i64 -> Option[i64]
+  mut path = db_path
+  if not path.exists
+    return None
+  (with_conn path fn (c)
+    mut a = args.to_vec
+    a.push (Arg.Integer id)
+    mut k = a.length
+    (c.query_row "SELECT n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY $order) - 1 AS n FROM messages INDEXED BY messages_for_list WHERE $filter) WHERE id = ?$k" (rusqlite_params_from_iter a) (fn (r) = r.get 0)).map_err (fn (e) = e)).ok
+
+## A page of a mailbox's messages by date, from the small table (ids, in order),
+## and how many there are (with `counted`). `unread_or`: only unread (or that one).
+# rs:mailstore.rs:1055
+def date_page folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 counted:bool -> Tuple[Array[i64], i64]
+  mut path = db_path
+  if not path.exists or folders.is_empty
+    return [[], 0]
+  (with_conn path fn (c)
+    mut args: Array[Arg] = folders |> map (fn (f) = Arg.Text f)
+    mut marks = ((1..=folders.length) |> map (fn (i) = "?$i")).join ","
+    mut filter = "folder IN ($marks)"
+    _if36 = unread_or
+    if _if36.is_some
+      mut k = _if36.unwrap
+      args.push (Arg.Integer k)
+      filter = "$filter AND (read = 0 OR id = ?${args.length})"
+    mut dir = rs_compat.if_else ascending "ASC" "DESC"
+    mut sql = "SELECT id FROM msg_threads INDEXED BY msg_threads_by_date WHERE $filter ORDER BY date $dir, id $dir LIMIT $limit OFFSET $offset"
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut ids = ((st.query_map (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?) |> filter_map Result_ok
+    drop st
+    mut total = rs_compat.if_else counted ((c.query_row "SELECT COUNT(*) FROM msg_threads INDEXED BY msg_threads_by_date WHERE $filter" (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?) -1
+    Ok [ids, total]) ?? [[], 0]
+
+## The text of these messages (those that have it here), by id: (plain text, HTML).
+# rs:mailstore.rs:1085
+def bodies ids:Array[i64] -> Map[i64, Array[String]]
+  mut path = db_path
+  if not path.exists or ids.is_empty
+    return Dict {}
+  (with_conn path fn (c)
+    mut marks = ((1..=ids.length) |> map (fn (i) = "?$i")).join ","
+    mut st = (c.prepare "SELECT id, body, html FROM messages WHERE id IN ($marks) AND (body <> '' OR html <> '')").map_err (fn (e) = e)?
+    mut rows = (st.query_map (rusqlite_params_from_iter ids) (fn (r) = Ok [r.get 0?, [r.get 1?, r.get 2?]])).map_err (fn (e) = e)?
+    Ok rows.flatten).unwrap_or_default
+
+## Which of these messages have their whole text here (not only headers).
+# rs:mailstore.rs:1104
+def whole_here ids:Array[i64] -> Array[i64]
+  mut path = db_path
+  if not path.exists or ids.is_empty
+    return rs_compat.default_val
+  (with_conn path fn (c)
+    mut out = Set {}
+    for chunk in ids.chunks 500
+      mut marks = ((1..=chunk.length) |> map (fn (i) = "?$i")).join ","
+      mut st = (c.prepare "SELECT id FROM messages WHERE id IN ($marks) AND partial = 0").map_err (fn (e) = e)?
+      out.extend ((st.query_map (rusqlite_params_from_iter chunk) (fn (r) = r.get 0)).map_err (fn (e) = e)?).flatten
+    Ok out).unwrap_or_default
+
+## Messages by id, in the order given.
+# rs:mailstore.rs:1122
+def by_ids ids:Array[i64] -> Array[Message]
+  mut path = db_path
+  if not path.exists or ids.is_empty
+    return []
+  (with_conn path fn (c)
+    mut marks = ((1..=ids.length) |> map (fn (i) = "?$i")).join ","
+    mut sql = "SELECT $ROW_COLS FROM messages WHERE id IN ($marks)"
+    mut st = (c.prepare sql).map_err (fn (e) = e)?
+    mut found = (st.query_map (rusqlite_params_from_iter ids) row_message).map_err (fn (e) = e)?
+    mut list: Array[Message] = found |> filter_map Result_ok
+    drop st
+    colors_of c list
+    mut at = ids.enumerate |> map (fn (i, id) = [id, i])
+    list.sort_by_key (fn (m) = (at.get m.id) ?? 9223372036854775807)
+    Ok list).unwrap_or_default
+
+## The ids of the messages `filter` matches, in `order`.
+# rs:mailstore.rs:1143
+def row_ids filter:String args:Array[Arg] order:String -> Array[i64]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut sql = "SELECT id FROM messages INDEXED BY messages_for_list WHERE $filter ORDER BY $order"
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut rows = (st.query_map (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    Ok (rows |> filter_map Result_ok)).unwrap_or_default
+
+## Message `id`'s conversation (folder, thread key).
+# rs:mailstore.rs:1158
+def conv_of id:i64 -> Option[Array[String]]
+  mut path = db_path
+  if not path.exists
+    return None
+  (with_conn path (fn (c) = (c.query_row "SELECT folder, tk FROM msg_threads WHERE id = ?1" (params_macro id) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e))).ok
+
+## The messages of one conversation in one folder, newest first.
+# rs:mailstore.rs:1168
+def conv_messages folder:String tkey:String -> Array[Message]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut sql = "SELECT $ROW_COLS FROM messages WHERE id IN (SELECT id FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = ?1 AND tk = ?2)\n             ORDER BY date DESC, id DESC"
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut found = (st.query_map (params_macro folder tkey) row_message).map_err (fn (e) = e)?
+    mut list: Array[Message] = found |> filter_map Result_ok
+    drop st
+    colors_of c list
+    Ok list).unwrap_or_default
+
+## The text, formatted text and invitation of one message.
+## A message's mailing-list headers, when kept: Some("") for mail known not
+## to be from a list, None when not known. `synced`: the message came in by
+## a server check (whose headers are kept as they arrive).
+# rs:mailstore.rs:1192
+def list_heads id:i64 synced:bool -> Option[String]
+  list_heads_at db_path id synced
+
+# rs:mailstore.rs:1196
+def list_heads_at path:Path id:i64 synced:bool -> Option[String]
+  if not path.exists
+    return None
+  (with_conn path fn (c)
+    _if37 = c.query_row "SELECT heads FROM list_heads WHERE id = ?1" (params_macro id) (fn (r) = r.get 0)
+    if _if37.is_some
+      mut h = _if37.unwrap
+      return Ok (Some h)
+    mut after = (c.query_row "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'list_heads_after'" [] (fn (r) = r.get 0)) ?? 9223372036854775807
+    Ok (rs_compat.if_else (synced and (id > after)) (Some "") None)).ok.flatten
+
+## Keeps a message's mailing-list headers (read later from its source).
+# rs:mailstore.rs:1213
+def keep_list_heads id:i64 heads:String -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  with_conn path (fn (c) = (c.execute "INSERT OR REPLACE INTO list_heads(id, heads) VALUES(?1, ?2)" (params_macro id heads)).map_err (fn (e) = e))
+
+## The junk filter as saved (junk_tokens; message counts in meta).
+# rs:mailstore.rs:1222
+def junk_model -> Option[Model]
+  mut path = db_path
+  if not path.exists
+    return None
+  (with_conn path fn (c)
+    mut n = fn (k) = (c.query_row "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1" (params_macro k) (fn (r) = r.get 0)) ?? 0
+    mut m = crate_junk_Model { spam_docs: (n "junk_spam_docs"), ham_docs: (n "junk_ham_docs") }
+    mut st = (c.prepare "SELECT token, spam, ham FROM junk_tokens").map_err (fn (e) = e)?
+    mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?])).map_err (fn (e) = e)?
+    for _for38 in rows.flatten
+      mut t = _for38[0]
+      mut a = _for38[1]
+      mut b = _for38[2]
+      m.counts.insert t [a, b]
+    Ok m).ok
+
+## Saves the junk filter: the tokens a lesson touched, the counts, and which
+## way each message was learned (id → junk?).
+# rs:mailstore.rs:1242
+def save_junk model:Model touched:Array[String] learned:Array[Tuple[i64, Option[bool]]] -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  with_conn path fn (c)
+    mut tx = c.transaction.map_err (fn (e) = e)?
+    if true
+      mut put = (tx.prepare_cached "INSERT OR REPLACE INTO junk_tokens(token, spam, ham) VALUES(?1, ?2, ?3)").map_err (fn (e) = e)?
+      mut drop = (tx.prepare_cached "DELETE FROM junk_tokens WHERE token = ?1").map_err (fn (e) = e)?
+      for t in touched
+        _m39 = model.counts.get t
+        match _m39
+          Some ->
+            _mb40 = _m39.unwrap
+            mut a = _mb40[0]
+            mut b = _mb40[1]
+            if (a + b) > 0
+              put.execute (params_macro t a b)
+          _ -> drop.execute (params_macro t)
+        .
+        map_err (fn (e) = e)?
+      mut learn = (tx.prepare_cached "INSERT OR REPLACE INTO junk_learned(id, spam) VALUES(?1, ?2)").map_err (fn (e) = e)?
+      mut unlearn = (tx.prepare_cached "DELETE FROM junk_learned WHERE id = ?1").map_err (fn (e) = e)?
+      for _for41 in learned
+        mut id = _for41[0]
+        mut way = _for41[1]
+        _m42 = way
+        match _m42
+          Some ->
+            mut spam = _m42.unwrap
+            learn.execute (params_macro id spam)
+          None -> unlearn.execute (params_macro id)
+        .
+        map_err (fn (e) = e)?
+      mut meta = (tx.prepare_cached "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, ?2)").map_err (fn (e) = e)?
+      (meta.execute (params_macro "junk_spam_docs" model.spam_docs)).map_err (fn (e) = e)?
+      (meta.execute (params_macro "junk_ham_docs" model.ham_docs)).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)
+
+## Which way the filter learned these messages (id → junk?).
+# rs:mailstore.rs:1277
+def junk_learned ids:Array[i64] -> Map[i64, bool]
+  mut path = db_path
+  if not path.exists or ids.is_empty
+    return Dict {}
+  (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT spam FROM junk_learned WHERE id = ?1").map_err (fn (e) = e)?
+    Ok (ids |> filter_map (fn (id) = (st.query_row (params_macro id) (fn (r) = r.get 0)).ok |> map (fn (b) = [id, b])))).unwrap_or_default
+
+## Messages to learn from at first: (id, from a junk mailbox?) — every one
+## in Junk / Spam, and up to `good` from the inboxes (the newest, and some
+## from across the years).
+# rs:mailstore.rs:1292
+def junk_examples junk_folders:Array[String] inbox_folders:Array[String] good:i64 -> Array[Tuple[i64, bool]]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut out = []
+    for f in junk_folders
+      mut st = (c.prepare_cached "SELECT id FROM messages WHERE folder = ?1").map_err (fn (e) = e)?
+      out.extend (((st.query_map (params_macro f) (fn (r) = r.get 0)).map_err (fn (e) = e)?).flatten |> map (fn (id) = [id, true]))
+    mut each = (good / 2).rs_compat.max_i64 1
+    for f in inbox_folders
+      mut st = (c.prepare_cached "SELECT id FROM (SELECT id FROM messages WHERE folder = ?1 ORDER BY date DESC LIMIT ?2)\n                     UNION SELECT id FROM (SELECT id FROM messages WHERE folder = ?1 AND id % 17 = 3 LIMIT ?2)").map_err (fn (e) = e)?
+      out.extend (((st.query_map (params_macro f each) (fn (r) = r.get 0)).map_err (fn (e) = e)?).flatten |> map (fn (id) = [id, false]))
+    Ok out).unwrap_or_default
+
+## A message as `signin_codes` reads it.
+# rs:mailstore.rs:1321
+struct RecentMessage
+  date: i64
+  from_name: String
+  from_email: String
+  subject: String
+  body: String
+  html: String
+
+def RecentMessage_default -> RecentMessage
+  RecentMessage
+    date: 0
+    from_name: ""
+    from_email: ""
+    subject: ""
+    body: ""
+    html: ""
+
+## Messages (any folder) that arrived at or after `since`, newest first.
+# rs:mailstore.rs:1331
+def recent_messages since:i64 limit:i64 -> Array[RecentMessage]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut st = (c.prepare "SELECT date, from_name, from_email, subject, body, html FROM messages\n                 WHERE date >= ?1 ORDER BY date DESC LIMIT ?2").map_err (fn (e) = e)?
+    mut rows = (st.query_map (params_macro since limit) fn (r)
+      Ok (RecentMessage
+        date: (r.get 0?)
+        from_name: (r.get 1?)
+        from_email: (r.get 2?)
+        subject: (r.get 3?)
+        body: (r.get 4?)
+        html: (r.get 5?))).map_err (fn (e) = e)?
+    Ok (rows |> filter_map Result_ok)).unwrap_or_default
+
+# rs:mailstore.rs:1360
+def text id:i64 -> Option[Array[String]]
+  text_at db_path id
+
+# rs:mailstore.rs:1364
+def text_at path:Path id:i64 -> Option[Array[String]]
+  if not path.exists
+    return None
+  (with_conn path (fn (c) = (c.query_row "SELECT body, html, invite FROM messages WHERE id = ?1" (params_macro id) (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?])).map_err (fn (e) = e))).ok
+
+## The messages whose subject, people or text contain every word of `query`
+## (words starting with what's typed). None when there's no database (or the
+## query has no words).
+# rs:mailstore.rs:1378
+def search query:String -> Option[Array[i64]]
+  search_at db_path query
+
+# rs:mailstore.rs:1382
+def search_at path:Path query:String -> Option[Array[i64]]
+  if not path.exists
+    return None
+  mut words = ((query.split (fn (c) = not c.is_alphanumeric)) |> filter (fn (w) = not w.is_empty)) |> map (fn (w) = "\"" + (w.replace ["\"", ""]) + "\"*")
+  if words.is_empty
+    return None
+  (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT rowid FROM search WHERE search MATCH ?1").map_err (fn (e) = e)?
+    mut ids = (st.query_map (params_macro (words.join " ")) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    Ok (ids |> filter_map Result_ok)).ok
+
+## Tells whether a message's header fields changed since it was last saved.
+## (Its text is written whenever it's in memory: it's only there between
+## arriving and being saved.)
+# rs:mailstore.rs:1405
+def fingerprint m:Message -> i64
+  mut h = rs_compat.default_new
+  [m.id, m.folder, m.source, m.uid, m.date, m.from_name, m.from_email, m.to, m.cc, m.subject].hash h
+  [m.read, m.flagged, m.attachments, m.raw_ref, m.remind_at, m.message_id, m.partial, m.in_reply_to, m.references, m.reply_to, m.preview].hash h
+  m.flag_color.hash h
+  h.finish
+
+## Whether the tracking holds this message as it is now (it was saved so).
+# rs:mailstore.rs:1414
+def saved_fingerprint_matches m:Message -> bool
+  SAVED.lock.unwrap.as_ref.and_then (fn (s) = s.get m.id) == Some (fingerprint m)
+
+## Whether a message carries its text in memory (to be written, then dropped).
+# rs:mailstore.rs:1419
+def has_text m:Message -> bool
+  (not m.body.is_empty or not m.html.is_empty) or not m.invite.is_empty
+
+## What the message list needs (and the order of the index that holds it).
+# rs:mailstore.rs:1424
+def LIST_COLUMNS -> String
+  "date, id, folder, source, uid, from_name, from_email, to_addr, cc, subject, preview, read, flagged, \\n                            attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to"
+# rs:mailstore.rs:1426
+def load_from path:Path -> Result[Array[Message], String]
+  mut c = open_at path?
+  mut st = (c.prepare "SELECT id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview,\n                    read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to\n             FROM messages INDEXED BY messages_for_list ORDER BY date").map_err (fn (e) = e)?
+  mut rows = (st.query_map [] fn (r)
+    mut attachments = r.get 13?
+    Ok (Message
+      id: (r.get 0?)
+      folder: (r.get 1?)
+      source: (r.get 2?)
+      uid: (r.get 3?)
+      date: (r.get 4?)
+      from_name: (r.get 5?)
+      from_email: (r.get 6?)
+      to: (r.get 7?)
+      cc: (r.get 8?)
+      subject: (r.get 9?)
+      preview: (r.get 10?)
+      read: (r.get 11?)
+      flagged: (r.get 12?)
+      attachments: (serde_json_from_str attachments).unwrap_or_default
+      raw_ref: (r.get 14?)
+      remind_at: (r.get 15?)
+      message_id: (r.get 16?)
+      partial: (r.get 17?)
+      in_reply_to: (r.get 18?)
+      references: (r.get 19?)
+      reply_to: (r.get 20?))).map_err (fn (e) = e)?
+  mut all: Array[Message] = rows |> filter_map Result_ok
+  mut colors: Map[i64, i64] = Dict {}
+  mut st = (c.prepare "SELECT id, color FROM flag_colors").map_err (fn (e) = e)?
+  for r in ((st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?).flatten
+    colors.insert r[0] (r[1].rs_compat.clamp_i64 0 6)
+  for _m in all.iter_mut |> filter (fn (m) = m.flagged)
+    mut m = _m
+    m.flag_color = (colors.get m.id) ?? 0
+  Ok all
+
+# rs:mailstore.rs:1477
+def save_to path:Path messages:Array[Message] inout saved:Map[i64, i64] -> Result[Array[i64], String]
+  mut now = messages |> map (fn (m) = [m.id, fingerprint m])
+  mut changed = messages |> filter (fn (m) = (has_text m or not m.list_heads.is_empty) or (saved.get m.id != now.get m.id))
+  mut gone = saved.keys |> filter (fn (id) = not (now.contains_key id))
+  if changed.is_empty and gone.is_empty
+    return Ok []
+  with_conn path fn (c)
+    mut tx = c.transaction.map_err (fn (e) = e)?
+    if true
+      mut full = (tx.prepare_cached "INSERT OR REPLACE INTO messages(id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, body, html,\n                         invite, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to, preview, flag_color)\n                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)").map_err (fn (e) = e)?
+      mut head = (tx.prepare_cached "INSERT INTO messages(id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject,\n                         read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to, preview, flag_color)\n                     VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)\n                     ON CONFLICT(id) DO UPDATE SET folder = excluded.folder, source = excluded.source, uid = excluded.uid,\n                         date = excluded.date, from_name = excluded.from_name, from_email = excluded.from_email,\n                         to_addr = excluded.to_addr, cc = excluded.cc, subject = excluded.subject, read = excluded.read,\n                         flagged = excluded.flagged, attachments = excluded.attachments, raw_ref = excluded.raw_ref,\n                         remind_at = excluded.remind_at, message_id = excluded.message_id, partial = excluded.partial,\n                         in_reply_to = excluded.in_reply_to, refs = excluded.refs, reply_to = excluded.reply_to, flag_color = excluded.flag_color,\n                         preview = CASE WHEN excluded.preview <> '' THEN excluded.preview ELSE messages.preview END").map_err (fn (e) = e)?
+      mut unindex = (tx.prepare_cached "DELETE FROM search WHERE rowid = ?1").map_err (fn (e) = e)?
+      mut index = (tx.prepare_cached "INSERT INTO search(rowid, subject, people, body) VALUES(?1, ?2, ?3, ?4)").map_err (fn (e) = e)?
+      for m in changed
+        mut attachments = (serde_json_to_string m.attachments).unwrap_or_else (fn (_) = "[]")
+        mut fresh = not (saved.contains_key m.id)
+        if has_text m
+          mut preview = rs_compat.if_else m.preview.is_empty (crate_data_preview_from m.body m.html) m.preview
+          (full.execute (params_macro m.id m.folder m.source m.uid m.date m.from_name m.from_email m.to m.cc m.subject m.body m.html m.invite m.read m.flagged attachments m.raw_ref m.remind_at m.message_id m.partial m.in_reply_to m.references m.reply_to preview m.flag_color)).map_err (fn (e) = e)?
+          (unindex.execute (params_macro m.id)).map_err (fn (e) = e)?
+          (index.execute (params_macro m.id m.subject (people m) m.body)).map_err (fn (e) = e)?
+        else
+          (head.execute (params_macro m.id m.folder m.source m.uid m.date m.from_name m.from_email m.to m.cc m.subject m.read m.flagged attachments m.raw_ref m.remind_at m.message_id m.partial m.in_reply_to m.references m.reply_to m.preview m.flag_color)).map_err (fn (e) = e)?
+          if fresh
+            (index.execute (params_macro m.id m.subject (people m) "")).map_err (fn (e) = e)?
+      mut color = (tx.prepare_cached "INSERT OR REPLACE INTO flag_colors(id, color) VALUES(?1, ?2)").map_err (fn (e) = e)?
+      mut uncolor = (tx.prepare_cached "DELETE FROM flag_colors WHERE id = ?1").map_err (fn (e) = e)?
+      for m in changed
+        if m.flagged and (m.flag_color != 0)
+          (color.execute (params_macro m.id m.flag_color)).map_err (fn (e) = e)?
+        else
+          (uncolor.execute (params_macro m.id)).map_err (fn (e) = e)?
+      mut heads = (tx.prepare_cached "INSERT OR REPLACE INTO list_heads(id, heads) VALUES(?1, ?2)").map_err (fn (e) = e)?
+      for m in changed |> filter (fn (m) = not m.list_heads.is_empty)
+        (heads.execute (params_macro m.id m.list_heads)).map_err (fn (e) = e)?
+      mut unhead = (tx.prepare_cached "DELETE FROM list_heads WHERE id = ?1").map_err (fn (e) = e)?
+      mut del = (tx.prepare_cached "DELETE FROM messages WHERE id = ?1").map_err (fn (e) = e)?
+      for id in gone
+        (del.execute (params_macro id)).map_err (fn (e) = e)?
+        (unindex.execute (params_macro id)).map_err (fn (e) = e)?
+        (uncolor.execute (params_macro id)).map_err (fn (e) = e)?
+        (unhead.execute (params_macro id)).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)?
+  saved = now
+  Ok gone
+
+# rs:mailstore.rs:1565
+def save_for_test path:Path messages:Array[Message] inout saved:Map[i64, i64] -> i64
+  (save_to path messages saved).unwrap
+
+## Reads every message (at start-up).
+# rs:mailstore.rs:1570
+def load -> Array[Message]
+  mut _t = crate_Timed_new "reading the message list"
+  mut list = (load_from db_path).unwrap_or_default
+  mut _t = crate_Timed_new "noting what's saved"
+  SAVED.lock.unwrap = Some (list |> map (fn (m) = [m.id, fingerprint m]))
+  list
+
+## What's noted as saved (see `is_tracked`), copied: a save on another thread
+## takes it on the window's thread together with the messages it writes, so
+## the two agree (a message read into memory after them isn't taken for one
+## deleted).
+# rs:mailstore.rs:1584
+def saved_snapshot -> Map[i64, i64]
+  SAVED.lock.unwrap.unwrap_or_default
+
+# rs:mailstore.rs:1592
+def SAVING -> Array[i64]
+  rs_compat.mutex_new [0, 0]
+# rs:mailstore.rs:1593
+def SAVED_CV -> Condvar
+  rs_compat.default_new
+## A save is asked for (on the window's thread, before handing it on).
+# rs:mailstore.rs:1596
+def save_started -> i64
+  SAVING.lock.unwrap[0] += 1
+
+## That save is done (written or not).
+# rs:mailstore.rs:1601
+def save_finished -> i64
+  mut n = SAVING.lock.unwrap
+  n[0] = n[0].rs_compat.saturating_sub 1
+  SAVED_CV.notify_all
+
+## A save's writing starts / ends (`Db::save_job`, `SaveJob::run`).
+# rs:mailstore.rs:1608
+def writing_started -> i64
+  SAVING.lock.unwrap[1] += 1
+
+# rs:mailstore.rs:1611
+def writing_finished -> i64
+  mut n = SAVING.lock.unwrap
+  n[1] = n[1].rs_compat.saturating_sub 1
+  SAVED_CV.notify_all
+
+# rs:mailstore.rs:1617
+def wait_while busy:Any -> i64
+  mut deadline = now + from_secs 30
+  mut n = SAVING.lock.unwrap
+  while busy n
+    mut left = deadline.saturating_duration_since now
+    if left.is_zero
+      break
+    n = (SAVED_CV.wait_timeout n left).unwrap[0]
+
+## Background readers of the list: wait for saves asked for (changes the
+## window made, a message just deleted say, are in the database after
+## them). At most 30 s, then it reads what's there.
+# rs:mailstore.rs:1632
+def wait_for_saves -> i64
+  wait_while (fn (n) = n[0] > 0)
+
+## A save on the window's own thread (Almanac quitting): waits for one
+## writing now, so an older copy isn't written over its newer one. (Not for
+## those still waiting: they'd only start on the window's thread.)
+# rs:mailstore.rs:1639
+def wait_for_writes -> i64
+  wait_while (fn (n) = n[1] > 0)
+
+## Writes what changed since the last save; deleted messages also lose
+## their attachment files.
+# rs:mailstore.rs:1645
+def save messages:Array[Message] -> bool
+  save_with messages saved_snapshot
+
+## `save`, against `before` (from `saved_snapshot`, taken with the messages).
+## The tracking isn't locked while it writes (the window's thread reads it
+## on every lookup): what this save changed in it is applied afterwards.
+# rs:mailstore.rs:1652
+def save_with messages:Array[Message] before:Map[i64, i64] -> bool
+  if messages.is_empty and (before.length > 1000)
+    print "almanac: not saving an empty mailbox over ${before.length} messages"
+    return false
+  mut after = before
+  _m43 = save_to db_path messages after
+  match _m43
+    Ok ->
+      mut gone = _m43.unwrap
+      if true
+        mut guard = SAVED.lock.unwrap
+        mut live = guard.get_or_insert_with (Dict {})
+        for _for44 in after
+          mut id = _for44[0]
+          mut fp = _for44[1]
+          if before.get id != Some fp
+            live.insert id fp
+        for id in before.keys |> filter (fn (id) = not (after.contains_key id))
+          live.remove id
+      mut state = STATE.lock.unwrap
+      mut state = state.get_or_insert_with (Dict {})
+      for id in gone
+        state.remove id
+      for m in messages
+        state.insert m.id [m.folder, m.read, m.flagged]
+      for id in gone
+        remove_dir_all (attachment_dir id)
+      SAVES.fetch_add 1 0
+      true
+    Err ->
+      mut e = _m43.unwrap
+      print "almanac: couldn't save mail: $e"
+      false
+
+## The list's columns, in the order `row_message` reads them.
+# rs:mailstore.rs:1703
+def ROW_COLS -> String
+  "id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, \\n                        read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to"
+# rs:mailstore.rs:1705
+def row_message r:Row -> Result[Message]
+  mut attachments = r.get 13?
+  Ok (Message
+    id: (r.get 0?)
+    folder: (r.get 1?)
+    source: (r.get 2?)
+    uid: (r.get 3?)
+    date: (r.get 4?)
+    from_name: (r.get 5?)
+    from_email: (r.get 6?)
+    to: (r.get 7?)
+    cc: (r.get 8?)
+    subject: (r.get 9?)
+    preview: (r.get 10?)
+    read: (r.get 11?)
+    flagged: (r.get 12?)
+    attachments: (serde_json_from_str attachments).unwrap_or_default
+    raw_ref: (r.get 14?)
+    remind_at: (r.get 15?)
+    message_id: (r.get 16?)
+    partial: (r.get 17?)
+    in_reply_to: (r.get 18?)
+    references: (r.get 19?)
+    reply_to: (r.get 20?))
+
+## A value for a query's `?` (text or a number).
+# type Arg = Value
+## Flag colours of the given messages (those not red).
+# rs:mailstore.rs:1737
+def colors_of c:Connection inout msgs:Array[Message] -> i64
+  if not (msgs.any (fn (m) = m.flagged))
+    return 0
+  _opt45 = c.prepare_cached "SELECT color FROM flag_colors WHERE id = ?1"
+  if _opt45.is_none
+    return 0
+  mut st = _opt45.unwrap
+  for _m in msgs.iter_mut |> filter (fn (m) = m.flagged)
+    mut m = _m
+    m.flag_color = ((st.query_row (params_macro m.id) (fn (r) = r.get 0)) |> map (fn (c) = c.rs_compat.clamp_i64 0 6)) ?? 0
+
+## A page of messages: those matching `filter` (SQL over the list's columns,
+## with `args` for its ?1, ?2…), in `order`.
+# rs:mailstore.rs:1749
+def rows filter:String args:Array[Arg] order:String limit:i64 offset:i64 -> Array[Message]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut sql = "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE $filter ORDER BY $order LIMIT $limit OFFSET $offset"
+    mut st = (c.prepare_cached sql).map_err (fn (e) = e)?
+    mut found = (st.query_map (rusqlite_params_from_iter args) row_message).map_err (fn (e) = e)?
+    mut list: Array[Message] = found |> filter_map Result_ok
+    drop st
+    colors_of c list
+    Ok list).unwrap_or_default
+
+## How many messages match `filter`.
+# rs:mailstore.rs:1767
+def count filter:String args:Array[Arg] -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  (with_conn path fn (c)
+    mut sql = "SELECT COUNT(*) FROM messages INDEXED BY messages_for_list WHERE $filter"
+    (c.query_row sql (rusqlite_params_from_iter args) (fn (r) = r.get 0)).map_err (fn (e) = e)) ?? 0
+
+## One message (its list fields; the text is read with `text`).
+# rs:mailstore.rs:1780
+def by_id id:i64 -> Option[Message]
+  mut path = db_path
+  if not path.exists
+    return None
+  (with_conn path fn (c)
+    mut date = (c.query_row "SELECT date FROM messages WHERE id = ?1" (params_macro id) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    mut sql = "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE date = ?1 AND id = ?2"
+    mut m = (c.query_row sql (params_macro date id) row_message).map_err (fn (e) = e)?
+    colors_of c (from_mut m)
+    Ok m).ok
+
+## Rows moved into `folder` by Almanac whose server number isn't known yet
+## (uid 0), for a message just found there on the server: removed.
+# rs:mailstore.rs:1798
+def drop_stand_ins source:String folder:String message_id:String -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  with_conn path fn (c)
+    mut st = (c.prepare "SELECT id FROM messages WHERE source = ?1 AND folder = ?2 AND message_id = ?3 AND uid = 0").map_err (fn (e) = e)?
+    mut rows = (st.query_map (params_macro source folder message_id) (fn (r) = r.get 0)).map_err (fn (e) = e)?
+    mut ids = rows |> filter_map Result_ok
+    for id in ids
+      c.execute "DELETE FROM search WHERE rowid = ?1" (params_macro id)
+      (c.execute "DELETE FROM messages WHERE id = ?1" (params_macro id)).map_err (fn (e) = e)?
+    Ok 
+
+## The message on the server at (source, folder, uid), if it's here.
+# rs:mailstore.rs:1818
+def id_at source:String folder:String uid:i64 -> Option[i64]
+  mut path = db_path
+  if not path.exists
+    return None
+  (with_conn path (fn (c) = (c.query_row "SELECT id FROM messages WHERE source = ?1 AND folder = ?2 AND uid = ?3" (params_macro source folder uid) (fn (r) = r.get 0)).map_err (fn (e) = e))).ok
+
+## Each folder's server UIDs of a live account's messages here.
+## A folder's messages here by their UID on the server (UID → id).
+# rs:mailstore.rs:1832
+def folder_uid_ids source:String folder:String -> Map[i64, i64]
+  mut path = db_path
+  if not path.exists
+    return Dict {}
+  (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT uid, id FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid > 0").map_err (fn (e) = e)?
+    mut rows = (st.query_map (params_macro source folder) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    Ok rows.flatten).unwrap_or_default
+
+# rs:mailstore.rs:1845
+def known_uids source:String -> Map[String, Array[i64]]
+  wait_for_saves
+  mut path = db_path
+  mut out: Map[String, Array[i64]] = Dict {}
+  if not path.exists
+    return out
+  with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT folder, uid FROM messages WHERE source = ?1 AND uid > 0").map_err (fn (e) = e)?
+    mut rows = (st.query_map (params_macro source) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    for _for46 in rows.flatten
+      mut f = _for46[0]
+      mut u = _for46[1]
+      (out.entry f).or_default.push u
+    Ok 
+  out
+
+## Message counts by folder: (folder, read, flagged) → how many.
+## Each folder's (all, unread, flagged) counts, from the table the database
+## keeps (see open_at).
+# rs:mailstore.rs:1866
+def folder_counts -> Array[Tuple[String, i64, i64, i64]]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT folder, total, unread, flagged FROM folder_counts WHERE total > 0").map_err (fn (e) = e)?
+    mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?, r.get 3?])).map_err (fn (e) = e)?
+    Ok (rows |> filter_map Result_ok)).unwrap_or_default
+
+## Flagged messages that have a colour other than red: (folder, colour).
+# rs:mailstore.rs:1880
+def colored_flags -> Array[Tuple[String, i64]]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT (SELECT folder FROM messages WHERE id = f.id), f.color FROM flag_colors f WHERE (SELECT flagged FROM messages WHERE id = f.id) = 1").map_err (fn (e) = e)?
+    mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, (r.get 1?).rs_compat.clamp_i64 0 6])).map_err (fn (e) = e)?
+    Ok (rows |> filter_map Result_ok)).unwrap_or_default
+
+## The full-text search's words for a query ("" when it has none).
+# rs:mailstore.rs:1896
+def match_expr query:String -> String
+  (((query.split (fn (c) = not c.is_alphanumeric)) |> filter (fn (w) = not w.is_empty)) |> map (fn (w) = "\"" + (w.replace ["\"", ""]) + "\"*")).join " "
+
+## The full-text words for a search of mailboxes typed a letter at a time:
+## as `match_expr`, but a single letter beside longer words is left out until
+## it's more ("meeting t": every word starting with t took half a second, to
+## narrow what "meeting" found to almost the same).
+# rs:mailstore.rs:1909
+def search_expr query:String -> String
+  mut words = (query.split (fn (c) = not c.is_alphanumeric)) |> filter (fn (w) = not w.is_empty)
+  mut longer = words.any (fn (w) = w.rs_compat.str_chars.count > 1)
+  ((words |> filter (fn (w) = not longer or (w.rs_compat.str_chars.count > 1))) |> map (fn (w) = "\"" + (w.replace ["\"", ""]) + "\"*")).join " "
+
+## Read / flagged changes found on the server, for messages not in memory:
+## written straight to the database.
+# rs:mailstore.rs:1922
+def update_flags source:String changes:Array[Tuple[String, i64, bool, bool, i64]] -> i64
+  mut path = db_path
+  if changes.is_empty or not path.exists
+    return 0
+  with_conn path fn (c)
+    mut tx = c.transaction.map_err (fn (e) = e)?
+    if true
+      mut find = (tx.prepare_cached "SELECT id, read, flagged FROM messages WHERE source = ?1 AND folder = ?2 AND uid = ?3").map_err (fn (e) = e)?
+      mut set = (tx.prepare_cached "UPDATE messages SET read = ?2, flagged = ?3 WHERE id = ?1").map_err (fn (e) = e)?
+      mut color = (tx.prepare_cached "INSERT OR REPLACE INTO flag_colors(id, color) VALUES(?1, ?2)").map_err (fn (e) = e)?
+      mut uncolor = (tx.prepare_cached "DELETE FROM flag_colors WHERE id = ?1").map_err (fn (e) = e)?
+      for _for47 in changes
+        mut folder = _for47[0]
+        mut uid = _for47[1]
+        mut read = _for47[2]
+        mut flagged = _for47[3]
+        mut c = _for47[4]
+        _opt48 = find.query_row (params_macro source folder uid) (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?])
+        if _opt48.is_none
+          continue
+        _tu49 = _opt48.unwrap
+        mut id = _tu49[0]
+        mut was_read = _tu49[1]
+        mut was_flagged = _tu49[2]
+        if (was_read != read) or (was_flagged != flagged)
+          (set.execute (params_macro id read flagged)).map_err (fn (e) = e)?
+        if not flagged or (c == 0)
+          (uncolor.execute (params_macro id)).map_err (fn (e) = e)?
+        elif c != crate_data_NO_COLOR
+          (color.execute (params_macro id c)).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)
+
+## One message marked read or unread in the database (by its id).
+# rs:mailstore.rs:1953
+def set_read_by_id id:i64 read:bool -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  with_conn path fn (c)
+    (c.execute "UPDATE messages SET read = ?2 WHERE id = ?1 AND read <> ?2" (params_macro id read)).map_err (fn (e) = e)?
+    Ok 
+
+## Messages gone from the server (or from a mailbox or account that's gone),
+## for those not in memory: deleted from the database with their attachments.
+## `which` picks them: (folder, uid) pairs of `source`, or every message of
+## `source` outside the `keep` folders, or all of `source`.
+# rs:mailstore.rs:1968
+enum Gone
+  Uids(Array[Tuple[String, i64]])
+  FoldersNotIn(Array[String])
+  All
+
+# rs:mailstore.rs:1973
+def remove source:String which:Gone -> Array[i64]
+  mut path = db_path
+  if not path.exists
+    return []
+  mut ids = (with_conn path fn (c)
+    mut ids = []
+    _m50 = which
+    match _m50
+      Gone.Uids(list) ->
+        mut st = (c.prepare_cached "SELECT id FROM messages WHERE source = ?1 AND folder = ?2 AND uid = ?3").map_err (fn (e) = e)?
+        for _for51 in list
+          mut f = _for51[0]
+          mut u = _for51[1]
+          _if52 = st.query_row (params_macro source f u) (fn (r) = r.get 0)
+          if _if52.is_some
+            mut id = _if52.unwrap
+            ids.push id
+      Gone.FoldersNotIn(keep) ->
+        mut st = (c.prepare_cached "SELECT folder FROM folder_counts WHERE substr(folder, 1, length(?1) + 1) = ?1 || ':' AND total > 0").map_err (fn (e) = e)?
+        mut folders = ((st.query_map (params_macro source) (fn (r) = r.get 0)).map_err (fn (e) = e)?) |> filter_map Result_ok
+        mut of = (c.prepare_cached "SELECT id FROM messages WHERE source = ?1 AND folder = ?2").map_err (fn (e) = e)?
+        for f in folders |> filter (fn (f) = not (keep.contains f))
+          ids.extend (((of.query_map (params_macro source f) (fn (r) = r.get 0)).map_err (fn (e) = e)?) |> filter_map Result_ok)
+      Gone.All ->
+        mut st = (c.prepare_cached "SELECT id FROM messages WHERE source = ?1").map_err (fn (e) = e)?
+        ids.extend (((st.query_map (params_macro source) (fn (r) = r.get 0)).map_err (fn (e) = e)?) |> filter_map Result_ok)
+    if ids.is_empty
+      return Ok ids
+    mut tx = c.transaction.map_err (fn (e) = e)?
+    if true
+      mut del = (tx.prepare_cached "DELETE FROM messages WHERE id = ?1").map_err (fn (e) = e)?
+      mut unindex = (tx.prepare_cached "DELETE FROM search WHERE rowid = ?1").map_err (fn (e) = e)?
+      mut uncolor = (tx.prepare_cached "DELETE FROM flag_colors WHERE id = ?1").map_err (fn (e) = e)?
+      for id in ids
+        (del.execute (params_macro id)).map_err (fn (e) = e)?
+        (unindex.execute (params_macro id)).map_err (fn (e) = e)?
+        (uncolor.execute (params_macro id)).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)?
+    Ok ids).unwrap_or_default
+  _if53 = SAVED.lock.unwrap.as_mut
+  if _if53.is_some
+    mut saved = _if53.unwrap
+    for id in ids
+      saved.remove id
+  for id in ids
+    remove_dir_all (attachment_dir id)
+  ids
+
+## A message read from the database into memory (to be changed): noted as
+## saved, so only real changes are written back.
+# rs:mailstore.rs:2034
+def note_loaded m:Message -> i64
+  (SAVED.lock.unwrap.get_or_insert_with (Dict {})).insert m.id (fingerprint m)
+  (STATE.lock.unwrap.get_or_insert_with (Dict {})).insert m.id [m.folder, m.read, m.flagged]
+
+## Whether a message is tracked (read into memory, or saved from it, and not
+## let go since): one not in memory any more is waiting to be deleted.
+# rs:mailstore.rs:2041
+def is_tracked id:i64 -> bool
+  SAVED.lock.unwrap.as_ref.is_some_and (fn (s) = s.contains_key id)
+
+## Every tracked message (see `is_tracked`).
+# rs:mailstore.rs:2046
+def tracked_ids -> Array[i64]
+  (SAVED.lock.unwrap.as_ref |> map (fn (s) = s.keys)).unwrap_or_default
+
+## A tracked message's folder, read and flagged as saved.
+# rs:mailstore.rs:2051
+def saved_state id:i64 -> Option[Tuple[String, bool, bool]]
+  STATE.lock.unwrap.as_ref.and_then (fn (s) = s.get id)
+
+## Downloaded text stored straight into the database, on the download's own
+## thread (handed to the window's thread, 100 messages and ~10 MB at a time
+## froze the window while it was saved). Only messages still waiting for it
+## are filled. Returns the ids filled.
+# rs:mailstore.rs:2059
+def store_texts texts:Array[Text] -> Array[i64]
+  mut path = db_path
+  if not path.exists or texts.is_empty
+    return []
+  mut _t = crate_Timed_new "storing downloaded text"
+  (with_conn path fn (c)
+    mut tx = c.transaction.map_err (fn (e) = e)?
+    mut done = []
+    if true
+      mut old = (tx.prepare_cached "SELECT attachments FROM messages WHERE id = ?1 AND partial = 1").map_err (fn (e) = e)?
+      mut set = (tx.prepare_cached "UPDATE messages SET body = ?2, html = ?3, invite = ?4, preview = ?5, attachments = ?6, partial = ?7 WHERE id = ?1").map_err (fn (e) = e)?
+      mut unindex = (tx.prepare_cached "DELETE FROM search WHERE rowid = ?1").map_err (fn (e) = e)?
+      mut index = (tx.prepare_cached "INSERT INTO search(rowid, subject, people, body)\n                     SELECT id, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc, body FROM messages WHERE id = ?1").map_err (fn (e) = e)?
+      for t in texts
+        _opt54 = old.query_row (params_macro t.id) (fn (r) = r.get 0)
+        if _opt54.is_none
+          continue
+        mut was = _opt54.unwrap
+        mut atts: Array[String] = rs_compat.if_else t.complete [] (serde_json_from_str was).unwrap_or_default
+        for a in t.attachments
+          if not (atts.contains a)
+            atts.push a
+        mut atts = (serde_json_to_string atts).unwrap_or_else (fn (_) = "[]")
+        mut preview = crate_data_fetched_preview t.body t.html
+        (set.execute (params_macro t.id t.body t.html t.invite preview atts (not t.complete))).map_err (fn (e) = e)?
+        unindex.execute (params_macro t.id)
+        (index.execute (params_macro t.id)).map_err (fn (e) = e)?
+        done.push t.id
+    tx.commit.map_err (fn (e) = e)?
+    Ok done).unwrap_or_default
+
+## Messages waiting for their text that are already here in another folder
+## (Gmail shows one message in every label it has: Inbox, All Mail, Important,
+## …), filled in from that copy instead of being downloaded again, as
+## Thunderbird does for Gmail. Returns how many were filled.
+# rs:mailstore.rs:2107
+def fill_from_copies source:String -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  mut _t = crate_Timed_new "filling in messages from their copies"
+  (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND q.preview <> '' LIMIT 1)\n                     FROM messages p INDEXED BY messages_for_list WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND p.preview = '' AND p.message_id <> ''").map_err (fn (e) = e)?
+    mut rows = (st.query_map (params_macro source) (fn (r) = Ok [r.get 0?, r.get 1?])).map_err (fn (e) = e)?
+    mut pairs = (rows |> filter_map Result_ok) |> filter_map (fn (a, b) = b |> map (fn (b) = [a, b]))
+    if pairs.is_empty
+      return Ok 0
+    mut tx = c.transaction.map_err (fn (e) = e)?
+    if true
+      mut copy = (tx.prepare_cached "UPDATE messages SET (body, html, invite, preview, attachments, partial) =\n                         (SELECT body, html, invite, preview, attachments, CASE WHEN partial = 0 AND attachments = '[]' THEN 0 ELSE 1 END\n                          FROM messages WHERE id = ?2)\n                     WHERE id = ?1").map_err (fn (e) = e)?
+      mut unindex = (tx.prepare_cached "DELETE FROM search WHERE rowid = ?1").map_err (fn (e) = e)?
+      mut index = (tx.prepare_cached "INSERT INTO search(rowid, subject, people, body)\n                     SELECT id, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc, body FROM messages WHERE id = ?1").map_err (fn (e) = e)?
+      for _for55 in pairs
+        mut to = _for55[0]
+        mut r_from = _for55[1]
+        (copy.execute (params_macro to r_from)).map_err (fn (e) = e)?
+        unindex.execute (params_macro to)
+        (index.execute (params_macro to)).map_err (fn (e) = e)?
+    tx.commit.map_err (fn (e) = e)?
+    Ok pairs.length) ?? 0
+
+## A live account's messages still waiting for their text: (id, folder, uid, date).
+# rs:mailstore.rs:2161
+def partial_ids source:String -> Array[Tuple[i64, String, i64, i64]]
+  (partial_ids_with_message_id source) |> map (fn (id, f, u, d, _) = [id, f, u, d])
+
+## The same, with each one's Message-ID (to fetch only one of its copies).
+# rs:mailstore.rs:2166
+def partial_ids_with_message_id source:String -> Array[Tuple[i64, String, i64, i64, String]]
+  mut path = db_path
+  if not path.exists
+    return []
+  (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT id, folder, uid, date, message_id FROM messages INDEXED BY messages_for_list WHERE source = ?1 AND partial = 1 AND uid > 0 AND preview = ''").map_err (fn (e) = e)?
+    mut rows = (st.query_map (params_macro source) (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?, r.get 3?, r.get 4?])).map_err (fn (e) = e)?
+    Ok (rows |> filter_map Result_ok)).unwrap_or_default
+
+## The lowest server UID held for a folder (older mail is below it).
+# rs:mailstore.rs:2182
+def lowest_uid source:String folder:String -> i64
+  mut path = db_path
+  if not path.exists
+    return 0
+  (with_conn path (fn (c) = ((c.query_row "SELECT MIN(uid) FROM messages WHERE source = ?1 AND folder = ?2 AND uid > 0" (params_macro source folder) (fn (r) = r.get 0)) |> map (fn (v) = v ?? 0)).map_err (fn (e) = e))) ?? 0
+
+## Messages by their Message-ID (a conversation's earlier messages).
+# rs:mailstore.rs:2196
+def by_message_ids ids:Array[String] -> Array[Message]
+  mut path = db_path
+  if ids.is_empty or not path.exists
+    return []
+  mut found = (with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT id FROM messages WHERE message_id IN (?1, ?2)").map_err (fn (e) = e)?
+    mut out = []
+    for mid in ids
+      mut bare = mid.trim.trim_matches ["<", ">"]
+      out.extend (((st.query_map (params_macro bare "<$bare>") (fn (r) = r.get 0)).map_err (fn (e) = e)?) |> filter_map Result_ok)
+    Ok out).unwrap_or_default
+  found |> filter_map by_id
+
+## Messages let go from memory after saving: no longer tracked (so they
+## aren't taken for deleted).
+# rs:mailstore.rs:2217
+def forget ids:Array[i64] -> i64
+  _if56 = SAVED.lock.unwrap.as_mut
+  if _if56.is_some
+    mut saved = _if56.unwrap
+    for id in ids
+      saved.remove id
+  _if57 = STATE.lock.unwrap.as_mut
+  if _if57.is_some
+    mut state = _if57.unwrap
+    for id in ids
+      state.remove id
+
+## Everyone in the mail (for address suggestions): `f` with each message's
+## folder, sender and recipients and date, newest first, up to `limit`.
+# rs:mailstore.rs:2232
+def each_person_row limit:i64 f_in:Any -> i64
+  mut f = f_in
+  mut path = db_path
+  if not path.exists
+    return 0
+  with_conn path fn (c)
+    mut st = (c.prepare_cached "SELECT folder, from_name, from_email, to_addr, cc, date FROM messages INDEXED BY messages_for_list ORDER BY date DESC LIMIT ?1").map_err (fn (e) = e)?
+    mut rows = (st.query (params_macro limit)).map_err (fn (e) = e)?
+    while true
+      _wl58 = rows.next
+      if _wl58.is_none
+        break
+      mut get = fn (i) = ((r.get_ref i).ok.and_then (fn (v) = v.ok)) ?? ""
+      f (get 0) (get 1) (get 2) (get 3) (get 4) ((r.get 5) ?? 0)
+    Ok 
+
+# --- mod tests (rs:mailstore.rs:2251) ---
+# use super::*
+# rs:mailstore.rs:2255
+def saves_only_changes_and_reads_back -> i64
+  mut dir = temp_dir.join "almanac-mailstore-$id"
+  remove_dir_all dir
+  mut path = dir.join "mail.sqlite"
+  mut msgs: Array[Message] = (1..=3) |> map fn (i)
+    Message
+      id: i
+      folder: "live:a:mail/INBOX"
+      subject: "Hello $i"
+      body: "Text ünïcode"
+      date: (1700000000 + i)
+      uid: i
+      attachments: ["report.pdf"]
+      partial: (i == 3)
+      flagged: (i == 2)
+      flag_color: (rs_compat.if_else (i == 2) 4 0)
+  mut saved = Dict {}
+  (save_to path msgs saved).unwrap
+  mut back = (load_from path).unwrap
+  assert_eq_macro back.length 3
+  assert_eq_macro (back |> map (fn (m) = [m.flagged, m.flag_color])) [[false, 0], [true, 4], [false, 0]] "the flag's colour is kept"
+  assert_macro back[0].body.is_empty
+  assert_eq_macro back[0].preview "Text ünïcode"
+  assert_eq_macro (text_at path 1).unwrap[0] "Text ünïcode"
+  assert_eq_macro back[0].attachments ["report.pdf"]
+  assert_macro (back[2].partial and not back[0].partial)
+  assert_eq_macro (search_at path "unicode").unwrap.length 3
+  assert_macro ((search_at path "Hell").unwrap.contains 2)
+  assert_macro (search_at path "nowhere").unwrap.is_empty
+  for _m in msgs.iter_mut
+    mut m = _m
+    m.preview = "Text ünïcode"
+    m.body.clear
+  (save_to path msgs saved).unwrap
+  msgs[0].read = true
+  msgs.remove 1
+  mut gone = (save_to path msgs saved).unwrap
+  assert_eq_macro gone [2]
+  mut back = (load_from path).unwrap
+  assert_eq_macro back.length 2
+  assert_macro (back.rs_compat.str_find (fn (m) = m.id == 1)).unwrap.read
+  assert_eq_macro (text_at path 1).unwrap[0] "Text ünïcode" "a header change keeps the text"
+  assert_macro (not ((search_at path "Hello").unwrap.contains 2)) "a removed message leaves the search index"
+  mut list = Message { id: 9, folder: "live:a:mail/INBOX", list_heads: "List-Unsubscribe: <https://x.example/u>\r\n" }
+  assert_eq_macro (list_heads_at path 1 true).as_deref (Some "") "a new file: all mail checked since"
+  (with_conn path (fn (c) = (c.execute "UPDATE meta SET value = '8' WHERE key = 'list_heads_after'" []).map_err (fn (e) = e))).unwrap
+  assert_eq_macro (list_heads_at path 1 true) None "stored before"
+  msgs.push list
+  msgs.push (Message { id: 10, folder: "live:a:mail/INBOX" })
+  (save_to path msgs saved).unwrap
+  assert_eq_macro (list_heads_at path 9 true).as_deref (Some list.list_heads)
+  assert_eq_macro (list_heads_at path 10 true).as_deref (Some "") "checked since: not from a list"
+  assert_eq_macro (list_heads_at path 10 false) None "imported: looked at when opened"
+  list.list_heads.clear
+  msgs.retain (fn (m) = (m.id != 9) and (m.id != 10))
+  (save_to path msgs saved).unwrap
+  assert_eq_macro (list_heads_at path 9 false) None "gone with its message"
+  assert_macro (save_to path msgs saved).unwrap.is_empty
+  remove_dir_all dir
+
+## How long the list takes to read at start from the real file (read-only):
+## ALMANAC_REAL_DATA=~/.local/share/almanac cargo test --release list_read_time -- --ignored --nocapture
+# rs:mailstore.rs:2331
+def list_read_time -> i64
+  _opt59 = (var_os "ALMANAC_REAL_DATA") |> map Path
+  if _opt59.is_none
+    return 0
+  mut dir = _opt59.unwrap
+  mut c = (rusqlite_Connection_open_with_flags (dir.join "mail.sqlite") rusqlite_OpenFlags_SQLITE_OPEN_READ_ONLY).unwrap
+  mut t = now
+  mut n = (c.query_row "SELECT count(*) FROM (SELECT id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to FROM messages INDEXED BY messages_for_list)" [] (fn (r) = r.get 0)).unwrap
+  print "list of $n: ${t.elapsed}"
+  mut t = now
+  mut f = (c.query_row "SELECT count(*) FROM flag_colors" [] (fn (r) = r.get 0)) ?? 0
+  print "flag colours of $f: ${t.elapsed}"
+
+# rs:mailstore.rs:2343
+def attachment_names_are_safe -> i64
+  assert_eq_macro (safe_name "../../etc/passwd") "_.._etc_passwd"
+  assert_eq_macro (safe_name "a:b?.pdf") "a_b_.pdf"
+  assert_eq_macro (safe_name "") "attachment"
+

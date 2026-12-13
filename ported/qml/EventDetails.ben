@@ -1,0 +1,216 @@
+## Auto-ported from EventDetails.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml:EventDetails.qml:8 (Popup)
+ui.Dialog
+  id = d
+  mut ev: Any = ({ }
+  mut calendars: Any = []
+  # signal editRequested(var ev)
+  editable: bool = !!ev and !ev.virtual and !ev.readOnly
+  # qml:EventDetails.qml:17
+  def show e:Any -> Any
+    { ev = e; open(); notesView.contentY = 0 }
+  modal = true
+  focus = true
+  anchors.centerIn = Overlay.overlay
+  width = Math.min(520,(Overlay.overlay ? Overlay.overlay.width : 560) - 40)
+  height = Math.min(implicitHeight,(Overlay.overlay ? Overlay.overlay.height : 700) - 60)
+  padding = 20
+  background:
+    # qml:EventDetails.qml:25 (Rectangle)
+    ui.Rect
+      radius = 12
+      color = Theme.popup
+      border.color = Theme.border
+  start: Any = ev and ev.start ? Theme.parseDT(ev.start) : null
+  end: Any = ev and ev.end ? Theme.parseDT(ev.end) : null
+  when: String = { if(!start or !end) return "" var longDate = function(x) { return x.toLocaleDateString(Qt.locale(), Locale.LongFormat) } if(ev.allDay) { var last = Theme.addDays(end, - 1) return last > start ? longDate(start) + " – " + longDate(last) : longDate(start) + ", all day" } if(Theme.isoDate(start) == = Theme.isoDate(end)) return longDate(start) + "\n" + Theme.fmtTime(start) + " – " + Theme.fmtTime(end) return longDate(start) + ", " + Theme.fmtTime(start) + " –\n" + longDate(end) + ", " + Theme.fmtTime(end) }
+  repeatText: String = { var r = ev and ev.rrule ? ev.rrule : "" if(!r) return "" var part = function(k) { var m = r.match(new RegExp("(?:^|;)" + k + "=([^;]*)")); return m ? m[1] : "" } var n = parseInt(part("INTERVAL") or "1") var unit =({ DAILY : "day", WEEKLY : "week", MONTHLY : "month", YEARLY : "year" })[part("FREQ")] or "" if(!unit) return "Repeats" var t = n > 1 ? "Every " + n + " " + unit + "s" : "Every " + unit var days = part("BYDAY") if(days == = "MO,TU,WE,TH,FR") t = "Every weekday" else if(days) t += " on " + days.split(",").map(function(x) { return({ MO : "Mon", TU : "Tue", WE : "Wed", TH : "Thu", FR : "Fri", SA : "Sat", SU : "Sun" })[x.slice(- 2)] or x }).join(", ") var until = part("UNTIL") if(until) t += " until " + Theme.parseDT(until.slice(0, 4) + "-" + until.slice(4, 6) + "-" + until.slice(6, 8) + "T00:00").toLocaleDateString(Qt.locale(), Locale.ShortFormat) return t }
+  # qml:EventDetails.qml:55
+  def alertText m:Any -> Any
+    { if(m == = 0) return "At time of event" if(m < 0) return "On the day (" + Theme.fmtTime(new Date(2000, 0, 1, Math.floor(- m / 60), - m % 60)) + ")" if(m % 10080 == = 0) return(m / 10080) +(m == = 10080 ? " week" : " weeks") + " before" if(m % 1440 == = 0) return(m / 1440) +(m == = 1440 ? " day" : " days") + " before" if(m % 60 == = 0) return(m / 60) +(m == = 60 ? " hour" : " hours") + " before" return m + " minutes before" }
+  calendar: Any = { for(var i = 0; i < calendars.length; i + +) if(ev and calendars[i].id == = ev.calendar) return calendars[i] return null }
+  meeting: Any = { var text =((ev and ev.location) or "") + "\n" +((ev and ev.notes) or "") + "\n" +((ev and ev.notesHtml) or "") text = text.replace(/ & amp; / g, "&") var kinds =[[/ zoom \.us \[/ webex \.com \ var urls =(ev and ev.url ?[ev.url] :[]).concat(text.match(/ https ? : \ / \ /[^ \ s "'<>)\]]+/gi) || [])
+        for (var k = 0; k < kinds.length; k++)
+            for (var i = 0; i < urls.length; i++) if (kinds[k][0].test(urls[i])) return { url: urls[i].replace(/[.,;]+$/, " "), name: kinds[k][1] }
+        // A link given as the event's own (whatever service): still a call.
+        return ev && ev.url && /^https?:/i.test(ev.url) ? { url: ev.url, name: " " } : null
+    }
+
+    // The notes as the page shows them: HTML kept (without its own colours,
+    // which would vanish in dark mode), plain text with its line breaks, and
+    // web addresses in either made into links.
+    function esc(t) { return t.replace(/&/g, " & amp; ").replace(/</g, " & lt; ").replace(/>/g, " & gt; ") }
+    function linkify(t) {
+        return t.replace(/(https?:\/\/[^\s" ' < >] +[^ \ s "'<>.,;:!?)\]])/gi, '<a href=" $ 1 ">$1</a>')
+                .replace(/(^|[\s(])([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, '$1<a href=" mailto : $ 2 ">$2</a>')
+    }
+    // Links in the accent colour (readable in dark mode too).
+    function tint(h) { return h.replace(/<a\b/gi, '<a style=" color : ' + Theme.accent + """) }
+  notesHtml: String = { var n =(ev and(ev.notesHtml or ev.notes)) or "" if(!n.trim()) return "" n = n.replace(/ & amp; #(x[0 - 9 a - f] + | \ d +); / gi, "&#$1;") n = n.replace(/ & #(x[0 - 9 a - f] + | \ d +); / gi, function(all, code) { var cp = code[0] == = "x" or code[0] == = "X" ? parseInt(code.slice(1), 16) : parseInt(code, 10) return cp > 0 and cp <= 0x10ffff ? String.fromCodePoint(cp) : all }) var html = / < \ s *(a | b | i | u | p | br | div | span | ul | ol | li | strong | em | table | h[1 - 6]) \ b[^ >] * > / i.test(n) if(!html) return tint(linkify(esc(n)).replace(/ \ r ? \ n / g, "<br>")) n = n.replace(/ <(script | style) \ b[\ s \ S] * ? < \ / \ 1 > / gi, "").replace(/ \ s(color | bgcolor) \ s *= \ s *("[^"] * "|'[^']*'|[^\s>]+)/gi, " ")
+             .replace(/(style\s*=\s*")([^ "]*)" / gi, function(all, head, css) { return head + css.replace(/(^ |;) \ s *(background(- color) ? | color) \ s * :[^;] * / gi, "") + """ }) var parts = n.split(/(< a \ b[\ s \ S] * ? < \ / a > | <[^ >] * >) / i) for(var i = 0; i < parts.length; i + +) if(parts[i] and parts[i][0] != = "<") parts[i] = linkify(parts[i]) return tint(parts.join("")) }
+  Row2:
+    # qml:EventDetails.qml:112 (RowLayout)
+    ui.Row
+      mut icon: String = None
+      mut text: String = None
+      mut textColor: Any = rowText.color
+      visible = text != = ""
+      spacing = 10
+      Layout.fillWidth = true
+      # qml:EventDetails.qml:119 (Icon)
+      ui.Icon
+        name = parent.icon
+        width = 16
+        height = 16
+        color = Theme.secondary
+        Layout.alignment = Qt.AlignTop
+        Layout.topMargin = 2
+      # qml:EventDetails.qml:120 (TextEdit)
+      ui.TextEdit
+        id = rowText
+        Layout.fillWidth = true
+        text = parent.text
+        readOnly = true
+        selectByMouse = true
+        wrapMode = TextEdit.Wrap
+        textFormat = TextEdit.RichText
+        color = Theme.text
+        font.pixelSize = Theme.base
+        onLinkActivated = function(link) { Qt.openUrlExternally(link) }
+        # qml:EventDetails.qml:131 (HoverHandler)
+        ui.HoverHandler
+          cursorShape = parent.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
+  contentItem:
+    # qml:EventDetails.qml:135 (ColumnLayout)
+    ui.Column
+      spacing = 12
+      # qml:EventDetails.qml:137 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        spacing = 10
+        # qml:EventDetails.qml:140 (Rectangle)
+        ui.Rect
+          width = 5
+          Layout.fillHeight = true
+          radius = 2.5
+          color = (d.ev and d.ev.color) or Theme.accent
+        # qml:EventDetails.qml:141 (TextEdit)
+        ui.TextEdit
+          Layout.fillWidth = true
+          text = (d.ev and d.ev.title) or "(No Title)"
+          readOnly = true
+          selectByMouse = true
+          wrapMode = TextEdit.Wrap
+          font.pixelSize = 19
+          font.weight = Font.Bold
+          color = Theme.text
+      # qml:EventDetails.qml:152 (Row2)
+      ui.Row2
+        icon = "calendar"
+        text = d.esc(d.when).replace(/ \ n / g, "<br>") +(d.ev and d.ev.tz and !d.ev.allDay ? ' < br > < span style = "color:' + Theme.secondary + '" > ' + d.esc(d.ev.tz) + "</span>" : "")
+      # qml:EventDetails.qml:153 (Row2)
+      ui.Row2
+        icon = "repeat"
+        text = d.esc(d.repeatText)
+      # qml:EventDetails.qml:154 (Row2)
+      ui.Row2
+        icon = "location"
+        text = d.ev and d.ev.location ? d.tint(d.linkify(d.esc(d.ev.location))) : ""
+      # qml:EventDetails.qml:156 (ToolButtonX)
+      ui.ToolButtonX
+        visible = d.meeting != = null
+        Layout.leftMargin = 26
+        primary = true
+        icon = d.meeting and !d.meeting.name ? "link" : "video"
+        text = !d.meeting ? "" : d.meeting.name ? "Join " + d.meeting.name : "Open Link"
+        tip = d.meeting ? d.meeting.url : ""
+        onClicked = Qt.openUrlExternally(d.meeting.url)
+      # qml:EventDetails.qml:165 (Row2)
+      ui.Row2
+        icon = "bell"
+        text = d.ev and d.ev.alarms and d.ev.alarms.length ? d.ev.alarms.map(d.alertText).join("<br>") : ""
+      # qml:EventDetails.qml:169 (Row2)
+      ui.Row2
+        icon = "people"
+        text = { var a =(d.ev and d.ev.attendees) or[] if(!a.length) return "" var mark = { ACCEPTED : ' < span style = "color:#34a853" > ✓ < / span > ', DECLINED : ' < span style = "color:' + Theme.red + '" > ✗ < / span > ', TENTATIVE : "? " } var org = d.ev.organizer ? "Organizer: " + d.esc(d.ev.organizer.replace(/ ^ mailto : / i, "")) + "<br>" : "" return org + a.map(function(x) { return(mark[x.status] or "· ") + d.esc(x.name or x.email) +(x.name ? ' < span style = "color:' + Theme.secondary + '" > ' + d.esc(x.email) + "</span>" : "") }).join("<br>") }
+      # qml:EventDetails.qml:179 (Row2)
+      ui.Row2
+        icon = "info"
+        textColor = Theme.secondary
+        text = d.ev and d.ev.virtual ? "Birthdays come from the cards in Contacts. Change the date there." : d.ev and d.ev.readOnly ?
+        From a subscribed calendar, so it can't be changed here. = ""
+      # qml:EventDetails.qml:185 (RowLayout)
+      ui.Row
+        visible = d.calendar != = null
+        spacing = 10
+        # qml:EventDetails.qml:188 (Rectangle)
+        ui.Rect
+          width = 10
+          height = 10
+          radius = 5
+          color = d.calendar ? d.calendar.color : "transparent"
+          Layout.leftMargin = 3
+          Layout.rightMargin = 3
+        # qml:EventDetails.qml:189 (Text)
+        ui.Label
+          text = d.calendar ? d.calendar.name : ""
+          color = Theme.secondary
+          font.pixelSize = Theme.base
+      # qml:EventDetails.qml:192 (Rectangle)
+      ui.Rect
+        visible = d.notesHtml != = ""
+        Layout.fillWidth = true
+        Layout.fillHeight = true
+        Layout.preferredHeight = Math.min(notesText.implicitHeight + 20, 380)
+        Layout.minimumHeight = Math.min(notesText.implicitHeight + 20, 80)
+        radius = 8
+        color = Theme.field
+        border.color = Theme.borderSoft
+        # qml:EventDetails.qml:201 (Flickable)
+        ui.Scroll
+          id = notesView
+          anchors.fill = parent
+          anchors.margins = 10
+          clip = true
+          contentHeight = notesText.implicitHeight
+          boundsBehavior = Flickable.StopAtBounds
+          ScrollBar.vertical:
+            # qml:EventDetails.qml:208 (ScrollBar)
+            ui.ScrollBar
+          # qml:EventDetails.qml:209 (TextEdit)
+          ui.TextEdit
+            id = notesText
+            width = notesView.width
+            readOnly = true
+            selectByMouse = true
+            wrapMode = TextEdit.Wrap
+            textFormat = TextEdit.RichText
+            text = d.notesHtml
+            color = Theme.text
+            font.pixelSize = Theme.base
+            onLinkActivated = function(link) { Qt.openUrlExternally(link) }
+            # qml:EventDetails.qml:220 (HoverHandler)
+            ui.HoverHandler
+              cursorShape = notesText.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
+      # qml:EventDetails.qml:224 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        # qml:EventDetails.qml:226 (Item)
+        ui.Box
+          Layout.fillWidth = true
+        # qml:EventDetails.qml:227 (ToolButtonX)
+        ui.ToolButtonX
+          text = "Close"
+          onClicked = d.close()
+        # qml:EventDetails.qml:228 (ToolButtonX)
+        ui.ToolButtonX
+          visible = d.editable
+          text = "Edit"
+          icon = "edit"
+          primary = true
+          onClicked = { var e = d.ev; d.close(); d.editRequested(e) }
