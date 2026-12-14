@@ -13,15 +13,16 @@ def FormatPickers ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> u
     md_bg = th.accent_fill
     md_fg = th.accent_ink
   ui.Row spacing=6 pad=6 height=34 radius=8 has_bg=true bg=th.card children=[
-    ui.Button "B" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="toast:dismiss",
-    ui.Button "I" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="toast:dismiss",
-    ui.Button "U" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="toast:dismiss",
-    ui.Button "S" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="toast:dismiss",
-    ui.Button "Sans Serif ▾" width=98 height=24 pad=8 radius=6 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="toast:dismiss",
-    ui.Button "14 ▾" width=48 height=24 pad=6 radius=6 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="toast:dismiss",
-    ui.Button "{}" width=28 height=24 pad=0 radius=6 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:toggle_md",
+    ui.Button "B" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:fmt:bold",
+    ui.Button "I" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:fmt:italic",
+    ui.Button "U" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:fmt:underline",
+    ui.Button "S" width=26 height=24 pad=0 radius=6 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:fmt:strike",
+    ui.Button "${ctl.compose_font} ▾" width=102 height=24 pad=8 radius=6 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:fmt:font",
+    ui.Button "${ctl.compose_font_size} ▾" width=48 height=24 pad=6 radius=6 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:fmt:size",
+    ui.Button "{}" width=28 height=24 pad=0 radius=6 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:fmt:code",
+    ui.Button "Sig" width=36 height=24 pad=4 radius=6 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="compose:insert_sig",
     ui.Spacer 1,
-    ui.Button "ABC" width=44 height=24 pad=6 radius=12 size=11 has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="toast:dismiss",
+    ui.Button "ABC" width=44 height=24 pad=6 radius=12 size=11 has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="compose:fmt:spell",
     ui.Button "Md" width=38 height=24 pad=6 radius=12 size=11 has_bg=true bg=md_bg has_fg=true fg=md_fg action="compose:toggle_md"
   ]
 
@@ -94,7 +95,9 @@ def ComposeSheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
     AddressBox "To:" ctl.compose_to "recipient@example.com" "compose_to" (ctl.focused_field == "compose_to") th "Cc" "compose:toggle_cc"
   ]
   if ctl.compose_show_cc or (not ctl.compose_cc.is_empty)
-    kids.push (AddressBox "Cc:" ctl.compose_cc "cc@example.com" "compose_cc" (ctl.focused_field == "compose_cc") th)
+    kids.push (AddressBox "Cc:" ctl.compose_cc "cc@example.com" "compose_cc" (ctl.focused_field == "compose_cc") th "Bcc" "compose:toggle_bcc")
+  if ctl.compose_show_bcc or (not ctl.compose_bcc.is_empty)
+    kids.push (AddressBox "Bcc:" ctl.compose_bcc "bcc@example.com" "compose_bcc" (ctl.focused_field == "compose_bcc") th)
   kids.push (AddressBox "Subject:" ctl.compose_subject "Subject" "compose_subject" (ctl.focused_field == "compose_subject") th)
   if not ctl.compose_attachments.is_empty
     kids.push (AttachmentView ctl.compose_attachments th)
@@ -256,6 +259,57 @@ def GoogleWizard ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
       ui.Button "Try Sample Data" width=132 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="welcome:sample",
       ui.Spacer 1,
       ui.Button "Close" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="sheet:close"
+    ]
+  ]
+
+def SmartMailboxDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  ui.Card pad=18 spacing=12 width=460 height=260 radius=14 bg=th.glass_bg border=th.glass_border children=[
+    ui.Label "New Smart Mailbox" size=16 bold=true height=22 fg=th.fg,
+    ui.WrapLabel "Smart Mailboxes dynamically filter messages using Gmail-style queries (e.g. is:flagged, is:unread, has:attachment, from:riley)." size=12 fg=th.secondary,
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Name:" size=12 width=64 fg=th.secondary,
+      _field_box ctl.new_smart_mb_name "e.g. Important" "new_smart_mb_name" (ctl.focused_field == "new_smart_mb_name") 340 30 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Query:" size=12 width=64 fg=th.secondary,
+      _field_box ctl.new_smart_mb_query "is:flagged" "new_smart_mb_query" (ctl.focused_field == "new_smart_mb_query") 340 30 th
+    ],
+    ui.Spacer 1,
+    ui.Row spacing=8 height=32 children=[
+      ui.Spacer 1,
+      ui.Button "Cancel" width=80 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close",
+      ui.Button "Create" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="smart_mailbox:create"
+    ]
+  ]
+
+def RulesDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  mut rule_rows: Array[ui.El] = []
+  for r in ctl.mail_rules
+    rule_rows.push (ui.Card pad=10 spacing=4 radius=8 bg=th.card border=th.border_soft action=("rule:toggle:${r.id}") children=[
+      ui.Row spacing=8 height=22 children=[
+        ui.Checkbox r.name checked=r.enabled action=("rule:toggle:${r.id}")
+      ]
+    ])
+  ui.Card pad=18 spacing=12 width=480 height=320 radius=14 bg=th.glass_bg border=th.glass_border children=[
+    ui.Row spacing=8 height=28 children=[
+      ui.Label "Mail Rules" size=16 bold=true flex=1 fg=th.fg,
+      ui.Button "Apply Now" width=94 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="rules:apply",
+      ui.Button "Done" width=72 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close"
+    ],
+    ui.Divider,
+    ui.Column spacing=8 flex=1 children=rule_rows
+  ]
+
+def SignaturesDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  ui.Card pad=18 spacing=12 width=460 height=260 radius=14 bg=th.glass_bg border=th.glass_border children=[
+    ui.Label "Signatures" size=16 bold=true height=22 fg=th.fg,
+    ui.WrapLabel "Edit your default email signature (insert via Sig in Compose):" size=12 fg=th.secondary,
+    _field_box ctl.edit_signature "Best,\nMe" "edit_signature" (ctl.focused_field == "edit_signature") 420 72 th,
+    ui.Spacer 1,
+    ui.Row spacing=8 height=32 children=[
+      ui.Spacer 1,
+      ui.Button "Cancel" width=80 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close",
+      ui.Button "Save" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="signature:save"
     ]
   ]
 

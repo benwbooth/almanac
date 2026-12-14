@@ -691,20 +691,46 @@ def events_to_json db:AlmanacDb from_s:String to_s:String data_file:String -> St
     "\"events\":${json.arr ev_items}"
   ]
 
-## Loads persisted user settings/db if data.json exists.
+## Loads persisted user settings/db if settings.json or data.json exists.
 def load_saved_db -> AlmanacDb
-  p = "${data_dir}/data.json"
-  if not (fs.path_exists p)
-    return empty_db
-  raw = (fs.read_text p) ?? ""
-  if raw.trim.is_empty
-    return empty_db
-  ## If saved JSON indicates sample mode, hydrate sample DB with saved settings
   mut db = empty_db
-  cfg = json.parse raw
-  app_s = (cfg.get "appearance").as_str ?? ""
-  if app_s == "dark" or app_s == "light"
-    db.settings.appearance = app_s
+  sp = "${data_dir}/settings.json"
+  if fs.path_exists sp
+    sraw = (fs.read_text sp) ?? ""
+    if not sraw.trim.is_empty
+      scfg = json.parse sraw
+      app_s = (scfg.get "appearance").as_str ?? ""
+      if app_s == "dark" or app_s == "light"
+        db.settings.appearance = app_s
+      lm = (scfg.get "layout_mode").as_str ?? ""
+      if lm == "classic" or lm == "modern"
+        db.settings.layout_mode = lm
+      ws = (scfg.get "week_start").as_i64 ?? 0
+      if ws == 0 or ws == 6
+        db.settings.week_start = ws
+      cl = (scfg.get "compact_list").as_bool
+      if cl.is_some
+        db.settings.compact_list = cl.unwrap
+      cv = (scfg.get "conversations").as_bool
+      if cv.is_some
+        db.settings.conversations = cv.unwrap
+      lr = (scfg.get "load_remote").as_bool
+      if lr.is_some
+        db.settings.load_remote = lr.unwrap
+      sf = (scfg.get "smart_folders").as_bool
+      if sf.is_some
+        db.settings.smart_folders = sf.unwrap
+      sig = (scfg.get "signature").as_str ?? ""
+      if not sig.is_empty
+        db.settings.signature = sig
+  p = "${data_dir}/data.json"
+  if fs.path_exists p
+    raw = (fs.read_text p) ?? ""
+    if not raw.trim.is_empty
+      cfg = json.parse raw
+      app_s = (cfg.get "appearance").as_str ?? ""
+      if app_s == "dark" or app_s == "light"
+        db.settings.appearance = app_s
   db
 
 def save_settings_json s:AlmanacSettings -> ()
@@ -717,7 +743,8 @@ def save_settings_json s:AlmanacSettings -> ()
     json.kv_bool "compact_list" s.compact_list,
     json.kv_bool "conversations" s.conversations,
     json.kv_bool "load_remote" s.load_remote,
-    json.kv_bool "smart_folders" s.smart_folders
+    json.kv_bool "smart_folders" s.smart_folders,
+    json.kv "signature" s.signature
   ]
   _ = fs.write_text "$dir/settings.json" body
   ()

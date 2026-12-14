@@ -1,10 +1,14 @@
 ## Pure-BenLang port of CalendarView.qml, CalTimeGrid.qml, CalMonthGrid.qml, CalYearGrid.qml, MiniMonth.qml, EventDetails.qml, EventEditor.qml, InviteCard.qml
 import controller
 import data
+import query
 import ui
 import ui_theme
 
-def _cal_color_rgb cal_id:String -> ui.Color
+def _cal_color_rgb cal_id:String cals:Array[data.CalendarInfo]=[] -> ui.Color
+  for c in cals
+    if c.id == cal_id
+      return ui.rgb c.r c.g c.b
   if cal_id == "work"
     return ui.rgb 232 69 60
   if cal_id == "family"
@@ -81,10 +85,10 @@ def _cal_sidebar ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
   for c in ctl.db.calendars
     kids.push (ui.Row spacing=8 pad=4 height=28 action=("cal:toggle:${c.id}") children=[
       ui.Checkbox "" checked=c.visible width=22 action=("cal:toggle:${c.id}"),
-      ui.Button " " width=10 height=10 pad=0 radius=5 has_bg=true bg=(_cal_color_rgb c.id) action=("cal:toggle:${c.id}"),
+      ui.Button " " width=10 height=10 pad=0 radius=5 has_bg=true bg=(_cal_color_rgb c.id ctl.db.calendars) action=("cal:toggle:${c.id}"),
       ui.Label c.name size=13 flex=1 height=18 fg=th.fg action=("cal:toggle:${c.id}")
     ])
-  kids.push (ui.Button "+ Add Calendar" width=180 height=28 pad=8 radius=8 size=12 has_bg=true bg=(ui.rgba 0 0 0 0) has_fg=true fg=th.secondary action="event:new")
+  kids.push (ui.Button "+ Add Calendar" width=180 height=28 pad=8 radius=8 size=12 has_bg=true bg=(ui.rgba 0 0 0 0) has_fg=true fg=th.secondary action="cal:new")
   kids.push (ui.Spacer 1)
   kids.push ui.Divider
   kids.push (MiniMonth ctl th)
@@ -153,10 +157,10 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
     allday_cols.push (ui.Column spacing=2 flex=1 children=cell_evs)
     d_i += 1
 
-  ## Hourly rows 8..20
+  ## Hourly rows 7..22
   mut hour_rows: Array[ui.El] = []
-  mut hr: i64 = 8
-  while hr <= 20
+  mut hr: i64 = 7
+  while hr <= 22
     mut lbl_s = "${hr} AM"
     if hr == 12
       lbl_s = "Noon"
@@ -171,10 +175,10 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
       match_pfx = "${d_iso}T${hr_pfx}:"
       mut ev_cards: Array[ui.El] = []
       for ev in occs
-        if (not ev.all_day) and (ev.start.starts_with match_pfx)
+        if (not ev.all_day) and (ev.start.starts_with match_pfx) and (query.event_matches_query ev ctl.search_query)
           ev_cards.push (_event_pill ev th)
       if ev_cards.is_empty
-        ev_cards.push (ui.Label " " height=38)
+        ev_cards.push (ui.Label " " height=38 action=("event:new_at:${d_iso}T${hr_pfx}:00"))
       row_cells.push (ui.Column spacing=2 flex=1 children=ev_cards)
       d_i += 1
     hour_rows.push (ui.Row spacing=4 height=46 children=row_cells)
@@ -211,12 +215,12 @@ def CalMonthGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
 
   mut cell = 0 - first_wd + 1
   mut w: i64 = 0
-  while w < 5
+  while w < 6 and cell <= dim
     mut wk_cells: Array[ui.El] = []
     mut d: i64 = 0
     while d < 7
       if cell < 1 or cell > dim
-        wk_cells.push (ui.Card pad=6 spacing=2 flex=1 height=96 radius=6 bg=th.card border=th.border_soft children=[])
+        wk_cells.push (ui.Card pad=6 spacing=2 flex=1 height=86 radius=6 bg=th.card border=th.border_soft children=[])
       else
         d_iso = data.fmt_date ctl.cal_year ctl.cal_month cell
         mut day_fg = th.fg
@@ -227,13 +231,13 @@ def CalMonthGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
         ]
         mut shown: i64 = 0
         for ev in occs
-          if ev.start.starts_with d_iso and shown < 2
-            cell_kids.push (ui.Label ev.title size=10 bold=true height=14 fg=(_cal_color_rgb ev.calendar) action=("event:select:${ev.id}"))
+          if ev.start.starts_with d_iso and (query.event_matches_query ev ctl.search_query) and shown < 2
+            cell_kids.push (ui.Label ev.title size=10 bold=true height=14 fg=(_cal_color_rgb ev.calendar ctl.db.calendars) action=("event:select:${ev.id}"))
             shown += 1
-        wk_cells.push (ui.Card pad=6 spacing=2 flex=1 height=96 radius=6 bg=th.window border=th.border_soft action=("cal:pick_day:$d_iso") children=cell_kids)
+        wk_cells.push (ui.Card pad=6 spacing=2 flex=1 height=86 radius=6 bg=th.window border=th.border_soft action=("cal:pick_day:$d_iso") children=cell_kids)
       cell += 1
       d += 1
-    rows.push (ui.Row spacing=4 height=98 children=wk_cells)
+    rows.push (ui.Row spacing=4 height=88 children=wk_cells)
     w += 1
 
   ui.Column spacing=6 pad=12 flex=1 has_bg=true bg=th.window children=rows
@@ -255,9 +259,10 @@ def CalYearGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.
       if is_cur
         mc_bg = th.accent_soft
         mc_fg = th.accent
-      row_cards.push (ui.Card pad=12 spacing=6 flex=1 height=130 radius=10 bg=mc_bg border=th.border_soft action=("cal:mode:month") children=[
-        ui.Label (data.month_name m) size=15 bold=true height=20 fg=mc_fg action=("cal:mode:month"),
-        ui.Label "${dim} days" size=12 height=16 fg=th.secondary action=("cal:mode:month")
+      m_act = "cal:open_month:$m"
+      row_cards.push (ui.Card pad=12 spacing=6 flex=1 height=130 radius=10 bg=mc_bg border=th.border_soft action=m_act children=[
+        ui.Label (data.month_name m) size=15 bold=true height=20 fg=mc_fg action=m_act,
+        ui.Label "${dim} days" size=12 height=16 fg=th.secondary action=m_act
       ])
       m += 1
       c += 1
@@ -285,10 +290,12 @@ def EventDetails ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
       kids.push (ui.WrapLabel ev.notes size=12 fg=th.secondary)
     kids.push (ui.Spacer 1)
     kids.push (ui.Row spacing=8 height=32 children=[
+      ui.Button "Delete" width=76 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.red action="event:delete_selected",
+      ui.Button "Export .ics" width=96 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="event:export_ics",
       ui.Spacer 1,
       ui.Button "Edit Event" width=108 height=28 pad=12 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="event:edit_selected"
     ])
-  ui.Card pad=18 spacing=10 width=440 height=280 radius=14 bg=th.glass_bg border=th.glass_border children=kids
+  ui.Card pad=18 spacing=10 width=440 height=290 radius=14 bg=th.glass_bg border=th.glass_border children=kids
 
 def _cal_field val:String ph:String field_key:String focused:bool width:i64 th:ui_theme.AlmanacTheme -> ui.El
   mut bdr = th.border
@@ -305,32 +312,95 @@ def _cal_field val:String ph:String field_key:String focused:bool width:i64 th:u
     ui.Label txt size=12 height=18 fg=fg action=("focus:$field_key")
   ]
 
+def _rrule_label r:String -> String
+  if r == "FREQ=DAILY"
+    return "Every Day"
+  if r == "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+    return "Every Weekday"
+  if r == "FREQ=WEEKLY"
+    return "Every Week"
+  if r == "FREQ=MONTHLY"
+    return "Every Month"
+  if r == "FREQ=YEARLY"
+    return "Every Year"
+  "Never"
+
+def _cal_name_for ctl:controller.AlmanacController cid:String -> String
+  for c in ctl.db.calendars
+    if c.id == cid
+      return c.name
+  cid
+
 def EventEditor ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
   mut ed_title = "New Event"
   if ctl.edit_event_id > 0
     ed_title = "Edit Event"
-  ui.Card pad=18 spacing=10 width=460 height=340 radius=14 bg=th.glass_bg border=th.glass_border children=[
-    ui.Row spacing=8 height=28 children=[
-      ui.Label ed_title size=16 bold=true flex=1 height=22 fg=th.fg,
-      ui.Button "Cancel" width=72 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close",
-      ui.Button "Save" width=72 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="event:save"
-    ],
+  mut hdr_kids: Array[ui.El] = [
+    ui.Label ed_title size=16 bold=true flex=1 height=22 fg=th.fg
+  ]
+  if ctl.edit_event_id > 0
+    hdr_kids.push (ui.Button "Delete" width=68 height=28 pad=8 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.red action="event:delete_selected")
+  hdr_kids.push (ui.Button "Cancel" width=72 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close")
+  hdr_kids.push (ui.Button "Save" width=72 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="event:save")
+
+  ui.Card pad=18 spacing=8 width=480 height=410 radius=14 bg=th.glass_bg border=th.glass_border children=[
+    ui.Row spacing=8 height=28 children=hdr_kids,
     ui.Divider,
     ui.Row spacing=8 height=30 children=[
       ui.Label "Title:" size=12 width=68 height=20 fg=th.secondary,
-      _cal_field ctl.edit_event_title "Event title" "event_title" (ctl.focused_field == "event_title") 340 th
+      _cal_field ctl.edit_event_title "Event title" "event_title" (ctl.focused_field == "event_title") 360 th
     ],
     ui.Row spacing=8 height=30 children=[
       ui.Label "Date:" size=12 width=68 height=20 fg=th.secondary,
-      _cal_field ctl.edit_event_date "YYYY-MM-DD" "event_date" (ctl.focused_field == "event_date") 160 th,
-      _cal_field ctl.edit_event_time "HH:MM" "event_time" (ctl.focused_field == "event_time") 90 th
+      _cal_field ctl.edit_event_date "YYYY-MM-DD" "event_date" (ctl.focused_field == "event_date") 136 th,
+      _cal_field ctl.edit_event_time "HH:MM" "event_time" (ctl.focused_field == "event_time") 84 th,
+      ui.Label "–" size=12 width=12 align=1 fg=th.secondary,
+      _cal_field ctl.edit_event_end_time "HH:MM" "event_end_time" (ctl.focused_field == "event_end_time") 84 th
     ],
     ui.Row spacing=8 height=30 children=[
       ui.Label "Location:" size=12 width=68 height=20 fg=th.secondary,
-      _cal_field ctl.edit_event_loc "Room or video link" "event_loc" (ctl.focused_field == "event_loc") 340 th
+      _cal_field ctl.edit_event_loc "Room or video link" "event_loc" (ctl.focused_field == "event_loc") 360 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Calendar:" size=12 width=68 height=20 fg=th.secondary,
+      ui.Button (_cal_name_for ctl ctl.edit_event_cal) width=140 height=28 pad=10 radius=8 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="event:cycle_cal",
+      ui.Label "Repeat:" size=12 width=52 height=20 align=2 fg=th.secondary,
+      ui.Button (_rrule_label ctl.edit_event_rrule) width=140 height=28 pad=10 radius=8 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="event:cycle_rrule"
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Notes:" size=12 width=68 height=20 fg=th.secondary,
+      _cal_field ctl.edit_event_notes "Optional notes" "event_notes" (ctl.focused_field == "event_notes") 360 th
     ],
     ui.Checkbox "All-day event" checked=ctl.edit_event_all_day action="event:all_day_toggle",
     ui.Spacer 1
+  ]
+
+def CalendarEditor ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  rs = [47, 232, 52, 155, 245, 26]
+  gs = [124, 69, 168, 89, 166, 188]
+  bs = [246, 60, 83, 208, 35, 156]
+  mut swatches: Array[ui.El] = [ui.Label "Color:" size=12 width=60 fg=th.secondary]
+  mut ci: i64 = 0
+  while ci < 6
+    mut lbl = " "
+    if ci == ctl.edit_cal_color_idx
+      lbl = "✓"
+    swatches.push (ui.Button lbl width=28 height=28 pad=0 radius=14 size=12 has_bg=true bg=(ui.rgb rs[ci] gs[ci] bs[ci]) has_fg=true fg=(ui.rgb 255 255 255) action=("cal_editor:color:$ci"))
+    ci += 1
+  swatches.push (ui.Spacer 1)
+  ui.Card pad=18 spacing=12 width=420 height=230 radius=14 bg=th.glass_bg border=th.glass_border children=[
+    ui.Label "New Calendar" size=16 bold=true height=22 fg=th.fg,
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Name:" size=12 width=60 fg=th.secondary,
+      _cal_field ctl.edit_cal_name "Calendar name" "cal_name" (ctl.focused_field == "cal_name") 300 th
+    ],
+    ui.Row spacing=8 height=30 children=swatches,
+    ui.Spacer 1,
+    ui.Row spacing=8 height=32 children=[
+      ui.Spacer 1,
+      ui.Button "Cancel" width=80 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close",
+      ui.Button "Add" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="cal_editor:save"
+    ]
   ]
 
 def CalendarView ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll_y:i64 -> ui.El

@@ -102,7 +102,7 @@ def _toolbar ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
       if not m.is_read
         unread_cnt += 1
     kids.push (ui.Column spacing=0 width=170 children=[
-      ui.Label "Inbox" size=14 bold=true height=18 fg=th.fg action="window:drag",
+      ui.Label (controller.folder_display_name ctl) size=14 bold=true height=18 fg=th.fg action="window:drag",
       ui.Label "${msgs.length} conversations, ${unread_cnt} unread" size=11 height=14 fg=th.tertiary action="window:drag"
     ])
     kids.push (ui.Button "@icon:mail-message-new-symbolic|document-edit-symbolic" width=30 height=28 pad=6 radius=14 has_bg=true bg=th.segment_on has_fg=true fg=th.fg action="compose:open")
@@ -131,7 +131,7 @@ def _toolbar ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
   elif ctl.section == "contacts"
     contacts = controller.visible_contacts ctl
     kids.push (ui.Column spacing=0 width=170 children=[
-      ui.Label "All Contacts" size=14 bold=true height=18 fg=th.fg action="window:drag",
+      ui.Label (controller.group_display_name ctl) size=14 bold=true height=18 fg=th.fg action="window:drag",
       ui.Label "${contacts.length} cards" size=11 height=14 fg=th.tertiary action="window:drag"
     ])
     kids.push (ui.Button "+" width=30 height=28 pad=0 radius=14 size=16 has_bg=true bg=th.segment_on has_fg=true fg=th.fg action="contact:new")
@@ -149,14 +149,18 @@ def _sheet_dims name:String -> Array[i64]
     return [540, 420]
   if name == "sources"
     return [520, 380]
-  if name == "event_editor"
-    return [460, 340]
-  if name == "google_wizard"
+  if name == "event_editor" or name == "contact_editor"
+    return [480, 410]
+  if name == "google_wizard" or name == "rules"
     return [480, 320]
   if name == "signin"
     return [460, 300]
+  if name == "smart_mailbox" or name == "signatures"
+    return [460, 260]
   if name == "event_details"
-    return [440, 280]
+    return [440, 290]
+  if name == "cal_editor"
+    return [420, 230]
   [440, 230]
 
 def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
@@ -177,16 +181,20 @@ def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> u
     return ui_calendar_view.EventDetails ctl th
   if s == "event_editor"
     return ui_calendar_view.EventEditor ctl th
+  if s == "cal_editor"
+    return ui_calendar_view.CalendarEditor ctl th
+  if s == "contact_editor"
+    return ui_contacts_view.ContactEditor ctl th
   if s == "smart_group"
     return ui_contacts_view.SmartGroupDialog ctl th
   if s == "duplicates"
     return ui_contacts_view.DuplicatesDialog ctl th
   if s == "signatures"
-    return ui_dialogs.SimpleInfoSheet "Signatures" "Your default signature is appended automatically to outgoing messages:\n\n${ctl.db.settings.signature}" th
+    return ui_dialogs.SignaturesDialog ctl th
   if s == "rules"
-    return ui_dialogs.SimpleInfoSheet "Mail Rules" "Configure automatic sorting, flagging and forwarding rules for incoming messages." th
+    return ui_dialogs.RulesDialog ctl th
   if s == "smart_mailbox"
-    return ui_dialogs.SimpleInfoSheet "Smart Mailbox" "Smart Mailboxes dynamically filter messages using Gmail-style queries such as is:flagged or has:attachment." th
+    return ui_dialogs.SmartMailboxDialog ctl th
   if s == "outbox"
     return ui_dialogs.SimpleInfoSheet "Outbox" "No messages waiting to send." th
   if s == "passphrase"
@@ -197,7 +205,7 @@ def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> u
 
 ## Referenced views: MailView, MessagePage, MessageWindow, ComposeSheet, RichEditor,
 ## CalendarView, EventEditor, ContactsView, SmartGroupDialog, SettingsDialog, SourcesDialog
-def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scroll_y:i64 -> ui.UiTree
+def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scroll_y:i64 reader_scroll_y:i64=0 -> ui.UiTree
   th = ui_theme.theme_for_mode ctl.appearance
 
   mut root_kids: Array[ui.El] = []
@@ -211,7 +219,7 @@ def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scro
     elif ctl.section == "contacts"
       root_kids.push (ui_contacts_view.ContactsView ctl th scroll_y)
     else
-      root_kids.push (ui_mail_view.MailView ctl th scroll_y)
+      root_kids.push (ui_mail_view.MailView ctl th scroll_y reader_scroll_y)
 
   if not ctl.active_sheet.is_empty
     dims = _sheet_dims ctl.active_sheet
@@ -229,7 +237,7 @@ def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scro
     if ctl.toast_error
       t_bg = ui.rgba 140 36 34 240
       t_bdr = th.red
-    root_kids.push (ui.Popup (win_w / 2 - 190) (win_h - 54) width=380 dismiss_action="toast:dismiss" children=[
+    root_kids.push (ui.Popup (win_w / 2 - 190) (win_h - 98) width=380 dismiss_action="" children=[
       ui.Card pad=10 spacing=6 width=380 height=36 radius=18 bg=t_bg border=t_bdr action="toast:dismiss" children=[
         ui.Label ctl.toast_msg size=12 height=16 align=1 fg=(ui.rgb 245 245 250) action="toast:dismiss"
       ]

@@ -7,11 +7,230 @@ import env
 import ui
 import ui_main_window
 
+def _find_action_xy tree:ui.UiTree target_act:String -> Array[i64]
+  mut i: i64 = 0
+  while i < tree.nodes.length
+    n = tree.nodes[i]
+    if n.action == target_act and n.rect.w > 0 and n.rect.h > 0
+      return [n.rect.x + n.rect.w / 2, n.rect.y + n.rect.h / 2]
+    i += 1
+  [-1, -1]
+
+def _click_action inout ctl:controller.AlmanacController tree:ui.UiTree target_act:String -> bool
+  pt = _find_action_xy tree target_act
+  if pt[0] < 0
+    print "  [debug] action not found in tree: $target_act"
+    return false
+  hit = ui.hit_test tree pt[0] pt[1]
+  if hit != target_act
+    print "  [debug] hit_test(${pt[0]}, ${pt[1]}) got '$hit' expected '$target_act'"
+    return false
+  controller.ctl_dispatch ctl hit
+  true
+
+def run_interactive_ui_test -> i64
+  mut ok_all = true
+  mut ctl = controller.almanac_controller_new
+
+  ## 1. Welcome view: scroll down so bottom buttons are in viewport, hit-test and click "Try with Sample Data"
+  t_wel = ui_main_window.qml_almanac_window ctl 1120 700 400 0
+  if not (_click_action ctl t_wel "welcome:sample")
+    print "UI_FAIL welcome:sample click"
+    ok_all = false
+  elif ctl.section != "mail" or (not ctl.db.is_sample)
+    print "UI_FAIL welcome:sample state"
+    ok_all = false
+  else
+    print "UI_PASS welcome_to_mail_click"
+
+  ## 2. Mail view: dynamic folder switch, sort cycle, unread filter, classic layout, invite RSVP
+  t_mail = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  ok_sort = _click_action ctl t_mail "mail:sort_cycle"
+  ok_unread = _click_action ctl t_mail "mail:unread_filter"
+  if ok_sort and ctl.mail_sort_by == "from" and ok_unread and ctl.mail_unread_only
+    print "UI_PASS mail_sort_and_unread_filter"
+  else
+    print "UI_FAIL mail_sort_and_unread_filter"
+    ok_all = false
+  controller.ctl_dispatch ctl "mail:unread_filter"
+  controller.ctl_dispatch ctl "mail:sort_cycle"
+  controller.ctl_dispatch ctl "mail:sort_cycle"
+
+  ## Select invite message (id=3) and click Accept -> adds event to calendar
+  ev_before = ctl.db.events.length
+  controller.ctl_dispatch ctl "msg:select:3"
+  t_inv = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  if (_click_action ctl t_inv "invite:accept") and ctl.db.events.length == ev_before + 1
+    print "UI_PASS mail_invite_accept_adds_event"
+  else
+    print "UI_FAIL mail_invite_accept_adds_event"
+    ok_all = false
+
+  ## Classic layout renders both list and reader
+  controller.ctl_dispatch ctl "layout:toggle"
+  t_classic = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  if ctl.classic_layout and (_find_action_xy t_classic "msg:reply")[0] >= 0
+    print "UI_PASS mail_classic_layout_split"
+  else
+    print "UI_FAIL mail_classic_layout_split"
+    ok_all = false
+  controller.ctl_dispatch ctl "layout:toggle"
+
+  ## 3. ComposeSheet: open, type fields, FormatPickers (B, spellcheck, Bcc), Save Draft, Send + Undo Send
+  t_mail2 = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  _ = _click_action ctl t_mail2 "compose:open"
+  t_comp = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  _ = _click_action ctl t_comp "compose:toggle_cc"
+  ctl.compose_to = "test@example.org"
+  ctl.compose_subject = "Hello Parity"
+  ctl.compose_body = "Check teh calender"
+  t_comp2 = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  ok_spell = _click_action ctl t_comp2 "compose:fmt:spell"
+  ok_bold = _click_action ctl t_comp2 "compose:fmt:bold"
+  sent_before = controller.folder_count ctl "local/sent"
+  ok_send = _click_action ctl t_comp2 "compose:send"
+  sent_after = controller.folder_count ctl "local/sent"
+  if ok_spell and (ctl.compose_body.is_empty) and ok_bold and ok_send and sent_after == sent_before + 1 and ctl.last_sent_msg_id > 0
+    ## Test Undo Send
+    controller.ctl_dispatch ctl "compose:undo_send"
+    if ctl.active_sheet == "compose" and ctl.compose_to == "test@example.org" and (controller.folder_count ctl "local/sent") == sent_before
+      print "UI_PASS compose_spell_format_send_undo"
+    else
+      print "UI_FAIL compose_undo_send"
+      ok_all = false
+  else
+    print "UI_FAIL compose_spell_format_send"
+    ok_all = false
+
+  ## Save Draft
+  t_comp3 = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  drafts_before = controller.folder_count ctl "local/drafts"
+  if (_click_action ctl t_comp3 "compose:save_draft") and (controller.folder_count ctl "local/drafts") == drafts_before + 1
+    print "UI_PASS compose_save_draft"
+  else
+    print "UI_FAIL compose_save_draft"
+    ok_all = false
+
+  ## 4. Smart Mailbox, Rules, Signatures
+  controller.ctl_dispatch ctl "sheet:open:smart_mailbox"
+  ctl.new_smart_mb_name = "VIP Flagged"
+  ctl.new_smart_mb_query = "is:flagged"
+  t_smb = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  if (_click_action ctl t_smb "smart_mailbox:create") and (controller.folder_display_name ctl) == "VIP Flagged"
+    print "UI_PASS smart_mailbox_create"
+  else
+    print "UI_FAIL smart_mailbox_create"
+    ok_all = false
+
+  controller.ctl_dispatch ctl "sheet:open:rules"
+  t_rul = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  if (_click_action ctl t_rul "rule:toggle:rule-newsletters") and (_click_action ctl t_rul "rules:apply")
+    print "UI_PASS rules_toggle_and_apply"
+  else
+    print "UI_FAIL rules_toggle_and_apply"
+    ok_all = false
+  controller.ctl_dispatch ctl "sheet:close"
+
+  ## 5. Calendar: switch via click, Year -> click month 5 -> Month view, New Event + Save + Delete, New Calendar
+  t_top = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  _ = _click_action ctl t_top "nav:calendar"
+  t_cal = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  _ = _click_action ctl t_cal "cal:mode:year"
+  t_yr = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  if (_click_action ctl t_yr "cal:open_month:5") and ctl.cal_mode == "month" and ctl.cal_month == 5
+    print "UI_PASS calendar_year_to_month_pick"
+  else
+    print "UI_FAIL calendar_year_to_month_pick"
+    ok_all = false
+
+  ## Add Calendar
+  t_cal2 = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  cals_before = ctl.db.calendars.length
+  _ = _click_action ctl t_cal2 "cal:new"
+  ctl.edit_cal_name = "Projects"
+  t_ced = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  if (_click_action ctl t_ced "cal_editor:save") and ctl.db.calendars.length == cals_before + 1
+    print "UI_PASS calendar_add_new"
+  else
+    print "UI_FAIL calendar_add_new"
+    ok_all = false
+
+  ## Add & Delete Event
+  evs_before = ctl.db.events.length
+  controller.ctl_dispatch ctl "event:new"
+  ctl.edit_event_title = "Parity Sync"
+  ctl.edit_event_time = "14:00"
+  ctl.edit_event_end_time = "15:00"
+  t_eed = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  ok_ev_save = _click_action ctl t_eed "event:save"
+  controller.ctl_dispatch ctl ("event:select:${ctl.selected_event_id}")
+  t_edet = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  ok_ev_del = _click_action ctl t_edet "event:delete_selected"
+  if ok_ev_save and ok_ev_del and ctl.db.events.length == evs_before
+    print "UI_PASS calendar_event_create_and_delete"
+  else
+    print "UI_FAIL calendar_event_create_and_delete"
+    ok_all = false
+
+  ## 6. Contacts: switch, Edit, Make My Card, New Group, Duplicate detect & merge
+  controller.ctl_dispatch ctl "nav:contacts"
+  t_con = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  ok_me = _click_action ctl t_con "contact:make_me"
+  ok_call = _click_action ctl t_con "contact:call"
+  ok_share = _click_action ctl t_con "contact:share"
+  if ok_me and ctl.my_card_id == ctl.selected_contact_id and ok_call and ok_share
+    print "UI_PASS contacts_mycard_call_share"
+  else
+    print "UI_FAIL contacts_mycard_call_share"
+    ok_all = false
+
+  ## Create duplicate contact and verify DuplicatesDialog detects & merges it
+  con_before = ctl.db.contacts.length
+  controller.ctl_dispatch ctl "contact:new"
+  ctl.edit_contact_first = "Taylor"
+  ctl.edit_contact_last = "Brooks"
+  ctl.edit_contact_email = "taylor@example.com"
+  t_coned = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  _ = _click_action ctl t_coned "contact:save"
+  controller.ctl_dispatch ctl "sheet:open:duplicates"
+  t_dup = ui_main_window.qml_almanac_window ctl 1120 700 0 0
+  if (_click_action ctl t_dup "duplicates:merge") and ctl.db.contacts.length == con_before
+    print "UI_PASS contacts_duplicates_detect_and_merge"
+  else
+    print "UI_FAIL contacts_duplicates_detect_and_merge"
+    ok_all = false
+
+  ## 7. Keyboard shortcuts: 1/2/3, b (sidebar), / (search), Esc
+  _ = controller.ctl_handle_key ctl 0 "1"
+  ok_k1 = ctl.section == "mail"
+  _ = controller.ctl_handle_key ctl 0 "2"
+  ok_k2 = ctl.section == "calendar"
+  _ = controller.ctl_handle_key ctl 0 "3"
+  ok_k3 = ctl.section == "contacts"
+  sb_was = ctl.sidebar_shown
+  _ = controller.ctl_handle_key ctl 0 "b"
+  ok_kb = ctl.sidebar_shown != sb_was
+  _ = controller.ctl_handle_key ctl 0 "/"
+  ok_ks = ctl.focused_field == "search"
+  _ = controller.ctl_handle_key ctl 1 ""
+  ok_kesc = ctl.focused_field.is_empty
+  if ok_k1 and ok_k2 and ok_k3 and ok_kb and ok_ks and ok_kesc
+    print "UI_PASS keyboard_shortcuts"
+  else
+    print "UI_FAIL keyboard_shortcuts"
+    ok_all = false
+
+  if ok_all
+    return 0
+  1
+
 def run_almanac -> i64
   args = cli_args
   for a in args
     if a == "--self-test"
       return controller.run_core_selftest
+    if a == "--ui-test"
+      return run_interactive_ui_test
   opts = cli.parse_and_run_cli args
   if opts.done
     return opts.exit_code
@@ -41,12 +260,16 @@ def run_almanac -> i64
 
   mut win_w: i64 = 1120
   mut win_h: i64 = 700
-  mut scroll_y: i64 = 0
+  mut scroll_welcome: i64 = 0
+  mut scroll_mail_list: i64 = 0
+  mut scroll_mail_reader: i64 = 0
+  mut scroll_cal: i64 = 0
+  mut scroll_contacts: i64 = 0
 
   if not opts.screenshot_file.is_empty
     env.set_env "BENUI_SCREENSHOT" opts.screenshot_file
     c = ui.canvas_new win_w win_h
-    tree = ui_main_window.qml_almanac_window ctl win_w win_h scroll_y
+    tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0
     ui.render_tree_hovered c tree ""
     _ = ui.save_ppm c opts.screenshot_file
     return 0
@@ -54,19 +277,39 @@ def run_almanac -> i64
   if ui.window_open_app "Almanac" "org.craft.pim.almanac" true
     init_w = ui.window_width
     init_h = ui.window_height
-    if init_w >= 640 and init_h >= 480
+    if init_w >= 600 and init_h >= 480
       win_w = init_w
       win_h = init_h
     canvas = ui.canvas_new win_w win_h
+    ## Apply HiDPI scale (e.g. 130%) immediately on the very first frame
+    ui.canvas_resize canvas win_w win_h
+    mut last_scale = ui.window_scale
     mut dirty = true
     mut hovered = ""
-    mut tree = ui_main_window.qml_almanac_window ctl win_w win_h scroll_y
+    mut tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0
 
     while not ctl.should_quit
       if dirty
-        tree = ui_main_window.qml_almanac_window ctl win_w win_h scroll_y
+        mut cur_scroll: i64 = 0
+        if ctl.section == "welcome"
+          cur_scroll = scroll_welcome
+        elif ctl.section == "calendar"
+          cur_scroll = scroll_cal
+        elif ctl.section == "contacts"
+          cur_scroll = scroll_contacts
+        else
+          cur_scroll = scroll_mail_list
+        tree = ui_main_window.qml_almanac_window ctl win_w win_h cur_scroll scroll_mail_reader
         if ctl.active_sheet.is_empty
-          scroll_y = ui.ui_scroll_value tree
+          clamped = ui.ui_scroll_value tree
+          if ctl.section == "welcome"
+            scroll_welcome = clamped
+          elif ctl.section == "calendar"
+            scroll_cal = clamped
+          elif ctl.section == "contacts"
+            scroll_contacts = clamped
+          else
+            scroll_mail_list = clamped
         ui.render_tree_hovered canvas tree hovered
         _ = ui.window_present canvas
         dirty = false
@@ -77,7 +320,10 @@ def run_almanac -> i64
       elif ev == 1
         act = ui.hit_test tree ui.mouse_x ui.mouse_y
         if not act.is_empty
+          old_msg = ctl.selected_msg_id
           controller.ctl_dispatch ctl act
+          if ctl.selected_msg_id != old_msg
+            scroll_mail_reader = 0
           dirty = true
         elif not ctl.open_menu.is_empty
           ctl.open_menu = ""
@@ -85,15 +331,46 @@ def run_almanac -> i64
       elif ev == 2
         nw = ui.window_width
         nh = ui.window_height
-        if nw >= 640 and nh >= 480
+        nsc = ui.window_scale
+        if nw >= 600 and nh >= 480 and (nw != win_w or nh != win_h or nsc != last_scale)
           win_w = nw
           win_h = nh
+          last_scale = nsc
           ui.canvas_resize canvas win_w win_h
           dirty = true
       elif ev == 3
-        scroll_y += ui.ui_scroll_dy
-        if scroll_y < 0
-          scroll_y = 0
+        dy = ui.ui_scroll_dy
+        if ctl.section == "welcome"
+          scroll_welcome += dy
+          if scroll_welcome < 0
+            scroll_welcome = 0
+        elif ctl.section == "calendar"
+          scroll_cal += dy
+          if scroll_cal < 0
+            scroll_cal = 0
+        elif ctl.section == "contacts"
+          scroll_contacts += dy
+          if scroll_contacts < 0
+            scroll_contacts = 0
+        else
+          mut reader_hit = false
+          if ctl.classic_layout
+            if ui.mouse_y > 305
+              reader_hit = true
+          else
+            mut list_right = 315
+            if ctl.sidebar_shown
+              list_right = 520
+            if ui.mouse_x > list_right
+              reader_hit = true
+          if reader_hit
+            scroll_mail_reader += dy
+            if scroll_mail_reader < 0
+              scroll_mail_reader = 0
+          else
+            scroll_mail_list += dy
+            if scroll_mail_list < 0
+              scroll_mail_list = 0
         dirty = true
       elif ev == 4
         if controller.ctl_handle_key ctl ui.key_code ui.key_char

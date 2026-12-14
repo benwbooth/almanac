@@ -110,17 +110,21 @@ def _contact_detail_pane ctl:controller.AlmanacController th:ui_theme.AlmanacThe
   if not c.groups.is_empty
     grp_txt = c.groups.join ", "
 
+  mut name_lbl = "${c.first} ${c.last}"
+  if c.id == ctl.my_card_id
+    name_lbl = "$name_lbl (My Card)"
+
   mut kids: Array[ui.El] = [
     ui.Row spacing=18 height=116 children=[
       Avatar init c.r c.g c.b 72,
       ui.Column spacing=4 flex=1 children=[
-        ui.Label "${c.first} ${c.last}" size=24 bold=true height=30 fg=th.fg,
+        ui.Label name_lbl size=24 bold=true height=30 fg=th.fg,
         ui.Label c.company size=14 height=18 fg=th.secondary,
         ui.Row spacing=8 height=56 children=[
           _contact_action_btn "message" "mail-message-new-symbolic" "contact:mail" th,
-          _contact_action_btn "call" "call-start-symbolic" "toast:dismiss" th,
+          _contact_action_btn "call" "call-start-symbolic" "contact:call" th,
           _contact_action_btn "mail" "mail-unread-symbolic" "contact:mail" th,
-          _contact_action_btn "share" "mail-forward-symbolic" "toast:dismiss" th,
+          _contact_action_btn "share" "mail-forward-symbolic" "contact:share" th,
           ui.Spacer 1
         ]
       ]
@@ -154,42 +158,104 @@ def _contact_detail_pane ctl:controller.AlmanacController th:ui_theme.AlmanacThe
   kids.push ui.Divider
   kids.push (ui.Row spacing=10 height=34 children=[
     ui.Button "+" width=30 height=28 pad=0 radius=14 size=15 has_bg=true bg=th.card has_fg=true fg=th.fg action="contact:new",
-    ui.Button "Make This My Card" width=148 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.card has_fg=true fg=th.fg action="toast:dismiss",
+    ui.Button "Make This My Card" width=148 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.card has_fg=true fg=th.fg action="contact:make_me",
     ui.Spacer 1,
-    ui.Button "Edit" width=64 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.card has_fg=true fg=th.fg action="toast:dismiss"
+    ui.Button "Delete" width=68 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.card has_fg=true fg=th.red action="contact:delete",
+    ui.Button "Edit" width=64 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="contact:edit"
   ])
 
   ui.Column spacing=14 pad=28 flex=1 has_bg=true bg=th.window children=kids
 
+def _contact_field val:String ph:String key:String focused:bool width:i64 th:ui_theme.AlmanacTheme -> ui.El
+  mut bdr = th.border
+  if focused
+    bdr = th.accent
+  mut txt = val
+  mut fg = th.fg
+  if txt.is_empty
+    txt = ph
+    fg = th.tertiary
+  elif focused
+    txt = "${txt}|"
+  ui.Card pad=6 spacing=4 width=width height=30 radius=8 bg=th.field border=bdr action=("focus:$key") children=[
+    ui.Label txt size=12 height=18 fg=fg action=("focus:$key")
+  ]
+
+def ContactEditor ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  mut title = "New Contact"
+  if ctl.edit_contact_id > 0
+    title = "Edit Contact"
+  ui.Card pad=18 spacing=8 width=480 height=410 radius=14 bg=th.glass_bg border=th.glass_border children=[
+    ui.Row spacing=8 height=28 children=[
+      ui.Label title size=16 bold=true flex=1 height=22 fg=th.fg,
+      ui.Button "Cancel" width=72 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close",
+      ui.Button "Save" width=72 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="contact:save"
+    ],
+    ui.Divider,
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "First:" size=12 width=68 fg=th.secondary,
+      _contact_field ctl.edit_contact_first "First name" "contact_first" (ctl.focused_field == "contact_first") 172 th,
+      ui.Label "Last:" size=12 width=36 align=2 fg=th.secondary,
+      _contact_field ctl.edit_contact_last "Last name" "contact_last" (ctl.focused_field == "contact_last") 144 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Company:" size=12 width=68 fg=th.secondary,
+      _contact_field ctl.edit_contact_company "Company or organization" "contact_company" (ctl.focused_field == "contact_company") 360 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Email:" size=12 width=68 fg=th.secondary,
+      _contact_field ctl.edit_contact_email "email@example.com" "contact_email" (ctl.focused_field == "contact_email") 360 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Phone:" size=12 width=68 fg=th.secondary,
+      _contact_field ctl.edit_contact_phone "+1 555 0100" "contact_phone" (ctl.focused_field == "contact_phone") 360 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Address:" size=12 width=68 fg=th.secondary,
+      _contact_field ctl.edit_contact_address "Street, City" "contact_address" (ctl.focused_field == "contact_address") 360 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Birthday:" size=12 width=68 fg=th.secondary,
+      _contact_field ctl.edit_contact_birthday "YYYY-MM-DD" "contact_birthday" (ctl.focused_field == "contact_birthday") 172 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Notes:" size=12 width=68 fg=th.secondary,
+      _contact_field ctl.edit_contact_notes "Optional notes" "contact_notes" (ctl.focused_field == "contact_notes") 360 th
+    ],
+    ui.Spacer 1
+  ]
+
 def SmartGroupDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
-  _ = ctl
   ui.Card pad=18 spacing=12 width=420 height=230 radius=14 bg=th.glass_bg border=th.glass_border children=[
-    ui.Label "New Smart Group" size=16 bold=true height=22 fg=th.fg,
-    ui.WrapLabel "Create a dynamic group matching contacts by company, domain, or tag." size=12 fg=th.secondary,
+    ui.Label "New Contact Group" size=16 bold=true height=22 fg=th.fg,
+    ui.WrapLabel "Create a new group to organize your contacts." size=12 fg=th.secondary,
     ui.Row spacing=8 height=30 children=[
       ui.Label "Name:" size=12 width=60 fg=th.secondary,
-      ui.Card pad=6 spacing=4 width=300 height=30 radius=8 bg=th.field border=th.border children=[
-        ui.Label "Northwind Team" size=12 height=18 fg=th.fg
-      ]
+      _contact_field ctl.new_group_name "e.g. Northwind Team" "new_group_name" (ctl.focused_field == "new_group_name") 300 th
     ],
     ui.Spacer 1,
     ui.Row spacing=8 height=32 children=[
       ui.Spacer 1,
       ui.Button "Cancel" width=80 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close",
-      ui.Button "Create" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="sheet:close"
+      ui.Button "Create" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="smart_group:create"
     ]
   ]
 
 def DuplicatesDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
-  _ = ctl
+  dups = controller.find_duplicate_contact_ids ctl
+  mut summary = "Checked ${ctl.db.contacts.length} contact cards. No duplicate names or email addresses found."
+  mut btns: Array[ui.El] = [ui.Spacer 1]
+  if not dups.is_empty
+    summary = "Checked ${ctl.db.contacts.length} contact cards and found ${dups.length} duplicate card(s) sharing a name or email."
+    btns.push (ui.Button "Cancel" width=80 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close")
+    btns.push (ui.Button "Merge (${dups.length})" width=104 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="duplicates:merge")
+  else
+    btns.push (ui.Button "Done" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="sheet:close")
   ui.Card pad=18 spacing=12 width=420 height=210 radius=14 bg=th.glass_bg border=th.glass_border children=[
     ui.Label "Find Duplicates" size=16 bold=true height=22 fg=th.fg,
-    ui.WrapLabel "Checked ${ctl.db.contacts.length} contact cards. No duplicate names or email addresses found." size=13 fg=th.secondary,
+    ui.WrapLabel summary size=13 fg=th.secondary,
     ui.Spacer 1,
-    ui.Row spacing=8 height=32 children=[
-      ui.Spacer 1,
-      ui.Button "Done" width=80 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="sheet:close"
-    ]
+    ui.Row spacing=8 height=32 children=btns
   ]
 
 def ContactsView ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll_y:i64 -> ui.El
