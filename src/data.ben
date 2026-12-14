@@ -982,6 +982,37 @@ def save_db_json db:AlmanacDb -> ()
   save_settings_json db.settings
   ()
 
+def _hex_nib c:i64 -> i64
+  if c >= 48 and c <= 57
+    return c - 48
+  if c >= 97 and c <= 102
+    return c - 97 + 10
+  if c >= 65 and c <= 70
+    return c - 65 + 10
+  -1
+
+## Parses a CSS hex color like "#42d692" or "42d692" into [r, g, b], defaulting to [47, 124, 246].
+def parse_hex_rgb hex_raw:String -> Array[i64]
+  mut s = hex_raw.trim
+  if s.starts_with "#"
+    s = s[1:]
+  if s.length == 6
+    r1 = _hex_nib (str_byte_at s 0)
+    r2 = _hex_nib (str_byte_at s 1)
+    g1 = _hex_nib (str_byte_at s 2)
+    g2 = _hex_nib (str_byte_at s 3)
+    b1 = _hex_nib (str_byte_at s 4)
+    b2 = _hex_nib (str_byte_at s 5)
+    if r1 >= 0 and r2 >= 0 and g1 >= 0 and g2 >= 0 and b1 >= 0 and b2 >= 0
+      return [r1 * 16 + r2, g1 * 16 + g2, b1 * 16 + b2]
+  if s.length == 3
+    r1 = _hex_nib (str_byte_at s 0)
+    g1 = _hex_nib (str_byte_at s 1)
+    b1 = _hex_nib (str_byte_at s 2)
+    if r1 >= 0 and g1 >= 0 and b1 >= 0
+      return [r1 * 17, g1 * 17, b1 * 17]
+  [47, 124, 246]
+
 def _infer_folder_kind fid:String -> String
   low = fid.to_lower
   if low.ends_with "/inbox" or low == "inbox"
@@ -1222,14 +1253,16 @@ def load_saved_db -> AlmanacDb
           o = json.parse el
           cid = (o.get "id").as_str ?? ""
           if not cid.is_empty
+            col_hex = (o.get "color").as_str ?? "#2f7cf6"
+            rgb = parse_hex_rgb col_hex
             db.calendars.push (CalendarInfo {
               id: cid,
               name: (o.get "name").as_str ?? cid,
-              color: (o.get "color").as_str ?? "#2f7cf6",
+              color: col_hex,
               visible: (o.get "visible").as_bool ?? true,
-              r: (o.get "r").as_i64 ?? 47,
-              g: (o.get "g").as_i64 ?? 124,
-              b: (o.get "b").as_i64 ?? 246
+              r: (o.get "r").as_i64 ?? rgb[0],
+              g: (o.get "g").as_i64 ?? rgb[1],
+              b: (o.get "b").as_i64 ?? rgb[2]
             })
       ev_raw = _json_get_array raw "events"
       if not ev_raw.is_empty

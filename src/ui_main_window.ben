@@ -155,9 +155,11 @@ def _sheet_dims name:String -> Array[i64]
     return [480, 410]
   if name == "google_wizard" or name == "rules"
     return [480, 320]
+  if name == "signin"
+    return [460, 340]
   if name == "cloud"
     return [460, 320]
-  if name == "signin" or name == "activity"
+  if name == "activity"
     return [460, 300]
   if name == "outbox"
     return [460, 280]
@@ -173,12 +175,12 @@ def _sheet_dims name:String -> Array[i64]
     return [420, 210]
   [440, 230]
 
-def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme sheet_scroll_y:i64=0 -> ui.El
   s = ctl.active_sheet
   if s == "compose"
     return ui_dialogs.ComposeSheet ctl th
   if s == "message_window"
-    return ui_mail_view.MessageWindow ctl th
+    return ui_mail_view.MessageWindow ctl th sheet_scroll_y
   if s == "settings"
     return ui_dialogs.SettingsDialog ctl th
   if s == "sources"
@@ -215,7 +217,7 @@ def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> u
 
 ## Referenced views: MailView, MessagePage, MessageWindow, ComposeSheet, RichEditor,
 ## CalendarView, EventEditor, ContactsView, SmartGroupDialog, SettingsDialog, SourcesDialog
-def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scroll_y:i64 reader_scroll_y:i64=0 sidebar_scroll_y:i64=0 -> ui.UiTree
+def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scroll_y:i64 reader_scroll_y:i64=0 sidebar_scroll_y:i64=0 sheet_scroll_y:i64=0 -> ui.UiTree
   th = ui_theme.theme_for_mode ctl.appearance
 
   mut root_kids: Array[ui.El] = []
@@ -238,7 +240,7 @@ def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scro
     root_kids.push (ui.Popup 0 0 width=win_w dismiss_action="sheet:close" children=[
       ui.Card pad=0 spacing=0 width=win_w height=win_h radius=0 bg=(ui.rgba 0 0 0 110) border=(ui.rgba 0 0 0 0) action="sheet:close" children=[]
     ])
-    root_kids.push (ui.Popup sx sy width=dims[0] dismiss_action="sheet:close" children=[_active_sheet ctl th])
+    root_kids.push (ui.Popup sx sy width=dims[0] dismiss_action="sheet:close" children=[_active_sheet ctl th sheet_scroll_y])
   elif ctl.open_menu == "app"
     root_kids.push (ui_dialogs.AppMenu ctl win_w)
   elif not ctl.toast_msg.is_empty

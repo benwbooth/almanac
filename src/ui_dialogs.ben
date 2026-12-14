@@ -227,16 +227,29 @@ def SourcesDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> u
     ui.Column spacing=8 flex=1 children=acct_rows
   ]
 
+def _mask_secret s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    out += "•"
+    i += 1
+  out
+
 def SignInSetup ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
-  ui.Card pad=18 spacing=12 width=460 height=300 radius=14 bg=th.glass_bg border=th.glass_border children=[
+  masked_pw = _mask_secret ctl.signin_password
+  ui.Card pad=18 spacing=12 width=460 height=340 radius=14 bg=th.glass_bg border=th.glass_border children=[
     ui.Row spacing=8 height=28 children=[
       ui.Label "Sign in to ${ctl.signin_provider}" size=16 bold=true flex=1 fg=th.fg,
       ui.Button "@icon:window-close-symbolic" width=26 height=26 pad=4 radius=13 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close"
     ],
-    ui.WrapLabel "Enter your email address. IMAP, SMTP, CalDAV and CardDAV settings are looked up automatically via ISPDB/autoconfig." size=12 fg=th.secondary,
+    ui.WrapLabel "Enter your email address and password (or app password). IMAP, SMTP, CalDAV and CardDAV settings are looked up automatically via ISPDB/autoconfig." size=12 fg=th.secondary,
     ui.Row spacing=8 height=30 children=[
-      ui.Label "Email:" size=12 width=60 fg=th.secondary,
-      _field_box ctl.signin_email "you@example.com" "signin_email" (ctl.focused_field == "signin_email") 340 30 th
+      ui.Label "Email:" size=12 width=72 fg=th.secondary,
+      _field_box ctl.signin_email "you@example.com" "signin_email" (ctl.focused_field == "signin_email") 328 30 th
+    ],
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Password:" size=12 width=72 fg=th.secondary,
+      _field_box masked_pw "Password or app password" "signin_password" (ctl.focused_field == "signin_password") 328 30 th
     ],
     ui.Spacer 1,
     ui.Row spacing=8 height=32 children=[
@@ -288,14 +301,6 @@ def OutboxDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
     ui.Divider,
     ui.Column spacing=6 flex=1 children=queued
   ]
-
-def _mask_secret s:String -> String
-  mut out = ""
-  mut i: i64 = 0
-  while i < s.length
-    out += "•"
-    i += 1
-  out
 
 def PassphraseDialog ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
   mut status_txt = "Keyring locked. Enter your OpenPGP / S/MIME passphrase."

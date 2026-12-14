@@ -97,7 +97,18 @@ struct AlmanacController
   ## Sign-in / Account form state
   signin_provider: String
   signin_email: String
+  signin_password: String
   signin_server: String
+  ## Active OAuth 2.0 PKCE loopback session state
+  oauth_listen_fd: i64
+  oauth_port: i64
+  oauth_state: String
+  oauth_verifier: String
+  oauth_email: String
+  oauth_provider: String
+  oauth_redirect_uri: String
+  oauth_client_id: String
+  oauth_client_secret: String
   ## New group / smart mailbox / signature / passphrase / settings state
   new_group_name: String
   new_smart_mb_name: String
@@ -211,7 +222,17 @@ def almanac_controller_new -> AlmanacController
     edit_contact_notes: "",
     signin_provider: "google",
     signin_email: "",
+    signin_password: "",
     signin_server: "",
+    oauth_listen_fd: -1,
+    oauth_port: 0,
+    oauth_state: "",
+    oauth_verifier: "",
+    oauth_email: "",
+    oauth_provider: "",
+    oauth_redirect_uri: "",
+    oauth_client_id: "",
+    oauth_client_secret: "",
     new_group_name: "",
     new_smart_mb_name: "",
     new_smart_mb_query: "is:flagged",
@@ -229,8 +250,81 @@ def _open_external target:String -> ()
 def _sanitize_filename raw:String -> String
   mut s = string.replace raw "/" "_"
   s = string.replace s "\\" "_"
+  s = string.replace s ":" "_"
+  s = string.replace s "*" "_"
+  s = string.replace s "?" "_"
+  s = string.replace s "\"" "_"
+  s = string.replace s "<" "_"
+  s = string.replace s ">" "_"
+  s = string.replace s "|" "_"
   s = string.replace s ".." "_"
-  s.trim
+  s = s.trim
+  while s.starts_with "."
+    s = s[1:]
+  while s.ends_with "."
+    s = s[0:(s.length - 1)]
+  s
+
+def ctl_close_oauth inout ctl:AlmanacController -> ()
+  if ctl.oauth_listen_fd >= 0
+    net.net_close ctl.oauth_listen_fd
+    ctl.oauth_listen_fd = -1
+  ctl.oauth_port = 0
+  ctl.oauth_state = ""
+  ctl.oauth_verifier = ""
+  ctl.oauth_email = ""
+  ctl.oauth_provider = ""
+  ctl.oauth_redirect_uri = ""
+  ctl.oauth_client_id = ""
+  ctl.oauth_client_secret = ""
+  ()
+
+## Polls the active OAuth 2.0 PKCE loopback listener; accepts callback, validates state, exchanges code for tokens, and saves account.
+def ctl_poll_oauth inout ctl:AlmanacController timeout_ms:i64=0 -> bool
+  if ctl.oauth_listen_fd < 0
+    return false
+  if not (protocols.oauth_poll_ready ctl.oauth_listen_fd timeout_ms)
+    return false
+  lfd = ctl.oauth_listen_fd
+  expected_state = ctl.oauth_state
+  verifier = ctl.oauth_verifier
+  em = ctl.oauth_email
+  prov = ctl.oauth_provider
+  redir = ctl.oauth_redirect_uri
+  cid = ctl.oauth_client_id
+  csec = ctl.oauth_client_secret
+  cb = protocols.oauth_accept_callback lfd expected_state
+  ctl_close_oauth ctl
+  if not cb.ok
+    ctl.toast_msg = cb.error
+    ctl.toast_error = true
+    return true
+  tr = protocols.oauth_exchange_code prov cb.code verifier redir cid csec
+  if not tr.ok
+    ctl.toast_msg = "OAuth token exchange failed: ${tr.error}"
+    ctl.toast_error = true
+    return true
+  protocols.save_account_credential em "oauth" tr.access_token
+  nid = ctl.db.next_id
+  ctl.db.next_id += 1
+  ctl.db.accounts.push (MailAccount {
+    id: "acct-${nid}",
+    name: "Google ($em)",
+    email: em,
+    source: "oauth",
+    provider: prov,
+    messages: 0,
+    events: 0,
+    contacts: 0,
+    last_sync: "Signed in via OAuth 2.0",
+    last_error: ""
+  })
+  _persist ctl
+  ctl.active_sheet = ""
+  ctl.focused_field = ""
+  ctl.toast_msg = "Signed in to $prov as $em"
+  ctl.toast_error = false
+  true
 
 def _persist inout ctl:AlmanacController -> ()
   ctl.db.my_card_id = ctl.my_card_id
@@ -1271,9 +1365,18 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     _handle_invite_rsvp ctl "declined"
   elif act.starts_with "att:open:"
     fname = _sanitize_filename act[9:]
-    att_dir = "${data.data_dir}/attachments"
-    fpath = "$att_dir/$fname"
-    if fname.is_empty or (not (fs.path_exists fpath))
+    att_root = "${data.data_dir}/attachments"
+    mut fpath = ""
+    cur_m = current_message ctl
+    if cur_m.is_some and (not fname.is_empty)
+      per_msg = "$att_root/${cur_m.unwrap.id}/$fname"
+      if fs.path_exists per_msg
+        fpath = per_msg
+    if fpath.is_empty and (not fname.is_empty)
+      flat_p = "$att_root/$fname"
+      if fs.path_exists flat_p
+        fpath = flat_p
+    if fname.is_empty or fpath.is_empty
       ctl.toast_msg = "Attachment not downloaded: $fname"
       ctl.toast_error = true
     else
@@ -1698,6 +1801,7 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
       ctl.toast_msg = "Google OAuth client_id not configured (set ALMANAC_GOOGLE_CLIENT_ID or oauth-clients.json)"
       ctl.toast_error = true
     else
+      ctl_close_oauth ctl
       cb = protocols.oauth_bind_callback_port
       lfd = cb[0]
       port = cb[1]
@@ -1710,20 +1814,32 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
         st = protocols.random_token
         redir = "http://127.0.0.1:${port}/callback"
         auth_url = protocols.oauth_authorize_url_pkce "google" em oc.client_id redir chal st
+        ctl.oauth_listen_fd = lfd
+        ctl.oauth_port = port
+        ctl.oauth_state = st
+        ctl.oauth_verifier = ver
+        ctl.oauth_email = em
+        ctl.oauth_provider = "google"
+        ctl.oauth_redirect_uri = redir
+        ctl.oauth_client_id = oc.client_id
+        ctl.oauth_client_secret = oc.client_secret
         _open_external auth_url
-        net.net_close lfd
         ctl.signin_email = ""
         ctl.active_sheet = ""
         ctl.focused_field = ""
-        ctl.toast_msg = "Opened Google OAuth 2.0 PKCE sign-in on 127.0.0.1:${port} for $em"
+        ctl.toast_msg = "Waiting for Google OAuth 2.0 PKCE callback on 127.0.0.1:${port} for $em"
         ctl.toast_error = false
   elif act.starts_with "add:"
     prov = act[4:]
     ctl.signin_provider = prov
-    if prov == "google"
+    if prov == "settings"
+      ctl.active_sheet = "sources"
+      ctl.focused_field = ""
+    elif prov == "google"
       ctl.active_sheet = "google_wizard"
       ctl.focused_field = "signin_email"
     else
+      ctl.signin_password = ""
       ctl.active_sheet = "signin"
       ctl.focused_field = "signin_email"
     ctl.open_menu = ""
@@ -1742,12 +1858,20 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
       ctl.focused_field = "passphrase_input"
   elif act == "signin:discover"
     em = ctl.signin_email.trim
+    pw = ctl.signin_password
     if em.is_empty
       ctl.toast_msg = "Enter an email address first"
       ctl.toast_error = true
     else
       cfg = protocols.discover_for_email_live em
       if cfg.ok
+        mut sync_st = "Sign-in required (${cfg.imap_host}:${cfg.imap_port})"
+        mut sync_err = ""
+        if not pw.is_empty
+          protocols.save_account_credential em "password" pw
+          sr = protocols.sync_account_live em ctl.signin_provider "live"
+          sync_st = sr.status
+          sync_err = sr.error
         nid = ctl.db.next_id
         ctl.db.next_id += 1
         ctl.db.accounts.push (MailAccount {
@@ -1759,13 +1883,14 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
           messages: 0,
           events: 0,
           contacts: 0,
-          last_sync: "Discovered (${cfg.imap_host}:${cfg.imap_port})",
-          last_error: ""
+          last_sync: sync_st,
+          last_error: sync_err
         })
         ctl.signin_email = ""
+        ctl.signin_password = ""
         _persist ctl
-        ctl.toast_msg = "Discovered ${em}: ${cfg.imap_host}:${cfg.imap_port} + ${cfg.smtp_host}:${cfg.smtp_port} (${cfg.source_desc})"
-        ctl.toast_error = false
+        ctl.toast_msg = "Configured ${em}: ${cfg.imap_host}:${cfg.imap_port} (${sync_st})"
+        ctl.toast_error = not sync_err.is_empty
         ctl.active_sheet = ""
         ctl.focused_field = ""
       else
@@ -1846,6 +1971,12 @@ def _cycle_form_focus inout ctl:AlmanacController -> bool
       ctl.focused_field = "new_smart_mb_query"
     else
       ctl.focused_field = "new_smart_mb_name"
+    return true
+  if ctl.active_sheet == "signin"
+    if ctl.focused_field == "signin_email"
+      ctl.focused_field = "signin_password"
+    else
+      ctl.focused_field = "signin_email"
     return true
   false
 
@@ -1975,6 +2106,9 @@ def ctl_handle_key inout ctl:AlmanacController kc:i64 ch:String -> bool
       return true
     if ctl.focused_field == "signin_email"
       ctl.signin_email = ui.key_edit ctl.signin_email kc ch
+      return true
+    if ctl.focused_field == "signin_password"
+      ctl.signin_password = ui.key_edit ctl.signin_password kc ch
       return true
     if ctl.focused_field == "new_group_name"
       ctl.new_group_name = ui.key_edit ctl.new_group_name kc ch

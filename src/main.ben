@@ -55,6 +55,13 @@ def _clamp_mail_scrolls tree:ui.UiTree sidebar_shown:bool cur_sb:i64 cur_list:i6
       rdr = vals[1]
   [sb, lst, rdr]
 
+def _clamp_sheet_scroll tree:ui.UiTree -> i64
+  mut last_v: i64 = 0
+  for n in tree.nodes
+    if n.kind == "scroll"
+      last_v = n.value
+  last_v
+
 def _tree_has_text tree:ui.UiTree needle:String -> bool
   for n in tree.nodes
     if n.text.contains needle
@@ -323,11 +330,24 @@ def run_interactive_ui_test -> i64
   ctl.signin_email = "parity@gmail.com"
   t_gw = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
   ok_gw_no_cid = (_click_action ctl t_gw "google:signin") and ctl.toast_error and ctl.db.accounts.length == accts_before_gw
-  ## With ALMANAC_GOOGLE_CLIENT_ID set, Enter (kc==28) submits google_wizard and generates full PKCE URL
+  ## With ALMANAC_GOOGLE_CLIENT_ID set, Enter (kc==28) submits google_wizard, keeps loopback listener open, and accepts real HTTP callback
   env.set_env "ALMANAC_GOOGLE_CLIENT_ID" "test-client-id.apps.googleusercontent.com"
   pkce_url = protocols.oauth_authorize_url "google" "parity@gmail.com"
   ok_pkce = (pkce_url.contains "client_id=test-client-id") and (pkce_url.contains "redirect_uri=") and (pkce_url.contains "code_challenge=") and (pkce_url.contains "code_challenge_method=S256")
-  ok_gw_enter = (controller.ctl_handle_key ctl 28 "") and (not ctl.toast_error) and ctl.active_sheet.is_empty
+  ok_gw_enter = (controller.ctl_handle_key ctl 28 "") and (not ctl.toast_error) and ctl.oauth_listen_fd >= 0 and ctl.oauth_port > 0
+  mut ok_oauth_cb = false
+  if ok_gw_enter
+    cb_url = "http://127.0.0.1:${ctl.oauth_port}/callback?code=test_code_123&state=${ctl.oauth_state}"
+    cb_out = "/tmp/almanac_cb_resp_${time_unix_secs}.txt"
+    _ = proc_exec "/bin/sh" ["-c", "curl -sS --max-time 3 \"$1\" > \"$2\" 2>&1 &", "_", cb_url, cb_out]
+    env.set_env "ALMANAC_OAUTH_TOKEN_URL" "http://127.0.0.1:1/unreachable-token-test"
+    polled = controller.ctl_poll_oauth ctl 2000
+    env.set_env "ALMANAC_OAUTH_TOKEN_URL" ""
+    resp_body = (fs.read_text cb_out) ?? ""
+    _ = fs.remove_file cb_out
+    ## Listener accepted callback, returned 200 HTML, closed listener, and attempted real token exchange
+    ok_oauth_cb = polled and ctl.oauth_listen_fd == -1 and (resp_body.contains "Signed in to Almanac") and (ctl.toast_msg.contains "token exchange")
+  controller.ctl_close_oauth ctl
   env.set_env "ALMANAC_GOOGLE_CLIENT_ID" ""
 
   ## Passphrase: input masked in UI, Enter submits, rejects when no PGP/S/MIME key exists
@@ -344,19 +364,24 @@ def run_interactive_ui_test -> i64
   ok_cl = _click_action ctl t_cl "cloud:select:Dropbox"
   controller.ctl_dispatch ctl "sheet:close"
 
-  if ok_gw_no_cid and ok_pkce and ok_gw_enter and ok_pp_masked and ok_pp_enter and ok_cl and ctl.db.cloud_provider == "Dropbox"
+  if ok_gw_no_cid and ok_pkce and ok_gw_enter and ok_oauth_cb and ok_pp_masked and ok_pp_enter and ok_cl and ctl.db.cloud_provider == "Dropbox"
     print "UI_PASS google_passphrase_cloud_sheets"
   else
     print "UI_FAIL google_passphrase_cloud_sheets"
     ok_all = false
 
-  ## 11. Attachment open does not fabricate placeholder file if absent
+  ## 11. Attachment lookup checks per-message dir attachments/<msg_id>/<safe_name> and does not fabricate placeholders
   controller.ctl_dispatch ctl "att:open:nonexistent_doc.pdf"
-  ok_att = ctl.toast_error and (not (fs.path_exists "$tmp_dir/attachments/nonexistent_doc.pdf"))
-  if ok_att
-    print "UI_PASS attachment_no_fake_placeholder"
+  ok_att_missing = ctl.toast_error and (not (fs.path_exists "$tmp_dir/attachments/nonexistent_doc.pdf"))
+  cur_m_id = ctl.selected_msg_id
+  _ = fs.mkdir_p "$tmp_dir/attachments/$cur_m_id"
+  _ = fs.write_text "$tmp_dir/attachments/$cur_m_id/real_report.pdf" "%PDF-1.4\n"
+  controller.ctl_dispatch ctl "att:open:real_report.pdf"
+  ok_att_found = (not ctl.toast_error) and (ctl.toast_msg.contains "$cur_m_id/real_report.pdf")
+  if ok_att_missing and ok_att_found
+    print "UI_PASS attachment_per_msg_and_no_placeholder"
   else
-    print "UI_FAIL attachment_no_fake_placeholder"
+    print "UI_FAIL attachment_per_msg_and_no_placeholder"
     ok_all = false
 
   ## 12. Contact notes rendered in detail pane
@@ -409,6 +434,66 @@ def run_interactive_ui_test -> i64
   for m in db_sq.messages
     if m.id == 777 and m.subject == "Engine Notes" and m.from_email == "ada@analytical.org" and m.flagged
       ok_sq = true
+  ## 16. add:settings opens Accounts & Import Sources (not 'Sign in to settings'), SignInSetup has password field, sync requires auth
+  controller.ctl_dispatch ctl "add:settings"
+  ok_add_set = ctl.active_sheet == "sources"
+  controller.ctl_dispatch ctl "add:icloud"
+  ctl.signin_password = "app-pass-123"
+  t_si = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
+  ok_si_pw = (ctl.active_sheet == "signin") and (not (_tree_has_text t_si "app-pass-123")) and (_tree_has_text t_si "••••••••••••")
+  controller.ctl_dispatch ctl "sheet:close"
+  sr_noauth = protocols.sync_account_live "nobody@gmail.com" "google" "live"
+  ok_sync_auth = (not sr_noauth.ok) and (sr_noauth.status.contains "Sign-in required")
+  if ok_add_set and ok_si_pw and ok_sync_auth
+    print "UI_PASS settings_provider_signin_pw_and_auth_sync"
+  else
+    print "UI_FAIL settings_provider_signin_pw_and_auth_sync"
+    ok_all = false
+
+  ## 17. Calendar hex color parsing from main's data.json format (no r/g/b keys)
+  hex_dir = "/tmp/almanac_hex_test_${time_unix_secs}"
+  _ = fs.mkdir_p hex_dir
+  _ = fs.write_text "$hex_dir/data.json" "{\"calendars\":[{\"id\":\"cal_green\",\"name\":\"Mint\",\"color\":\"#42d692\",\"visible\":true}]}"
+  env.set_env "ALMANAC_DATA_DIR" hex_dir
+  db_hex = data.load_saved_db
+  mut ok_hex = false
+  for c in db_hex.calendars
+    if c.id == "cal_green" and c.r == 66 and c.g == 214 and c.b == 146
+      ok_hex = true
+  _ = process.run_cmd "rm" ["-rf", hex_dir]
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  if ok_hex
+    print "UI_PASS calendar_hex_color_parsed"
+  else
+    print "UI_FAIL calendar_hex_color_parsed"
+    ok_all = false
+
+  ## 18. MessageWindow scrolls via sheet_scroll_y (not hardcoded 0)
+  controller.ctl_dispatch ctl "nav:mail"
+  controller.ctl_dispatch ctl "msg:open_win:7"
+  ## Make message 7 body long enough to overflow MessageWindow height
+  mut mi: i64 = 0
+  while mi < ctl.db.messages.length
+    if ctl.db.messages[mi].id == 7
+      mut lm = ctl.db.messages[mi]
+      mut long_b = lm.body
+      mut li: i64 = 0
+      while li < 40
+        long_b = "${long_b}\nLine $li of a long popped-out message body."
+        li += 1
+      lm.body = long_b
+      ctl.db.messages.set mi lm
+      break
+    mi += 1
+  t_mw = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0 80
+  ok_mw_scroll = (_clamp_sheet_scroll t_mw) > 0
+  controller.ctl_dispatch ctl "sheet:close"
+  if ok_mw_scroll
+    print "UI_PASS message_window_scrollable"
+  else
+    print "UI_FAIL message_window_scrollable"
+    ok_all = false
+
   _ = process.run_cmd "rm" ["-rf", sql_dir]
   _ = process.run_cmd "rm" ["-rf", tmp_dir]
   if ok_sq
@@ -463,6 +548,7 @@ def run_almanac -> i64
   mut scroll_mail_reader: i64 = 0
   mut scroll_cal: i64 = 0
   mut scroll_contacts: i64 = 0
+  mut scroll_sheet: i64 = 0
 
   if not opts.screenshot_file.is_empty
     env.set_env "BENUI_SCREENSHOT" opts.screenshot_file
@@ -482,11 +568,18 @@ def run_almanac -> i64
     ## Apply HiDPI scale (e.g. 130%) immediately on the very first frame
     ui.canvas_resize canvas win_w win_h
     mut last_scale = ui.window_scale
+    mut last_sheet = ctl.active_sheet
     mut dirty = true
     mut hovered = ""
-    mut tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0 0
+    mut tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0 0 0
 
     while not ctl.should_quit
+      if controller.ctl_poll_oauth ctl 0
+        dirty = true
+      if ctl.active_sheet != last_sheet
+        scroll_sheet = 0
+        last_sheet = ctl.active_sheet
+        dirty = true
       if dirty
         mut cur_scroll: i64 = 0
         if ctl.section == "welcome"
@@ -497,7 +590,7 @@ def run_almanac -> i64
           cur_scroll = scroll_contacts
         else
           cur_scroll = scroll_mail_list
-        tree = ui_main_window.qml_almanac_window ctl win_w win_h cur_scroll scroll_mail_reader scroll_mail_sidebar
+        tree = ui_main_window.qml_almanac_window ctl win_w win_h cur_scroll scroll_mail_reader scroll_mail_sidebar scroll_sheet
         if ctl.active_sheet.is_empty
           clamped = ui.ui_scroll_value tree
           if ctl.section == "welcome"
@@ -511,6 +604,8 @@ def run_almanac -> i64
             scroll_mail_sidebar = msc[0]
             scroll_mail_list = msc[1]
             scroll_mail_reader = msc[2]
+        else
+          scroll_sheet = _clamp_sheet_scroll tree
         ui.render_tree_hovered canvas tree hovered
         _ = ui.window_present canvas
         dirty = false
@@ -541,7 +636,11 @@ def run_almanac -> i64
           dirty = true
       elif ev == 3
         dy = ui.ui_scroll_dy
-        if ctl.section == "welcome"
+        if not ctl.active_sheet.is_empty
+          scroll_sheet += dy
+          if scroll_sheet < 0
+            scroll_sheet = 0
+        elif ctl.section == "welcome"
           scroll_welcome += dy
           if scroll_welcome < 0
             scroll_welcome = 0
@@ -586,6 +685,7 @@ def run_almanac -> i64
         if nhov != hovered
           hovered = nhov
           dirty = true
+    controller.ctl_close_oauth ctl
   else
     print "almanac-ben: ${ctl.providers.length} account providers ready"
   0

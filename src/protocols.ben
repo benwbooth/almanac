@@ -3,6 +3,7 @@
 import data
 import encoding
 import env
+import ffi
 import fs
 import json
 import net
@@ -390,12 +391,220 @@ def oauth_authorize_url provider:String email:String -> String
   st = random_token
   oauth_authorize_url_pkce provider email cli.client_id "http://127.0.0.1:48210/callback" chal st
 
+struct OAuthCallbackResult
+  ok: bool
+  code: String
+  error: String
+
+struct OAuthTokenResult
+  ok: bool
+  access_token: String
+  refresh_token: String
+  error: String
+
+struct AccountCred
+  found: bool
+  auth_kind: String
+  secret: String
+
+def _url_decode s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 43
+      out += " "
+      i += 1
+    elif b == 37 and i + 2 < s.length
+      hi = _hex_nibble (str_byte_at s (i + 1))
+      lo = _hex_nibble (str_byte_at s (i + 2))
+      out += str_from_byte ((hi << 4) | lo)
+      i += 3
+    else
+      out += str_from_byte b
+      i += 1
+  out
+
+def _query_param raw_path:String key:String -> String
+  q = raw_path.find "?" ?? -1
+  if q < 0 or q + 1 >= raw_path.length
+    return ""
+  qs = raw_path[(q + 1):]
+  for pair in qs.split "&"
+    eq = pair.find "=" ?? -1
+    if eq > 0
+      k = pair[0:eq]
+      if k == key
+        return _url_decode pair[(eq + 1):]
+  ""
+
+## Non-blocking poll() check for incoming OAuth callback connection on listen fd.
+def oauth_poll_ready fd:i64 timeout_ms:i64 -> bool
+  if fd < 0
+    return false
+  unsafe
+    h = ffi.dlopen ""
+    fn_poll = ffi.dlsym h "poll"
+    if fn_poll == 0
+      return false
+    pfd = ffi.alloc 8
+    ffi.write_i32 pfd 0 fd
+    # events = POLLIN (1), revents = 0
+    ffi.write_u8 pfd 4 1
+    ffi.write_u8 pfd 5 0
+    ffi.write_u8 pfd 6 0
+    ffi.write_u8 pfd 7 0
+    r = ffi.call3 fn_poll pfd 1 timeout_ms
+    rev = ffi.read_u8 pfd 6
+    ffi.free pfd
+    return r > 0 and ((rev & 1) != 0)
+  false
+
+## Accepts one HTTP OAuth callback request on lfd, validates state, replies with HTML, and returns code/error.
+def oauth_accept_callback lfd:i64 expected_state:String -> OAuthCallbackResult
+  ar = net.net_accept lfd
+  if ar.is_err
+    return OAuthCallbackResult { ok: false, code: "", error: "Failed to accept OAuth callback connection" }
+  cfd = ar.value_or (-1)
+  raw = net.net_read cfd 8192
+  mut req_path = "/"
+  lines = raw.split "\r\n"
+  if not lines.is_empty
+    words = lines[0].split " "
+    if words.length >= 2
+      req_path = words[1]
+  code = _query_param req_path "code"
+  state = _query_param req_path "state"
+  err = _query_param req_path "error"
+  if not err.is_empty
+    body = "<!doctype html><html><body><h2>Sign-in cancelled</h2><p>Provider returned error: ${err}</p></body></html>"
+    resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}"
+    _ = net.net_write cfd resp
+    net.net_close cfd
+    return OAuthCallbackResult { ok: false, code: "", error: "OAuth provider error: $err" }
+  if (not expected_state.is_empty) and state != expected_state
+    body = "<!doctype html><html><body><h2>Sign-in rejected</h2><p>State mismatch. Please retry from Almanac.</p></body></html>"
+    resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}"
+    _ = net.net_write cfd resp
+    net.net_close cfd
+    return OAuthCallbackResult { ok: false, code: "", error: "OAuth state mismatch" }
+  if code.is_empty
+    body = "<!doctype html><html><body><h2>Sign-in incomplete</h2><p>Missing authorization code.</p></body></html>"
+    resp = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}"
+    _ = net.net_write cfd resp
+    net.net_close cfd
+    return OAuthCallbackResult { ok: false, code: "", error: "Missing authorization code in callback" }
+  body = "<!doctype html><html><body><h2>Signed in to Almanac</h2><p>You can close this tab and return to Almanac.</p></body></html>"
+  resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}"
+  _ = net.net_write cfd resp
+  net.net_close cfd
+  OAuthCallbackResult { ok: true, code: code, error: "" }
+
+def oauth_token_endpoint provider:String -> String
+  ov = env.get_env_or "ALMANAC_OAUTH_TOKEN_URL" ""
+  if not ov.trim.is_empty
+    return ov.trim
+  if provider == "outlook"
+    return "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+  if provider == "yahoo"
+    return "https://api.login.yahoo.com/oauth2/get_token"
+  if provider == "aol"
+    return "https://api.login.aol.com/oauth2/get_token"
+  "https://oauth2.googleapis.com/token"
+
+## Exchanges authorization code + PKCE verifier for OAuth access/refresh tokens.
+def oauth_exchange_code provider:String code:String verifier:String redirect_uri:String client_id:String client_secret:String -> OAuthTokenResult
+  ep = oauth_token_endpoint provider
+  mut args: Array[String] = [
+    "-sS", "--max-time", "10", "-X", "POST",
+    "-H", "Content-Type: application/x-www-form-urlencoded",
+    "--data-urlencode", "grant_type=authorization_code",
+    "--data-urlencode", "code=$code",
+    "--data-urlencode", "code_verifier=$verifier",
+    "--data-urlencode", "redirect_uri=$redirect_uri",
+    "--data-urlencode", "client_id=$client_id"
+  ]
+  if not client_secret.is_empty
+    args.push "--data-urlencode"
+    args.push "client_secret=$client_secret"
+  args.push ep
+  res = process.run_cmd "curl" args
+  if res.is_err
+    return OAuthTokenResult { ok: false, access_token: "", refresh_token: "", error: "Token exchange network error ($ep)" }
+  raw = (res.value_or "").trim
+  if raw.is_empty
+    return OAuthTokenResult { ok: false, access_token: "", refresh_token: "", error: "Empty response from token endpoint" }
+  obj = json.parse raw
+  acc = (obj.get "access_token").as_str ?? ""
+  ref = (obj.get "refresh_token").as_str ?? ""
+  err = (obj.get "error").as_str ?? ""
+  err_desc = (obj.get "error_description").as_str ?? ""
+  if acc.is_empty
+    mut msg = err
+    if not err_desc.is_empty
+      msg = "$msg: $err_desc"
+    if msg.is_empty
+      msg = "Token endpoint did not return access_token"
+    return OAuthTokenResult { ok: false, access_token: "", refresh_token: "", error: msg }
+  OAuthTokenResult { ok: true, access_token: acc, refresh_token: ref, error: "" }
+
+def save_account_credential email:String auth_kind:String secret:String -> ()
+  if email.trim.is_empty or secret.is_empty
+    return ()
+  dir = data.data_dir
+  _ = fs.mkdir_p dir
+  p = "$dir/credentials.jsonl"
+  target = email.trim.to_lower
+  mut lines: Array[String] = []
+  if fs.path_exists p
+    raw = (fs.read_text p) ?? ""
+    for line in raw.lines
+      t = line.trim
+      if not t.is_empty
+        o = json.parse t
+        em = ((o.get "email").as_str ?? "").trim.to_lower
+        if em != target
+          lines.push t
+  entry = json.obj [
+    json.kv "email" target,
+    json.kv "auth_kind" auth_kind,
+    json.kv "secret" secret
+  ]
+  lines.push entry
+  _ = fs.write_text p ("${lines.join "\n"}\n")
+  _ = process.run_cmd "chmod" ["600", p]
+  ()
+
+def load_account_credential email:String -> AccountCred
+  p = "${data.data_dir}/credentials.jsonl"
+  if not (fs.path_exists p)
+    return AccountCred { found: false, auth_kind: "", secret: "" }
+  target = email.trim.to_lower
+  raw = (fs.read_text p) ?? ""
+  for line in raw.lines
+    t = line.trim
+    if not t.is_empty
+      o = json.parse t
+      em = ((o.get "email").as_str ?? "").trim.to_lower
+      if em == target
+        ak = (o.get "auth_kind").as_str ?? "password"
+        sec = (o.get "secret").as_str ?? ""
+        if not sec.is_empty
+          return AccountCred { found: true, auth_kind: ak, secret: sec }
+  AccountCred { found: false, auth_kind: "", secret: "" }
+
 struct SyncResult
   ok: bool
   status: String
   error: String
 
-## Live IMAP / CalDAV / CardDAV reachability & sync probe for configured network accounts.
+def _curl_cfg_escape s:String -> String
+  mut r = string.replace s "\\" "\\\\"
+  r = string.replace r "\"" "\\\""
+  r = string.replace r "\n" ""
+  string.replace r "\r" ""
+
+## Authenticated IMAP sync for configured network accounts (never treats unauthenticated CAPABILITY as synced).
 def sync_account_live email:String provider:String source:String -> SyncResult
   if source == "local" or source == "sample" or email.is_empty
     return SyncResult { ok: true, status: "Local mailbox synced", error: "" }
@@ -408,13 +617,24 @@ def sync_account_live email:String provider:String source:String -> SyncResult
       return SyncResult { ok: false, status: "Invalid email", error: "No mail domain for $email" }
     host = "imap.$dom"
     port = 993
-  ## Probe TLS IMAP endpoint via curl (safe argv, no shell)
+  cred = load_account_credential email
+  if not cred.found or cred.secret.is_empty
+    return SyncResult { ok: false, status: "Sign-in required ($host)", error: "No password or OAuth token stored for $email" }
+  ## Write chmod 600 curl config file so credentials never appear in argv
+  cfg_tmp = "/tmp/almanac_imap_cfg_${time_unix_secs}"
+  mut cfg_body = ""
+  if cred.auth_kind == "oauth"
+    cfg_body = "user = \"${_curl_cfg_escape email}:\"\noauth2-bearer = \"${_curl_cfg_escape cred.secret}\"\n"
+  else
+    cfg_body = "user = \"${_curl_cfg_escape email}:${_curl_cfg_escape cred.secret}\"\n"
+  _ = fs.write_text cfg_tmp cfg_body
+  _ = process.run_cmd "chmod" ["600", cfg_tmp]
   imap_url = "imaps://${host}:${port}/INBOX"
-  res = process.run_cmd "curl" ["--silent", "--show-error", "--max-time", "5", "--request", "CAPABILITY", imap_url]
+  res = process.run_cmd "curl" ["--silent", "--show-error", "--max-time", "8", "--config", cfg_tmp, "--request", "EXAMINE INBOX", imap_url]
+  _ = fs.remove_file cfg_tmp
   if res.is_ok
     return SyncResult { ok: true, status: "Synced ($host)", error: "" }
-  ## If curl returned exit code (e.g. 67 auth required vs 6/7/28 network unreachable), report accurately
-  SyncResult { ok: false, status: "Auth / network required ($host)", error: "IMAP sync requires valid credentials or network access to ${host}:${port}" }
+  SyncResult { ok: false, status: "Auth / sync failed ($host)", error: "Authenticated IMAP EXAMINE INBOX failed for ${email} on ${host}:${port}" }
 
 def oauth_providers_json -> String
   json.arr [
