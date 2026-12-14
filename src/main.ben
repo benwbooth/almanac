@@ -200,7 +200,7 @@ def run_interactive_ui_test -> i64
     print "UI_FAIL contacts_duplicates_detect_and_merge"
     ok_all = false
 
-  ## 7. Keyboard shortcuts: 1/2/3, b (sidebar), / (search), Esc
+  ## 7. Keyboard shortcuts + complete Tab cycling (compose_bcc, contact_birthday, contact_notes)
   _ = controller.ctl_handle_key ctl 0 "1"
   ok_k1 = ctl.section == "mail"
   _ = controller.ctl_handle_key ctl 0 "2"
@@ -210,6 +210,7 @@ def run_interactive_ui_test -> i64
   sb_was = ctl.sidebar_shown
   _ = controller.ctl_handle_key ctl 0 "b"
   ok_kb = ctl.sidebar_shown != sb_was
+  _ = controller.ctl_handle_key ctl 0 "b"
   _ = controller.ctl_handle_key ctl 0 "/"
   ok_ks = ctl.focused_field == "search"
   _ = controller.ctl_handle_key ctl 1 ""
@@ -218,6 +219,83 @@ def run_interactive_ui_test -> i64
     print "UI_PASS keyboard_shortcuts"
   else
     print "UI_FAIL keyboard_shortcuts"
+    ok_all = false
+
+  ## Tab cycling in ComposeSheet (with Cc & Bcc enabled)
+  controller.ctl_dispatch ctl "nav:mail"
+  controller.ctl_dispatch ctl "compose:open"
+  ctl.compose_show_cc = true
+  ctl.compose_show_bcc = true
+  _ = controller.ctl_handle_key ctl 15 ""
+  ok_tb_cc = ctl.focused_field == "compose_cc"
+  _ = controller.ctl_handle_key ctl 15 ""
+  ok_tb_bcc = ctl.focused_field == "compose_bcc"
+  _ = controller.ctl_handle_key ctl 15 ""
+  ok_tb_sub = ctl.focused_field == "compose_subject"
+  controller.ctl_dispatch ctl "sheet:close"
+
+  ## Tab cycling in ContactEditor (through address -> birthday -> notes)
+  controller.ctl_dispatch ctl "contact:new"
+  ctl.focused_field = "contact_address"
+  _ = controller.ctl_handle_key ctl 15 ""
+  ok_tb_bday = ctl.focused_field == "contact_birthday"
+  _ = controller.ctl_handle_key ctl 15 ""
+  ok_tb_notes = ctl.focused_field == "contact_notes"
+  controller.ctl_dispatch ctl "sheet:close"
+  if ok_tb_cc and ok_tb_bcc and ok_tb_sub and ok_tb_bday and ok_tb_notes
+    print "UI_PASS tab_focus_cycling_complete"
+  else
+    print "UI_FAIL tab_focus_cycling_complete"
+    ok_all = false
+
+  ## 8. Scrollable Mail sidebar: scroll down and click bottom Archive folder
+  controller.ctl_dispatch ctl "nav:mail"
+  controller.ctl_dispatch ctl "folder:local/inbox"
+  t_sb = ui_main_window.qml_almanac_window ctl 1120 700 0 0 220
+  if (_click_action ctl t_sb "folder:local/archive") and ctl.selected_folder == "local/archive"
+    print "UI_PASS mail_sidebar_scroll_archive"
+  else
+    print "UI_FAIL mail_sidebar_scroll_archive"
+    ok_all = false
+  controller.ctl_dispatch ctl "folder:local/inbox"
+
+  ## 9. Conversation threading toggle, remote images block/load, dynamic VIP toggle
+  ctl.conversations = true
+  n_thr = (controller.visible_messages ctl).length
+  ctl.conversations = false
+  n_flat = (controller.visible_messages ctl).length
+  ctl.conversations = true
+  ## Note: message 5 (newsletter) was moved to Archive by rules:apply above
+  controller.ctl_dispatch ctl "folder:local/archive"
+  controller.ctl_dispatch ctl "msg:select:5"
+  t_rem = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
+  ok_rem_click = _click_action ctl t_rem "msg:load_remote:5"
+  vip_before = controller.folder_count ctl "smart:vip"
+  controller.ctl_dispatch ctl "msg:toggle_vip"
+  vip_after = controller.folder_count ctl "smart:vip"
+  if n_thr < n_flat and ok_rem_click and (controller.remote_images_loaded_for ctl 5) and vip_after == vip_before + 1
+    print "UI_PASS threads_remote_images_and_dynamic_vip"
+  else
+    print "UI_FAIL threads_remote_images_and_dynamic_vip"
+    ok_all = false
+
+  ## 10. GoogleWizard, Outbox, Passphrase, CloudStorage, ActivityPanel sheets
+  controller.ctl_dispatch ctl "add:google"
+  ctl.signin_email = "parity@gmail.com"
+  t_gw = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
+  ok_gw = _click_action ctl t_gw "google:signin"
+  controller.ctl_dispatch ctl "sheet:open:passphrase"
+  ctl.passphrase_input = "secret"
+  t_pp = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
+  ok_pp = _click_action ctl t_pp "passphrase:unlock"
+  controller.ctl_dispatch ctl "sheet:open:cloud"
+  t_cl = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
+  ok_cl = _click_action ctl t_cl "cloud:select:Dropbox"
+  controller.ctl_dispatch ctl "sheet:close"
+  if ok_gw and ok_pp and ctl.passphrase_unlocked and ok_cl and ctl.db.cloud_provider == "Dropbox"
+    print "UI_PASS google_passphrase_cloud_sheets"
+  else
+    print "UI_FAIL google_passphrase_cloud_sheets"
     ok_all = false
 
   if ok_all
@@ -261,6 +339,7 @@ def run_almanac -> i64
   mut win_w: i64 = 1120
   mut win_h: i64 = 700
   mut scroll_welcome: i64 = 0
+  mut scroll_mail_sidebar: i64 = 0
   mut scroll_mail_list: i64 = 0
   mut scroll_mail_reader: i64 = 0
   mut scroll_cal: i64 = 0
@@ -269,7 +348,7 @@ def run_almanac -> i64
   if not opts.screenshot_file.is_empty
     env.set_env "BENUI_SCREENSHOT" opts.screenshot_file
     c = ui.canvas_new win_w win_h
-    tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0
+    tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0 0
     ui.render_tree_hovered c tree ""
     _ = ui.save_ppm c opts.screenshot_file
     return 0
@@ -286,7 +365,7 @@ def run_almanac -> i64
     mut last_scale = ui.window_scale
     mut dirty = true
     mut hovered = ""
-    mut tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0
+    mut tree = ui_main_window.qml_almanac_window ctl win_w win_h 0 0 0
 
     while not ctl.should_quit
       if dirty
@@ -299,7 +378,7 @@ def run_almanac -> i64
           cur_scroll = scroll_contacts
         else
           cur_scroll = scroll_mail_list
-        tree = ui_main_window.qml_almanac_window ctl win_w win_h cur_scroll scroll_mail_reader
+        tree = ui_main_window.qml_almanac_window ctl win_w win_h cur_scroll scroll_mail_reader scroll_mail_sidebar
         if ctl.active_sheet.is_empty
           clamped = ui.ui_scroll_value tree
           if ctl.section == "welcome"
@@ -308,8 +387,6 @@ def run_almanac -> i64
             scroll_cal = clamped
           elif ctl.section == "contacts"
             scroll_contacts = clamped
-          else
-            scroll_mail_list = clamped
         ui.render_tree_hovered canvas tree hovered
         _ = ui.window_present canvas
         dirty = false
@@ -353,24 +430,29 @@ def run_almanac -> i64
           if scroll_contacts < 0
             scroll_contacts = 0
         else
-          mut reader_hit = false
-          if ctl.classic_layout
-            if ui.mouse_y > 305
-              reader_hit = true
+          if ctl.sidebar_shown and ui.mouse_x <= 204
+            scroll_mail_sidebar += dy
+            if scroll_mail_sidebar < 0
+              scroll_mail_sidebar = 0
           else
-            mut list_right = 315
-            if ctl.sidebar_shown
-              list_right = 520
-            if ui.mouse_x > list_right
-              reader_hit = true
-          if reader_hit
-            scroll_mail_reader += dy
-            if scroll_mail_reader < 0
-              scroll_mail_reader = 0
-          else
-            scroll_mail_list += dy
-            if scroll_mail_list < 0
-              scroll_mail_list = 0
+            mut reader_hit = false
+            if ctl.classic_layout
+              if ui.mouse_y > 305
+                reader_hit = true
+            else
+              mut list_right = 315
+              if ctl.sidebar_shown
+                list_right = 520
+              if ui.mouse_x > list_right
+                reader_hit = true
+            if reader_hit
+              scroll_mail_reader += dy
+              if scroll_mail_reader < 0
+                scroll_mail_reader = 0
+            else
+              scroll_mail_list += dy
+              if scroll_mail_list < 0
+                scroll_mail_list = 0
         dirty = true
       elif ev == 4
         if controller.ctl_handle_key ctl ui.key_code ui.key_char

@@ -93,6 +93,11 @@ struct ContactGroup
   id: String
   name: String
 
+struct SmartMailboxDef
+  id: String
+  name: String
+  query: String
+
 struct AlmanacSettings
   appearance: String
   layout_mode: String
@@ -106,6 +111,10 @@ struct AlmanacSettings
 struct AlmanacDb
   is_sample: bool
   next_id: i64
+  my_card_id: i64
+  cloud_provider: String
+  vips: Array[String]
+  smart_mailboxes: Array[SmartMailboxDef]
   accounts: Array[MailAccount]
   folders: Array[MailFolder]
   messages: Array[MailMessage]
@@ -125,6 +134,9 @@ struct DateParts
   has_time: bool
 
 def data_dir -> String
+  ov = env.get_env_or "ALMANAC_DATA_DIR" ""
+  if not ov.trim.is_empty
+    return ov.trim
   base = dirs.data_dir ?? "/tmp"
   "$base/almanac"
 
@@ -301,10 +313,20 @@ def default_settings -> AlmanacSettings
     signature: "Best,\nMe"
   }
 
+def default_smart_mailboxes -> Array[SmartMailboxDef]
+  [
+    SmartMailboxDef { id: "smb:unread", name: "Unread", query: "is:unread" },
+    SmartMailboxDef { id: "smb:attachments", name: "With Attachments", query: "has:attachment" }
+  ]
+
 def empty_db -> AlmanacDb
   AlmanacDb {
     is_sample: false,
     next_id: 1,
+    my_card_id: 0,
+    cloud_provider: "Nextcloud",
+    vips: [],
+    smart_mailboxes: default_smart_mailboxes,
     accounts: [],
     folders: [],
     messages: [],
@@ -371,7 +393,8 @@ def sample_db -> AlmanacDb
   messages.push (_new_msg 2 "local/inbox" "Riley Park" "riley@example.org" "Me <me@example.com>, Alex Kim <alex@example.org>, Jordan Diaz <jordan@example.com>" "Taylor Brooks <taylor@example.com>, Casey Rivera <casey@example.org>" "Project kickoff on Thursday" "Hi,\n\nJust a reminder that the project kickoff is on Thursday at 10:00 in the large meeting room. Please bring your notes from last week and any questions you have about the timeline.\n\nI've attached the agenda in the shared folder.\n\nSee you there,\nRiley" "" (now_s - 3600) "6:42 AM" false true 0 ["Agenda.pdf"] "")
   messages.push (_new_msg 3 "local/inbox" "Taylor Brooks" "taylor@example.com" "me@example.com" "" "Invitation: Offsite planning" "Let's plan the team offsite. Please accept if you can make it.\n\nTaylor" "" (now_s - 7200) "5:49 AM" true false 0 [] "Offsite planning|Room 4|Fri 3:00 PM")
   messages.push (_new_msg 4 "local/inbox" "Library Notices" "notices@library.example" "me@example.com" "" "Your reserved book is ready" "Hello,\n\nThe item you reserved is now available for pickup at the front desk. It will be held for 7 days.\n\nThank you." "" (now_s - 21600) "1:07 AM" true false 0 [] "")
-  messages.push (_new_msg 5 "local/inbox" "Garden Club" "news@garden.example" "me@example.com" "" "Spring newsletter: plant swap and workshops" "Garden Club · Spring\n\nPlant swap Saturday 10-2 at the community hall. Workshops every Tuesday evening.\n\nComposting basics and spring pruning, every Tuesday evening." "Garden Club · Spring" (now_s - 32400) "Yesterday" true false 0 [] "")
+  messages.push (_new_msg 5 "local/inbox" "Garden Club" "news@garden.example" "me@example.com" "" "Spring newsletter: plant swap and workshops" "Garden Club · Spring\n\nPlant swap Saturday 10-2 at the community hall. Workshops every Tuesday evening.\n\nComposting basics and spring pruning, every Tuesday evening." "<h2>Garden Club · Spring</h2><p>Plant swap, workshops and a tomato contest.</p><img data-remote-src=\"https://garden.example/spring-banner.jpg\" alt=\"Spring garden\"/><p>Plant swap: Saturday 10-2 at the community hall. Bring cuttings and seeds.</p><p>Workshops: Composting basics and spring pruning, every Tuesday evening.</p><a href=\"https://garden.example/signup\">Sign up online</a>" (now_s - 32400) "Yesterday" true false 0 [] "")
+  messages.push (_new_msg 15 "local/inbox" "Sam Lee" "sam@example.net" "me@example.com" "" "Weekend hike?" "Want to hike the ridge trail Saturday morning? Weather looks clear." "" (now_s - 5400) "6:15 AM" true false 0 [] "")
   messages.push (_new_msg 6 "local/inbox" "Jordan Diaz" "jordan@example.com" "me@example.com" "" "Re: Draft budget" "Thanks for sending this over. I made a few changes to the travel section and left comments on the second page. Overall it looks good to me.\n\n> Here's the first draft of the budget.\n\nJordan" "" (now_s - 72000) "Yesterday" true true 4 [] "")
   messages.push (_new_msg 7 "local/inbox" "Alex Kim" "alex@example.org" "me@example.com" "" "Photos from the trip" "Finally sorted through all the photos! I put the best ones in an album. The sunset ones came out really well.\n\nAlex" "" (now_s - 97200) "Yesterday" true false 0 ["Sunset.jpg", "Lake.jpg", "Trail.jpg"] "")
   messages.push (_new_msg 8 "local/inbox" "Morgan Wu" "morgan@example.net" "me@example.com" "" "Lunch next week" "Are you free for lunch on Tuesday or Wednesday next week? There's a new noodle place near the office I've been wanting to try." "" (now_s - 180000) "Thursday" true false 0 [] "")
@@ -557,6 +580,10 @@ def sample_db -> AlmanacDb
   AlmanacDb {
     is_sample: true,
     next_id: 300,
+    my_card_id: 0,
+    cloud_provider: "Nextcloud",
+    vips: ["riley@example.org", "taylor@example.com"],
+    smart_mailboxes: default_smart_mailboxes,
     accounts: accounts,
     folders: folders,
     messages: messages,
@@ -691,7 +718,270 @@ def events_to_json db:AlmanacDb from_s:String to_s:String data_file:String -> St
     "\"events\":${json.arr ev_items}"
   ]
 
-## Loads persisted user settings/db if settings.json or data.json exists.
+## Extracts a balanced JSON array `[...]` value for a top-level or object key.
+def _json_get_array raw:String key:String -> String
+  needle = "\"$key\":"
+  n = raw.length
+  nl = needle.length
+  mut i: i64 = 0
+  mut depth: i64 = 0
+  mut in_str = false
+  mut esc = false
+  while i < n
+    b = str_byte_at raw i
+    if in_str
+      if esc
+        esc = false
+      elif b == 92
+        esc = true
+      elif b == 34
+        in_str = false
+      i += 1
+      continue
+    if b == 123 or b == 91
+      depth += 1
+      i += 1
+      continue
+    if b == 125 or b == 93
+      depth -= 1
+      i += 1
+      continue
+    if depth == 1 and b == 34 and i + nl <= n
+      if raw[i:(i + nl)] == needle
+        mut p = i + nl
+        while p < n and ((str_byte_at raw p) == 32 or (str_byte_at raw p) == 10 or (str_byte_at raw p) == 13 or (str_byte_at raw p) == 9)
+          p += 1
+        if p < n and (str_byte_at raw p) == 91
+          start = p
+          mut adepth: i64 = 0
+          mut astr = false
+          mut aesc = false
+          while p < n
+            c = str_byte_at raw p
+            if astr
+              if aesc
+                aesc = false
+              elif c == 92
+                aesc = true
+              elif c == 34
+                astr = false
+            else
+              if c == 34
+                astr = true
+              elif c == 91 or c == 123
+                adepth += 1
+              elif c == 93 or c == 125
+                adepth -= 1
+                if adepth == 0 and c == 93
+                  return raw[start:(p + 1)]
+            p += 1
+          return ""
+    if b == 34
+      in_str = true
+    i += 1
+  ""
+
+## Splits a JSON array string `[...]` into top-level raw element strings.
+def _json_split_array raw:String -> Array[String]
+  t = raw.trim
+  mut out: Array[String] = []
+  if t.length < 2 or (str_byte_at t 0) != 91
+    return out
+  mut i: i64 = 1
+  n = t.length
+  mut depth: i64 = 0
+  mut in_str = false
+  mut esc = false
+  mut start: i64 = 1
+  while i < n
+    b = str_byte_at t i
+    if in_str
+      if esc
+        esc = false
+      elif b == 92
+        esc = true
+      elif b == 34
+        in_str = false
+    else
+      if b == 34
+        in_str = true
+      elif b == 123 or b == 91
+        depth += 1
+      elif b == 125 or b == 93
+        if depth == 0 and b == 93
+          seg = t[start:i].trim
+          if not seg.is_empty
+            out.push seg
+          break
+        depth -= 1
+      elif b == 44 and depth == 0
+        seg = t[start:i].trim
+        if not seg.is_empty
+          out.push seg
+        start = i + 1
+    i += 1
+  out
+
+def _json_unquote s:String -> String
+  t = s.trim
+  if t.length >= 2 and (str_byte_at t 0) == 34 and (str_byte_at t (t.length - 1)) == 34
+    inner = t[1:(t.length - 1)]
+    mut out = ""
+    mut i: i64 = 0
+    while i < inner.length
+      b = str_byte_at inner i
+      if b == 92 and i + 1 < inner.length
+        nb = str_byte_at inner (i + 1)
+        if nb == 110
+          out += "\n"
+        elif nb == 114
+          out += "\r"
+        elif nb == 116
+          out += "\t"
+        else
+          out += str_from_byte nb
+        i += 2
+        continue
+      out += str_from_byte b
+      i += 1
+    return out
+  t
+
+def _json_str_array raw:String -> Array[String]
+  mut out: Array[String] = []
+  for item in _json_split_array raw
+    out.push (_json_unquote item)
+  out
+
+def _str_arr_json items:Array[String] -> String
+  mut qs: Array[String] = []
+  for s in items
+    qs.push (json.quote s)
+  json.arr qs
+
+## Persists the full AlmanacDb to `${data_dir}/data.json` (and settings.json).
+def save_db_json db:AlmanacDb -> ()
+  dir = data_dir
+  _ = fs.mkdir_p dir
+  mut acct_js: Array[String] = []
+  for a in db.accounts
+    acct_js.push (json.obj [
+      json.kv "id" a.id,
+      json.kv "name" a.name,
+      json.kv "email" a.email,
+      json.kv "source" a.source,
+      json.kv "provider" a.provider,
+      json.kv_int "messages" a.messages,
+      json.kv_int "events" a.events,
+      json.kv_int "contacts" a.contacts,
+      json.kv "last_sync" a.last_sync,
+      json.kv "last_error" a.last_error
+    ])
+  mut fld_js: Array[String] = []
+  for f in db.folders
+    fld_js.push (json.obj [
+      json.kv "id" f.id,
+      json.kv "account" f.account,
+      json.kv "name" f.name,
+      json.kv "kind" f.kind
+    ])
+  mut msg_js: Array[String] = []
+  for m in db.messages
+    msg_js.push (json.obj [
+      json.kv_int "id" m.id,
+      json.kv "folder" m.folder,
+      json.kv "from_name" m.from_name,
+      json.kv "from_email" m.from_email,
+      json.kv "to" m.to,
+      json.kv "cc" m.cc,
+      json.kv "subject" m.subject,
+      json.kv "body" m.body,
+      json.kv "html" m.html,
+      json.kv_int "date_ts" m.date_ts,
+      json.kv "date_label" m.date_label,
+      json.kv_bool "is_read" m.is_read,
+      json.kv_bool "flagged" m.flagged,
+      json.kv_int "flag_color" m.flag_color,
+      "\"attachments\":${_str_arr_json m.attachments}",
+      json.kv "invite" m.invite
+    ])
+  mut cal_js: Array[String] = []
+  for c in db.calendars
+    cal_js.push (json.obj [
+      json.kv "id" c.id,
+      json.kv "name" c.name,
+      json.kv "color" c.color,
+      json.kv_bool "visible" c.visible,
+      json.kv_int "r" c.r,
+      json.kv_int "g" c.g,
+      json.kv_int "b" c.b
+    ])
+  mut ev_js: Array[String] = []
+  for e in db.events
+    ev_js.push (json.obj [
+      json.kv_int "id" e.id,
+      json.kv "calendar" e.calendar,
+      json.kv "title" e.title,
+      json.kv "start" e.start,
+      json.kv "end_dt" e.end_dt,
+      json.kv_bool "all_day" e.all_day,
+      json.kv "location" e.location,
+      json.kv "notes" e.notes,
+      json.kv "rrule" e.rrule,
+      json.kv "url" e.url,
+      json.kv "color" e.color,
+      json.kv_bool "read_only" e.read_only
+    ])
+  mut grp_js: Array[String] = []
+  for g in db.groups
+    grp_js.push (json.obj [
+      json.kv "id" g.id,
+      json.kv "name" g.name
+    ])
+  mut con_js: Array[String] = []
+  for c in db.contacts
+    con_js.push (json.obj [
+      json.kv_int "id" c.id,
+      json.kv "first" c.first,
+      json.kv "last" c.last,
+      json.kv "company" c.company,
+      json.kv "email" c.email,
+      json.kv "phone" c.phone,
+      json.kv "address" c.address,
+      json.kv "birthday" c.birthday,
+      json.kv "notes" c.notes,
+      "\"groups\":${_str_arr_json c.groups}",
+      json.kv_int "r" c.r,
+      json.kv_int "g" c.g,
+      json.kv_int "b" c.b
+    ])
+  mut smb_js: Array[String] = []
+  for sm in db.smart_mailboxes
+    smb_js.push (json.obj [
+      json.kv "id" sm.id,
+      json.kv "name" sm.name,
+      json.kv "query" sm.query
+    ])
+  body = json.obj [
+    json.kv_int "next_id" db.next_id,
+    json.kv_int "my_card_id" db.my_card_id,
+    json.kv "cloud_provider" db.cloud_provider,
+    json.kv "appearance" db.settings.appearance,
+    "\"vips\":${_str_arr_json db.vips}",
+    "\"smart_mailboxes\":${json.arr smb_js}",
+    "\"accounts\":${json.arr acct_js}",
+    "\"folders\":${json.arr fld_js}",
+    "\"messages\":${json.arr msg_js}",
+    "\"calendars\":${json.arr cal_js}",
+    "\"events\":${json.arr ev_js}",
+    "\"groups\":${json.arr grp_js}",
+    "\"contacts\":${json.arr con_js}"
+  ]
+  _ = fs.write_text "$dir/data.json" body
+  save_settings_json db.settings
+  ()
+
+## Loads persisted user settings and full database from settings.json and data.json.
 def load_saved_db -> AlmanacDb
   mut db = empty_db
   sp = "${data_dir}/settings.json"
@@ -731,6 +1021,163 @@ def load_saved_db -> AlmanacDb
       app_s = (cfg.get "appearance").as_str ?? ""
       if app_s == "dark" or app_s == "light"
         db.settings.appearance = app_s
+      nid = (cfg.get "next_id").as_i64 ?? 0
+      if nid > 0
+        db.next_id = nid
+      mc = (cfg.get "my_card_id").as_i64 ?? 0
+      if mc > 0
+        db.my_card_id = mc
+      cp = (cfg.get "cloud_provider").as_str ?? ""
+      if not cp.is_empty
+        db.cloud_provider = cp
+      vips_raw = _json_get_array raw "vips"
+      if not vips_raw.is_empty
+        db.vips = _json_str_array vips_raw
+      smb_raw = _json_get_array raw "smart_mailboxes"
+      if not smb_raw.is_empty
+        mut smbs: Array[SmartMailboxDef] = []
+        for el in _json_split_array smb_raw
+          o = json.parse el
+          sid = (o.get "id").as_str ?? ""
+          if not sid.is_empty
+            smbs.push (SmartMailboxDef {
+              id: sid,
+              name: (o.get "name").as_str ?? sid,
+              query: (o.get "query").as_str ?? ""
+            })
+        if not smbs.is_empty
+          db.smart_mailboxes = smbs
+      ac_raw = _json_get_array raw "accounts"
+      if not ac_raw.is_empty
+        for el in _json_split_array ac_raw
+          o = json.parse el
+          aid = (o.get "id").as_str ?? ""
+          if not aid.is_empty
+            db.accounts.push (MailAccount {
+              id: aid,
+              name: (o.get "name").as_str ?? aid,
+              email: (o.get "email").as_str ?? "",
+              source: (o.get "source").as_str ?? "local",
+              provider: (o.get "provider").as_str ?? "local",
+              messages: (o.get "messages").as_i64 ?? 0,
+              events: (o.get "events").as_i64 ?? 0,
+              contacts: (o.get "contacts").as_i64 ?? 0,
+              last_sync: (o.get "last_sync").as_str ?? "",
+              last_error: (o.get "last_error").as_str ?? ""
+            })
+      fl_raw = _json_get_array raw "folders"
+      if not fl_raw.is_empty
+        for el in _json_split_array fl_raw
+          o = json.parse el
+          fid = (o.get "id").as_str ?? ""
+          if not fid.is_empty
+            db.folders.push (MailFolder {
+              id: fid,
+              account: (o.get "account").as_str ?? "local",
+              name: (o.get "name").as_str ?? fid,
+              kind: (o.get "kind").as_str ?? "other"
+            })
+      ms_raw = _json_get_array raw "messages"
+      if not ms_raw.is_empty
+        for el in _json_split_array ms_raw
+          o = json.parse el
+          mid = (o.get "id").as_i64 ?? 0
+          if mid > 0
+            mut atts: Array[String] = []
+            aj = _json_get_array el "attachments"
+            if not aj.is_empty
+              atts = _json_str_array aj
+            db.messages.push (MailMessage {
+              id: mid,
+              folder: (o.get "folder").as_str ?? "local/inbox",
+              from_name: (o.get "from_name").as_str ?? "",
+              from_email: (o.get "from_email").as_str ?? "",
+              to: (o.get "to").as_str ?? "",
+              cc: (o.get "cc").as_str ?? "",
+              subject: (o.get "subject").as_str ?? "",
+              body: (o.get "body").as_str ?? "",
+              html: (o.get "html").as_str ?? "",
+              date_ts: (o.get "date_ts").as_i64 ?? 0,
+              date_label: (o.get "date_label").as_str ?? "",
+              is_read: (o.get "is_read").as_bool ?? false,
+              flagged: (o.get "flagged").as_bool ?? false,
+              flag_color: (o.get "flag_color").as_i64 ?? 0,
+              attachments: atts,
+              invite: (o.get "invite").as_str ?? ""
+            })
+      ca_raw = _json_get_array raw "calendars"
+      if not ca_raw.is_empty
+        for el in _json_split_array ca_raw
+          o = json.parse el
+          cid = (o.get "id").as_str ?? ""
+          if not cid.is_empty
+            db.calendars.push (CalendarInfo {
+              id: cid,
+              name: (o.get "name").as_str ?? cid,
+              color: (o.get "color").as_str ?? "#2f7cf6",
+              visible: (o.get "visible").as_bool ?? true,
+              r: (o.get "r").as_i64 ?? 47,
+              g: (o.get "g").as_i64 ?? 124,
+              b: (o.get "b").as_i64 ?? 246
+            })
+      ev_raw = _json_get_array raw "events"
+      if not ev_raw.is_empty
+        for el in _json_split_array ev_raw
+          o = json.parse el
+          eid = (o.get "id").as_i64 ?? 0
+          if eid > 0
+            mut end_s = (o.get "end_dt").as_str ?? ""
+            if end_s.is_empty
+              end_s = (o.get "end").as_str ?? ""
+            db.events.push (CalendarEvent {
+              id: eid,
+              calendar: (o.get "calendar").as_str ?? "home",
+              title: (o.get "title").as_str ?? "",
+              start: (o.get "start").as_str ?? "",
+              end_dt: end_s,
+              all_day: (o.get "all_day").as_bool ?? false,
+              location: (o.get "location").as_str ?? "",
+              notes: (o.get "notes").as_str ?? "",
+              rrule: (o.get "rrule").as_str ?? "",
+              url: (o.get "url").as_str ?? "",
+              color: (o.get "color").as_str ?? "#2f7cf6",
+              read_only: (o.get "read_only").as_bool ?? false
+            })
+      gr_raw = _json_get_array raw "groups"
+      if not gr_raw.is_empty
+        for el in _json_split_array gr_raw
+          o = json.parse el
+          gid = (o.get "id").as_str ?? ""
+          if not gid.is_empty
+            db.groups.push (ContactGroup {
+              id: gid,
+              name: (o.get "name").as_str ?? gid
+            })
+      co_raw = _json_get_array raw "contacts"
+      if not co_raw.is_empty
+        for el in _json_split_array co_raw
+          o = json.parse el
+          cid = (o.get "id").as_i64 ?? 0
+          if cid > 0
+            mut cgrps: Array[String] = []
+            gj = _json_get_array el "groups"
+            if not gj.is_empty
+              cgrps = _json_str_array gj
+            db.contacts.push (Contact {
+              id: cid,
+              first: (o.get "first").as_str ?? "",
+              last: (o.get "last").as_str ?? "",
+              company: (o.get "company").as_str ?? "",
+              email: (o.get "email").as_str ?? "",
+              phone: (o.get "phone").as_str ?? "",
+              address: (o.get "address").as_str ?? "",
+              birthday: (o.get "birthday").as_str ?? "",
+              notes: (o.get "notes").as_str ?? "",
+              groups: cgrps,
+              r: (o.get "r").as_i64 ?? 52,
+              g: (o.get "g").as_i64 ?? 128,
+              b: (o.get "b").as_i64 ?? 246
+            })
   db
 
 def save_settings_json s:AlmanacSettings -> ()

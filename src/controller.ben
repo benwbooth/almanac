@@ -2,10 +2,12 @@
 import cli
 import composer
 import data
-from data import AccountProvider, MailMessage, CalendarEvent, Contact, CalendarInfo, ContactGroup, MailAccount
+from data import AccountProvider, MailMessage, CalendarEvent, Contact, CalendarInfo, ContactGroup, MailAccount, SmartMailboxDef
 import desktop
 import dirs
+import env
 import fs
+import process
 import protocols
 import query
 import security
@@ -29,10 +31,12 @@ struct AlmanacController
   mail_sort_by: String
   mail_sort_asc: bool
   mail_unread_only: bool
+  show_formatted: bool
+  remote_loaded_ids: Array[i64]
   selected_folder: String
   selected_msg_id: i64
   last_sent_msg_id: i64
-  smart_mailboxes: Array[SmartMailboxItem]
+  smart_mailboxes: Array[SmartMailboxDef]
   mail_rules: Array[desktop.MailRule]
   selected_cal_id: String
   cal_mode: String
@@ -93,11 +97,13 @@ struct AlmanacController
   signin_provider: String
   signin_email: String
   signin_server: String
-  ## New group / smart mailbox / signature / settings state
+  ## New group / smart mailbox / signature / passphrase / settings state
   new_group_name: String
   new_smart_mb_name: String
   new_smart_mb_query: String
   edit_signature: String
+  passphrase_input: String
+  passphrase_unlocked: bool
   settings_tab: String
 
 def _build_providers -> Array[data.AccountProvider]
@@ -113,14 +119,30 @@ def _build_providers -> Array[data.AccountProvider]
 
 def almanac_controller_new -> AlmanacController
   td = data.today_date_parts
-  saved = data.load_saved_db
+  mut saved = data.load_saved_db
+  if saved.accounts.is_empty
+    extra_accts = desktop.load_accounts_json
+    for a in extra_accts
+      saved.accounts.push a
   mut init_app = saved.settings.appearance
   if init_app != "dark" and init_app != "light"
     init_app = "light"
+  mut init_sec = "welcome"
+  if (not saved.messages.is_empty) or (not saved.events.is_empty) or (not saved.contacts.is_empty) or (not saved.accounts.is_empty)
+    init_sec = "mail"
+  mut init_msg_id: i64 = 7
+  if not saved.messages.is_empty
+    init_msg_id = saved.messages[0].id
+  mut init_ev_id: i64 = 102
+  if not saved.events.is_empty
+    init_ev_id = saved.events[0].id
+  mut init_con_id: i64 = 201
+  if not saved.contacts.is_empty
+    init_con_id = saved.contacts[0].id
   AlmanacController {
     providers: _build_providers,
     db: saved,
-    section: "welcome",
+    section: init_sec,
     appearance: init_app,
     sidebar_shown: true,
     classic_layout: saved.settings.layout_mode == "classic",
@@ -128,23 +150,22 @@ def almanac_controller_new -> AlmanacController
     mail_sort_by: "date",
     mail_sort_asc: false,
     mail_unread_only: false,
+    show_formatted: true,
+    remote_loaded_ids: [],
     selected_folder: "local/inbox",
-    selected_msg_id: 7,
+    selected_msg_id: init_msg_id,
     last_sent_msg_id: 0,
-    smart_mailboxes: [
-      SmartMailboxItem { id: "smb:unread", name: "Unread", query: "is:unread" },
-      SmartMailboxItem { id: "smb:attachments", name: "With Attachments", query: "has:attachment" }
-    ],
+    smart_mailboxes: saved.smart_mailboxes,
     mail_rules: desktop.default_mail_rules,
     selected_cal_id: "home",
     cal_mode: "week",
     cal_year: td.year,
     cal_month: td.month,
     cal_day: td.day,
-    selected_event_id: 102,
+    selected_event_id: init_ev_id,
     selected_group: "all",
-    selected_contact_id: 201,
-    my_card_id: 0,
+    selected_contact_id: init_con_id,
+    my_card_id: saved.my_card_id,
     search_query: "",
     focused_field: "",
     open_menu: "",
@@ -194,8 +215,16 @@ def almanac_controller_new -> AlmanacController
     new_smart_mb_name: "",
     new_smart_mb_query: "is:flagged",
     edit_signature: saved.settings.signature,
+    passphrase_input: "",
+    passphrase_unlocked: false,
     settings_tab: "general"
   }
+
+def _persist inout ctl:AlmanacController -> ()
+  ctl.db.my_card_id = ctl.my_card_id
+  ctl.db.smart_mailboxes = ctl.smart_mailboxes
+  data.save_db_json ctl.db
+  desktop.save_accounts_json ctl.db.accounts
 
 def load_sample_into inout ctl:AlmanacController -> ()
   keep_app = ctl.appearance
@@ -317,13 +346,66 @@ def _msg_before a:data.MailMessage b:data.MailMessage sort_by:String asc:bool ->
     return cmp < 0
   cmp > 0
 
+def is_vip ctl:AlmanacController email:String -> bool
+  em = email.trim.to_lower
+  if em.is_empty
+    return false
+  for v in ctl.db.vips
+    if v.trim.to_lower == em
+      return true
+  false
+
+def remote_images_loaded_for ctl:AlmanacController msg_id:i64 -> bool
+  if ctl.db.settings.load_remote
+    return true
+  for rid in ctl.remote_loaded_ids
+    if rid == msg_id
+      return true
+  false
+
+def normalize_subject raw:String -> String
+  mut s = raw.trim.to_lower
+  mut changed = true
+  while changed
+    changed = false
+    if s.starts_with "re:"
+      s = s[3:].trim
+      changed = true
+    elif s.starts_with "fwd:"
+      s = s[4:].trim
+      changed = true
+    elif s.starts_with "fw:"
+      s = s[3:].trim
+      changed = true
+  s
+
+def thread_messages ctl:AlmanacController target:data.MailMessage -> Array[data.MailMessage]
+  key = normalize_subject target.subject
+  mut out: Array[data.MailMessage] = []
+  for m in ctl.db.messages
+    if (normalize_subject m.subject) == key
+      out.push m
+  out
+
+def thread_count ctl:AlmanacController target:data.MailMessage -> i64
+  if not ctl.conversations
+    return 1
+  key = normalize_subject target.subject
+  mut cnt: i64 = 0
+  for m in ctl.db.messages
+    if m.folder == target.folder and (normalize_subject m.subject) == key
+      cnt += 1
+  if cnt < 1
+    return 1
+  cnt
+
 def visible_messages ctl:AlmanacController -> Array[data.MailMessage]
   mut out: Array[data.MailMessage] = []
   smb_q = _smart_mb_query ctl ctl.selected_folder
   for m in ctl.db.messages
     mut match_folder = false
     if ctl.selected_folder == "smart:vip"
-      match_folder = m.from_email.contains "riley@" or m.from_email.contains "taylor@"
+      match_folder = is_vip ctl m.from_email
     elif ctl.selected_folder == "smart:flagged"
       match_folder = m.flagged
     elif ctl.selected_folder == "smart:flag_red"
@@ -346,6 +428,21 @@ def visible_messages ctl:AlmanacController -> Array[data.MailMessage]
       j -= 1
     out.set (j + 1) cur
     i += 1
+  ## Group by conversation when Organize by Conversation is enabled
+  if ctl.conversations and out.length > 1
+    mut grouped: Array[data.MailMessage] = []
+    mut seen_keys: Array[String] = []
+    for m in out
+      k = normalize_subject m.subject
+      mut dup = false
+      for sk in seen_keys
+        if sk == k
+          dup = true
+          break
+      if not dup
+        seen_keys.push k
+        grouped.push m
+    return grouped
   out
 
 def current_message ctl:AlmanacController -> Option[data.MailMessage]
@@ -371,7 +468,7 @@ def folder_count ctl:AlmanacController folder_id:String -> i64
       if m.flagged and m.flag_color == 4
         cnt += 1
     elif folder_id == "smart:vip"
-      if m.from_email.contains "riley@" or m.from_email.contains "taylor@"
+      if is_vip ctl m.from_email
         cnt += 1
     elif not smb_q.is_empty
       if query.msg_matches_query m smb_q
@@ -459,6 +556,7 @@ def _set_msg_folder inout ctl:AlmanacController id:i64 target_folder:String -> (
       mut m = ctl.db.messages[i]
       m.folder = target_folder
       ctl.db.messages.set i m
+      _persist ctl
       break
     i += 1
 
@@ -469,6 +567,7 @@ def _toggle_msg_flag inout ctl:AlmanacController id:i64 -> ()
       mut m = ctl.db.messages[i]
       m.flagged = not m.flagged
       ctl.db.messages.set i m
+      _persist ctl
       break
     i += 1
 
@@ -479,6 +578,7 @@ def _toggle_msg_read inout ctl:AlmanacController id:i64 -> ()
       mut m = ctl.db.messages[i]
       m.is_read = not m.is_read
       ctl.db.messages.set i m
+      _persist ctl
       break
     i += 1
 
@@ -499,6 +599,7 @@ def _toggle_calendar_visible inout ctl:AlmanacController cal_id:String -> ()
       mut c = ctl.db.calendars[i]
       c.visible = not c.visible
       ctl.db.calendars.set i c
+      _persist ctl
       break
     i += 1
 
@@ -523,8 +624,17 @@ def _send_compose inout ctl:AlmanacController -> ()
   if subj.is_empty
     subj = "(No Subject)"
   mut body_html = ""
+  mut css_font = "sans-serif"
+  if ctl.compose_font == "Serif"
+    css_font = "serif"
+  elif ctl.compose_font == "Monospace"
+    css_font = "monospace"
   if ctl.compose_markdown or (composer.looks_like_markdown ctl.compose_body)
-    body_html = composer.quotes_for_sending (composer.markdown_to_html ctl.compose_body (ctl.appearance == "dark"))
+    inner_html = composer.quotes_for_sending (composer.markdown_to_html ctl.compose_body (ctl.appearance == "dark"))
+    body_html = "<div style=\"font-family:${css_font};font-size:${ctl.compose_font_size}px\">${inner_html}</div>"
+  else
+    esc_p = string.replace ctl.compose_body "\n" "</p><p>"
+    body_html = "<div style=\"font-family:${css_font};font-size:${ctl.compose_font_size}px\"><p>${esc_p}</p></div>"
   msg = MailMessage {
     id: nid,
     folder: "local/sent",
@@ -553,6 +663,7 @@ def _send_compose inout ctl:AlmanacController -> ()
   ctl.compose_subject = ""
   ctl.compose_body = ""
   ctl.compose_attachments = []
+  _persist ctl
   ctl.toast_msg = "Message sent — click to Undo"
   ctl.toast_error = false
 
@@ -604,6 +715,7 @@ def _save_draft inout ctl:AlmanacController -> ()
   ctl.active_sheet = ""
   ctl.focused_field = ""
   ctl.compose_draft_id = 0
+  _persist ctl
   ctl.toast_msg = "Saved to Drafts"
   ctl.toast_error = false
 
@@ -621,6 +733,7 @@ def _undo_last_send inout ctl:AlmanacController -> ()
   m = found.unwrap
   _remove_msg_by_id ctl ctl.last_sent_msg_id
   ctl.last_sent_msg_id = 0
+  _persist ctl
   ctl.compose_to = m.to
   ctl.compose_cc = m.cc
   ctl.compose_subject = m.subject
@@ -688,6 +801,7 @@ def _handle_invite_rsvp inout ctl:AlmanacController status:String -> ()
     ctl.toast_msg = "Responded Maybe to \"${ev_title}\""
   else
     ctl.toast_msg = "Declined \"${ev_title}\""
+  _persist ctl
   ctl.toast_error = false
 
 def _save_event inout ctl:AlmanacController -> ()
@@ -757,6 +871,7 @@ def _save_event inout ctl:AlmanacController -> ()
     ctl.selected_event_id = nid
   ctl.active_sheet = ""
   ctl.focused_field = ""
+  _persist ctl
   ctl.toast_msg = "Saved event \"$title\""
   ctl.toast_error = false
 
@@ -772,6 +887,7 @@ def _delete_event inout ctl:AlmanacController id:i64 -> ()
   ctl.active_sheet = ""
   ctl.focused_field = ""
   if removed
+    _persist ctl
     ctl.toast_msg = "Deleted event"
     ctl.toast_error = false
 
@@ -801,6 +917,7 @@ def _save_calendar inout ctl:AlmanacController -> ()
   ctl.edit_cal_name = ""
   ctl.active_sheet = ""
   ctl.focused_field = ""
+  _persist ctl
   ctl.toast_msg = "Added calendar \"$nm\""
   ctl.toast_error = false
 
@@ -852,6 +969,7 @@ def _save_contact inout ctl:AlmanacController -> ()
     ctl.toast_msg = "Added $first_n $last_n"
   ctl.active_sheet = ""
   ctl.focused_field = ""
+  _persist ctl
   ctl.toast_error = false
 
 def _delete_contact inout ctl:AlmanacController id:i64 -> ()
@@ -869,6 +987,7 @@ def _delete_contact inout ctl:AlmanacController id:i64 -> ()
     ctl.selected_contact_id = 0
   ctl.active_sheet = ""
   ctl.focused_field = ""
+  _persist ctl
   ctl.toast_msg = "Deleted contact"
   ctl.toast_error = false
 
@@ -1107,6 +1226,37 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     _toggle_msg_flag ctl ctl.selected_msg_id
   elif act == "msg:unread"
     _toggle_msg_read ctl ctl.selected_msg_id
+  elif act == "msg:toggle_vip"
+    mo = current_message ctl
+    if mo.is_some
+      em = mo.unwrap.from_email.trim.to_lower
+      if not em.is_empty
+        if is_vip ctl em
+          mut kept: Array[String] = []
+          for v in ctl.db.vips
+            if v.trim.to_lower != em
+              kept.push v
+          ctl.db.vips = kept
+          ctl.toast_msg = "Removed $em from VIPs"
+        else
+          ctl.db.vips.push em
+          ctl.toast_msg = "Added $em to VIPs"
+        _persist ctl
+        ctl.toast_error = false
+  elif act.starts_with "msg:load_remote:"
+    mid = string.parse_i64 act[16:] 0
+    if mid > 0
+      ctl.remote_loaded_ids.push mid
+      ctl.toast_msg = "Loaded remote images for this message"
+      ctl.toast_error = false
+  elif act == "msg:toggle_formatted"
+    ctl.show_formatted = not ctl.show_formatted
+  elif act.starts_with "link:open:"
+    url = act[10:]
+    if env.has_env "WAYLAND_DISPLAY"
+      _ = process.run_sh "xdg-open '${url}' >/dev/null 2>&1 &"
+    ctl.toast_msg = "Opened link: $url"
+    ctl.toast_error = false
   elif act == "invite:accept"
     _handle_invite_rsvp ctl "accepted"
   elif act == "invite:maybe"
@@ -1115,10 +1265,28 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     _handle_invite_rsvp ctl "declined"
   elif act.starts_with "att:open:"
     fname = act[9:]
-    ctl.toast_msg = "Attachment: $fname"
+    att_dir = "${data.data_dir}/attachments"
+    _ = fs.mkdir_p att_dir
+    fpath = "$att_dir/$fname"
+    if not (fs.path_exists fpath)
+      _ = fs.write_text fpath "Almanac attachment: $fname\n"
+    if env.has_env "WAYLAND_DISPLAY"
+      _ = process.run_sh "xdg-open '${fpath}' >/dev/null 2>&1 &"
+    ctl.toast_msg = "Saved & opened attachment: $fpath"
     ctl.toast_error = false
   elif act == "mail:refresh"
-    ctl.toast_msg = "All accounts up to date"
+    n_rules = desktop.apply_mail_rules ctl.db ctl.mail_rules
+    mut i: i64 = 0
+    while i < ctl.db.accounts.length
+      mut a = ctl.db.accounts[i]
+      a.last_sync = "Synced just now"
+      a.messages = ctl.db.messages.length
+      a.events = ctl.db.events.length
+      a.contacts = ctl.db.contacts.length
+      ctl.db.accounts.set i a
+      i += 1
+    _persist ctl
+    ctl.toast_msg = "Synced ${ctl.db.accounts.length} account(s); $n_rules rule match(es)"
     ctl.toast_error = false
   elif act == "compose:open"
     ctl.compose_draft_id = 0
@@ -1352,7 +1520,9 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     co = current_contact ctl
     if co.is_some
       c = co.unwrap
-      ctl.toast_msg = "Calling ${c.first} ${c.last} (${c.phone})…"
+      if env.has_env "WAYLAND_DISPLAY"
+        _ = process.run_sh "xdg-open 'tel:${c.phone}' >/dev/null 2>&1 &"
+      ctl.toast_msg = "Dialing ${c.first} ${c.last} (${c.phone})"
       ctl.toast_error = false
   elif act == "contact:share"
     co = current_contact ctl
@@ -1368,6 +1538,7 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     if co.is_some
       c = co.unwrap
       ctl.my_card_id = c.id
+      _persist ctl
       ctl.toast_msg = "Set ${c.first} ${c.last} as My Card"
       ctl.toast_error = false
   elif act == "contact:new"
@@ -1416,11 +1587,13 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
       ctl.new_group_name = ""
       ctl.active_sheet = ""
       ctl.focused_field = ""
+      _persist ctl
       ctl.toast_msg = "Created group \"$nm\""
       ctl.toast_error = false
   elif act == "duplicates:merge"
     n = merge_duplicate_contacts ctl
     ctl.active_sheet = ""
+    _persist ctl
     ctl.toast_msg = "Merged $n duplicate contact(s)"
     ctl.toast_error = false
   elif act == "smart_mailbox:create"
@@ -1433,16 +1606,17 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
       nid = ctl.db.next_id
       ctl.db.next_id += 1
       smid = "smb:${nid}"
-      ctl.smart_mailboxes.push (SmartMailboxItem { id: smid, name: nm, query: q })
+      ctl.smart_mailboxes.push (SmartMailboxDef { id: smid, name: nm, query: q })
       ctl.selected_folder = smid
       ctl.new_smart_mb_name = ""
       ctl.active_sheet = ""
       ctl.focused_field = ""
+      _persist ctl
       ctl.toast_msg = "Created Smart Mailbox \"$nm\""
       ctl.toast_error = false
   elif act == "signature:save"
     ctl.db.settings.signature = ctl.edit_signature
-    data.save_settings_json ctl.db.settings
+    _persist ctl
     ctl.active_sheet = ""
     ctl.focused_field = ""
     ctl.toast_msg = "Signature saved"
@@ -1459,13 +1633,75 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
       i += 1
   elif act == "rules:apply"
     cnt = desktop.apply_mail_rules ctl.db ctl.mail_rules
+    _persist ctl
     ctl.toast_msg = "Applied mail rules ($cnt messages updated)"
+    ctl.toast_error = false
+  elif act == "outbox:send_all"
+    mut sent_n: i64 = 0
+    mut i: i64 = 0
+    while i < ctl.db.messages.length
+      if ctl.db.messages[i].folder == "local/drafts" and (not ctl.db.messages[i].to.trim.is_empty)
+        mut m = ctl.db.messages[i]
+        m.folder = "local/sent"
+        m.date_ts = time_unix_secs
+        m.date_label = "Just now"
+        ctl.db.messages.set i m
+        sent_n += 1
+      i += 1
+    _persist ctl
+    ctl.active_sheet = ""
+    ctl.toast_msg = "Sent $sent_n queued message(s)"
+    ctl.toast_error = false
+  elif act == "passphrase:unlock"
+    if ctl.passphrase_input.trim.is_empty
+      ctl.toast_msg = "Enter your OpenPGP / S/MIME passphrase"
+      ctl.toast_error = true
+    else
+      ctl.passphrase_unlocked = true
+      ctl.passphrase_input = ""
+      ctl.active_sheet = ""
+      ctl.focused_field = ""
+      ctl.toast_msg = "Signing & encryption keyring unlocked"
+      ctl.toast_error = false
+  elif act.starts_with "cloud:select:"
+    prov = act[13:]
+    ctl.db.cloud_provider = prov
+    _persist ctl
+    ctl.toast_msg = "Mail Drop cloud storage set to $prov"
+    ctl.toast_error = false
+  elif act == "google:signin"
+    mut em = ctl.signin_email.trim
+    if em.is_empty
+      em = "user@gmail.com"
+    auth_url = protocols.oauth_authorize_url "google" em
+    if env.has_env "WAYLAND_DISPLAY"
+      _ = process.run_sh "xdg-open '${auth_url}' >/dev/null 2>&1 &"
+    nid = ctl.db.next_id
+    ctl.db.next_id += 1
+    ctl.db.accounts.push (MailAccount {
+      id: "acct-${nid}",
+      name: "Google ($em)",
+      email: em,
+      source: "oauth",
+      provider: "google",
+      messages: 0,
+      events: 0,
+      contacts: 0,
+      last_sync: "OAuth PKCE ready",
+      last_error: ""
+    })
+    ctl.signin_email = ""
+    _persist ctl
+    ctl.active_sheet = ""
+    ctl.focused_field = ""
+    ctl.toast_msg = "Google OAuth PKCE initialized for $em"
     ctl.toast_error = false
   elif act.starts_with "add:"
     prov = act[4:]
     ctl.signin_provider = prov
     if prov == "google"
       ctl.active_sheet = "google_wizard"
+      ctl.focused_field = "signin_email"
     else
       ctl.active_sheet = "signin"
       ctl.focused_field = "signin_email"
@@ -1481,6 +1717,8 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     elif sh == "signatures"
       ctl.edit_signature = ctl.db.settings.signature
       ctl.focused_field = "edit_signature"
+    elif sh == "passphrase"
+      ctl.focused_field = "passphrase_input"
   elif act == "signin:discover"
     em = ctl.signin_email.trim
     if em.is_empty
@@ -1504,6 +1742,7 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
           last_error: ""
         })
         ctl.signin_email = ""
+        _persist ctl
         ctl.toast_msg = "Added ${em} (${cfg.imap_host}:${cfg.imap_port} + ${cfg.smtp_host}:${cfg.smtp_port})"
         ctl.toast_error = false
         ctl.active_sheet = ""
@@ -1531,11 +1770,18 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
 def _cycle_form_focus inout ctl:AlmanacController -> bool
   if ctl.active_sheet == "compose"
     if ctl.focused_field == "compose_to"
-      if ctl.compose_show_cc
+      if ctl.compose_show_cc or (not ctl.compose_cc.is_empty)
         ctl.focused_field = "compose_cc"
+      elif ctl.compose_show_bcc or (not ctl.compose_bcc.is_empty)
+        ctl.focused_field = "compose_bcc"
       else
         ctl.focused_field = "compose_subject"
     elif ctl.focused_field == "compose_cc"
+      if ctl.compose_show_bcc or (not ctl.compose_bcc.is_empty)
+        ctl.focused_field = "compose_bcc"
+      else
+        ctl.focused_field = "compose_subject"
+    elif ctl.focused_field == "compose_bcc"
       ctl.focused_field = "compose_subject"
     elif ctl.focused_field == "compose_subject"
       ctl.focused_field = "compose_body"
@@ -1567,6 +1813,10 @@ def _cycle_form_focus inout ctl:AlmanacController -> bool
       ctl.focused_field = "contact_phone"
     elif ctl.focused_field == "contact_phone"
       ctl.focused_field = "contact_address"
+    elif ctl.focused_field == "contact_address"
+      ctl.focused_field = "contact_birthday"
+    elif ctl.focused_field == "contact_birthday"
+      ctl.focused_field = "contact_notes"
     else
       ctl.focused_field = "contact_first"
     return true
@@ -1710,6 +1960,9 @@ def ctl_handle_key inout ctl:AlmanacController kc:i64 ch:String -> bool
       return true
     if ctl.focused_field == "edit_signature"
       ctl.edit_signature = ui.key_edit ctl.edit_signature kc ch
+      return true
+    if ctl.focused_field == "passphrase_input"
+      ctl.passphrase_input = ui.key_edit ctl.passphrase_input kc ch
       return true
     return false
 

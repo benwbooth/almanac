@@ -313,3 +313,116 @@ def darkcolours_restore html:String -> String
   r = r.replace "background-color:#1e1e1e" "background-color:#ffffff"
   r = r.replace "background-color: #1e1e1e" "background-color: #ffffff"
   r.replace "bgcolor=\"#1e1e1e\"" "bgcolor=\"#ffffff\""
+
+## ── General HTML Email Parser & Remote Image Detector ────────────────────────
+
+struct HtmlBlock
+  kind: String
+  text: String
+  href: String
+
+def html_has_remote_images html:String -> bool
+  low = html.to_lower
+  (low.contains "data-remote-src=") or (low.contains "<img ") or (low.contains "remote-url(")
+
+def _html_unescape s:String -> String
+  mut r = s.replace "&amp;" "&"
+  r = r.replace "&lt;" "<"
+  r = r.replace "&gt;" ">"
+  r = r.replace "&quot;" "\""
+  r = r.replace "&#39;" "'"
+  r.replace "&nbsp;" " "
+
+def _strip_tags s:String -> String
+  mut out = ""
+  mut in_tag = false
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 60
+      in_tag = true
+    elif b == 62
+      in_tag = false
+    elif not in_tag
+      out += str_from_byte b
+    i += 1
+  (_html_unescape out).trim
+
+def _extract_attr tag_str:String attr:String -> String
+  needle = "${attr}=\""
+  idx = tag_str.find needle ?? -1
+  if idx < 0
+    return ""
+  rest = tag_str[(idx + needle.length):]
+  q = rest.find "\"" ?? -1
+  if q < 0
+    return ""
+  rest[0:q]
+
+## Parses arbitrary HTML email content into structured blocks (heading, paragraph, link, image).
+def parse_html_blocks html:String -> Array[HtmlBlock]
+  mut out: Array[HtmlBlock] = []
+  mut i: i64 = 0
+  n = html.length
+  while i < n
+    lt = html[i:].find "<" ?? -1
+    if lt < 0
+      rem = (_html_unescape html[i:]).trim
+      if not rem.is_empty
+        out.push (HtmlBlock { kind: "p", text: rem, href: "" })
+      break
+    if lt > 0
+      pre = (_html_unescape html[i:(i + lt)]).trim
+      if not pre.is_empty
+        out.push (HtmlBlock { kind: "p", text: pre, href: "" })
+    t_start = i + lt
+    gt_rel = html[t_start:].find ">" ?? -1
+    if gt_rel < 0
+      break
+    tag = html[t_start:(t_start + gt_rel + 1)]
+    tlow = tag.to_lower
+    after_tag = t_start + gt_rel + 1
+    if tlow.starts_with "<h1" or tlow.starts_with "<h2" or tlow.starts_with "<h3"
+      close_t = "</${tlow[1:3]}>"
+      cl = html[after_tag:].to_lower.find close_t ?? -1
+      if cl >= 0
+        txt = _strip_tags html[after_tag:(after_tag + cl)]
+        if not txt.is_empty
+          out.push (HtmlBlock { kind: "h", text: txt, href: "" })
+        i = after_tag + cl + close_t.length
+        continue
+    elif tlow.starts_with "<a "
+      href = _extract_attr tag "href"
+      cl = html[after_tag:].to_lower.find "</a>" ?? -1
+      if cl >= 0
+        txt = _strip_tags html[after_tag:(after_tag + cl)]
+        if not txt.is_empty
+          out.push (HtmlBlock { kind: "link", text: txt, href: href })
+        i = after_tag + cl + 4
+        continue
+    elif tlow.starts_with "<img"
+      alt = _extract_attr tag "alt"
+      mut src = _extract_attr tag "data-remote-src"
+      if src.is_empty
+        src = _extract_attr tag "src"
+      mut lbl = alt
+      if lbl.is_empty
+        lbl = src
+      out.push (HtmlBlock { kind: "img", text: lbl, href: src })
+      i = after_tag
+      continue
+    elif tlow.starts_with "<p" or tlow.starts_with "<li" or tlow.starts_with "<blockquote"
+      mut close_t = "</p>"
+      if tlow.starts_with "<li"
+        close_t = "</li>"
+      elif tlow.starts_with "<blockquote"
+        close_t = "</blockquote>"
+      cl = html[after_tag:].to_lower.find close_t ?? -1
+      if cl >= 0
+        txt = _strip_tags html[after_tag:(after_tag + cl)]
+        if not txt.is_empty
+          out.push (HtmlBlock { kind: "p", text: txt, href: "" })
+        i = after_tag + cl + close_t.length
+        continue
+    i = after_tag
+  out

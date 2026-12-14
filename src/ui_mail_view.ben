@@ -1,1 +1,424 @@
-ui/mail_view.ben
+## Pure-BenLang port of MailView.qml, MessagePage.qml, MessageTab.qml, MessageWindow.qml, SidebarItem.qml, SearchBox.qml
+import composer
+import controller
+import data
+import query
+import security
+import ui
+import ui_theme
+
+def _SidebarItem label:String icon:String count:i64 active:bool action:String th:ui_theme.AlmanacTheme dot_color:ui.Color=(ui.rgb 0 0 0) has_dot:bool=false show_icon:bool=true -> ui.El
+  mut bg = ui.rgba 0 0 0 0
+  mut has_bg = false
+  if active
+    bg = th.sidebar_selected
+    has_bg = true
+  mut row_kids: Array[ui.El] = []
+  if has_dot
+    row_kids.push (ui.Button " " width=10 height=10 pad=0 radius=5 has_bg=true bg=dot_color action=action)
+  elif show_icon
+    mut ico_fg = th.secondary
+    if active
+      ico_fg = th.accent
+    row_kids.push (ui.Icon icon width=16 height=16 fg=ico_fg action=action)
+  else
+    row_kids.push (ui.Label " " width=16 height=16)
+  row_kids.push (ui.Label label size=13 bold=active flex=1 height=18 fg=th.fg action=action)
+  if count > 0
+    row_kids.push (ui.Label "$count" size=12 width=24 height=16 align=2 fg=th.secondary action=action)
+  ui.Row spacing=8 pad=6 height=30 radius=8 has_bg=has_bg bg=bg action=action children=row_kids
+
+def _SearchBox query_txt:String focused:bool th:ui_theme.AlmanacTheme -> ui.El
+  ui.TextField text=query_txt placeholder="Search" focused=focused width=200 action="focus:search"
+
+def _mail_sidebar ctl:controller.AlmanacController th:ui_theme.AlmanacTheme sidebar_scroll_y:i64=0 -> ui.El
+  si = ctl.active_sheet.is_empty and ctl.open_menu.is_empty
+  mut kids: Array[ui.El] = []
+  kids.push (ui.Label "Favorites" size=11 bold=true height=18 fg=th.tertiary)
+  kids.push (_SidebarItem "Inbox" "mail-unread-symbolic" (controller.folder_count ctl "local/inbox") (ctl.selected_folder == "local/inbox") "folder:local/inbox" th show_icon=si)
+  kids.push (_SidebarItem "VIPs" "draw-star-symbolic" (controller.folder_count ctl "smart:vip") (ctl.selected_folder == "smart:vip") "folder:smart:vip" th show_icon=si)
+  kids.push (_SidebarItem "Flagged" "flag-symbolic" (controller.folder_count ctl "smart:flagged") (ctl.selected_folder == "smart:flagged") "folder:smart:flagged" th show_icon=si)
+  kids.push (_SidebarItem "Red" "flag-symbolic" (controller.folder_count ctl "smart:flag_red") (ctl.selected_folder == "smart:flag_red") "folder:smart:flag_red" th dot_color=(ui.rgb 255 59 48) has_dot=true show_icon=si)
+  kids.push (_SidebarItem "Blue" "flag-symbolic" (controller.folder_count ctl "smart:flag_blue") (ctl.selected_folder == "smart:flag_blue") "folder:smart:flag_blue" th dot_color=(ui.rgb 0 122 255) has_dot=true show_icon=si)
+  kids.push (_SidebarItem "Drafts" "document-edit-symbolic" (controller.folder_count ctl "local/drafts") (ctl.selected_folder == "local/drafts") "folder:local/drafts" th show_icon=si)
+  kids.push (_SidebarItem "Sent" "mail-send-symbolic" (controller.folder_count ctl "local/sent") (ctl.selected_folder == "local/sent") "folder:local/sent" th show_icon=si)
+  kids.push (_SidebarItem "Junk" "mail-mark-junk-symbolic" (controller.folder_count ctl "local/junk") (ctl.selected_folder == "local/junk") "folder:local/junk" th show_icon=si)
+  kids.push (_SidebarItem "Trash" "edit-delete-symbolic" (controller.folder_count ctl "local/trash") (ctl.selected_folder == "local/trash") "folder:local/trash" th show_icon=si)
+  kids.push (_SidebarItem "Archive" "archive-insert-symbolic" (controller.folder_count ctl "local/archive") (ctl.selected_folder == "local/archive") "folder:local/archive" th show_icon=si)
+
+  kids.push (ui.Row spacing=4 height=22 children=[
+    ui.Label "Smart Mailboxes" size=11 bold=true flex=1 height=18 fg=th.tertiary,
+    ui.Button "+" width=20 height=20 pad=0 radius=10 size=13 has_bg=true bg=(ui.rgba 0 0 0 0) has_fg=true fg=th.secondary action="sheet:open:smart_mailbox"
+  ])
+  for sm in ctl.smart_mailboxes
+    kids.push (_SidebarItem sm.name "edit-find-symbolic" (controller.folder_count ctl sm.id) (ctl.selected_folder == sm.id) ("folder:${sm.id}") th show_icon=si)
+
+  kids.push (ui.Label "On My Computer" size=11 bold=true height=18 fg=th.tertiary)
+  for f in ctl.db.folders
+    mut ico = "mail-unread-symbolic"
+    if f.kind == "drafts"
+      ico = "document-edit-symbolic"
+    elif f.kind == "sent"
+      ico = "mail-send-symbolic"
+    elif f.kind == "junk"
+      ico = "mail-mark-junk-symbolic"
+    elif f.kind == "trash"
+      ico = "edit-delete-symbolic"
+    elif f.kind == "archive"
+      ico = "archive-insert-symbolic"
+    kids.push (_SidebarItem f.name ico (controller.folder_count ctl f.id) (ctl.selected_folder == f.id) ("folder:${f.id}") th show_icon=si)
+
+  ui.Column spacing=0 width=204 has_bg=true bg=th.sidebar children=[
+    ui.Scroll scroll_y=sidebar_scroll_y pad=8 spacing=3 flex=1 children=kids
+  ]
+
+def _msg_list_row m:data.MailMessage selected:bool compact:bool th:ui_theme.AlmanacTheme show_icons:bool=true thread_cnt:i64=1 -> ui.El
+  act = "msg:select:${m.id}"
+  mut row_bg = th.window
+  mut sender_fg = th.fg
+  mut subj_fg = th.fg
+  mut body_fg = th.secondary
+  mut meta_fg = th.tertiary
+  if selected
+    row_bg = th.accent_fill
+    sender_fg = ui.rgb 255 255 255
+    subj_fg = ui.rgb 255 255 255
+    body_fg = ui.rgba 255 255 255 225
+    meta_fg = ui.rgba 255 255 255 220
+
+  mut dot_el = ui.Spacer 0
+  if not m.is_read
+    mut dot_col = th.accent_fill
+    if selected
+      dot_col = ui.rgb 255 255 255
+    dot_el = ui.Button " " width=8 height=8 pad=0 radius=4 has_bg=true bg=dot_col action=act
+  else
+    dot_el = ui.Label " " width=8 height=8 action=act
+
+  mut top_kids: Array[ui.El] = [
+    dot_el,
+    ui.Label m.from_name size=13 bold=true flex=1 height=17 fg=sender_fg action=act
+  ]
+  if show_icons and (not m.attachments.is_empty)
+    top_kids.push (ui.Icon "mail-attachment-symbolic" width=13 height=13 fg=meta_fg action=act)
+  if show_icons and m.flagged
+    mut f_col = th.orange
+    if selected
+      f_col = ui.rgb 255 255 255
+    top_kids.push (ui.Icon "flag-symbolic" width=13 height=13 fg=f_col action=act)
+  if thread_cnt > 1
+    mut tb_bg = th.accent_soft
+    mut tb_fg = th.accent
+    if selected
+      tb_bg = ui.rgba 255 255 255 55
+      tb_fg = ui.rgb 255 255 255
+    top_kids.push (ui.Button "$thread_cnt" width=20 height=16 pad=0 radius=8 size=10 has_bg=true bg=tb_bg has_fg=true fg=tb_fg action=act)
+  top_kids.push (ui.Label m.date_label size=11 width=58 height=15 align=2 fg=meta_fg action=act)
+
+  snip = query.body_snippet m.body 76
+  mut col_kids: Array[ui.El] = [
+    ui.Row spacing=6 height=18 children=top_kids,
+    ui.Label m.subject size=12 bold=(not m.is_read) height=16 fg=subj_fg action=act
+  ]
+  if not compact
+    col_kids.push (ui.Label snip size=11 height=15 fg=body_fg action=act)
+
+  mut h = 74
+  if compact
+    h = 52
+  mut card_bdr = th.border_soft
+  if selected
+    card_bdr = th.accent_fill
+  ui.Card pad=10 spacing=3 height=h radius=8 bg=row_bg border=card_bdr action=act children=col_kids
+
+def _refresh_btn show_ico:bool th:ui_theme.AlmanacTheme -> ui.El
+  if show_ico
+    return ui.Icon "view-refresh-symbolic" width=18 height=18 fg=th.secondary action="mail:refresh"
+  ui.Label "↻" size=13 width=18 height=18 fg=th.secondary action="mail:refresh"
+
+def _mail_list_pane ctl:controller.AlmanacController msgs:Array[data.MailMessage] th:ui_theme.AlmanacTheme scroll_y:i64 -> ui.El
+  mut sort_lbl = "Date"
+  if ctl.mail_sort_by == "from"
+    sort_lbl = "Sender"
+  elif ctl.mail_sort_by == "subject"
+    sort_lbl = "Subject"
+  mut dir_ch = "↓"
+  if ctl.mail_sort_asc
+    dir_ch = "↑"
+  mut unread_bg = th.segment
+  mut unread_fg = th.secondary
+  if ctl.mail_unread_only
+    unread_bg = th.accent_fill
+    unread_fg = th.accent_ink
+  mut conv_lbl = "Threads"
+  mut conv_bg = th.segment
+  mut conv_fg = th.secondary
+  if ctl.conversations
+    conv_bg = th.accent_soft
+    conv_fg = th.accent
+  si = ctl.active_sheet.is_empty
+  hdr = ui.Row spacing=4 pad=6 height=34 has_bg=true bg=th.window children=[
+    ui.Button "By $sort_lbl" height=22 pad=6 radius=10 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action="mail:sort_cycle",
+    ui.Button dir_ch width=22 height=22 pad=0 radius=10 size=11 has_bg=true bg=th.segment has_fg=true fg=th.secondary action="mail:sort_dir",
+    ui.Button "Unread" height=22 pad=6 radius=10 size=11 has_bg=true bg=unread_bg has_fg=true fg=unread_fg action="mail:unread_filter",
+    ui.Spacer 1,
+    _refresh_btn si th,
+    ui.Button conv_lbl height=22 pad=6 radius=10 size=11 has_bg=true bg=conv_bg has_fg=true fg=conv_fg action="conv:toggle"
+  ]
+
+  mut rows_el: Array[ui.El] = []
+  for m in msgs
+    tcnt = controller.thread_count ctl m
+    rows_el.push (_msg_list_row m (m.id == ctl.selected_msg_id) ctl.db.settings.compact_list th show_icons=si thread_cnt=tcnt)
+
+  if rows_el.is_empty
+    rows_el.push (ui.Column spacing=8 pad=24 children=[
+      ui.Label "No Messages" size=15 bold=true align=1 fg=th.secondary,
+      ui.Label "This mailbox is empty or filtered." size=12 align=1 fg=th.tertiary
+    ])
+
+  if ctl.classic_layout
+    return ui.Column spacing=0 height=250 has_bg=true bg=th.window children=[
+      hdr,
+      ui.Divider,
+      ui.Scroll scroll_y=scroll_y pad=6 spacing=4 flex=1 children=rows_el
+    ]
+  ui.Column spacing=0 width=310 has_bg=true bg=th.window children=[
+    hdr,
+    ui.Divider,
+    ui.Scroll scroll_y=scroll_y pad=6 spacing=4 flex=1 children=rows_el
+  ]
+
+def render_message_page ctl:controller.AlmanacController m:data.MailMessage th:ui_theme.AlmanacTheme scroll_y:i64 show_popout:bool=true show_icons:bool=true -> ui.El
+  init = query.initials m.from_name
+  av_col = ui.rgb 100 130 220
+
+  is_v = controller.is_vip ctl m.from_email
+  mut vip_lbl = "☆ VIP"
+  mut vip_fg = th.secondary
+  if is_v
+    vip_lbl = "★ VIP"
+    vip_fg = th.orange
+
+  mut act_btns: Array[ui.El] = []
+  if show_icons
+    act_btns = [
+      ui.Button "@icon:mail-reply-sender-symbolic" width=30 height=28 pad=4 radius=14 has_bg=true bg=th.card has_fg=true fg=th.fg action="msg:reply",
+      ui.Button "@icon:mail-reply-all-symbolic" width=30 height=28 pad=4 radius=14 has_bg=true bg=th.card has_fg=true fg=th.fg action="msg:reply_all",
+      ui.Button "@icon:mail-forward-symbolic" width=30 height=28 pad=4 radius=14 has_bg=true bg=th.card has_fg=true fg=th.fg action="msg:forward",
+      ui.Button "@icon:edit-delete-symbolic" width=30 height=28 pad=4 radius=14 has_bg=true bg=th.card has_fg=true fg=th.fg action="msg:trash"
+    ]
+  act_btns.push (ui.Button vip_lbl width=56 height=28 pad=6 radius=14 size=11 has_bg=true bg=th.card has_fg=true fg=vip_fg action="msg:toggle_vip")
+  if not m.html.is_empty
+    mut fmt_lbl = "Plain"
+    if not ctl.show_formatted
+      fmt_lbl = "HTML"
+    act_btns.push (ui.Button fmt_lbl width=48 height=28 pad=6 radius=14 size=11 has_bg=true bg=th.card has_fg=true fg=th.secondary action="msg:toggle_formatted")
+  if show_popout
+    if m.folder == "local/drafts"
+      act_btns.push (ui.Button "Edit Draft" width=76 height=28 pad=8 radius=14 size=11 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="msg:edit_draft")
+    act_btns.push (ui.Button "Pop Out" width=64 height=28 pad=8 radius=14 size=11 has_bg=true bg=th.card has_fg=true fg=th.secondary action=("msg:open_win:${m.id}"))
+
+  hdr_card = ui.Row spacing=12 height=52 children=[
+    ui.Button init width=42 height=42 pad=0 radius=21 size=15 has_bg=true bg=av_col has_fg=true fg=(ui.rgb 255 255 255),
+    ui.Column spacing=2 flex=1 children=[
+      ui.Label m.from_name size=14 bold=true height=18 fg=th.fg,
+      ui.Label m.date_label size=12 height=16 fg=th.secondary,
+      ui.Label "To: ${m.to}" size=12 height=16 fg=th.secondary
+    ],
+    ui.Row spacing=6 height=30 children=act_btns
+  ]
+
+  mut body_kids: Array[ui.El] = [
+    ui.Label m.subject size=20 bold=true height=28 fg=th.fg,
+    hdr_card,
+    ui.Divider
+  ]
+
+  if m.folder == "local/junk" or (query.junk_score_percent m >= 50)
+    mut j_act = "msg:junk"
+    mut j_lbl = "Move to Junk"
+    if m.folder == "local/junk"
+      j_act = "msg:not_junk"
+      j_lbl = "Not Junk"
+    body_kids.push (ui.Card pad=10 spacing=8 radius=10 bg=th.card border=th.orange children=[
+      ui.Row spacing=8 height=28 children=[
+        ui.Label "Almanac Junk Filter flagged this message." size=12 flex=1 height=18 fg=th.orange,
+        ui.Button j_lbl width=98 height=26 pad=8 radius=13 size=11 has_bg=true bg=th.segment has_fg=true fg=th.fg action=j_act
+      ]
+    ])
+
+  otp = security.extract_signin_code m.subject m.body
+  if not otp.is_empty
+    body_kids.push (ui.Card pad=10 spacing=8 radius=10 bg=th.accent_soft border=th.accent children=[
+      ui.Row spacing=8 height=26 children=[
+        ui.Label "One-time sign-in code detected: $otp" size=12 bold=true flex=1 height=18 fg=th.accent
+      ]
+    ])
+
+  if not m.invite.is_empty
+    parts = m.invite.split "|"
+    mut ev_name = "Meeting Invitation"
+    mut ev_meta = ""
+    mut rsvp_st = ""
+    if parts.length >= 3
+      ev_name = parts[0]
+      ev_meta = "${parts[1]} · ${parts[2]}"
+    if parts.length >= 4
+      rsvp_st = parts[3]
+    if not rsvp_st.is_empty
+      ev_meta = "$ev_meta · Status: $rsvp_st"
+    mut acc_bg = th.accent_fill
+    mut acc_fg = th.accent_ink
+    mut may_bg = th.card
+    mut may_fg = th.fg
+    mut dec_bg = th.card
+    mut dec_fg = th.red
+    if rsvp_st == "accepted"
+      acc_bg = th.green
+    elif rsvp_st == "tentative"
+      may_bg = th.orange
+      may_fg = ui.rgb 255 255 255
+    elif rsvp_st == "declined"
+      dec_bg = th.red
+      dec_fg = ui.rgb 255 255 255
+    body_kids.push (ui.Card pad=12 spacing=8 radius=12 bg=th.accent_soft border=th.accent children=[
+      ui.Row spacing=10 height=34 children=[
+        ui.Icon "view-pim-calendar-symbolic" width=20 height=20 fg=th.accent,
+        ui.Column spacing=2 flex=1 children=[
+          ui.Label ev_name size=14 bold=true height=18 fg=th.fg,
+          ui.Label ev_meta size=12 height=16 fg=th.secondary
+        ],
+        ui.Button "Accept" width=72 height=28 pad=10 radius=14 size=12 primary=true has_bg=true bg=acc_bg has_fg=true fg=acc_fg action="invite:accept",
+        ui.Button "Maybe" width=68 height=28 pad=10 radius=14 size=12 has_bg=true bg=may_bg has_fg=true fg=may_fg action="invite:maybe",
+        ui.Button "Decline" width=68 height=28 pad=10 radius=14 size=12 has_bg=true bg=dec_bg has_fg=true fg=dec_fg action="invite:decline"
+      ]
+    ])
+
+  if (not m.html.is_empty) and ctl.show_formatted
+    has_rem = composer.html_has_remote_images m.html
+    rem_ok = controller.remote_images_loaded_for ctl m.id
+    if has_rem and (not rem_ok)
+      body_kids.push (ui.Card pad=10 spacing=8 radius=10 bg=th.card border=th.border children=[
+        ui.Row spacing=8 height=26 children=[
+          ui.Label "Remote images were blocked to protect your privacy." size=12 flex=1 height=18 fg=th.secondary,
+          ui.Button "Load Images" width=96 height=26 pad=8 radius=13 size=11 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action=("msg:load_remote:${m.id}")
+        ]
+      ])
+    mut html_src = m.html
+    if th.dark
+      html_src = composer.darkcolours_adapt html_src
+    blks = composer.parse_html_blocks html_src
+    if blks.is_empty
+      body_kids.push (ui.WrapLabel m.body size=14 fg=th.fg)
+    else
+      for blk in blks
+        if blk.kind == "h"
+          body_kids.push (ui.Label blk.text size=18 bold=true height=26 fg=th.fg)
+        elif blk.kind == "link"
+          mut l_act = "link:open:${blk.href}"
+          if blk.href.is_empty
+            l_act = "link:open:${blk.text}"
+          body_kids.push (ui.Row spacing=8 height=30 children=[
+            ui.Button blk.text height=28 pad=12 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action=l_act,
+            ui.Spacer 1
+          ])
+        elif blk.kind == "img"
+          if rem_ok
+            body_kids.push (ui.Card pad=10 spacing=4 radius=8 bg=th.accent_soft border=th.accent children=[
+              ui.Label "Image: ${blk.text} (${blk.href})" size=12 fg=th.accent
+            ])
+          else
+            body_kids.push (ui.Card pad=8 spacing=4 radius=8 bg=th.card border=th.border_soft children=[
+              ui.Label "[Blocked remote image: ${blk.text}]" size=11 fg=th.tertiary
+            ])
+        else
+          body_kids.push (ui.WrapLabel blk.text size=14 fg=th.fg)
+  else
+    for para in m.body.split "\n"
+      if para.trim.is_empty
+        body_kids.push (ui.Label " " size=8 height=6 fg=th.fg)
+      else
+        body_kids.push (ui.WrapLabel para size=14 fg=th.fg)
+
+  if ctl.conversations
+    t_msgs = controller.thread_messages ctl m
+    if t_msgs.length > 1
+      body_kids.push ui.Divider
+      body_kids.push (ui.Label "Conversation (${t_msgs.length} messages)" size=12 bold=true height=20 fg=th.secondary)
+      for tm in t_msgs
+        if tm.id != m.id
+          body_kids.push (ui.Card pad=10 spacing=4 radius=10 bg=th.card border=th.border_soft children=[
+            ui.Row spacing=8 height=18 children=[
+              ui.Label tm.from_name size=12 bold=true flex=1 fg=th.fg,
+              ui.Label tm.date_label size=11 fg=th.tertiary
+            ],
+            ui.WrapLabel tm.body size=12 fg=th.secondary
+          ])
+
+  if not m.attachments.is_empty
+    body_kids.push (ui.Label "Attachments (${m.attachments.length})" size=12 bold=true height=20 fg=th.secondary)
+    mut att_row: Array[ui.El] = []
+    for a in m.attachments
+      mut chip_kids: Array[ui.El] = []
+      if show_icons
+        chip_kids.push (ui.Icon "mail-attachment-symbolic" width=14 height=14 fg=th.accent)
+      chip_kids.push (ui.Label a size=12 bold=true height=16 fg=th.fg)
+      att_row.push (ui.Card pad=8 spacing=6 height=34 radius=8 bg=th.card border=th.border_soft action=("att:open:$a") children=[
+        ui.Row spacing=6 height=18 children=chip_kids
+      ])
+    att_row.push (ui.Spacer 1)
+    body_kids.push (ui.Row spacing=8 height=38 children=att_row)
+
+  ui.Scroll scroll_y=scroll_y pad=22 spacing=14 flex=1 children=body_kids
+
+def MessagePage ctl:controller.AlmanacController m:data.MailMessage th:ui_theme.AlmanacTheme scroll_y:i64 show_popout:bool=true -> ui.El
+  render_message_page ctl m th scroll_y show_popout
+
+def MessageWindow ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+  mut target_msg: Option[data.MailMessage] = None
+  for m in ctl.db.messages
+    if m.id == ctl.detached_msg_id
+      target_msg = Some m
+      break
+  if target_msg.is_none
+    target_msg = controller.current_message ctl
+  mut inner: Array[ui.El] = [
+    ui.Row spacing=8 height=30 children=[
+      ui.Label "Message Window" size=15 bold=true flex=1 height=22 fg=th.fg,
+      ui.Button "Close" width=72 height=28 pad=10 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close"
+    ],
+    ui.Divider
+  ]
+  if target_msg.is_some
+    inner.push (render_message_page ctl target_msg.unwrap th 0 show_popout=false)
+  ui.Card pad=16 spacing=10 width=680 height=500 radius=14 bg=th.glass_bg border=th.glass_border children=inner
+
+def MailView ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll_y:i64 reader_scroll_y:i64=0 sidebar_scroll_y:i64=0 -> ui.El
+  msgs = controller.visible_messages ctl
+  cur = controller.current_message ctl
+  mut reader_el = ui.Column spacing=8 pad=40 flex=1 has_bg=true bg=th.window children=[
+    ui.Spacer 1,
+    ui.Label "No Message Selected" size=18 bold=true align=1 fg=th.secondary,
+    ui.Label "Select a conversation from the list or press Compose." size=13 align=1 fg=th.tertiary,
+    ui.Spacer 1
+  ]
+  if cur.is_some
+    reader_el = ui.Column spacing=0 flex=1 has_bg=true bg=th.window children=[
+      render_message_page ctl cur.unwrap th reader_scroll_y show_icons=ctl.active_sheet.is_empty
+    ]
+  mut row_kids: Array[ui.El] = []
+  if ctl.sidebar_shown
+    row_kids.push (_mail_sidebar ctl th sidebar_scroll_y)
+    row_kids.push ui.Divider
+  if ctl.classic_layout
+    row_kids.push (ui.Column spacing=0 flex=1 has_bg=true bg=th.window children=[
+      _mail_list_pane ctl msgs th scroll_y,
+      ui.Divider,
+      reader_el
+    ])
+  else
+    row_kids.push (_mail_list_pane ctl msgs th scroll_y)
+    row_kids.push ui.Divider
+    row_kids.push reader_el
+  ui.Row spacing=0 flex=1 has_bg=true bg=th.window children=row_kids
