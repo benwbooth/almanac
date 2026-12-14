@@ -605,21 +605,29 @@ def _curl_cfg_escape s:String -> String
   string.replace r "\r" ""
 
 ## Authenticated IMAP sync for configured network accounts (never treats unauthenticated CAPABILITY as synced).
-def sync_account_live email:String provider:String source:String -> SyncResult
+def sync_account_live email:String provider:String source:String imap_host:String="" imap_port:i64=0 -> SyncResult
   if source == "local" or source == "sample" or email.is_empty
     return SyncResult { ok: true, status: "Local mailbox synced", error: "" }
-  cfg = preset_for_email email
-  mut host = cfg.imap_host
-  mut port = cfg.imap_port
-  if not cfg.ok
-    dom = _email_domain email
-    if dom.is_empty
-      return SyncResult { ok: false, status: "Invalid email", error: "No mail domain for $email" }
-    host = "imap.$dom"
+  mut host = imap_host.trim
+  mut port = imap_port
+  if host.is_empty
+    cfg = preset_for_email email
+    if cfg.ok
+      host = cfg.imap_host
+      if port <= 0
+        port = cfg.imap_port
+    else
+      dom = _email_domain email
+      if dom.is_empty
+        return SyncResult { ok: false, status: "Invalid email", error: "No mail domain for $email" }
+      host = "imap.$dom"
+      if port <= 0
+        port = 993
+  if port <= 0
     port = 993
   cred = load_account_credential email
   if not cred.found or cred.secret.is_empty
-    return SyncResult { ok: false, status: "Sign-in required ($host)", error: "No password or OAuth token stored for $email" }
+    return SyncResult { ok: false, status: "Sign-in required (${host}:${port})", error: "No password or OAuth token stored for $email" }
   ## Write chmod 600 curl config file so credentials never appear in argv
   cfg_tmp = "/tmp/almanac_imap_cfg_${time_unix_secs}"
   mut cfg_body = ""

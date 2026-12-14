@@ -4,6 +4,8 @@
 import cli
 import controller
 import data
+from data import MailAccount
+import desktop
 import env
 import fs
 import process
@@ -69,7 +71,8 @@ def _tree_has_text tree:ui.UiTree needle:String -> bool
   false
 
 def run_interactive_ui_test -> i64
-  ## Isolate ALMANAC_DATA_DIR so --ui-test never reads or mutates ~/.local/share/almanac
+  ## Isolate ALMANAC_DATA_DIR and block browser launches so --ui-test never touches user data or opens xdg-open
+  env.set_env "ALMANAC_NO_BROWSER" "1"
   tmp_dir = "/tmp/almanac_ui_test_${time_unix_secs}"
   _ = fs.mkdir_p tmp_dir
   env.set_env "ALMANAC_DATA_DIR" tmp_dir
@@ -494,6 +497,43 @@ def run_interactive_ui_test -> i64
     print "UI_FAIL message_window_scrollable"
     ok_all = false
 
+  ## 19. Discovered custom-domain IMAP host/port persisted on MailAccount and used by sync_account_live + mail:refresh
+  sr_custom_noauth = protocols.sync_account_live "alice@acme.corp" "imap" "live" "imap.gmail.com" 1993
+  ok_custom_noauth = (not sr_custom_noauth.ok) and (sr_custom_noauth.status.contains "imap.gmail.com:1993")
+  protocols.save_account_credential "alice@acme.corp" "password" "dummy-pw"
+  sr_custom_auth = protocols.sync_account_live "alice@acme.corp" "imap" "live" "127.0.0.1" 1
+  ok_custom_auth = (not sr_custom_auth.ok) and (sr_custom_auth.error.contains "127.0.0.1:1")
+  ctl.db.accounts.push (MailAccount {
+    id: "acct-custom",
+    name: "MX (aspmx.l.google.com) (alice@acme.corp)",
+    email: "alice@acme.corp",
+    source: "live",
+    provider: "imap",
+    imap_host: "127.0.0.1",
+    imap_port: 1,
+    messages: 0,
+    events: 0,
+    contacts: 0,
+    last_sync: "",
+    last_error: ""
+  })
+  controller.ctl_dispatch ctl "mail:refresh"
+  db_re = data.load_saved_db
+  ac_re = desktop.load_accounts_json
+  mut ok_persist_db = false
+  for a in db_re.accounts
+    if a.id == "acct-custom" and a.imap_host == "127.0.0.1" and a.imap_port == 1 and (a.last_error.contains "127.0.0.1:1")
+      ok_persist_db = true
+  mut ok_persist_jsonl = false
+  for a in ac_re
+    if a.id == "acct-custom" and a.imap_host == "127.0.0.1" and a.imap_port == 1 and (a.last_error.contains "127.0.0.1:1")
+      ok_persist_jsonl = true
+  if ok_custom_noauth and ok_custom_auth and ok_persist_db and ok_persist_jsonl
+    print "UI_PASS custom_imap_host_port_persisted_and_synced"
+  else
+    print "UI_FAIL custom_imap_host_port_persisted_and_synced"
+    ok_all = false
+
   _ = process.run_cmd "rm" ["-rf", sql_dir]
   _ = process.run_cmd "rm" ["-rf", tmp_dir]
   if ok_sq
@@ -610,7 +650,11 @@ def run_almanac -> i64
         _ = ui.window_present canvas
         dirty = false
 
-      ev = ui.window_wait_event
+      mut ev: i64 = 0
+      if ctl.oauth_listen_fd >= 0
+        ev = ui.window_wait_event_timeout 100
+      else
+        ev = ui.window_wait_event
       if ev < 0
         ctl.should_quit = true
       elif ev == 1

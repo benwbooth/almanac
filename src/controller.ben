@@ -243,7 +243,7 @@ def almanac_controller_new -> AlmanacController
   }
 
 def _open_external target:String -> ()
-  if env.has_env "WAYLAND_DISPLAY"
+  if env.has_env "WAYLAND_DISPLAY" and (not (env.has_env "ALMANAC_NO_BROWSER"))
     _ = proc_exec "/bin/sh" ["-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "_", target]
   ()
 
@@ -305,6 +305,16 @@ def ctl_poll_oauth inout ctl:AlmanacController timeout_ms:i64=0 -> bool
     ctl.toast_error = true
     return true
   protocols.save_account_credential em "oauth" tr.access_token
+  mut o_imap_host = ""
+  mut o_imap_port: i64 = 993
+  if prov == "google"
+    o_imap_host = "imap.gmail.com"
+  elif prov == "outlook"
+    o_imap_host = "outlook.office365.com"
+  elif prov == "yahoo"
+    o_imap_host = "imap.mail.yahoo.com"
+  elif prov == "aol"
+    o_imap_host = "imap.aol.com"
   nid = ctl.db.next_id
   ctl.db.next_id += 1
   ctl.db.accounts.push (MailAccount {
@@ -313,6 +323,8 @@ def ctl_poll_oauth inout ctl:AlmanacController timeout_ms:i64=0 -> bool
     email: em,
     source: "oauth",
     provider: prov,
+    imap_host: o_imap_host,
+    imap_port: o_imap_port,
     messages: 0,
     events: 0,
     contacts: 0,
@@ -1390,7 +1402,7 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     mut i: i64 = 0
     while i < ctl.db.accounts.length
       mut a = ctl.db.accounts[i]
-      sr = protocols.sync_account_live a.email a.provider a.source
+      sr = protocols.sync_account_live a.email a.provider a.source a.imap_host a.imap_port
       a.last_sync = sr.status
       a.last_error = sr.error
       if sr.ok
@@ -1869,7 +1881,7 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
         mut sync_err = ""
         if not pw.is_empty
           protocols.save_account_credential em "password" pw
-          sr = protocols.sync_account_live em ctl.signin_provider "live"
+          sr = protocols.sync_account_live em ctl.signin_provider "live" cfg.imap_host cfg.imap_port
           sync_st = sr.status
           sync_err = sr.error
         nid = ctl.db.next_id
@@ -1880,6 +1892,8 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
           email: em,
           source: "live",
           provider: ctl.signin_provider,
+          imap_host: cfg.imap_host,
+          imap_port: cfg.imap_port,
           messages: 0,
           events: 0,
           contacts: 0,
