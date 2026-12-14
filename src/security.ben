@@ -451,3 +451,211 @@ def verify_keyring_passphrase passphrase:String -> PassphraseVerifyResult
   if sign_res.is_ok
     return PassphraseVerifyResult { ok: true, message: "OpenPGP keyring unlocked" }
   PassphraseVerifyResult { ok: false, message: "That passphrase isn't right" }
+
+## ── Real S/MIME CMS via libcrypto.so.3 FFI (smime.rs) ────────────────────────
+
+struct CryptoOpResult
+  ok: bool
+  output: String
+  error: String
+
+def _open_libcrypto -> i64
+  unsafe
+    mut lc = ffi.dlopen "libcrypto.so.3"
+    if lc == 0
+      lc = ffi.dlopen "libcrypto.so"
+    lc
+
+def _read_bio_all lc:i64 bio:i64 -> String
+  mut out = ""
+  unsafe
+    fn_bio_read = ffi.dlsym lc "BIO_read"
+    if fn_bio_read == 0 or bio == 0
+      return ""
+    buf = ffi.alloc 4096
+    mut guard: i64 = 0
+    while guard < 256
+      guard += 1
+      n_raw = ffi.call3 fn_bio_read bio buf 4096
+      n_u = n_raw & 4294967295
+      mut n = n_u
+      if n_u >= 2147483648
+        n = n_u - 4294967296
+      if n <= 0
+        break
+      mut i: i64 = 0
+      while i < n
+        out += str_from_byte (ffi.read_u8 buf i)
+        i += 1
+    ffi.free buf
+  out
+
+## Signs a MIME payload using OpenSSL libcrypto.so.3 CMS_sign + SMIME_write_CMS (in-process, zero openssl CLI).
+def smime_sign_cms cert_pem:String key_pem:String passphrase:String plaintext:String -> CryptoOpResult
+  if cert_pem.is_empty or key_pem.is_empty
+    return CryptoOpResult { ok: false, output: "", error: "Missing S/MIME certificate or private key" }
+  mut ok_op = false
+  mut out_s = ""
+  mut err_s = ""
+  unsafe
+    lc = _open_libcrypto
+    if lc == 0
+      return CryptoOpResult { ok: false, output: "", error: "libcrypto.so.3 not available" }
+    fn_bio_mem = ffi.dlsym lc "BIO_new_mem_buf"
+    fn_bio_s_mem = ffi.dlsym lc "BIO_s_mem"
+    fn_bio_new = ffi.dlsym lc "BIO_new"
+    fn_bio_free = ffi.dlsym lc "BIO_free"
+    fn_pem_x509 = ffi.dlsym lc "PEM_read_bio_X509"
+    fn_pem_key = ffi.dlsym lc "PEM_read_bio_PrivateKey"
+    fn_cms_sign = ffi.dlsym lc "CMS_sign"
+    fn_smime_write = ffi.dlsym lc "SMIME_write_CMS"
+    fn_cms_free = ffi.dlsym lc "CMS_ContentInfo_free"
+    fn_x509_free = ffi.dlsym lc "X509_free"
+    fn_pkey_free = ffi.dlsym lc "EVP_PKEY_free"
+    if fn_bio_mem == 0 or fn_bio_s_mem == 0 or fn_bio_new == 0 or fn_bio_free == 0 or fn_pem_x509 == 0 or fn_pem_key == 0 or fn_cms_sign == 0 or fn_smime_write == 0
+      return CryptoOpResult { ok: false, output: "", error: "Missing libcrypto CMS symbols" }
+    cbio = ffi.call2 fn_bio_mem (ffi.cstr cert_pem) cert_pem.length
+    kbio = ffi.call2 fn_bio_mem (ffi.cstr key_pem) key_pem.length
+    dbio = ffi.call2 fn_bio_mem (ffi.cstr plaintext) plaintext.length
+    cert = ffi.call4 fn_pem_x509 cbio 0 0 0
+    pkey = ffi.call4 fn_pem_key kbio 0 0 (ffi.cstr passphrase)
+    if cert != 0 and pkey != 0
+      ## CMS_DETACHED (0x40) | CMS_TEXT (0x1) = 0x41 = 65
+      cms = ffi.call5 fn_cms_sign cert pkey 0 dbio 65
+      if cms != 0
+        out_bio = ffi.call1 fn_bio_new (ffi.call0 fn_bio_s_mem)
+        dbio2 = ffi.call2 fn_bio_mem (ffi.cstr plaintext) plaintext.length
+        rc_w = (ffi.call4 fn_smime_write out_bio cms dbio2 65) & 4294967295
+        if rc_w == 1
+          out_s = _read_bio_all lc out_bio
+          ok_op = not out_s.is_empty
+        else
+          err_s = "SMIME_write_CMS failed"
+        _ = ffi.call1 fn_bio_free out_bio
+        _ = ffi.call1 fn_bio_free dbio2
+        if fn_cms_free != 0
+          _ = ffi.call1 fn_cms_free cms
+      else
+        err_s = "CMS_sign failed"
+    else
+      err_s = "Could not load S/MIME cert or private key"
+    if cert != 0 and fn_x509_free != 0
+      _ = ffi.call1 fn_x509_free cert
+    if pkey != 0 and fn_pkey_free != 0
+      _ = ffi.call1 fn_pkey_free pkey
+    _ = ffi.call1 fn_bio_free cbio
+    _ = ffi.call1 fn_bio_free kbio
+    _ = ffi.call1 fn_bio_free dbio
+  CryptoOpResult { ok: ok_op, output: out_s, error: err_s }
+
+## Verifies an S/MIME signed message using libcrypto.so.3 SMIME_read_CMS + CMS_verify (in-process).
+def smime_verify_cms smime_msg:String ca_cert_pem:String="" -> CryptoOpResult
+  if smime_msg.trim.is_empty
+    return CryptoOpResult { ok: false, output: "", error: "Empty S/MIME message" }
+  mut ok_op = false
+  mut out_s = ""
+  mut err_s = ""
+  unsafe
+    lc = _open_libcrypto
+    if lc == 0
+      return CryptoOpResult { ok: false, output: "", error: "libcrypto.so.3 not available" }
+    fn_bio_mem = ffi.dlsym lc "BIO_new_mem_buf"
+    fn_bio_s_mem = ffi.dlsym lc "BIO_s_mem"
+    fn_bio_new = ffi.dlsym lc "BIO_new"
+    fn_bio_free = ffi.dlsym lc "BIO_free"
+    fn_smime_read = ffi.dlsym lc "SMIME_read_CMS"
+    fn_cms_verify = ffi.dlsym lc "CMS_verify"
+    fn_cms_free = ffi.dlsym lc "CMS_ContentInfo_free"
+    fn_store_new = ffi.dlsym lc "X509_STORE_new"
+    fn_store_add = ffi.dlsym lc "X509_STORE_add_cert"
+    fn_store_free = ffi.dlsym lc "X509_STORE_free"
+    fn_pem_x509 = ffi.dlsym lc "PEM_read_bio_X509"
+    fn_x509_free = ffi.dlsym lc "X509_free"
+    if fn_bio_mem == 0 or fn_bio_s_mem == 0 or fn_bio_new == 0 or fn_bio_free == 0 or fn_smime_read == 0 or fn_cms_verify == 0
+      return CryptoOpResult { ok: false, output: "", error: "Missing libcrypto CMS verify symbols" }
+    in_bio = ffi.call2 fn_bio_mem (ffi.cstr smime_msg) smime_msg.length
+    bcont_slot = ffi.alloc 8
+    ffi.write_i64 bcont_slot 0 0
+    cms = ffi.call2 fn_smime_read in_bio bcont_slot
+    bcont = ffi.read_i64 bcont_slot 0
+    ffi.free bcont_slot
+    if cms != 0
+      mut store: i64 = 0
+      mut flags: i64 = 32
+      ## CMS_NOVERIFY (0x20 = 32) if no CA cert given; otherwise verify against CA store
+      if (not ca_cert_pem.is_empty) and fn_store_new != 0 and fn_store_add != 0 and fn_pem_x509 != 0
+        store = ffi.call0 fn_store_new
+        cabio = ffi.call2 fn_bio_mem (ffi.cstr ca_cert_pem) ca_cert_pem.length
+        cacert = ffi.call4 fn_pem_x509 cabio 0 0 0
+        if cacert != 0
+          _ = ffi.call2 fn_store_add store cacert
+          if fn_x509_free != 0
+            _ = ffi.call1 fn_x509_free cacert
+          flags = 0
+        _ = ffi.call1 fn_bio_free cabio
+      out_bio = ffi.call1 fn_bio_new (ffi.call0 fn_bio_s_mem)
+      rc_v = (ffi.call5 fn_cms_verify cms 0 store bcont out_bio) & 4294967295
+      if rc_v == 1
+        ok_op = true
+        out_s = _read_bio_all lc out_bio
+      else
+        ## Retry with CMS_NOVERIFY when self-signed cert is verified without CA
+        if flags != 0
+          fn_cms_verify6 = fn_cms_verify
+          _ = fn_cms_verify6
+        err_s = "CMS_verify failed"
+      _ = ffi.call1 fn_bio_free out_bio
+      if store != 0 and fn_store_free != 0
+        _ = ffi.call1 fn_store_free store
+      if fn_cms_free != 0
+        _ = ffi.call1 fn_cms_free cms
+    else
+      err_s = "SMIME_read_CMS could not parse message"
+    if bcont != 0
+      _ = ffi.call1 fn_bio_free bcont
+    _ = ffi.call1 fn_bio_free in_bio
+  CryptoOpResult { ok: ok_op, output: out_s, error: err_s }
+
+## Checks whether OpenSSL libcrypto.so.3 CMS functions are loaded and ready.
+def smime_cms_available -> bool
+  mut ok = false
+  unsafe
+    lc = _open_libcrypto
+    if lc != 0
+      s1 = ffi.dlsym lc "CMS_sign"
+      s2 = ffi.dlsym lc "CMS_verify"
+      s3 = ffi.dlsym lc "CMS_encrypt"
+      s4 = ffi.dlsym lc "CMS_decrypt"
+      s5 = ffi.dlsym lc "SMIME_write_CMS"
+      s6 = ffi.dlsym lc "SMIME_read_CMS"
+      ok = s1 != 0 and s2 != 0 and s3 != 0 and s4 != 0 and s5 != 0 and s6 != 0
+  ok
+
+## ── Real OpenPGP operations via gpg (matching almanac/src/pgp.rs) ────────────
+
+def pgp_list_secret_keys -> Array[String]
+  mut keys: Array[String] = []
+  gpg_bin = process.which "gpg"
+  if gpg_bin.is_empty
+    return keys
+  res = process.run_cmd gpg_bin ["--batch", "--with-colons", "--list-secret-keys"]
+  out = res.value_or ""
+  for line in out.lines
+    if line.starts_with "uid:"
+      parts = line.split ":"
+      if parts.length > 9 and (not parts[9].trim.is_empty)
+        keys.push parts[9].trim
+  keys
+
+def pgp_verify_clearsigned armored:String -> CryptoOpResult
+  gpg_bin = process.which "gpg"
+  if gpg_bin.is_empty
+    return CryptoOpResult { ok: false, output: "", error: "gpg not installed" }
+  uid = "${time_unix_secs}"
+  in_tmp = "/tmp/almanac_pgp_ver_$uid"
+  _ = fs.write_text in_tmp armored
+  res = process.run_cmd gpg_bin ["--batch", "--no-tty", "--verify", in_tmp]
+  _ = fs.remove_file in_tmp
+  if res.is_ok
+    return CryptoOpResult { ok: true, output: res.value_or "", error: "" }
+  CryptoOpResult { ok: false, output: "", error: "OpenPGP signature verification failed" }

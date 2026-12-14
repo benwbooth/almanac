@@ -1,0 +1,563 @@
+## Ported from almanac/src/mime.rs via ben-port v2 (Rust -> BenLang).
+## Minimal e-mail (RFC 5322 / MIME) reading: headers, encoded words,
+## multipart bodies, base64 and quoted-printable, HTML cleaning, attachments, and calendar invites.
+import data
+import string
+
+struct MimeHeader
+  key: String
+  val: String
+
+struct Parsed
+  from_name: String
+  from_email: String
+  to: String
+  cc: String
+  subject: String
+  date: i64
+  body: String
+  attachments: Array[String]
+  html: String
+  invite: String
+  message_id: String
+  in_reply_to: String
+  references: String
+  reply_to: String
+
+struct SplitPair
+  head: String
+  body: String
+
+struct AddrPair
+  name: String
+  email: String
+
+struct ExtractedAttachment
+  found: bool
+  mime_type: String
+  content: String
+
+def parsed_default -> Parsed
+  Parsed {
+    from_name: "",
+    from_email: "",
+    to: "",
+    cc: "",
+    subject: "",
+    date: 0,
+    body: "",
+    attachments: [],
+    html: "",
+    invite: "",
+    message_id: "",
+    in_reply_to: "",
+    references: "",
+    reply_to: ""
+  }
+
+def split_head_body raw:String -> SplitPair
+  n = raw.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at raw i
+    if b == 10
+      if i + 1 < n and (str_byte_at raw (i + 1)) == 10
+        return SplitPair { head: raw[0:i], body: raw[(i + 2):] }
+      if i + 2 < n and (str_byte_at raw (i + 1)) == 13 and (str_byte_at raw (i + 2)) == 10
+        return SplitPair { head: raw[0:i], body: raw[(i + 3):] }
+    i += 1
+  SplitPair { head: raw, body: "" }
+
+def parse_headers head:String -> Array[MimeHeader]
+  mut out: Array[MimeHeader] = []
+  for raw_line in head.split "\n"
+    mut line = raw_line
+    if line.ends_with "\r"
+      line = line[0:(line.length - 1)]
+    if (line.starts_with " " or line.starts_with "\t") and (not out.is_empty)
+      last = out[out.length - 1]
+      out[out.length - 1] = MimeHeader { key: last.key, val: "${last.val} ${line.trim}" }
+    else
+      col = line.find ":" ?? -1
+      if col > 0
+        k = line[0:col].trim.to_lower
+        v = line[(col + 1):].trim
+        out.push (MimeHeader { key: k, val: v })
+  out
+
+def header_get hs:Array[MimeHeader] name:String -> String
+  target = name.to_lower
+  for h in hs
+    if h.key == target
+      return h.val
+  ""
+
+def _hex_val b:i64 -> i64
+  if b >= 48 and b <= 57
+    return b - 48
+  if b >= 65 and b <= 70
+    return b - 55
+  if b >= 97 and b <= 102
+    return b - 87
+  return -1
+
+def qp_decode input:String is_header:bool -> String
+  n = input.length
+  mut out = ""
+  mut i: i64 = 0
+  while i < n
+    c = str_byte_at input i
+    if c == 61
+      ## '='
+      if i + 1 < n and (str_byte_at input (i + 1)) == 10
+        i += 2
+        continue
+      if i + 2 < n and (str_byte_at input (i + 1)) == 13 and (str_byte_at input (i + 2)) == 10
+        i += 3
+        continue
+      if i + 2 < n
+        hi = _hex_val (str_byte_at input (i + 1))
+        lo = _hex_val (str_byte_at input (i + 2))
+        if hi >= 0 and lo >= 0
+          out += str_from_byte ((hi << 4) | lo)
+          i += 3
+          continue
+      out += "="
+    elif is_header and c == 95
+      ## '_' -> ' ' in Q-encoded header words
+      out += " "
+    else
+      out += str_from_byte c
+    i += 1
+  out
+
+def _b64_val b:i64 -> i64
+  if b >= 65 and b <= 90
+    return b - 65
+  if b >= 97 and b <= 122
+    return b - 71
+  if b >= 48 and b <= 57
+    return b + 4
+  if b == 43
+    return 62
+  if b == 47
+    return 63
+  return -1
+
+def b64_decode input:String -> String
+  mut vals: Array[i64] = []
+  mut i: i64 = 0
+  while i < input.length
+    v = _b64_val (str_byte_at input i)
+    if v >= 0
+      vals.push v
+    i += 1
+  mut out = ""
+  mut j: i64 = 0
+  while j + 1 < vals.length
+    a = vals[j]
+    b = vals[j + 1]
+    out += str_from_byte (((a << 2) | (b >> 4)) & 255)
+    if j + 2 < vals.length
+      c = vals[j + 2]
+      out += str_from_byte ((((b & 15) << 4) | (c >> 2)) & 255)
+      if j + 3 < vals.length
+        d = vals[j + 3]
+        out += str_from_byte ((((c & 3) << 6) | d) & 255)
+    j += 4
+  out
+
+## Decodes =?charset?B?...?= and =?charset?Q?...?= RFC 2047 encoded words.
+def decode_words s:String -> String
+  mut out = ""
+  mut rest = s
+  mut last_was_word = false
+  while true
+    start = rest.find "=?" ?? -1
+    if start < 0
+      break
+    before = rest[0:start]
+    after = rest[(start + 2):]
+    q1 = after.find "?" ?? -1
+    if q1 > 0 and q1 + 2 < after.length
+      enc_ch = after[(q1 + 1):(q1 + 2)].to_upper
+      q2_ok = (str_byte_at after (q1 + 2)) == 63
+      if q2_ok and (enc_ch == "B" or enc_ch == "Q")
+        payload_rest = after[(q1 + 3):]
+        r_end = payload_rest.find "?=" ?? -1
+        if r_end >= 0
+          text = payload_rest[0:r_end]
+          if not (last_was_word and before.trim.is_empty)
+            out += before
+          if enc_ch == "B"
+            out += b64_decode text
+          else
+            out += qp_decode text true
+          rest = payload_rest[(r_end + 2):]
+          last_was_word = true
+          continue
+    out += rest[0:(start + 2)]
+    rest = rest[(start + 2):]
+    last_was_word = false
+  out += rest
+  out
+
+def _strip_quotes s:String -> String
+  mut r = s.trim
+  if r.length >= 2 and r.starts_with "\"" and r.ends_with "\""
+    r = r[1:(r.length - 1)]
+  r.trim
+
+## "Name <a@b>" -> AddrPair { name: "Name", email: "a@b" }
+def split_address s:String -> AddrPair
+  t = s.trim
+  lt = t.find "<" ?? -1
+  gt = t.find ">" ?? -1
+  if lt >= 0 and gt > lt
+    nm = _strip_quotes t[0:lt]
+    em = t[(lt + 1):gt].trim
+    return AddrPair { name: nm, email: em }
+  mut clean = t
+  if clean.starts_with "<"
+    clean = clean[1:]
+  if clean.ends_with ">"
+    clean = clean[0:(clean.length - 1)]
+  AddrPair { name: "", email: clean.trim }
+
+def _content_type_mime hs:Array[MimeHeader] -> String
+  ct = header_get hs "content-type"
+  if ct.trim.is_empty
+    return "text/plain"
+  parts = ct.split ";"
+  m = parts[0].trim.to_lower
+  if m.is_empty
+    return "text/plain"
+  m
+
+def _content_type_param ct_val:String key:String -> String
+  want = key.to_lower
+  parts = ct_val.split ";"
+  mut i: i64 = 1
+  while i < parts.length
+    p = parts[i].trim
+    eq = p.find "=" ?? -1
+    if eq > 0
+      k = p[0:eq].trim.to_lower
+      if k == want or k == "${want}*"
+        mut v = _strip_quotes p[(eq + 1):]
+        qq = v.find "''" ?? -1
+        if qq >= 0
+          v = v[(qq + 2):]
+        v = string.replace v "%20" " "
+        return decode_words v
+    i += 1
+  ""
+
+def looks_like_html s:String -> bool
+  t = s.trim
+  mut lim = t.length
+  if lim > 200
+    lim = 200
+  low = t[0:lim].to_lower
+  low.starts_with "<!doctype html" or low.starts_with "<html" or (low.starts_with "<" and low.contains "<body")
+
+def html_to_text html:String -> String
+  mut out = ""
+  lower = html.to_lower
+  n = html.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at html i
+    if b == 60
+      ## '<'
+      rest = lower[i:]
+      if rest.starts_with "<!--"
+        ce = rest.find "-->" ?? -1
+        if ce >= 0
+          i += ce + 3
+        else
+          i = n
+        continue
+      mut skipped = false
+      for sk in ["<style", "<script", "<head"]
+        if rest.starts_with sk
+          cl = "</${sk[1:]}>"
+          ce = rest.find cl ?? -1
+          if ce >= 0
+            i += ce + cl.length
+          else
+            i = n
+          skipped = true
+          break
+      if skipped
+        continue
+      te = rest.find ">" ?? -1
+      if te < 0
+        break
+      tag = rest[0:(te + 1)]
+      if tag.starts_with "<br" or tag.starts_with "<p" or tag.starts_with "</p" or tag.starts_with "<div" or tag.starts_with "</div" or tag.starts_with "<tr" or tag.starts_with "<li" or tag.starts_with "</h"
+        out += "\n"
+      i += te + 1
+    else
+      next_lt = html[i:].find "<" ?? -1
+      if next_lt < 0
+        out += html[i:]
+        i = n
+      else
+        out += html[i:(i + next_lt)]
+        i += next_lt
+  out = string.replace out "&nbsp;" " "
+  out = string.replace out "&amp;" "&"
+  out = string.replace out "&lt;" "<"
+  out = string.replace out "&gt;" ">"
+  out = string.replace out "&quot;" "\""
+  out = string.replace out "&#39;" "'"
+  out = string.replace out "&rsquo;" "'"
+  mut cleaned = ""
+  mut blank: i64 = 0
+  for line in out.lines
+    l = line.trim
+    if l.is_empty
+      blank += 1
+      if blank > 1
+        continue
+    else
+      blank = 0
+    cleaned += l
+    cleaned += "\n"
+  cleaned.trim
+
+def _strip_tag_block html:String tag:String -> String
+  mut s = html
+  open_t = "<$tag"
+  close_t = "</$tag>"
+  mut guard: i64 = 0
+  while guard < 64
+    guard += 1
+    low = s.to_lower
+    a = low.find open_t ?? -1
+    if a < 0
+      break
+    rest = low[a:]
+    cl = rest.find close_t ?? -1
+    mut b = s.length
+    if cl >= 0
+      b = a + cl + close_t.length
+    else
+      gt = rest.find ">" ?? -1
+      if gt >= 0
+        b = a + gt + 1
+    s = "${s[0:a]}${s[b:]}"
+  s
+
+## Makes HTML safe to show: strips scripts/iframes/forms/embeds and turns remote image src into data-remote-src.
+def clean_html html:String -> String
+  mut s = html
+  for tag in ["script", "iframe", "object", "embed", "form", "link", "base", "meta", "title", "frameset", "frame", "applet"]
+    s = _strip_tag_block s tag
+  s = string.replace s " src=\"http" " data-remote-src=\"http"
+  s = string.replace s " src='http" " data-remote-src='http"
+  s = string.replace s " SRC=\"http" " data-remote-src=\"http"
+  s = string.replace s " SRC='http" " data-remote-src='http"
+  s = string.replace s " src=\"//" " data-remote-src=\"//"
+  s = string.replace s " background=\"http" " data-remote-background=\"http"
+  s
+
+def split_parts body:String boundary:String -> Array[String]
+  delim = "--$boundary"
+  mut parts: Array[String] = []
+  mut pos: i64 = 0
+  while pos < body.length
+    rel = body[pos:].find delim ?? -1
+    if rel < 0
+      break
+    s = pos + rel
+    after = s + delim.length
+    if after + 2 <= body.length and body[after:(after + 2)] == "--"
+      break
+    nl = body[after:].find "\n" ?? -1
+    if nl < 0
+      break
+    content_start = after + nl + 1
+    next_rel = body[content_start:].find delim ?? -1
+    if next_rel < 0
+      parts.push body[content_start:]
+      break
+    r_end = content_start + next_rel
+    parts.push body[content_start:r_end]
+    pos = r_end
+  parts
+
+def decode_part hs:Array[MimeHeader] body:String -> String
+  cte = (header_get hs "content-transfer-encoding").to_lower
+  if cte.contains "base64"
+    return b64_decode body
+  if cte.contains "quoted-printable"
+    return qp_decode body false
+  body
+
+def _collect_attachments hs:Array[MimeHeader] body:String depth:i64 inout out:Array[String] -> ()
+  mt = _content_type_mime hs
+  if mt.starts_with "multipart/" and depth < 8
+    b = _content_type_param (header_get hs "content-type") "boundary"
+    if b.is_empty
+      return ()
+    for p in split_parts body b
+      sp = split_head_body p
+      _collect_attachments (parse_headers sp.head) sp.body (depth + 1) out
+    return ()
+  disp = header_get hs "content-disposition"
+  mut fname = _content_type_param disp "filename"
+  if fname.is_empty
+    fname = _content_type_param (header_get hs "content-type") "name"
+  is_att = disp.to_lower.starts_with "attachment" or ((not fname.is_empty) and (not (mt.starts_with "text/")))
+  if is_att
+    if fname.is_empty
+      fname = "Attachment"
+    out.push fname
+  ()
+
+def _find_part_by_mime hs:Array[MimeHeader] body:String depth:i64 want:String -> String
+  mt = _content_type_mime hs
+  if mt.starts_with "multipart/" and depth < 8
+    b = _content_type_param (header_get hs "content-type") "boundary"
+    if b.is_empty
+      return ""
+    for p in split_parts body b
+      sp = split_head_body p
+      found = _find_part_by_mime (parse_headers sp.head) sp.body (depth + 1) want
+      if not found.is_empty
+        return found
+    return ""
+  is_ics = want == "text/calendar" and ((header_get hs "content-type").to_lower.contains ".ics" or mt == "application/ics")
+  if mt == want or is_ics
+    if want == "text/html" and (header_get hs "content-disposition").to_lower.starts_with "attachment"
+      return ""
+    return decode_part hs body
+  ""
+
+def _extract_att_walk hs:Array[MimeHeader] body:String depth:i64 want_name:String -> ExtractedAttachment
+  mt = _content_type_mime hs
+  if mt.starts_with "multipart/" and depth < 8
+    b = _content_type_param (header_get hs "content-type") "boundary"
+    if b.is_empty
+      return ExtractedAttachment { found: false, mime_type: "", content: "" }
+    for p in split_parts body b
+      sp = split_head_body p
+      res = _extract_att_walk (parse_headers sp.head) sp.body (depth + 1) want_name
+      if res.found
+        return res
+    return ExtractedAttachment { found: false, mime_type: "", content: "" }
+  mut names: Array[String] = []
+  _collect_attachments hs body 99 names
+  for n in names
+    if n == want_name
+      return ExtractedAttachment { found: true, mime_type: mt, content: decode_part hs body }
+  ExtractedAttachment { found: false, mime_type: "", content: "" }
+
+def extract_attachment raw:String name:String -> ExtractedAttachment
+  sp = split_head_body raw
+  _extract_att_walk (parse_headers sp.head) sp.body 0 name
+
+def _month_num mon:String -> i64
+  m = mon.to_lower
+  if m.starts_with "jan"
+    return 1
+  if m.starts_with "feb"
+    return 2
+  if m.starts_with "mar"
+    return 3
+  if m.starts_with "apr"
+    return 4
+  if m.starts_with "may"
+    return 5
+  if m.starts_with "jun"
+    return 6
+  if m.starts_with "jul"
+    return 7
+  if m.starts_with "aug"
+    return 8
+  if m.starts_with "sep"
+    return 9
+  if m.starts_with "oct"
+    return 10
+  if m.starts_with "nov"
+    return 11
+  if m.starts_with "dec"
+    return 12
+  0
+
+## Parses RFC 2822 Date header (e.g. "Mon, 14 Dec 2026 09:30:00 +0000") to Unix timestamp.
+def parse_rfc2822_date raw:String -> i64
+  mut s = raw.trim
+  cm = s.find "," ?? -1
+  if cm >= 0 and cm + 1 < s.length
+    s = s[(cm + 1):].trim
+  mut toks: Array[String] = []
+  for w in s.split " "
+    wt = w.trim
+    if not wt.is_empty
+      toks.push wt
+  if toks.length < 4
+    return 0
+  day = string.parse_i64 toks[0] 0
+  mon = _month_num toks[1]
+  yr = string.parse_i64 toks[2] 0
+  if day < 1 or day > 31 or mon < 1 or yr < 1970
+    return 0
+  mut hh: i64 = 0
+  mut mm: i64 = 0
+  mut ss: i64 = 0
+  tparts = toks[3].split ":"
+  if tparts.length >= 2
+    hh = string.parse_i64 tparts[0] 0
+    mm = string.parse_i64 tparts[1] 0
+  if tparts.length >= 3
+    ss = string.parse_i64 tparts[2] 0
+  days = data.days_from_civil yr mon day
+  days * 86400 + hh * 3600 + mm * 60 + ss
+
+## Parses a complete RFC 5322 / MIME raw message into a structured Parsed record.
+def parse raw:String -> Parsed
+  sp = split_head_body raw
+  hs = parse_headers sp.head
+  from_addr = split_address (decode_words (header_get hs "from"))
+  mut from_name = from_addr.name
+  if from_name.is_empty
+    from_name = from_addr.email
+  mut atts: Array[String] = []
+  _collect_attachments hs sp.body 0 atts
+  raw_html = _find_part_by_mime hs sp.body 0 "text/html"
+  mut clean_h = ""
+  if not raw_html.is_empty and raw_html.length <= 2000000
+    clean_h = clean_html raw_html
+  raw_cal = _find_part_by_mime hs sp.body 0 "text/calendar"
+  mut invite = ""
+  if raw_cal.contains "BEGIN:VEVENT"
+    invite = raw_cal
+  mut body = _find_part_by_mime hs sp.body 0 "text/plain"
+  if body.trim.is_empty or looks_like_html body
+    if not raw_html.is_empty
+      body = html_to_text raw_html
+    elif looks_like_html body
+      body = html_to_text body
+  body = string.replace body "\r\n" "\n"
+  if body.length > 60000
+    body = "${body[0:60000]}\n…"
+  reply_addr = split_address (decode_words (header_get hs "reply-to"))
+  Parsed {
+    from_name: from_name,
+    from_email: from_addr.email,
+    to: decode_words (header_get hs "to"),
+    cc: decode_words (header_get hs "cc"),
+    subject: decode_words (header_get hs "subject"),
+    date: parse_rfc2822_date (header_get hs "date"),
+    body: body.trim,
+    attachments: atts,
+    html: clean_h,
+    invite: invite,
+    message_id: (header_get hs "message-id").trim,
+    in_reply_to: (header_get hs "in-reply-to").trim,
+    references: (header_get hs "references").trim,
+    reply_to: reply_addr.email
+  }

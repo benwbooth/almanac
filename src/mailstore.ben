@@ -1,0 +1,223 @@
+## Ported from almanac/src/mailstore.rs via ben-port v2 (Rust -> BenLang).
+## SQLite + FTS5 mailstore (`mail.sqlite`) and per-message attachment storage (`attachments/<id>/<name>`).
+import data
+import fs
+import json
+import mime
+import sqlite
+import string
+
+def db_path -> String
+  "${data.data_dir}/mail.sqlite"
+
+def attachments_root -> String
+  "${data.data_dir}/attachments"
+
+def attachment_dir id:i64 -> String
+  "${attachments_root}/${id}"
+
+## A file name that is safe on every system.
+def safe_name name:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < name.length
+    b = str_byte_at name i
+    bad = b < 32 or b == 47 or b == 92 or b == 58 or b == 42 or b == 63 or b == 34 or b == 60 or b == 62 or b == 124
+    if bad
+      out += "_"
+    else
+      out += str_from_byte b
+    i += 1
+  mut r = out.trim
+  while r.starts_with "."
+    r = r[1:]
+  while r.ends_with "."
+    r = r[0:(r.length - 1)]
+  if r.is_empty
+    return "attachment"
+  r
+
+def attachment_file id:i64 name:String -> String
+  p = "${attachment_dir id}/${safe_name name}"
+  if fs.path_exists p
+    return p
+  ""
+
+def store_attachment id:i64 name:String content:String -> String
+  dir = attachment_dir id
+  _ = fs.mkdir_p dir
+  p = "$dir/${safe_name name}"
+  _ = fs.write_text p content
+  p
+
+def store_attachments_from id:i64 raw:String names:Array[String] -> ()
+  for name in names
+    if (attachment_file id name).is_empty
+      ext = mime.extract_attachment raw name
+      if ext.found
+        _ = store_attachment id name ext.content
+  ()
+
+def _people m:data.MailMessage -> String
+  "${m.from_name} ${m.from_email} ${m.to} ${m.cc}"
+
+def _preview_of body:String -> String
+  mut s = string.replace body "\r" " "
+  s = string.replace s "\n" " "
+  s = s.trim
+  if s.length > 240
+    return s[0:240]
+  s
+
+def _atts_json atts:Array[String] -> String
+  mut items: Array[String] = []
+  for a in atts
+    items.push (json.quote a)
+  json.arr items
+
+def ensure_schema db:sqlite.Db -> ()
+  _ = sqlite.exec db "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA recursive_triggers=ON;"
+  _ = sqlite.exec db "CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', uid INTEGER NOT NULL DEFAULT 0, date INTEGER NOT NULL DEFAULT 0, from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '', to_addr TEXT NOT NULL DEFAULT '', cc TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', html TEXT NOT NULL DEFAULT '', invite TEXT NOT NULL DEFAULT '', read INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0, attachments TEXT NOT NULL DEFAULT '[]', raw_ref TEXT NOT NULL DEFAULT '', remind_at INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', partial INTEGER NOT NULL DEFAULT 0, in_reply_to TEXT NOT NULL DEFAULT '', refs TEXT NOT NULL DEFAULT '', reply_to TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', flag_color INTEGER NOT NULL DEFAULT 0);"
+  _ = sqlite.exec db "CREATE INDEX IF NOT EXISTS messages_by_folder ON messages(folder, date);"
+  _ = sqlite.exec db "CREATE INDEX IF NOT EXISTS messages_by_server ON messages(source, folder, uid);"
+  _ = sqlite.exec db "CREATE INDEX IF NOT EXISTS messages_by_message_id ON messages(message_id);"
+  _ = sqlite.exec db "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+  _ = sqlite.exec db "CREATE TABLE IF NOT EXISTS flag_colors(id INTEGER PRIMARY KEY, color INTEGER NOT NULL);"
+  _ = sqlite.exec db "CREATE TABLE IF NOT EXISTS junk_tokens(token TEXT PRIMARY KEY, spam INTEGER NOT NULL, ham INTEGER NOT NULL) WITHOUT ROWID;"
+  _ = sqlite.exec db "CREATE TABLE IF NOT EXISTS junk_learned(id INTEGER PRIMARY KEY, spam INTEGER NOT NULL);"
+  _ = sqlite.exec db "CREATE TABLE IF NOT EXISTS list_heads(id INTEGER PRIMARY KEY, heads TEXT NOT NULL);"
+  _ = sqlite.exec db "CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(subject, people, body, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');"
+  _ = sqlite.exec db "INSERT OR REPLACE INTO meta(key, value) VALUES('search', '2');"
+  ()
+
+def open_mailstore -> sqlite.Db
+  _ = fs.mkdir_p data.data_dir
+  db = sqlite.open db_path
+  if sqlite.is_open db
+    ensure_schema db
+  db
+
+def _bool_i64 b:bool -> i64
+  if b
+    return 1
+  0
+
+def _upsert_one db:sqlite.Db m:data.MailMessage -> ()
+  q_folder = sqlite.sql_quote m.folder
+  q_fn = sqlite.sql_quote m.from_name
+  q_fe = sqlite.sql_quote m.from_email
+  q_to = sqlite.sql_quote m.to
+  q_cc = sqlite.sql_quote m.cc
+  q_subj = sqlite.sql_quote m.subject
+  q_body = sqlite.sql_quote m.body
+  q_html = sqlite.sql_quote m.html
+  q_inv = sqlite.sql_quote m.invite
+  q_att = sqlite.sql_quote (_atts_json m.attachments)
+  q_prev = sqlite.sql_quote (_preview_of m.body)
+  q_ppl = sqlite.sql_quote (_people m)
+  rd = _bool_i64 m.is_read
+  fl = _bool_i64 m.flagged
+  sql = "INSERT OR REPLACE INTO messages(id, folder, date, from_name, from_email, to_addr, cc, subject, body, html, invite, read, flagged, attachments, preview, flag_color) VALUES(${m.id}, ${q_folder}, ${m.date_ts}, ${q_fn}, ${q_fe}, ${q_to}, ${q_cc}, ${q_subj}, ${q_body}, ${q_html}, ${q_inv}, ${rd}, ${fl}, ${q_att}, ${q_prev}, ${m.flag_color});"
+  _ = sqlite.exec db sql
+  if m.flag_color > 0
+    _ = sqlite.exec db "INSERT OR REPLACE INTO flag_colors(id, color) VALUES(${m.id}, ${m.flag_color});"
+  else
+    _ = sqlite.exec db "DELETE FROM flag_colors WHERE id = ${m.id};"
+  _ = sqlite.exec db "DELETE FROM search WHERE rowid = ${m.id};"
+  _ = sqlite.exec db "INSERT INTO search(rowid, subject, people, body) VALUES(${m.id}, ${q_subj}, ${q_ppl}, ${q_body});"
+  ()
+
+## Persists all messages into mail.sqlite and keeps the FTS5 search index in sync.
+def save_messages msgs:Array[data.MailMessage] -> bool
+  mut db = open_mailstore
+  if not (sqlite.is_open db)
+    return false
+  _ = sqlite.exec db "BEGIN;"
+  ## Collect active IDs so deleted messages are removed from mail.sqlite & FTS5
+  mut id_list: Array[String] = []
+  for m in msgs
+    id_list.push "${m.id}"
+  if id_list.is_empty
+    _ = sqlite.exec db "DELETE FROM search; DELETE FROM flag_colors; DELETE FROM messages;"
+  else
+    in_clause = id_list.join ","
+    _ = sqlite.exec db "DELETE FROM search WHERE rowid NOT IN (${in_clause});"
+    _ = sqlite.exec db "DELETE FROM flag_colors WHERE id NOT IN (${in_clause});"
+    _ = sqlite.exec db "DELETE FROM messages WHERE id NOT IN (${in_clause});"
+  for m in msgs
+    _upsert_one db m
+  _ = sqlite.exec db "COMMIT;"
+  sqlite.close db
+  true
+
+def upsert_message m:data.MailMessage -> bool
+  mut db = open_mailstore
+  if not (sqlite.is_open db)
+    return false
+  _ = sqlite.exec db "BEGIN;"
+  _upsert_one db m
+  _ = sqlite.exec db "COMMIT;"
+  sqlite.close db
+  true
+
+def delete_message id:i64 -> bool
+  mut db = open_mailstore
+  if not (sqlite.is_open db)
+    return false
+  _ = sqlite.exec db "BEGIN;"
+  _ = sqlite.exec db "DELETE FROM search WHERE rowid = ${id};"
+  _ = sqlite.exec db "DELETE FROM flag_colors WHERE id = ${id};"
+  _ = sqlite.exec db "DELETE FROM messages WHERE id = ${id};"
+  _ = sqlite.exec db "COMMIT;"
+  sqlite.close db
+  true
+
+## Builds a safe FTS5 MATCH expression from user input (matching mailstore.rs match_expr).
+def fts_match_expr raw:String -> String
+  mut terms: Array[String] = []
+  for w in raw.trim.split " "
+    mut clean = ""
+    mut i: i64 = 0
+    while i < w.length
+      b = str_byte_at w i
+      ## Keep alphanumeric, UTF-8 multibyte (>=128), underscore, hyphen
+      if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b >= 128 or b == 95
+        clean += str_from_byte b
+      i += 1
+    if not clean.is_empty
+      terms.push "\"${clean}\"*"
+  terms.join " AND "
+
+## Full-text search via SQLite FTS5 `search` virtual table. Returns matching message IDs.
+def search_fts query_text:String limit:i64=500 -> Array[i64]
+  mut out: Array[i64] = []
+  expr = fts_match_expr query_text
+  if expr.is_empty
+    return out
+  if not (fs.path_exists db_path)
+    return out
+  mut db = open_mailstore
+  if not (sqlite.is_open db)
+    return out
+  q_expr = sqlite.sql_quote expr
+  rows = sqlite.query db "SELECT rowid FROM search WHERE search MATCH ${q_expr} LIMIT ${limit};"
+  for row in rows
+    if not row.is_empty
+      mid = string.parse_i64 row[0] 0
+      if mid > 0
+        out.push mid
+  sqlite.close db
+  out
+
+## Returns total message count in mail.sqlite.
+def count_messages -> i64
+  if not (fs.path_exists db_path)
+    return 0
+  mut db = open_mailstore
+  if not (sqlite.is_open db)
+    return 0
+  rows = sqlite.query db "SELECT COUNT(*) FROM messages;"
+  sqlite.close db
+  if (not rows.is_empty) and (not rows[0].is_empty)
+    return string.parse_i64 rows[0][0] 0
+  0

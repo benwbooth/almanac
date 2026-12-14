@@ -3,10 +3,13 @@ import cli
 import composer
 import data
 from data import AccountProvider, MailMessage, CalendarEvent, Contact, CalendarInfo, ContactGroup, MailAccount, SmartMailboxDef
+import dav
 import desktop
 import dirs
 import env
 import fs
+import mailstore
+import mime
 import net
 import process
 import protocols
@@ -342,6 +345,7 @@ def _persist inout ctl:AlmanacController -> ()
   ctl.db.my_card_id = ctl.my_card_id
   ctl.db.smart_mailboxes = ctl.smart_mailboxes
   data.save_db_json ctl.db
+  _ = mailstore.save_messages ctl.db.messages
   desktop.save_accounts_json ctl.db.accounts
 
 def load_sample_into inout ctl:AlmanacController -> ()
@@ -766,6 +770,31 @@ def _send_compose inout ctl:AlmanacController -> ()
     attachments: ctl.compose_attachments,
     invite: ""
   }
+  mut smtp_status = "Message sent — click to Undo"
+  mut smtp_err = false
+  for acc in ctl.db.accounts
+    if acc.source != "local" and acc.source != "sample" and (not acc.email.is_empty)
+      cred = protocols.load_account_credential acc.email
+      if cred.found and (not cred.secret.is_empty)
+        cfg = protocols.preset_for_email acc.email
+        mut shost = cfg.smtp_host
+        mut sport = cfg.smtp_port
+        if shost.is_empty
+          shost = "smtp.${acc.email[(acc.email.find "@" ?? 0) + 1:]}"
+          sport = 587
+        mut spw = ""
+        mut sbear = ""
+        if cred.auth_kind == "oauth"
+          sbear = cred.secret
+        else
+          spw = cred.secret
+        sr = protocols.smtp_send_message shost sport acc.email spw sbear acc.email ctl.compose_to ctl.compose_cc subj ctl.compose_body
+        if sr.ok
+          smtp_status = "Sent via SMTP (${shost}) — click to Undo"
+        else
+          smtp_status = "Saved to Sent (SMTP ${shost}: ${sr.error})"
+          smtp_err = true
+      break
   ctl.db.messages.push msg
   ctl.last_sent_msg_id = nid
   ctl.active_sheet = ""
@@ -777,8 +806,8 @@ def _send_compose inout ctl:AlmanacController -> ()
   ctl.compose_body = ""
   ctl.compose_attachments = []
   _persist ctl
-  ctl.toast_msg = "Message sent — click to Undo"
-  ctl.toast_error = false
+  ctl.toast_msg = smtp_status
+  ctl.toast_error = smtp_err
 
 def _save_draft inout ctl:AlmanacController -> ()
   mut subj = ctl.compose_subject
@@ -1407,6 +1436,14 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
       a.last_error = sr.error
       if sr.ok
         ok_n += 1
+        for fm in sr.fetched
+          mut exists = false
+          for ex in ctl.db.messages
+            if ex.id == fm.id and ex.folder == fm.folder
+              exists = true
+              break
+          if not exists
+            ctl.db.messages.push fm
         a.messages = ctl.db.messages.length
         a.events = ctl.db.events.length
         a.contacts = ctl.db.contacts.length
@@ -2279,6 +2316,50 @@ def run_core_selftest -> i64
     print "CORE_PASS desktop"
   else
     print "CORE_FAIL desktop"
+    ok_all = false
+
+  ## 5. Transpiled MIME parser (mime.rs)
+  raw_mime = "From: =?UTF-8?B?QWxpY2UgU21pdGg=?= <alice@example.org>\r\nTo: bob@example.org\r\nSubject: =?UTF-8?Q?Hello_World?=\r\nDate: Mon, 14 Dec 2026 09:30:00 +0000\r\nContent-Type: multipart/mixed; boundary=\"BND\"\r\n\r\n--BND\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHello=20MIME!\r\n--BND\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi <script>evil()</script><img src=\"https://x/t.png\"></p>\r\n--BND\r\nContent-Type: application/pdf; name=\"report.pdf\"\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--BND--\r\n"
+  mp = mime.parse raw_mime
+  att_x = mime.extract_attachment raw_mime "report.pdf"
+  if mp.from_name == "Alice Smith" and mp.from_email == "alice@example.org" and mp.subject == "Hello World" and (mp.body.contains "Hello MIME!") and (not (mp.html.contains "<script")) and (mp.html.contains "data-remote-src=\"https://x/t.png\"") and mp.attachments.length == 1 and mp.attachments[0] == "report.pdf" and att_x.found and att_x.content == "%PDF-1.4"
+    print "CORE_PASS mime"
+  else
+    print "CORE_FAIL mime"
+    ok_all = false
+
+  ## 6. Transpiled SQLite+FTS5 mailstore (mailstore.rs)
+  old_dir = env.get_env_or "ALMANAC_DATA_DIR" ""
+  ms_tmp = "/tmp/almanac_ms_selftest_${time_unix_secs}"
+  env.set_env "ALMANAC_DATA_DIR" ms_tmp
+  ms_msgs = [
+    MailMessage { id: 901, folder: "local/inbox", from_name: "Elena", from_email: "elena@test.org", to: "me@x.org", cc: "", subject: "Quarterly Architecture Review", body: "SQLite FTS5 indexing works seamlessly.", html: "", date_ts: 1765700000, date_label: "Today", is_read: false, flagged: true, flag_color: 1, attachments: ["spec.pdf"], invite: "" },
+    MailMessage { id: 902, folder: "local/inbox", from_name: "Marcus", from_email: "marcus@test.org", to: "me@x.org", cc: "", subject: "Lunch plans", body: "Tacos at noon?", html: "", date_ts: 1765700100, date_label: "Today", is_read: true, flagged: false, flag_color: 0, attachments: [], invite: "" }
+  ]
+  ms_saved = mailstore.save_messages ms_msgs
+  ms_hits = mailstore.search_fts "Architecture FTS5"
+  ms_cnt = mailstore.count_messages
+  ms_att_p = mailstore.store_attachment 901 "my:bad/file.txt" "hello"
+  ms_att_ok = (not ms_att_p.is_empty) and (fs.path_exists ms_att_p) and (mailstore.safe_name "a/b:c?.txt") == "a_b_c_.txt"
+  _ = process.run_cmd "rm" ["-rf", ms_tmp]
+  env.set_env "ALMANAC_DATA_DIR" old_dir
+  if ms_saved and ms_cnt == 2 and ms_hits.length == 1 and ms_hits[0] == 901 and ms_att_ok
+    print "CORE_PASS mailstore_fts5"
+  else
+    print "CORE_FAIL mailstore_fts5"
+    ok_all = false
+
+  ## 7. Transpiled CalDAV/CardDAV XML multistatus & IMAP/CMS checks (dav.rs, live.rs, smime.rs)
+  dav_xml = "<?xml version=\"1.0\"?>\n<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\n <d:response><d:href>/cal/home/</d:href>\n  <d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>\n   <d:displayname>Home &amp; Family</d:displayname>\n   <c:supported-calendar-component-set><c:comp name=\"VEVENT\"/></c:supported-calendar-component-set>\n  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>\n </d:response>\n</d:multistatus>"
+  dav_resps = dav.parse_multistatus dav_xml
+  dav_j = dav.dav_join "https://x.org/cal/home/" "/cal/home/a.ics"
+  im_f = protocols.parse_imap_list_response "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\Sent) \"/\" \"Sent Items\"\r\n"
+  im_u = protocols.parse_imap_search_uids "* SEARCH 42 43 99\r\n"
+  cms_ok = security.smime_cms_available
+  if dav_resps.length == 1 and (dav.resp_prop dav_resps[0] "displayname") == "Home & Family" and dav_j == "https://x.org/cal/home/a.ics" and im_f.length == 2 and im_f[1] == "Sent Items" and im_u.length == 3 and im_u[2] == 99 and cms_ok
+    print "CORE_PASS dav_imap_cms"
+  else
+    print "CORE_FAIL dav_imap_cms"
     ok_all = false
 
   if ok_all

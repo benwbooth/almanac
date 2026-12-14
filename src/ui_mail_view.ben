@@ -2,6 +2,8 @@
 import composer
 import controller
 import data
+import fs
+import mailstore
 import query
 import security
 import ui
@@ -123,13 +125,15 @@ def _msg_list_row m:data.MailMessage selected:bool compact:bool th:ui_theme.Alma
   if not compact
     col_kids.push (ui.Label snip size=11 height=15 fg=body_fg action=act)
 
-  mut h = 74
+  mut h = 72
   if compact
-    h = 52
-  mut card_bdr = th.border_soft
+    h = 50
   if selected
-    card_bdr = th.accent_fill
-  ui.Card pad=10 spacing=3 height=h radius=8 bg=row_bg border=card_bdr action=act children=col_kids
+    return ui.Card pad=10 spacing=3 height=h radius=8 bg=row_bg border=th.accent_fill action=act children=col_kids
+  ui.Column spacing=0 children=[
+    ui.Card pad=10 spacing=3 height=h radius=0 bg=row_bg border=(ui.rgba 0 0 0 0) action=act children=col_kids,
+    ui.Row height=1 has_bg=true bg=th.border_soft children=[]
+  ]
 
 def _refresh_btn show_ico:bool th:ui_theme.AlmanacTheme -> ui.El
   if show_ico
@@ -181,12 +185,12 @@ def _mail_list_pane ctl:controller.AlmanacController msgs:Array[data.MailMessage
     return ui.Column spacing=0 height=250 has_bg=true bg=th.window children=[
       hdr,
       ui.Divider,
-      ui.Scroll scroll_y=scroll_y pad=6 spacing=4 flex=1 children=rows_el
+      ui.Scroll scroll_y=scroll_y pad=4 spacing=0 flex=1 children=rows_el
     ]
   ui.Column spacing=0 width=310 has_bg=true bg=th.window children=[
     hdr,
     ui.Divider,
-    ui.Scroll scroll_y=scroll_y pad=6 spacing=4 flex=1 children=rows_el
+    ui.Scroll scroll_y=scroll_y pad=4 spacing=0 flex=1 children=rows_el
   ]
 
 def render_message_page ctl:controller.AlmanacController m:data.MailMessage th:ui_theme.AlmanacTheme scroll_y:i64 show_popout:bool=true show_icons:bool=true -> ui.El
@@ -324,10 +328,19 @@ def render_message_page ctl:controller.AlmanacController m:data.MailMessage th:u
             ui.Spacer 1
           ])
         elif blk.kind == "img"
-          if rem_ok
-            body_kids.push (ui.Card pad=10 spacing=4 radius=8 bg=th.accent_soft border=th.accent children=[
-              ui.Label "Image: ${blk.text} (${blk.href})" size=12 fg=th.accent
-            ])
+          if rem_ok or (fs.path_exists blk.href)
+            if fs.path_exists blk.href
+              body_kids.push (ui.Card pad=8 spacing=6 radius=10 bg=th.card border=th.border_soft children=[
+                ui.Image blk.href width=360 height=180,
+                ui.Label blk.text size=11 fg=th.secondary
+              ])
+            else
+              body_kids.push (ui.Card pad=10 spacing=4 radius=8 bg=th.accent_soft border=th.accent children=[
+                ui.Row spacing=8 height=20 children=[
+                  ui.Icon "image-x-generic-symbolic" width=16 height=16 fg=th.accent,
+                  ui.Label "Inline image: ${blk.text} (${blk.href})" size=12 fg=th.accent
+                ]
+              ])
           else
             body_kids.push (ui.Card pad=8 spacing=4 radius=8 bg=th.card border=th.border_soft children=[
               ui.Label "[Blocked remote image: ${blk.text}]" size=11 fg=th.tertiary
@@ -367,6 +380,14 @@ def render_message_page ctl:controller.AlmanacController m:data.MailMessage th:u
       att_row.push (ui.Card pad=8 spacing=6 height=34 radius=8 bg=th.card border=th.border_soft action=("att:open:$a") children=[
         ui.Row spacing=6 height=18 children=chip_kids
       ])
+      al = a.to_lower
+      if al.ends_with ".png" or al.ends_with ".jpg" or al.ends_with ".jpeg" or al.ends_with ".gif" or al.ends_with ".webp" or al.ends_with ".svg"
+        att_p = mailstore.attachment_file m.id a
+        if not att_p.is_empty
+          body_kids.push (ui.Card pad=8 spacing=4 radius=10 bg=th.card border=th.border_soft children=[
+            ui.Image att_p width=320 height=160,
+            ui.Label a size=11 fg=th.secondary
+          ])
     att_row.push (ui.Spacer 1)
     body_kids.push (ui.Row spacing=8 height=38 children=att_row)
 

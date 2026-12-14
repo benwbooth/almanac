@@ -1,0 +1,414 @@
+## Ported from almanac/src/dav.rs via ben-port v2 (Rust -> BenLang).
+## CalDAV (calendars) and CardDAV (contacts) over HTTPS via std/http_client (libcurl.so.4):
+## discovering calendars/address books, reading items via PROPFIND/REPORT, and writing via PUT/DELETE with ETags.
+import http_client
+import string
+
+struct DavProp
+  key: String
+  val: String
+
+struct DavResp
+  href: String
+  props: Array[DavProp]
+  resourcetypes: Array[String]
+  components: Array[String]
+
+struct DavCollection
+  url: String
+  name: String
+  color: String
+
+struct DavItem
+  href: String
+  etag: String
+  data: String
+
+struct DavClient
+  auth: String
+
+struct DavCallResult
+  ok: bool
+  status: i64
+  body: String
+  error: String
+
+def _b64_char idx:i64 -> String
+  tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  str_from_byte (str_byte_at tbl (idx & 63))
+
+def _b64_encode s:String -> String
+  n = s.length
+  mut out = ""
+  mut i: i64 = 0
+  while i < n
+    a = str_byte_at s i
+    mut b: i64 = 0
+    if i + 1 < n
+      b = str_byte_at s (i + 1)
+    mut c: i64 = 0
+    if i + 2 < n
+      c = str_byte_at s (i + 2)
+    triple = (a << 16) | (b << 8) | c
+    out += _b64_char ((triple >> 18) & 63)
+    out += _b64_char ((triple >> 12) & 63)
+    if i + 1 < n
+      out += _b64_char ((triple >> 6) & 63)
+    else
+      out += "="
+    if i + 2 < n
+      out += _b64_char (triple & 63)
+    else
+      out += "="
+    i += 3
+  out
+
+def dav_new user:String password:String -> DavClient
+  tok = _b64_encode "${user}:${password}"
+  DavClient { auth: "Basic $tok" }
+
+def dav_new_bearer token:String -> DavClient
+  DavClient { auth: "Bearer $token" }
+
+def xml_escape s:String -> String
+  mut r = string.replace s "&" "&amp;"
+  r = string.replace r "<" "&lt;"
+  string.replace r ">" "&gt;"
+
+def xml_unescape s:String -> String
+  mut r = string.replace s "&amp;" "&"
+  r = string.replace r "&lt;" "<"
+  r = string.replace r "&gt;" ">"
+  r = string.replace r "&quot;" "\""
+  r = string.replace r "&apos;" "'"
+  r = string.replace r "&#13;" "\r"
+  r = string.replace r "&#10;" "\n"
+  r = string.replace r "&#xD;" "\r"
+  r = string.replace r "&#xA;" "\n"
+  r
+
+def _local_name raw_tag:String -> String
+  mut t = raw_tag.trim
+  sp = t.find " " ?? -1
+  if sp >= 0
+    t = t[0:sp]
+  nl = t.find "\n" ?? -1
+  if nl >= 0
+    t = t[0:nl]
+  if t.ends_with "/"
+    t = t[0:(t.length - 1)]
+  col = t.find ":" ?? -1
+  if col >= 0 and col + 1 < t.length
+    return t[(col + 1):].to_lower
+  t.to_lower
+
+def _attr_val tag_inner:String attr:String -> String
+  key1 = "${attr}=\""
+  p1 = tag_inner.find key1 ?? -1
+  if p1 >= 0
+    rest = tag_inner[(p1 + key1.length):]
+    e1 = rest.find "\"" ?? -1
+    if e1 >= 0
+      return rest[0:e1]
+  key2 = "${attr}='"
+  p2 = tag_inner.find key2 ?? -1
+  if p2 >= 0
+    rest = tag_inner[(p2 + key2.length):]
+    e2 = rest.find "'" ?? -1
+    if e2 >= 0
+      return rest[0:e2]
+  ""
+
+def resp_prop r:DavResp name:String -> String
+  want = name.to_lower
+  for p in r.props
+    if p.key == want
+      return p.val
+  ""
+
+def _set_prop inout props:Array[DavProp] key:String val:String -> ()
+  mut i: i64 = 0
+  while i < props.length
+    if props[i].key == key
+      props[i] = DavProp { key: key, val: "${props[i].val}${val}" }
+      return ()
+    i += 1
+  props.push (DavProp { key: key, val: val })
+  ()
+
+def _stack_has stack:Array[String] name:String -> bool
+  for s in stack
+    if s == name
+      return true
+  false
+
+def _stack_pos stack:Array[String] name:String -> i64
+  mut i: i64 = 0
+  while i < stack.length
+    if stack[i] == name
+      return i
+    i += 1
+  -1
+
+## Parses a WebDAV multistatus XML document into DavResp entries (matching dav.rs parse_multistatus).
+def parse_multistatus xml:String -> Array[DavResp]
+  mut out: Array[DavResp] = []
+  mut stack: Array[String] = []
+  mut has_cur = false
+  mut cur_href = ""
+  mut cur_props: Array[DavProp] = []
+  mut cur_types: Array[String] = []
+  mut cur_comps: Array[String] = []
+  mut ok_props = true
+  mut pend_props: Array[DavProp] = []
+  mut pend_types: Array[String] = []
+  mut pend_comps: Array[String] = []
+
+  n = xml.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at xml i
+    if b == 60
+      ## '<'
+      gt_rel = xml[i:].find ">" ?? -1
+      if gt_rel < 0
+        break
+      inner = xml[(i + 1):(i + gt_rel)].trim
+      i += gt_rel + 1
+      if inner.starts_with "?" or inner.starts_with "!"
+        continue
+      if inner.starts_with "/"
+        lname = _local_name inner[1:]
+        if not stack.is_empty
+          _ = stack.pop
+        if lname == "propstat"
+          if ok_props and has_cur
+            for pp in pend_props
+              _set_prop cur_props pp.key pp.val
+            for pt in pend_types
+              cur_types.push pt
+            for pc in pend_comps
+              cur_comps.push pc
+        elif lname == "response" and has_cur
+          mut trimmed_props: Array[DavProp] = []
+          for p in cur_props
+            trimmed_props.push (DavProp { key: p.key, val: p.val.trim })
+          out.push (DavResp {
+            href: cur_href.trim,
+            props: trimmed_props,
+            resourcetypes: cur_types,
+            components: cur_comps
+          })
+          has_cur = false
+      elif inner.ends_with "/"
+        lname = _local_name inner
+        if (not stack.is_empty) and stack[stack.length - 1] == "resourcetype"
+          pend_types.push lname
+        if lname == "comp"
+          cv = _attr_val inner "name"
+          if not cv.is_empty
+            pend_comps.push cv.to_upper
+      else
+        lname = _local_name inner
+        if lname == "response"
+          has_cur = true
+          cur_href = ""
+          cur_props = []
+          cur_types = []
+          cur_comps = []
+        elif lname == "propstat"
+          ok_props = true
+          pend_props = []
+          pend_types = []
+          pend_comps = []
+        elif (not stack.is_empty) and stack[stack.length - 1] == "resourcetype"
+          pend_types.push lname
+        stack.push lname
+    else
+      lt_rel = xml[i:].find "<" ?? -1
+      mut chunk = ""
+      if lt_rel < 0
+        chunk = xml[i:]
+        i = n
+      else
+        chunk = xml[i:(i + lt_rel)]
+        i += lt_rel
+      if has_cur and (not stack.is_empty)
+        text = xml_unescape chunk
+        parent = stack[stack.length - 1]
+        if parent == "href" and stack.length >= 2 and stack[stack.length - 2] == "response"
+          cur_href += text
+        elif parent == "status" and (_stack_has stack "propstat")
+          ok_props = (text.contains " 200") or (text.contains " 2")
+        else
+          ppos = _stack_pos stack "prop"
+          if ppos >= 0 and ppos + 1 < stack.length
+            prop_name = stack[ppos + 1]
+            _set_prop pend_props prop_name text
+  out
+
+## Joins a server path or absolute URL onto a base URL.
+def dav_join base:String href:String -> String
+  h = href.trim
+  if h.starts_with "http://" or h.starts_with "https://"
+    return h
+  sc = base.find "://" ?? -1
+  mut scheme_end: i64 = 0
+  if sc >= 0
+    scheme_end = sc + 3
+  mut host_end = base.length
+  sl = base[scheme_end:].find "/" ?? -1
+  if sl >= 0
+    host_end = scheme_end + sl
+  if h.starts_with "/"
+    return "${base[0:host_end]}$h"
+  mut last_sl: i64 = -1
+  mut k: i64 = host_end
+  while k < base.length
+    if (str_byte_at base k) == 47
+      last_sl = k
+    k += 1
+  mut dir = base
+  if last_sl >= host_end
+    dir = base[0:last_sl]
+  if dir.ends_with "/"
+    return "${dir}${h}"
+  "${dir}/${h}"
+
+def dav_request cli:DavClient method:String url:String depth:String body:String extra_headers:Array[String]=[] -> DavCallResult
+  mut hdrs: Array[String] = [
+    "Authorization: ${cli.auth}",
+    "User-Agent: Almanac/0.1"
+  ]
+  if not depth.is_empty
+    hdrs.push "Depth: $depth"
+  mut has_ct = false
+  for eh in extra_headers
+    if eh.to_lower.starts_with "content-type:"
+      has_ct = true
+    hdrs.push eh
+  if (not body.is_empty) and (not has_ct)
+    hdrs.push "Content-Type: application/xml; charset=utf-8"
+  r = http_client.http_request method url body hdrs 30000
+  if not r.error.is_empty
+    return DavCallResult { ok: false, status: r.status, body: "", error: "${url}: ${r.error}" }
+  if r.status == 401 or r.status == 403
+    return DavCallResult { ok: false, status: r.status, body: r.body, error: "The server did not accept the user name or password" }
+  if r.status >= 400 or r.status == 0
+    return DavCallResult { ok: false, status: r.status, body: r.body, error: "${url}: HTTP ${r.status}" }
+  DavCallResult { ok: true, status: r.status, body: r.body, error: "" }
+
+def dav_propfind cli:DavClient url:String depth:String props_xml:String -> Array[DavResp]
+  body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:prop>${props_xml}</d:prop></d:propfind>"
+  r = dav_request cli "PROPFIND" url depth body
+  if not r.ok
+    return []
+  parse_multistatus r.body
+
+def dav_home cli:DavClient base:String kind:String -> String
+  mut home_prop = "addressbook-home-set"
+  mut home_xml = "<card:addressbook-home-set/>"
+  if kind == "caldav"
+    home_prop = "calendar-home-set"
+    home_xml = "<c:calendar-home-set/>"
+  candidates = [base, dav_join base "/.well-known/$kind"]
+  for url in candidates
+    resps = dav_propfind cli url "0" "<d:current-user-principal/>${home_xml}"
+    for r in resps
+      h = resp_prop r home_prop
+      if not h.is_empty
+        return dav_join url h
+    for r in resps
+      p = resp_prop r "current-user-principal"
+      if not p.is_empty
+        principal = dav_join url p
+        resps2 = dav_propfind cli principal "0" home_xml
+        for r2 in resps2
+          h2 = resp_prop r2 home_prop
+          if not h2.is_empty
+            return dav_join principal h2
+  ""
+
+def _has_str arr:Array[String] target:String -> bool
+  for s in arr
+    if s == target
+      return true
+  false
+
+def dav_calendars cli:DavClient base:String -> Array[DavCollection]
+  mut out: Array[DavCollection] = []
+  home = dav_home cli base "caldav"
+  if home.is_empty
+    return out
+  resps = dav_propfind cli home "1" "<d:resourcetype/><d:displayname/><ic:calendar-color/><c:supported-calendar-component-set/><cs:getctag/>"
+  for r in resps
+    if (_has_str r.resourcetypes "calendar") and (r.components.is_empty or (_has_str r.components "VEVENT"))
+      mut nm = resp_prop r "displayname"
+      if nm.is_empty
+        nm = "Calendar"
+      mut col = resp_prop r "calendar-color"
+      if col.length >= 7
+        col = col[0:7]
+      else
+        col = ""
+      out.push (DavCollection { url: dav_join home r.href, name: nm, color: col })
+  out
+
+def dav_address_books cli:DavClient base:String -> Array[DavCollection]
+  mut out: Array[DavCollection] = []
+  home = dav_home cli base "carddav"
+  if home.is_empty
+    return out
+  resps = dav_propfind cli home "1" "<d:resourcetype/><d:displayname/><cs:getctag/>"
+  for r in resps
+    if _has_str r.resourcetypes "addressbook"
+      mut nm = resp_prop r "displayname"
+      if nm.is_empty
+        nm = "Contacts"
+      out.push (DavCollection { url: dav_join home r.href, name: nm, color: "" })
+  out
+
+def dav_events cli:DavClient url:String from_utc:String to_utc:String -> Array[DavItem]
+  mut out: Array[DavItem] = []
+  body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><c:calendar-query xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name=\"VCALENDAR\"><c:comp-filter name=\"VEVENT\"><c:time-range start=\"${from_utc}\" end=\"${to_utc}\"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"
+  r = dav_request cli "REPORT" url "1" body
+  if not r.ok
+    return out
+  for resp in parse_multistatus r.body
+    cd = resp_prop resp "calendar-data"
+    if cd.contains "BEGIN:VCALENDAR"
+      out.push (DavItem { href: dav_join url resp.href, etag: resp_prop resp "getetag", data: cd })
+  out
+
+def dav_cards cli:DavClient url:String -> Array[DavItem]
+  mut out: Array[DavItem] = []
+  list = dav_propfind cli url "1" "<d:getetag/><d:getcontenttype/><d:resourcetype/>"
+  mut refs = ""
+  for r in list
+    if (not (_has_str r.resourcetypes "collection")) and (not (_has_str r.resourcetypes "addressbook")) and (not r.href.is_empty)
+      refs += "<d:href>${xml_escape r.href}</d:href>"
+  if refs.is_empty
+    return out
+  body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><card:addressbook-multiget xmlns:d=\"DAV:\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\"><d:prop><d:getetag/><card:address-data/></d:prop>${refs}</card:addressbook-multiget>"
+  rep = dav_request cli "REPORT" url "1" body
+  if not rep.ok
+    return out
+  for resp in parse_multistatus rep.body
+    ad = resp_prop resp "address-data"
+    if ad.contains "BEGIN:VCARD"
+      out.push (DavItem { href: dav_join url resp.href, etag: resp_prop resp "getetag", data: ad })
+  out
+
+def dav_put cli:DavClient href:String etag:String payload:String content_type:String -> DavCallResult
+  mut hdrs: Array[String] = ["Content-Type: $content_type"]
+  if etag.is_empty
+    hdrs.push "If-None-Match: *"
+  else
+    hdrs.push "If-Match: $etag"
+  dav_request cli "PUT" href "" payload hdrs
+
+def dav_delete cli:DavClient href:String etag:String -> DavCallResult
+  mut hdrs: Array[String] = []
+  if not etag.is_empty
+    hdrs.push "If-Match: $etag"
+  dav_request cli "DELETE" href "" "" hdrs

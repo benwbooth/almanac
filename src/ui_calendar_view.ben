@@ -93,18 +93,153 @@ def _cal_sidebar ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
   kids.push (MiniMonth ctl th)
   ui.Column spacing=6 pad=10 width=204 has_bg=true bg=th.sidebar children=kids
 
-def _event_pill ev:data.CalendarEvent cals:Array[data.CalendarInfo] th:ui_theme.AlmanacTheme -> ui.El
+def _parse_hhmm_mins dt:String fallback:i64 -> i64
+  if dt.length < 16
+    return fallback
+  hh = data.parse_2digits dt 11
+  mm = data.parse_2digits dt 14
+  if hh < 0 or mm < 0
+    return fallback
+  hh * 60 + mm
+
+def _event_pill ev:data.CalendarEvent cals:Array[data.CalendarInfo] th:ui_theme.AlmanacTheme pill_h:i64=0 -> ui.El
   col = _cal_color_rgb ev.calendar cals
   bg = _cal_soft_bg ev.calendar cals th.dark
   mut t_str = ""
   if ev.all_day
     t_str = "All day"
+  elif ev.start.length >= 16 and ev.end_dt.length >= 16
+    t_str = "${ev.start[11:16]}–${ev.end_dt[11:16]}"
   elif ev.start.length >= 16
     t_str = ev.start[11:16]
-  ui.Card pad=6 spacing=2 radius=6 bg=bg border=col action=("event:select:${ev.id}") children=[
-    ui.Label ev.title size=11 bold=true height=15 fg=col action=("event:select:${ev.id}"),
-    ui.Label "$t_str ${ev.location}" size=10 height=14 fg=th.secondary action=("event:select:${ev.id}")
+  mut meta = t_str
+  if not ev.location.is_empty
+    meta = "${t_str} · ${ev.location}"
+  mut text_kids: Array[ui.El] = [
+    ui.Label ev.title size=11 bold=true height=15 fg=col action=("event:select:${ev.id}")
   ]
+  if pill_h == 0 or pill_h >= 34
+    text_kids.push (ui.Label meta size=10 height=14 fg=th.secondary action=("event:select:${ev.id}"))
+  mut bar_h = 24
+  if pill_h > 10
+    bar_h = pill_h - 8
+  ui.Card pad=4 spacing=0 height=pill_h radius=6 bg=bg border=col action=("event:select:${ev.id}") children=[
+    ui.Row spacing=6 flex=1 action=("event:select:${ev.id}") children=[
+      ui.Column width=3 height=bar_h has_bg=true bg=col children=[],
+      ui.Column spacing=1 flex=1 children=text_kids
+    ]
+  ]
+
+def _sort_day_events evs:Array[data.CalendarEvent] -> Array[data.CalendarEvent]
+  mut arr = evs
+  mut i: i64 = 1
+  while i < arr.length
+    cur = arr[i]
+    cur_m = _parse_hhmm_mins cur.start 540
+    mut j = i - 1
+    while j >= 0 and (_parse_hhmm_mins arr[j].start 540) > cur_m
+      arr[j + 1] = arr[j]
+      j -= 1
+    arr[j + 1] = cur
+    i += 1
+  arr
+
+def _build_day_column d_iso:String day_evs:Array[data.CalendarEvent] is_today:bool now_min:i64 cals:Array[data.CalendarInfo] th:ui_theme.AlmanacTheme -> ui.El
+  ## Proportional time grid from 07:00 (420m) to 23:00 (1380m) at 48px/hour (0.8 px/min).
+  start_m: i64 = 420
+  end_m: i64 = 1380
+  sorted = _sort_day_events day_evs
+  mut kids: Array[ui.El] = []
+  mut cur_m = start_m
+  mut now_drawn = false
+
+  for ev in sorted
+    mut s_m = _parse_hhmm_mins ev.start 540
+    mut e_m = _parse_hhmm_mins ev.end_dt (s_m + 60)
+    if e_m <= s_m
+      e_m = s_m + 60
+    if s_m < start_m
+      s_m = start_m
+    if e_m > end_m
+      e_m = end_m
+    if s_m < cur_m
+      s_m = cur_m
+    if e_m <= s_m
+      continue
+    ## Emit hour-divided empty space from cur_m up to s_m
+    while cur_m < s_m
+      next_hr = ((cur_m / 60) + 1) * 60
+      mut seg_end = next_hr
+      if seg_end > s_m
+        seg_end = s_m
+      if is_today and (not now_drawn) and now_min >= cur_m and now_min <= seg_end
+        before_px = ((now_min - cur_m) * 48) / 60
+        if before_px > 2
+          hr_s = data.pad2 (cur_m / 60)
+          kids.push (ui.Label " " height=before_px action=("event:new_at:${d_iso}T${hr_s}:00"))
+        kids.push (ui.Row spacing=0 height=8 children=[
+          ui.Button " " width=8 height=8 pad=0 radius=4 has_bg=true bg=th.red,
+          ui.Column spacing=0 flex=1 children=[
+            ui.Label " " height=3,
+            ui.Row height=2 flex=1 has_bg=true bg=th.red children=[]
+          ]
+        ])
+        now_drawn = true
+        after_px = (((seg_end - now_min) * 48) / 60) - 8
+        if after_px > 2
+          hr_s = data.pad2 (cur_m / 60)
+          kids.push (ui.Label " " height=after_px action=("event:new_at:${d_iso}T${hr_s}:00"))
+      else
+        seg_px = ((seg_end - cur_m) * 48) / 60
+        if seg_px > 1
+          hr_s = data.pad2 (cur_m / 60)
+          kids.push (ui.Label " " height=(seg_px - 1) action=("event:new_at:${d_iso}T${hr_s}:00"))
+      if seg_end == next_hr and seg_end < s_m
+        kids.push (ui.Row height=1 has_bg=true bg=th.border_soft children=[])
+      cur_m = seg_end
+
+    ## Emit event pill with proportional multi-hour height
+    mut ev_px = ((e_m - s_m) * 48) / 60
+    if ev_px < 28
+      ev_px = 28
+    kids.push (_event_pill ev cals th pill_h=ev_px)
+    if is_today and (not now_drawn) and now_min >= s_m and now_min <= e_m
+      now_drawn = true
+    cur_m = e_m
+
+  ## Fill remaining hours until 23:00 with crisp horizontal hour gridlines
+  while cur_m < end_m
+    next_hr = ((cur_m / 60) + 1) * 60
+    mut seg_end = next_hr
+    if seg_end > end_m
+      seg_end = end_m
+    if is_today and (not now_drawn) and now_min >= cur_m and now_min <= seg_end
+      before_px = ((now_min - cur_m) * 48) / 60
+      if before_px > 2
+        hr_s = data.pad2 (cur_m / 60)
+        kids.push (ui.Label " " height=before_px action=("event:new_at:${d_iso}T${hr_s}:00"))
+      kids.push (ui.Row spacing=0 height=8 children=[
+        ui.Button " " width=8 height=8 pad=0 radius=4 has_bg=true bg=th.red,
+        ui.Column spacing=0 flex=1 children=[
+          ui.Label " " height=3,
+          ui.Row height=2 flex=1 has_bg=true bg=th.red children=[]
+        ]
+      ])
+      now_drawn = true
+      after_px = (((seg_end - now_min) * 48) / 60) - 8
+      if after_px > 2
+        hr_s = data.pad2 (cur_m / 60)
+        kids.push (ui.Label " " height=after_px action=("event:new_at:${d_iso}T${hr_s}:00"))
+    else
+      seg_px = ((seg_end - cur_m) * 48) / 60
+      if seg_px > 1
+        hr_s = data.pad2 (cur_m / 60)
+        kids.push (ui.Label " " height=(seg_px - 1) action=("event:new_at:${d_iso}T${hr_s}:00"))
+    if seg_end < end_m
+      kids.push (ui.Row height=1 has_bg=true bg=th.border_soft children=[])
+    cur_m = seg_end
+
+  ui.Column spacing=0 pad=2 flex=1 children=kids
 
 def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll_y:i64 -> ui.El
   cur_days = data.days_from_civil ctl.cal_year ctl.cal_month ctl.cal_day
@@ -122,7 +257,7 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
   to_s = data.fmt_date to_dp.year to_dp.month to_dp.day
   occs = data.expand_events ctl.db from_s to_s
 
-  mut day_hdrs: Array[ui.El] = [ui.Label " " width=52 height=24]
+  mut day_hdrs: Array[ui.El] = [ui.Label " " width=54 height=26]
   mut d_i: i64 = 0
   while d_i < num_days
     dp = data.civil_from_days (start_day + d_i)
@@ -142,7 +277,7 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
     d_i += 1
 
   ## All-day strip
-  mut allday_cols: Array[ui.El] = [ui.Label "all-day" size=11 width=52 height=24 align=2 fg=th.tertiary]
+  mut allday_cols: Array[ui.El] = [ui.Label "all-day" size=11 width=54 height=24 align=2 fg=th.tertiary]
   d_i = 0
   while d_i < num_days
     dp = data.civil_from_days (start_day + d_i)
@@ -150,14 +285,14 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
     mut cell_evs: Array[ui.El] = []
     for ev in occs
       if ev.all_day and ev.start.starts_with d_iso
-        cell_evs.push (_event_pill ev ctl.db.calendars th)
+        cell_evs.push (_event_pill ev ctl.db.calendars th pill_h=24)
     if cell_evs.is_empty
       cell_evs.push (ui.Label " " height=22)
     allday_cols.push (ui.Column spacing=2 flex=1 children=cell_evs)
     d_i += 1
 
-  ## Hourly rows 7..22
-  mut hour_rows: Array[ui.El] = []
+  ## Left time gutter (7 AM .. 10 PM, 48px per hour matching CalTimeGrid.qml)
+  mut gutter_kids: Array[ui.El] = []
   mut hr: i64 = 7
   while hr <= 22
     mut lbl_s = "${hr} AM"
@@ -165,31 +300,41 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
       lbl_s = "Noon"
     elif hr > 12
       lbl_s = "${hr - 12} PM"
-    mut row_cells: Array[ui.El] = [ui.Label lbl_s size=11 width=52 height=42 align=2 fg=th.tertiary]
-    hr_pfx = data.pad2 hr
-    d_i = 0
-    while d_i < num_days
-      dp = data.civil_from_days (start_day + d_i)
-      d_iso = data.fmt_date dp.year dp.month dp.day
-      match_pfx = "${d_iso}T${hr_pfx}:"
-      mut ev_cards: Array[ui.El] = []
-      for ev in occs
-        if (not ev.all_day) and (ev.start.starts_with match_pfx) and (query.event_matches_query ev ctl.search_query)
-          ev_cards.push (_event_pill ev ctl.db.calendars th)
-      if ev_cards.is_empty
-        ev_cards.push (ui.Label " " height=38 action=("event:new_at:${d_iso}T${hr_pfx}:00"))
-      row_cells.push (ui.Column spacing=2 flex=1 children=ev_cards)
-      d_i += 1
-    hour_rows.push (ui.Row spacing=4 height=46 children=row_cells)
-    hour_rows.push ui.Divider
+    gutter_kids.push (ui.Label lbl_s size=11 width=50 height=47 align=2 fg=th.tertiary)
+    gutter_kids.push (ui.Label " " width=50 height=1)
     hr += 1
+
+  ## Current time in minutes (clamped to visible grid 7:00..22:30 for red current-time line)
+  sec_of_day = time_unix_secs % 86400
+  mut now_min = sec_of_day / 60
+  if now_min < 450 or now_min > 1320
+    now_min = 645
+
+  ## Multi-column grid with crisp vertical day gridlines and proportional multi-hour events
+  mut grid_cols: Array[ui.El] = [
+    ui.Column spacing=0 width=54 children=gutter_kids
+  ]
+  d_i = 0
+  while d_i < num_days
+    dp = data.civil_from_days (start_day + d_i)
+    d_iso = data.fmt_date dp.year dp.month dp.day
+    is_today_col = dp.day == ctl.cal_day and dp.month == ctl.cal_month
+    mut day_evs: Array[data.CalendarEvent] = []
+    for ev in occs
+      if (not ev.all_day) and (ev.start.starts_with d_iso) and (query.event_matches_query ev ctl.search_query)
+        day_evs.push ev
+    grid_cols.push (ui.Column width=1 has_bg=true bg=th.border_soft children=[])
+    grid_cols.push (_build_day_column d_iso day_evs is_today_col now_min ctl.db.calendars th)
+    d_i += 1
 
   ui.Column spacing=4 pad=12 flex=1 has_bg=true bg=th.window children=[
     ui.Label "${data.month_name ctl.cal_month} ${ctl.cal_year}" size=22 bold=true height=30 fg=th.fg,
-    ui.Row spacing=4 height=28 children=day_hdrs,
+    ui.Row spacing=0 height=28 children=day_hdrs,
     ui.Row spacing=4 height=28 children=allday_cols,
     ui.Divider,
-    ui.Scroll scroll_y=scroll_y pad=4 spacing=0 flex=1 children=hour_rows
+    ui.Scroll scroll_y=scroll_y pad=4 spacing=0 flex=1 children=[
+      ui.Row spacing=0 flex=1 children=grid_cols
+    ]
   ]
 
 def CalMonthGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El

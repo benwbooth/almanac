@@ -1,11 +1,14 @@
 ## Pure-BenLang Mail Protocols, Auto-Discovery, OAuth2, IMAP/POP3/EWS, and Cloud/MailDrop helpers.
 ## Covers almanac/src/{live,imap_pipe,ews,pop,discover,oauth,autoreg,browser,cloud,cloudfiles}.rs
 import data
+from data import MailMessage
+import dav
 import encoding
 import env
 import ffi
 import fs
 import json
+import mime
 import net
 import string
 
@@ -720,6 +723,211 @@ struct SyncResult
   ok: bool
   status: String
   error: String
+  folders: Array[String]
+  fetched: Array[data.MailMessage]
+
+struct SmtpSendResult
+  ok: bool
+  error: String
+
+def _alloc_buf s:String -> i64
+  mut p: i64 = 0
+  unsafe
+    p = ffi.alloc (s.length + 1)
+    if p != 0
+      mut i: i64 = 0
+      while i < s.length
+        ffi.write_u8 p i (str_byte_at s i)
+        i += 1
+      ffi.write_u8 p s.length 0
+  p
+
+## Real in-process SMTP / SMTPS sending via libcurl.so.4 FFI (zero external CLI).
+def smtp_send_message host:String port:i64 username:String password:String bearer:String from_addr:String to_addr:String cc_addr:String subject:String body:String -> SmtpSendResult
+  if host.trim.is_empty or from_addr.trim.is_empty or to_addr.trim.is_empty
+    return SmtpSendResult { ok: false, error: "Missing SMTP host, sender, or recipient" }
+  mut use_ssl_scheme = port == 465
+  mut scheme = "smtp"
+  if use_ssl_scheme
+    scheme = "smtps"
+  mut p = port
+  if p <= 0
+    p = 587
+  url = "${scheme}://${host.trim}:${p}"
+  mut hdrs = "From: ${from_addr}\r\nTo: ${to_addr}\r\n"
+  if not cc_addr.trim.is_empty
+    hdrs = "${hdrs}Cc: ${cc_addr.trim}\r\n"
+  payload = "${hdrs}Subject: ${subject}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${body}\r\n"
+
+  mut ok_send = false
+  mut err_msg = ""
+  unsafe
+    lc = _open_libcurl
+    if lc == 0
+      return SmtpSendResult { ok: false, error: "libcurl.so.4 not available" }
+    libc = ffi.dlopen ""
+    fn_global_init = ffi.dlsym lc "curl_global_init"
+    fn_init = ffi.dlsym lc "curl_easy_init"
+    fn_setopt = ffi.dlsym lc "curl_easy_setopt"
+    fn_perform = ffi.dlsym lc "curl_easy_perform"
+    fn_strerror = ffi.dlsym lc "curl_easy_strerror"
+    fn_cleanup = ffi.dlsym lc "curl_easy_cleanup"
+    fn_slist_append = ffi.dlsym lc "curl_slist_append"
+    fn_slist_free = ffi.dlsym lc "curl_slist_free_all"
+    fn_fmemopen = ffi.dlsym libc "fmemopen"
+    fn_fread = ffi.dlsym libc "fread"
+    fn_fclose = ffi.dlsym libc "fclose"
+    if fn_init == 0 or fn_setopt == 0 or fn_perform == 0 or fn_cleanup == 0 or fn_fmemopen == 0 or fn_fread == 0 or fn_fclose == 0 or fn_slist_append == 0
+      return SmtpSendResult { ok: false, error: "Missing libcurl/libc SMTP symbols" }
+    if fn_global_init != 0
+      _ = ffi.call1 fn_global_init 3
+    curl = ffi.call0 fn_init
+    if curl == 0
+      return SmtpSendResult { ok: false, error: "curl_easy_init failed" }
+    buf = _alloc_buf payload
+    fp = ffi.call3 fn_fmemopen buf payload.length (ffi.cstr "rb")
+    if fp == 0
+      _ = ffi.call1 fn_cleanup curl
+      if buf != 0
+        ffi.free buf
+      return SmtpSendResult { ok: false, error: "fmemopen failed" }
+    ## CURLOPT_URL=10002, CURLOPT_USE_SSL=119 (CURLUSESSL_ALL=3), CURLOPT_TIMEOUT=13, CURLOPT_NOSIGNAL=99
+    _ = ffi.call3 fn_setopt curl 10002 (ffi.cstr url)
+    _ = ffi.call3 fn_setopt curl 119 3
+    _ = ffi.call3 fn_setopt curl 13 15
+    _ = ffi.call3 fn_setopt curl 99 1
+    if not username.is_empty
+      _ = ffi.call3 fn_setopt curl 10173 (ffi.cstr username)
+    if not password.is_empty
+      _ = ffi.call3 fn_setopt curl 10174 (ffi.cstr password)
+    if not bearer.is_empty
+      _ = ffi.call3 fn_setopt curl 10220 (ffi.cstr bearer)
+    ## CURLOPT_MAIL_FROM=10186, CURLOPT_MAIL_RCPT=10187
+    from_clean = (mime.split_address from_addr).email
+    _ = ffi.call3 fn_setopt curl 10186 (ffi.cstr "<${from_clean}>")
+    mut rcpts: i64 = 0
+    for r in to_addr.split ","
+      re = (mime.split_address r).email.trim
+      if not re.is_empty
+        rcpts = ffi.call2 fn_slist_append rcpts (ffi.cstr "<${re}>")
+    if not cc_addr.trim.is_empty
+      for r in cc_addr.split ","
+        re = (mime.split_address r).email.trim
+        if not re.is_empty
+          rcpts = ffi.call2 fn_slist_append rcpts (ffi.cstr "<${re}>")
+    if rcpts != 0
+      _ = ffi.call3 fn_setopt curl 10187 rcpts
+    ## CURLOPT_UPLOAD=46, CURLOPT_READDATA=10009, CURLOPT_READFUNCTION=20012
+    _ = ffi.call3 fn_setopt curl 46 1
+    _ = ffi.call3 fn_setopt curl 10009 fp
+    _ = ffi.call3 fn_setopt curl 20012 fn_fread
+    rc_raw = ffi.call1 fn_perform curl
+    rc = rc_raw & 4294967295
+    if rc == 0
+      ok_send = true
+    else
+      if fn_strerror != 0
+        sp = ffi.call1 fn_strerror rc
+        if sp != 0
+          err_msg = ffi.read_cstr sp
+      if err_msg.is_empty
+        err_msg = "SMTP error code $rc"
+    if rcpts != 0 and fn_slist_free != 0
+      _ = ffi.call1 fn_slist_free rcpts
+    _ = ffi.call1 fn_cleanup curl
+    _ = ffi.call1 fn_fclose fp
+    if buf != 0
+      ffi.free buf
+  SmtpSendResult { ok: ok_send, error: err_msg }
+
+## Parses IMAP LIST response lines: `* LIST (\HasNoChildren) "/" "INBOX"` -> ["INBOX", ...]
+def parse_imap_list_response raw:String -> Array[String]
+  mut folders: Array[String] = []
+  for line_raw in raw.lines
+    line = line_raw.trim
+    if line.starts_with "* LIST "
+      ## Extract last quoted or whitespace-delimited mailbox name
+      mut name = ""
+      if line.ends_with "\""
+        mut k = line.length - 2
+        while k >= 0
+          if (str_byte_at line k) == 34
+            name = line[(k + 1):(line.length - 1)]
+            break
+          k -= 1
+      else
+        parts = line.split " "
+        if not parts.is_empty
+          name = parts[parts.length - 1].trim
+      if not name.is_empty
+        folders.push name
+  folders
+
+## Parses IMAP UID SEARCH response: `* SEARCH 101 102 105` -> [101, 102, 105]
+def parse_imap_search_uids raw:String -> Array[i64]
+  mut uids: Array[i64] = []
+  for line_raw in raw.lines
+    line = line_raw.trim
+    if line.starts_with "* SEARCH"
+      rest = line[8:].trim
+      for tok in rest.split " "
+        v = string.parse_i64 tok.trim 0
+        if v > 0
+          uids.push v
+  uids
+
+def imap_list_folders host:String port:i64 email:String pw:String bearer:String -> Array[String]
+  res = _libcurl_request "imaps://${host}:${port}/" false "" 10 false email pw bearer "LIST \"\" \"*\""
+  if not res.ok
+    return []
+  parse_imap_list_response res.body
+
+def imap_fetch_uids host:String port:i64 folder:String email:String pw:String bearer:String -> Array[i64]
+  res = _libcurl_request "imaps://${host}:${port}/${folder}" false "" 10 false email pw bearer "UID SEARCH ALL"
+  if not res.ok
+    return []
+  parse_imap_search_uids res.body
+
+def imap_fetch_raw_message host:String port:i64 folder:String uid:i64 email:String pw:String bearer:String -> String
+  res = _libcurl_request "imaps://${host}:${port}/${folder};UID=${uid}" false "" 12 false email pw bearer ""
+  if not res.ok
+    return ""
+  res.body
+
+def imap_fetch_recent_messages host:String port:i64 folder:String folder_id:String email:String pw:String bearer:String max_count:i64=10 -> Array[data.MailMessage]
+  mut msgs: Array[data.MailMessage] = []
+  uids = imap_fetch_uids host port folder email pw bearer
+  if uids.is_empty
+    return msgs
+  mut start_i = uids.length - max_count
+  if start_i < 0
+    start_i = 0
+  mut i = uids.length - 1
+  while i >= start_i
+    u = uids[i]
+    raw = imap_fetch_raw_message host port folder u email pw bearer
+    if not raw.trim.is_empty
+      p = mime.parse raw
+      msgs.push (MailMessage {
+        id: u,
+        folder: folder_id,
+        from_name: p.from_name,
+        from_email: p.from_email,
+        to: p.to,
+        cc: p.cc,
+        subject: p.subject,
+        body: p.body,
+        html: p.html,
+        date_ts: p.date,
+        date_label: "Recent",
+        is_read: false,
+        flagged: false,
+        flag_color: 0,
+        attachments: p.attachments,
+        invite: p.invite
+      })
+    i -= 1
+  msgs
 
 def _curl_cfg_escape s:String -> String
   mut r = string.replace s "\\" "\\\\"
@@ -727,10 +935,10 @@ def _curl_cfg_escape s:String -> String
   r = string.replace r "\n" ""
   string.replace r "\r" ""
 
-## Authenticated IMAP sync for configured network accounts (never treats unauthenticated CAPABILITY as synced).
+## Authenticated IMAP sync for configured network accounts: verifies auth, lists folders, and fetches MIME messages.
 def sync_account_live email:String provider:String source:String imap_host:String="" imap_port:i64=0 -> SyncResult
   if source == "local" or source == "sample" or email.is_empty
-    return SyncResult { ok: true, status: "Local mailbox synced", error: "" }
+    return SyncResult { ok: true, status: "Local mailbox synced", error: "", folders: [], fetched: [] }
   mut host = imap_host.trim
   mut port = imap_port
   if host.is_empty
@@ -742,7 +950,7 @@ def sync_account_live email:String provider:String source:String imap_host:Strin
     else
       dom = _email_domain email
       if dom.is_empty
-        return SyncResult { ok: false, status: "Invalid email", error: "No mail domain for $email" }
+        return SyncResult { ok: false, status: "Invalid email", error: "No mail domain for $email", folders: [], fetched: [] }
       host = "imap.$dom"
       if port <= 0
         port = 993
@@ -750,7 +958,7 @@ def sync_account_live email:String provider:String source:String imap_host:Strin
     port = 993
   cred = load_account_credential email
   if not cred.found or cred.secret.is_empty
-    return SyncResult { ok: false, status: "Sign-in required (${host}:${port})", error: "No password or OAuth token stored for $email" }
+    return SyncResult { ok: false, status: "Sign-in required (${host}:${port})", error: "No password or OAuth token stored for $email", folders: [], fetched: [] }
   imap_url = "imaps://${host}:${port}/INBOX"
   mut pw = ""
   mut bearer = ""
@@ -760,8 +968,10 @@ def sync_account_live email:String provider:String source:String imap_host:Strin
     pw = cred.secret
   res = _libcurl_request imap_url false "" 8 false email pw bearer "EXAMINE INBOX"
   if res.ok
-    return SyncResult { ok: true, status: "Synced ($host)", error: "" }
-  SyncResult { ok: false, status: "Auth / sync failed ($host)", error: "Authenticated IMAP EXAMINE INBOX failed for ${email} on ${host}:${port}" }
+    flist = imap_list_folders host port email pw bearer
+    fetched = imap_fetch_recent_messages host port "INBOX" "${email}/inbox" email pw bearer 10
+    return SyncResult { ok: true, status: "Synced ($host, ${fetched.length} msgs)", error: "", folders: flist, fetched: fetched }
+  SyncResult { ok: false, status: "Auth / sync failed ($host)", error: "Authenticated IMAP EXAMINE INBOX failed for ${email} on ${host}:${port}", folders: [], fetched: [] }
 
 def oauth_providers_json -> String
   json.arr [
