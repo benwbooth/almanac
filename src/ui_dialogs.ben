@@ -42,10 +42,10 @@ def _field_box val:String ph:String field_key:String focused:bool width:i64 heig
     ui.Label txt size=12 height=(height - 12) fg=fg action=("focus:$field_key")
   ]
 
-def AddressBox label:String val:String ph:String field_key:String focused:bool th:ui_theme.AlmanacTheme extra_btn:String="" extra_act:String="" -> ui.El
+def AddressBox label:String val:String ph:String field_key:String focused:bool th:ui_theme.AlmanacTheme extra_btn:String="" extra_act:String="" field_w:i64=460 -> ui.El
   mut kids: Array[ui.El] = [
     ui.Label label size=12 width=64 height=20 fg=th.secondary,
-    _field_box val ph field_key focused 460 30 th
+    _field_box val ph field_key focused field_w 30 th
   ]
   if not extra_btn.is_empty
     kids.push (ui.Spacer 1)
@@ -84,7 +84,10 @@ def RichEditor body_txt:String focused:bool is_md:bool font_name:String font_sz:
     ui.Spacer 1
   ]
 
-def ComposeSheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
+def ComposeSheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme w:i64=680 h:i64=470 -> ui.El
+  mut fw = w - 220
+  if fw < 180
+    fw = 180
   mut kids: Array[ui.El] = [
     ui.Row spacing=8 height=32 children=[
       ui.Button "Send" width=82 height=28 pad=12 radius=14 size=12 primary=true has_bg=true bg=th.accent_fill has_fg=true fg=th.accent_ink action="compose:send",
@@ -93,18 +96,18 @@ def ComposeSheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
       ui.Button "@icon:window-close-symbolic" width=28 height=28 pad=4 radius=14 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close"
     ],
     ui.Divider,
-    AddressBox "To:" ctl.compose_to "recipient@example.com" "compose_to" (ctl.focused_field == "compose_to") th "Cc" "compose:toggle_cc"
+    AddressBox "To:" ctl.compose_to "recipient@example.com" "compose_to" (ctl.focused_field == "compose_to") th "Cc" "compose:toggle_cc" fw
   ]
   if ctl.compose_show_cc or (not ctl.compose_cc.is_empty)
-    kids.push (AddressBox "Cc:" ctl.compose_cc "cc@example.com" "compose_cc" (ctl.focused_field == "compose_cc") th "Bcc" "compose:toggle_bcc")
+    kids.push (AddressBox "Cc:" ctl.compose_cc "cc@example.com" "compose_cc" (ctl.focused_field == "compose_cc") th "Bcc" "compose:toggle_bcc" fw)
   if ctl.compose_show_bcc or (not ctl.compose_bcc.is_empty)
-    kids.push (AddressBox "Bcc:" ctl.compose_bcc "bcc@example.com" "compose_bcc" (ctl.focused_field == "compose_bcc") th)
-  kids.push (AddressBox "Subject:" ctl.compose_subject "Subject" "compose_subject" (ctl.focused_field == "compose_subject") th)
+    kids.push (AddressBox "Bcc:" ctl.compose_bcc "bcc@example.com" "compose_bcc" (ctl.focused_field == "compose_bcc") th "" "" fw)
+  kids.push (AddressBox "Subject:" ctl.compose_subject "Subject" "compose_subject" (ctl.focused_field == "compose_subject") th "" "" fw)
   if not ctl.compose_attachments.is_empty
     kids.push (AttachmentView ctl.compose_attachments th)
   kids.push (FormatPickers ctl th)
   kids.push (RichEditor ctl.compose_body (ctl.focused_field == "compose_body") ctl.compose_markdown ctl.compose_font ctl.compose_font_size th)
-  ui.Card pad=16 spacing=8 width=680 height=470 radius=14 bg=th.glass_bg border=th.glass_border children=kids
+  ui.Card pad=16 spacing=8 width=w height=h radius=14 bg=th.glass_bg border=th.glass_border children=kids
 
 def _settings_tab label:String active:bool width:i64 action:String th:ui_theme.AlmanacTheme -> ui.El
   mut bg = ui.rgba 0 0 0 0

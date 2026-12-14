@@ -1,6 +1,7 @@
 ## Pure-BenLang Security & Privacy: S/MIME, OpenPGP, Sign-In OTP Codes, Bayes Junk Filter, RFC 8058 Unsubscribe.
 ## Covers almanac/src/{smime,pgp,signin_codes,junk,unsubscribe}.rs
 import data
+import ffi
 import fs
 import process
 import string
@@ -339,27 +340,86 @@ def _find_smime_key_file dir:String -> String
       return "$dir/$name"
   ""
 
+def _chmod_600 path:String -> ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_chmod = ffi.dlsym h "chmod"
+    if fn_chmod != 0
+      _ = ffi.call2 fn_chmod (ffi.cstr path) 384
+  ()
+
+## In-process S/MIME PKCS#12 (.p12/.pfx) and PEM private key passphrase verification via libcrypto.so.3 (zero openssl CLI).
+def _verify_smime_libcrypto smime_file:String passphrase:String -> bool
+  mut ok_sm = false
+  low = smime_file.to_lower
+  unsafe
+    mut lc = ffi.dlopen "libcrypto.so.3"
+    if lc == 0
+      lc = ffi.dlopen "libcrypto.so"
+    if lc == 0
+      return false
+    fn_bio_new_file = ffi.dlsym lc "BIO_new_file"
+    fn_bio_free = ffi.dlsym lc "BIO_free"
+    fn_pkey_free = ffi.dlsym lc "EVP_PKEY_free"
+    if fn_bio_new_file == 0 or fn_bio_free == 0 or fn_pkey_free == 0
+      return false
+    bio = ffi.call2 fn_bio_new_file (ffi.cstr smime_file) (ffi.cstr "rb")
+    if bio == 0
+      return false
+    if low.ends_with ".p12" or low.ends_with ".pfx"
+      fn_prov = ffi.dlsym lc "OSSL_PROVIDER_load"
+      if fn_prov != 0
+        _ = ffi.call2 fn_prov 0 (ffi.cstr "default")
+        _ = ffi.call2 fn_prov 0 (ffi.cstr "legacy")
+      fn_d2i = ffi.dlsym lc "d2i_PKCS12_bio"
+      fn_parse = ffi.dlsym lc "PKCS12_parse"
+      fn_p12_free = ffi.dlsym lc "PKCS12_free"
+      fn_x509_free = ffi.dlsym lc "X509_free"
+      fn_sk_pop_free = ffi.dlsym lc "OPENSSL_sk_pop_free"
+      if fn_d2i != 0 and fn_parse != 0 and fn_p12_free != 0
+        p12 = ffi.call2 fn_d2i bio 0
+        if p12 != 0
+          pk_slot = ffi.alloc 8
+          ct_slot = ffi.alloc 8
+          ca_slot = ffi.alloc 8
+          ffi.write_i64 pk_slot 0 0
+          ffi.write_i64 ct_slot 0 0
+          ffi.write_i64 ca_slot 0 0
+          rc_raw = ffi.call5 fn_parse p12 (ffi.cstr passphrase) pk_slot ct_slot ca_slot
+          if (rc_raw & 4294967295) == 1
+            ok_sm = true
+          pk = ffi.read_i64 pk_slot 0
+          ct = ffi.read_i64 ct_slot 0
+          ca = ffi.read_i64 ca_slot 0
+          if pk != 0
+            _ = ffi.call1 fn_pkey_free pk
+          if ct != 0 and fn_x509_free != 0
+            _ = ffi.call1 fn_x509_free ct
+          if ca != 0 and fn_sk_pop_free != 0 and fn_x509_free != 0
+            _ = ffi.call2 fn_sk_pop_free ca fn_x509_free
+          ffi.free pk_slot
+          ffi.free ct_slot
+          ffi.free ca_slot
+          _ = ffi.call1 fn_p12_free p12
+    else
+      fn_pem_read = ffi.dlsym lc "PEM_read_bio_PrivateKey"
+      if fn_pem_read != 0
+        pkey = ffi.call4 fn_pem_read bio 0 0 (ffi.cstr passphrase)
+        if pkey != 0
+          ok_sm = true
+          _ = ffi.call1 fn_pkey_free pkey
+    _ = ffi.call1 fn_bio_free bio
+  ok_sm
+
 def verify_keyring_passphrase passphrase:String -> PassphraseVerifyResult
   if passphrase.trim.is_empty
     return PassphraseVerifyResult { ok: false, message: "Enter your OpenPGP / S/MIME passphrase" }
 
-  ## 1. Check S/MIME private key in ${data_dir}/smime via openssl
+  ## 1. Check S/MIME private key in ${data_dir}/smime via in-process libcrypto.so.3
   smime_dir = "${data.data_dir}/smime"
   smime_file = _find_smime_key_file smime_dir
   if not smime_file.is_empty
-    pw_tmp = "/tmp/almanac_pw_${time_unix_secs}"
-    _ = fs.write_text pw_tmp "$passphrase\n"
-    _ = process.run_cmd "chmod" ["600", pw_tmp]
-    mut ok_sm = false
-    low = smime_file.to_lower
-    if low.ends_with ".p12" or low.ends_with ".pfx"
-      r = process.run_cmd "openssl" ["pkcs12", "-in", smime_file, "-noout", "-passin", "file:$pw_tmp"]
-      ok_sm = r.is_ok
-    else
-      r = process.run_cmd "openssl" ["pkey", "-in", smime_file, "-noout", "-passin", "file:$pw_tmp"]
-      ok_sm = r.is_ok
-    _ = fs.remove_file pw_tmp
-    if ok_sm
+    if _verify_smime_libcrypto smime_file passphrase
       return PassphraseVerifyResult { ok: true, message: "S/MIME private key unlocked" }
     return PassphraseVerifyResult { ok: false, message: "That passphrase isn't right for S/MIME key" }
 
@@ -378,7 +438,7 @@ def verify_keyring_passphrase passphrase:String -> PassphraseVerifyResult
   in_tmp = "/tmp/almanac_gpg_in_$uid"
   _ = fs.write_text pw_tmp passphrase
   _ = fs.write_text in_tmp "almanac-unlock-probe\n"
-  _ = process.run_cmd "chmod" ["600", pw_tmp]
+  _chmod_600 pw_tmp
   sign_res = process.run_cmd gpg_bin [
     "--batch", "--no-tty", "--yes",
     "--pinentry-mode", "loopback",

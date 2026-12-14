@@ -175,12 +175,12 @@ def _sheet_dims name:String -> Array[i64]
     return [420, 210]
   [440, 230]
 
-def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme sheet_scroll_y:i64=0 -> ui.El
+def _active_sheet ctl:controller.AlmanacController th:ui_theme.AlmanacTheme sheet_scroll_y:i64=0 sheet_w:i64=680 sheet_h:i64=500 -> ui.El
   s = ctl.active_sheet
   if s == "compose"
-    return ui_dialogs.ComposeSheet ctl th
+    return ui_dialogs.ComposeSheet ctl th sheet_w sheet_h
   if s == "message_window"
-    return ui_mail_view.MessageWindow ctl th sheet_scroll_y
+    return ui_mail_view.MessageWindow ctl th sheet_scroll_y sheet_w sheet_h
   if s == "settings"
     return ui_dialogs.SettingsDialog ctl th
   if s == "sources"
@@ -235,12 +235,24 @@ def qml_almanac_window ctl:controller.AlmanacController win_w:i64 win_h:i64 scro
 
   if not ctl.active_sheet.is_empty
     dims = _sheet_dims ctl.active_sheet
-    sx = (win_w - dims[0]) / 2
-    sy = (win_h - dims[1]) / 2
+    mut sw = dims[0]
+    mut sh = dims[1]
+    max_w = win_w - 24
+    max_h = win_h - 24
+    if max_w > 0 and sw > max_w
+      sw = max_w
+    if max_h > 0 and sh > max_h
+      sh = max_h
+    mut sx = (win_w - sw) / 2
+    mut sy = (win_h - sh) / 2
+    if sx < 0
+      sx = 0
+    if sy < 0
+      sy = 0
     root_kids.push (ui.Popup 0 0 width=win_w dismiss_action="sheet:close" children=[
       ui.Card pad=0 spacing=0 width=win_w height=win_h radius=0 bg=(ui.rgba 0 0 0 110) border=(ui.rgba 0 0 0 0) action="sheet:close" children=[]
     ])
-    root_kids.push (ui.Popup sx sy width=dims[0] dismiss_action="sheet:close" children=[_active_sheet ctl th sheet_scroll_y])
+    root_kids.push (ui.Popup sx sy width=sw dismiss_action="sheet:close" children=[_active_sheet ctl th sheet_scroll_y sw sh])
   elif ctl.open_menu == "app"
     root_kids.push (ui_dialogs.AppMenu ctl win_w)
   elif not ctl.toast_msg.is_empty
