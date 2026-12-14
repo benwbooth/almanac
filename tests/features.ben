@@ -1,5 +1,6 @@
 ## Pure-BenLang Per-Feature Verification Suite for almanac-ben
 ## Zero Python! Compiles natively via `ben lang emit-cpp` + `g++`.
+import env
 import ffi
 import fs
 import process
@@ -257,19 +258,19 @@ def check_ported_module proj:String ben_bin:String rel:String -> FeatureResult
     return FeatureResult { status: "pass", message: "$rel check ok" }
   FeatureResult { status: "fail", message: "$rel check failed: ${first_line res.out}" }
 
-def check_ui_surface_render proj:String mw_txt:String app_bin:String env_extra:String arg_extra:String qmls:Array[String] keywords:Array[String] group_label:String -> FeatureResult
-  miss = missing_list "$proj/ported/qml" qmls
+def check_ui_surface_render proj:String mw_txt:String app_bin:String env_extra:String arg_extra:String src_files:Array[String] keywords:Array[String] group_label:String -> FeatureResult
+  miss = missing_list "$proj/src" src_files
   if not miss.is_empty
-    return FeatureResult { status: "fail", message: "missing ported QML files: $miss" }
+    return FeatureResult { status: "fail", message: "missing src UI files: $miss" }
   mut wired = true
   for kw in keywords
     if not (mw_txt.contains kw)
       wired = false
   if not wired
-    return FeatureResult { status: "fail", message: "$group_label exists in ported/qml (${qmls.length} files) but unimplemented in src/ui/main_window.ben" }
+    return FeatureResult { status: "fail", message: "$group_label missing wiring in src/ui_main_window.ben" }
   p_tmp = "/tmp/almanac_feat_ui_check.ppm"
   _ = fs.remove_file p_tmp
-  r = run_sh_capture "timeout 5s env BENUI_SCREENSHOT='$p_tmp' $env_extra '$app_bin' $arg_extra"
+  r = run_sh_capture "timeout 10s env BENUI_SCREENSHOT='$p_tmp' $env_extra '$app_bin' $arg_extra"
   if r.rc != 0 or (not (fs.path_exists p_tmp))
     _ = fs.remove_file p_tmp
     return FeatureResult { status: "fail", message: "$group_label headless render failed rc=${r.rc}" }
@@ -304,45 +305,34 @@ def test_core_src_calendar_ics proj:String ben_bin:String app_bin:String -> Feat
 
 def test_manifest_and_entry proj:String app_bin:String -> FeatureResult
   if (fs.path_exists "$proj/Build.toml") and (fs.path_exists "$proj/src/main.ben") and (fs.path_exists app_bin)
-    return FeatureResult { status: "pass", message: "Build.toml, src/main.ben, and out/almanac_ben present" }
-  FeatureResult { status: "fail", message: "missing Build.toml, src/main.ben, or out/almanac_ben" }
+    return FeatureResult { status: "pass", message: "Build.toml, src/main.ben, and out/almanac present" }
+  FeatureResult { status: "fail", message: "missing Build.toml, src/main.ben, or out/almanac" }
 
 def test_src_main_check_and_emit proj:String ben_bin:String -> FeatureResult
-  chk = run_sh_capture "cd '$proj' && timeout 5s '$ben_bin' lang check src/main.ben"
+  chk = run_sh_capture "cd '$proj' && timeout 10s '$ben_bin' lang check src/main.ben"
   if chk.rc != 0 or (not (chk.out.contains "ok:")) or (chk.out.contains ": error:") or (chk.out.contains "error[")
     return FeatureResult { status: "fail", message: "ben lang check failed: ${first_line chk.out}" }
-  emit_cpp = "/tmp/almanac_feat_emit.cpp"
   emit_bin = "/tmp/almanac_feat_emit_bin"
-  _ = fs.remove_file emit_cpp
   _ = fs.remove_file emit_bin
-  em = run_sh_capture "cd '$proj' && timeout 8s '$ben_bin' lang emit-cpp src/main.ben '$emit_cpp'"
-  mut ok = em.rc == 0 and (fs.path_exists emit_cpp) and (not (em.out.contains ": error:"))
-  mut gpp_msg = ""
-  if ok
-    gpp = run_sh_capture "timeout 120s g++ -std=c++23 -O2 -pthread '$emit_cpp' -ldl -o '$emit_bin'"
-    ok = gpp.rc == 0 and (fs.path_exists emit_bin)
-    if not ok
-      gpp_msg = first_line gpp.out
-  _ = fs.remove_file emit_cpp
+  em = run_sh_capture "cd '$proj' && mkdir -p .ben-cache/src && timeout 120s '$ben_bin' lang build src/main.ben -o '$emit_bin'"
+  ok = em.rc == 0 and (fs.path_exists emit_bin)
   _ = fs.remove_file emit_bin
   if ok
-    return FeatureResult { status: "pass", message: "check, emit-cpp, and g++ C++23 build succeeded on src/main.ben" }
-  if not gpp_msg.is_empty
-    return FeatureResult { status: "fail", message: "g++ failed: $gpp_msg" }
-  FeatureResult { status: "fail", message: "emit-cpp failed: ${first_line em.out}" }
+    return FeatureResult { status: "pass", message: "ben lang check and native build succeeded on src/main.ben" }
+  FeatureResult { status: "fail", message: "ben lang build failed: ${first_line em.out}" }
 
 def test_ported_suite_typecheck proj:String ben_bin:String -> FeatureResult
   mods = [
     "src/main.ben", "src/cli.ben", "src/controller.ben", "src/data.ben", "src/query.ben",
     "src/protocols.ben", "src/security.ben", "src/composer.ben", "src/desktop.ben",
-    "src/ui/theme.ben", "src/ui/welcome_view.ben", "src/ui/mail_view.ben",
-    "src/ui/calendar_view.ben", "src/ui/contacts_view.ben", "src/ui/dialogs.ben", "src/ui/main_window.ben"
+    "src/ui_theme.ben", "src/ui_welcome_view.ben", "src/ui_mail_view.ben",
+    "src/ui_calendar_view.ben", "src/ui_contacts_view.ben", "src/ui_dialogs.ben", "src/ui_main_window.ben"
   ]
   for m in mods
     chk = check_ported_module proj ben_bin m
     if chk.status != "pass"
       return chk
-  FeatureResult { status: "pass", message: "all ${mods.length} pure-BenLang src/ and src/ui/ modules pass ben lang check" }
+  FeatureResult { status: "pass", message: "all ${mods.length} pure-BenLang src/ modules pass ben lang check" }
 
 def test_cli_headless_smoke app_bin:String -> FeatureResult
   if not (fs.path_exists app_bin)
@@ -523,15 +513,15 @@ def dispatch_feature f:FeatureTest proj:String orig:String ben_bin:String app_bi
   if f.name == "ui_light_and_dark_themes"
     return test_ui_light_and_dark_themes app_bin
   if f.name == "ui_mail_view_and_reader"
-    return check_ui_surface_render proj mw_txt app_bin "" "--open mail" ["MailView.ben", "MessagePage.ben", "MessageTab.ben", "MessageWindow.ben", "SidebarItem.ben", "SearchBox.ben"] ["MailView", "MessagePage", "MessageWindow"] "MailView & message reader"
+    return check_ui_surface_render proj mw_txt app_bin "" "--sample --open mail" ["ui_mail_view.ben", "ui_main_window.ben"] ["MailView", "MessagePage", "MessageWindow"] "MailView & message reader"
   if f.name == "ui_compose_and_rich_editor"
-    return check_ui_surface_render proj mw_txt app_bin "BENUI_SHEET=compose" "--open mail" ["ComposeSheet.ben", "RichEditor.ben", "FormatPickers.ben", "AddressBox.ben", "AttachmentView.ben", "SignaturesDialog.ben"] ["ComposeSheet", "RichEditor"] "ComposeSheet & RichEditor"
+    return check_ui_surface_render proj mw_txt app_bin "BENUI_SHEET=compose" "--sample --open mail" ["ui_dialogs.ben", "ui_main_window.ben"] ["ComposeSheet", "RichEditor"] "ComposeSheet & RichEditor"
   if f.name == "ui_calendar_views_and_events"
-    return check_ui_surface_render proj mw_txt app_bin "" "--open calendar" ["CalendarView.ben", "CalTimeGrid.ben", "CalMonthGrid.ben", "CalYearGrid.ben", "MiniMonth.ben", "EventDetails.ben", "EventEditor.ben", "InviteCard.ben"] ["CalendarView", "EventEditor"] "CalendarView & EventEditor"
+    return check_ui_surface_render proj mw_txt app_bin "" "--sample --open calendar" ["ui_calendar_view.ben", "ui_main_window.ben"] ["CalendarView", "EventEditor"] "CalendarView & EventEditor"
   if f.name == "ui_contacts_and_groups"
-    return check_ui_surface_render proj mw_txt app_bin "" "--open contacts" ["ContactsView.ben", "Avatar.ben", "SmartGroupDialog.ben", "DuplicatesDialog.ben"] ["ContactsView", "SmartGroupDialog"] "ContactsView & groups"
+    return check_ui_surface_render proj mw_txt app_bin "" "--sample --open contacts" ["ui_contacts_view.ben", "ui_main_window.ben"] ["ContactsView", "SmartGroupDialog"] "ContactsView & groups"
   if f.name == "ui_settings_and_account_dialogs"
-    return check_ui_surface_render proj mw_txt app_bin "BENUI_SHEET=settings" "--open mail" ["SourcesDialog.ben", "SignInSetup.ben", "GoogleWizard.ben", "CloudStorageSetup.ben", "SettingsDialog.ben", "RulesDialog.ben", "SmartMailboxDialog.ben", "OutboxDialog.ben", "PassphraseDialog.ben", "ActivityPanel.ben", "AppMenu.ben"] ["SettingsDialog", "SourcesDialog"] "Settings & account dialogs"
+    return check_ui_surface_render proj mw_txt app_bin "BENUI_SHEET=settings" "--sample --open mail" ["ui_dialogs.ben", "ui_main_window.ben"] ["SettingsDialog", "SourcesDialog"] "Settings & account dialogs"
   if f.name == "web_surface_na"
     if fs.path_exists "$orig/docs/index.html"
       return FeatureResult { status: "skip", message: "almanac/docs/index.html is static GitHub Pages marketing site; no web app or WASM" }
@@ -583,13 +573,17 @@ def build_feature_list _unused:i64 -> Array[FeatureTest]
   ]
 
 def run_features -> i64
-  proj = "/home/ben/src/almanac-ben"
+  proj = "/home/ben/src/almanac"
   orig = "/home/ben/src/almanac"
-  ben_bin = "/home/ben/.local/bin/ben"
-  app_bin = "$proj/out/almanac_ben"
+  ben_bin = "/home/ben/src/benos/out/ben"
+  app_bin = "$proj/out/almanac"
   pdb = "/home/ben/src/benos/out/progress_db"
   shot_ppm = "/tmp/almanac-ben_feat_benui.ppm"
-  mw_txt = (fs.read_text "$proj/src/ui/main_window.ben") ?? ""
+  mw_txt = (fs.read_text "$proj/src/ui_main_window.ben") ?? ""
+  iso_dir = "/tmp/almanac_feat_data"
+  _ = process.run_cmd "rm" ["-rf", iso_dir]
+  _ = fs.mkdir_p iso_dir
+  env.set_env "ALMANAC_DATA_DIR" iso_dir
 
   features = build_feature_list 0
   print "=== almanac-ben Per-Feature Verification (${features.length} features) ==="
@@ -680,7 +674,10 @@ def run_features -> i64
     rec_args.push visual_diff_str
   _ = process.run_cmd pdb rec_args
 
+  _ = process.run_cmd "rm" ["-rf", iso_dir]
   print "=== Summary: total=${features.length} passed=${ctr.passed} failed=${ctr.failed} skipped=${ctr.skipped} ==="
+  if ctr.failed > 0
+    return 1
   0
 
 exit (run_features)

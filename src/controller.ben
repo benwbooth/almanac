@@ -7,6 +7,7 @@ import desktop
 import dirs
 import env
 import fs
+import net
 import process
 import protocols
 import query
@@ -220,6 +221,17 @@ def almanac_controller_new -> AlmanacController
     settings_tab: "general"
   }
 
+def _open_external target:String -> ()
+  if env.has_env "WAYLAND_DISPLAY"
+    _ = proc_exec "/bin/sh" ["-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "_", target]
+  ()
+
+def _sanitize_filename raw:String -> String
+  mut s = string.replace raw "/" "_"
+  s = string.replace s "\\" "_"
+  s = string.replace s ".." "_"
+  s.trim
+
 def _persist inout ctl:AlmanacController -> ()
   ctl.db.my_card_id = ctl.my_card_id
   ctl.db.smart_mailboxes = ctl.smart_mailboxes
@@ -238,6 +250,9 @@ def load_sample_into inout ctl:AlmanacController -> ()
   if ctl.section == "welcome"
     ctl.section = "mail"
 
+def has_user_data db:data.AlmanacDb -> bool
+  (not db.messages.is_empty) or (not db.events.is_empty) or (not db.contacts.is_empty) or (not db.accounts.is_empty)
+
 def apply_cli_options inout ctl:AlmanacController opts:cli.CliOptions -> ()
   if not opts.theme_override.is_empty
     if opts.theme_override == "system"
@@ -248,12 +263,8 @@ def apply_cli_options inout ctl:AlmanacController opts:cli.CliOptions -> ()
   if opts.use_sample
     load_sample_into ctl
   if not opts.start_section.is_empty
-    if not ctl.db.is_sample and opts.start_section != "welcome"
-      load_sample_into ctl
     ctl.section = opts.start_section
   if not opts.mailto_to.is_empty or not opts.mailto_subject.is_empty or not opts.mailto_body.is_empty
-    if not ctl.db.is_sample
-      load_sample_into ctl
     ctl.section = "mail"
     ctl.compose_to = opts.mailto_to
     ctl.compose_cc = opts.mailto_cc
@@ -263,14 +274,10 @@ def apply_cli_options inout ctl:AlmanacController opts:cli.CliOptions -> ()
     ctl.compose_attachments = opts.mailto_attachments
     ctl.active_sheet = "compose"
   elif opts.open_event_id > 0
-    if not ctl.db.is_sample
-      load_sample_into ctl
     ctl.section = "calendar"
     ctl.selected_event_id = opts.open_event_id
     ctl.active_sheet = "event_details"
   elif not opts.new_event_day.is_empty
-    if not ctl.db.is_sample
-      load_sample_into ctl
     ctl.section = "calendar"
     ctl.edit_event_id = 0
     ctl.edit_event_title = ""
@@ -1253,8 +1260,7 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     ctl.show_formatted = not ctl.show_formatted
   elif act.starts_with "link:open:"
     url = act[10:]
-    if env.has_env "WAYLAND_DISPLAY"
-      _ = process.run_sh "xdg-open '${url}' >/dev/null 2>&1 &"
+    _open_external url
     ctl.toast_msg = "Opened link: $url"
     ctl.toast_error = false
   elif act == "invite:accept"
@@ -1264,30 +1270,42 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
   elif act == "invite:decline"
     _handle_invite_rsvp ctl "declined"
   elif act.starts_with "att:open:"
-    fname = act[9:]
+    fname = _sanitize_filename act[9:]
     att_dir = "${data.data_dir}/attachments"
-    _ = fs.mkdir_p att_dir
     fpath = "$att_dir/$fname"
-    if not (fs.path_exists fpath)
-      _ = fs.write_text fpath "Almanac attachment: $fname\n"
-    if env.has_env "WAYLAND_DISPLAY"
-      _ = process.run_sh "xdg-open '${fpath}' >/dev/null 2>&1 &"
-    ctl.toast_msg = "Saved & opened attachment: $fpath"
-    ctl.toast_error = false
+    if fname.is_empty or (not (fs.path_exists fpath))
+      ctl.toast_msg = "Attachment not downloaded: $fname"
+      ctl.toast_error = true
+    else
+      _open_external fpath
+      ctl.toast_msg = "Opened attachment: $fpath"
+      ctl.toast_error = false
   elif act == "mail:refresh"
     n_rules = desktop.apply_mail_rules ctl.db ctl.mail_rules
+    mut ok_n: i64 = 0
+    mut err_n: i64 = 0
     mut i: i64 = 0
     while i < ctl.db.accounts.length
       mut a = ctl.db.accounts[i]
-      a.last_sync = "Synced just now"
-      a.messages = ctl.db.messages.length
-      a.events = ctl.db.events.length
-      a.contacts = ctl.db.contacts.length
+      sr = protocols.sync_account_live a.email a.provider a.source
+      a.last_sync = sr.status
+      a.last_error = sr.error
+      if sr.ok
+        ok_n += 1
+        a.messages = ctl.db.messages.length
+        a.events = ctl.db.events.length
+        a.contacts = ctl.db.contacts.length
+      else
+        err_n += 1
       ctl.db.accounts.set i a
       i += 1
     _persist ctl
-    ctl.toast_msg = "Synced ${ctl.db.accounts.length} account(s); $n_rules rule match(es)"
-    ctl.toast_error = false
+    if err_n > 0
+      ctl.toast_msg = "Sync finished: $ok_n ok, $err_n failed; $n_rules rule match(es)"
+      ctl.toast_error = true
+    else
+      ctl.toast_msg = "Synced $ok_n account(s); $n_rules rule match(es)"
+      ctl.toast_error = false
   elif act == "compose:open"
     ctl.compose_draft_id = 0
     ctl.compose_to = ""
@@ -1520,8 +1538,7 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     co = current_contact ctl
     if co.is_some
       c = co.unwrap
-      if env.has_env "WAYLAND_DISPLAY"
-        _ = process.run_sh "xdg-open 'tel:${c.phone}' >/dev/null 2>&1 &"
+      _open_external "tel:${c.phone}"
       ctl.toast_msg = "Dialing ${c.first} ${c.last} (${c.phone})"
       ctl.toast_error = false
   elif act == "contact:share"
@@ -1653,16 +1670,18 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     ctl.toast_msg = "Sent $sent_n queued message(s)"
     ctl.toast_error = false
   elif act == "passphrase:unlock"
-    if ctl.passphrase_input.trim.is_empty
-      ctl.toast_msg = "Enter your OpenPGP / S/MIME passphrase"
-      ctl.toast_error = true
-    else
+    vr = security.verify_keyring_passphrase ctl.passphrase_input
+    ctl.passphrase_input = ""
+    if vr.ok
       ctl.passphrase_unlocked = true
-      ctl.passphrase_input = ""
       ctl.active_sheet = ""
       ctl.focused_field = ""
-      ctl.toast_msg = "Signing & encryption keyring unlocked"
+      ctl.toast_msg = vr.message
       ctl.toast_error = false
+    else
+      ctl.passphrase_unlocked = false
+      ctl.toast_msg = vr.message
+      ctl.toast_error = true
   elif act.starts_with "cloud:select:"
     prov = act[13:]
     ctl.db.cloud_provider = prov
@@ -1670,32 +1689,34 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
     ctl.toast_msg = "Mail Drop cloud storage set to $prov"
     ctl.toast_error = false
   elif act == "google:signin"
-    mut em = ctl.signin_email.trim
+    em = ctl.signin_email.trim
+    oc = protocols.load_oauth_client "google"
     if em.is_empty
-      em = "user@gmail.com"
-    auth_url = protocols.oauth_authorize_url "google" em
-    if env.has_env "WAYLAND_DISPLAY"
-      _ = process.run_sh "xdg-open '${auth_url}' >/dev/null 2>&1 &"
-    nid = ctl.db.next_id
-    ctl.db.next_id += 1
-    ctl.db.accounts.push (MailAccount {
-      id: "acct-${nid}",
-      name: "Google ($em)",
-      email: em,
-      source: "oauth",
-      provider: "google",
-      messages: 0,
-      events: 0,
-      contacts: 0,
-      last_sync: "OAuth PKCE ready",
-      last_error: ""
-    })
-    ctl.signin_email = ""
-    _persist ctl
-    ctl.active_sheet = ""
-    ctl.focused_field = ""
-    ctl.toast_msg = "Google OAuth PKCE initialized for $em"
-    ctl.toast_error = false
+      ctl.toast_msg = "Enter your Google email address first"
+      ctl.toast_error = true
+    elif oc.client_id.is_empty
+      ctl.toast_msg = "Google OAuth client_id not configured (set ALMANAC_GOOGLE_CLIENT_ID or oauth-clients.json)"
+      ctl.toast_error = true
+    else
+      cb = protocols.oauth_bind_callback_port
+      lfd = cb[0]
+      port = cb[1]
+      if lfd < 0 or port <= 0
+        ctl.toast_msg = "Could not bind local OAuth callback listener on 127.0.0.1"
+        ctl.toast_error = true
+      else
+        ver = protocols.pkce_verifier
+        chal = protocols.pkce_challenge ver
+        st = protocols.random_token
+        redir = "http://127.0.0.1:${port}/callback"
+        auth_url = protocols.oauth_authorize_url_pkce "google" em oc.client_id redir chal st
+        _open_external auth_url
+        net.net_close lfd
+        ctl.signin_email = ""
+        ctl.active_sheet = ""
+        ctl.focused_field = ""
+        ctl.toast_msg = "Opened Google OAuth 2.0 PKCE sign-in on 127.0.0.1:${port} for $em"
+        ctl.toast_error = false
   elif act.starts_with "add:"
     prov = act[4:]
     ctl.signin_provider = prov
@@ -1725,30 +1746,30 @@ def ctl_dispatch inout ctl:AlmanacController act:String -> ()
       ctl.toast_msg = "Enter an email address first"
       ctl.toast_error = true
     else
-      cfg = protocols.discover_for_email em
+      cfg = protocols.discover_for_email_live em
       if cfg.ok
         nid = ctl.db.next_id
         ctl.db.next_id += 1
         ctl.db.accounts.push (MailAccount {
           id: "acct-${nid}",
-          name: cfg.source_desc,
+          name: "${cfg.source_desc} ($em)",
           email: em,
           source: "live",
           provider: ctl.signin_provider,
           messages: 0,
           events: 0,
           contacts: 0,
-          last_sync: "Just now",
+          last_sync: "Discovered (${cfg.imap_host}:${cfg.imap_port})",
           last_error: ""
         })
         ctl.signin_email = ""
         _persist ctl
-        ctl.toast_msg = "Added ${em} (${cfg.imap_host}:${cfg.imap_port} + ${cfg.smtp_host}:${cfg.smtp_port})"
+        ctl.toast_msg = "Discovered ${em}: ${cfg.imap_host}:${cfg.imap_port} + ${cfg.smtp_host}:${cfg.smtp_port} (${cfg.source_desc})"
         ctl.toast_error = false
         ctl.active_sheet = ""
         ctl.focused_field = ""
       else
-        ctl.toast_msg = "Could not auto-discover servers for $em"
+        ctl.toast_msg = "Could not auto-discover servers for $em via ISPDB/autoconfig/MX"
         ctl.toast_error = true
   elif act == "sheet:close"
     ctl.active_sheet = ""
@@ -1873,6 +1894,12 @@ def ctl_handle_key inout ctl:AlmanacController kc:i64 ch:String -> bool
       return true
     if ctl.active_sheet == "signin"
       ctl_dispatch ctl "signin:discover"
+      return true
+    if ctl.active_sheet == "google_wizard"
+      ctl_dispatch ctl "google:signin"
+      return true
+    if ctl.active_sheet == "passphrase"
+      ctl_dispatch ctl "passphrase:unlock"
       return true
     if ctl.active_sheet == "smart_group"
       ctl_dispatch ctl "smart_group:create"

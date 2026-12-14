@@ -5,34 +5,33 @@ import query
 import ui
 import ui_theme
 
-def _cal_color_rgb cal_id:String cals:Array[data.CalendarInfo]=[] -> ui.Color
+def _cal_rgb_parts cal_id:String cals:Array[data.CalendarInfo]=[] -> Array[i64]
   for c in cals
     if c.id == cal_id
-      return ui.rgb c.r c.g c.b
+      return [c.r, c.g, c.b]
   if cal_id == "work"
-    return ui.rgb 232 69 60
+    return [232, 69, 60]
   if cal_id == "family"
-    return ui.rgb 52 168 83
+    return [52, 168, 83]
   if cal_id == "birthdays"
-    return ui.rgb 155 89 208
-  ui.rgb 47 124 246
+    return [155, 89, 208]
+  [47, 124, 246]
 
-def _cal_soft_bg cal_id:String dark:bool -> ui.Color
+def _cal_color_rgb cal_id:String cals:Array[data.CalendarInfo]=[] -> ui.Color
+  rgb = _cal_rgb_parts cal_id cals
+  ui.rgb rgb[0] rgb[1] rgb[2]
+
+def _cal_soft_bg cal_id:String cals:Array[data.CalendarInfo] dark:bool -> ui.Color
+  rgb = _cal_rgb_parts cal_id cals
+  r = rgb[0]
+  g = rgb[1]
+  b = rgb[2]
   if dark
-    if cal_id == "work"
-      return ui.rgba 232 69 60 65
-    if cal_id == "family"
-      return ui.rgba 52 168 83 65
-    if cal_id == "birthdays"
-      return ui.rgba 155 89 208 65
-    return ui.rgba 47 124 246 65
-  if cal_id == "work"
-    return ui.rgb 251 226 225
-  if cal_id == "family"
-    return ui.rgb 221 243 227
-  if cal_id == "birthdays"
-    return ui.rgb 239 227 248
-  ui.rgb 221 235 254
+    return ui.rgba r g b 65
+  sr = 255 - ((255 - r) * 18) / 100
+  sg = 255 - ((255 - g) * 18) / 100
+  sb = 255 - ((255 - b) * 18) / 100
+  ui.rgb sr sg sb
 
 def MiniMonth ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui.El
   dim = data.days_in_month ctl.cal_year ctl.cal_month
@@ -94,9 +93,9 @@ def _cal_sidebar ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
   kids.push (MiniMonth ctl th)
   ui.Column spacing=6 pad=10 width=204 has_bg=true bg=th.sidebar children=kids
 
-def _event_pill ev:data.CalendarEvent th:ui_theme.AlmanacTheme -> ui.El
-  col = _cal_color_rgb ev.calendar
-  bg = _cal_soft_bg ev.calendar th.dark
+def _event_pill ev:data.CalendarEvent cals:Array[data.CalendarInfo] th:ui_theme.AlmanacTheme -> ui.El
+  col = _cal_color_rgb ev.calendar cals
+  bg = _cal_soft_bg ev.calendar cals th.dark
   mut t_str = ""
   if ev.all_day
     t_str = "All day"
@@ -151,7 +150,7 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
     mut cell_evs: Array[ui.El] = []
     for ev in occs
       if ev.all_day and ev.start.starts_with d_iso
-        cell_evs.push (_event_pill ev th)
+        cell_evs.push (_event_pill ev ctl.db.calendars th)
     if cell_evs.is_empty
       cell_evs.push (ui.Label " " height=22)
     allday_cols.push (ui.Column spacing=2 flex=1 children=cell_evs)
@@ -176,7 +175,7 @@ def CalTimeGrid ctl:controller.AlmanacController th:ui_theme.AlmanacTheme scroll
       mut ev_cards: Array[ui.El] = []
       for ev in occs
         if (not ev.all_day) and (ev.start.starts_with match_pfx) and (query.event_matches_query ev ctl.search_query)
-          ev_cards.push (_event_pill ev th)
+          ev_cards.push (_event_pill ev ctl.db.calendars th)
       if ev_cards.is_empty
         ev_cards.push (ui.Label " " height=38 action=("event:new_at:${d_iso}T${hr_pfx}:00"))
       row_cells.push (ui.Column spacing=2 flex=1 children=ev_cards)
@@ -276,7 +275,7 @@ def EventDetails ctl:controller.AlmanacController th:ui_theme.AlmanacTheme -> ui
   if eo.is_some
     ev = eo.unwrap
     kids.push (ui.Row spacing=8 height=28 children=[
-      ui.Button " " width=12 height=12 pad=0 radius=6 has_bg=true bg=(_cal_color_rgb ev.calendar),
+      ui.Button " " width=12 height=12 pad=0 radius=6 has_bg=true bg=(_cal_color_rgb ev.calendar ctl.db.calendars),
       ui.Label ev.title size=17 bold=true flex=1 height=22 fg=th.fg,
       ui.Button "@icon:window-close-symbolic" width=26 height=26 pad=4 radius=13 size=12 has_bg=true bg=th.segment has_fg=true fg=th.fg action="sheet:close"
     ])

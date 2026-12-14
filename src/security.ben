@@ -1,6 +1,8 @@
 ## Pure-BenLang Security & Privacy: S/MIME, OpenPGP, Sign-In OTP Codes, Bayes Junk Filter, RFC 8058 Unsubscribe.
 ## Covers almanac/src/{smime,pgp,signin_codes,junk,unsubscribe}.rs
 import data
+import fs
+import process
 import string
 
 ## ── S/MIME detection (smime.rs) ──────────────────────────────────────────────
@@ -320,3 +322,72 @@ def parse_list_unsubscribe headers:String from_email:String -> ListUnsubscribeIn
     mailto_url: mailto_u,
     https_url: https_u
   }
+
+## ── Real OpenPGP / S/MIME Passphrase Verification (pgp.rs / smime.rs) ────────
+
+struct PassphraseVerifyResult
+  ok: bool
+  message: String
+
+def _find_smime_key_file dir:String -> String
+  if not (fs.path_exists dir)
+    return ""
+  entries = fs.list_dir dir
+  for name in entries
+    low = name.to_lower
+    if low.ends_with ".p12" or low.ends_with ".pfx" or low.ends_with ".pem" or low.ends_with ".key"
+      return "$dir/$name"
+  ""
+
+def verify_keyring_passphrase passphrase:String -> PassphraseVerifyResult
+  if passphrase.trim.is_empty
+    return PassphraseVerifyResult { ok: false, message: "Enter your OpenPGP / S/MIME passphrase" }
+
+  ## 1. Check S/MIME private key in ${data_dir}/smime via openssl
+  smime_dir = "${data.data_dir}/smime"
+  smime_file = _find_smime_key_file smime_dir
+  if not smime_file.is_empty
+    pw_tmp = "/tmp/almanac_pw_${time_unix_secs}"
+    _ = fs.write_text pw_tmp "$passphrase\n"
+    _ = process.run_cmd "chmod" ["600", pw_tmp]
+    mut ok_sm = false
+    low = smime_file.to_lower
+    if low.ends_with ".p12" or low.ends_with ".pfx"
+      r = process.run_cmd "openssl" ["pkcs12", "-in", smime_file, "-noout", "-passin", "file:$pw_tmp"]
+      ok_sm = r.is_ok
+    else
+      r = process.run_cmd "openssl" ["pkey", "-in", smime_file, "-noout", "-passin", "file:$pw_tmp"]
+      ok_sm = r.is_ok
+    _ = fs.remove_file pw_tmp
+    if ok_sm
+      return PassphraseVerifyResult { ok: true, message: "S/MIME private key unlocked" }
+    return PassphraseVerifyResult { ok: false, message: "That passphrase isn't right for S/MIME key" }
+
+  ## 2. Check OpenPGP secret keys via gpg
+  gpg_bin = process.which "gpg"
+  if gpg_bin.is_empty
+    return PassphraseVerifyResult { ok: false, message: "No OpenPGP or S/MIME secret key found (gpg not installed)" }
+  sec_res = process.run_cmd gpg_bin ["--batch", "--with-colons", "--list-secret-keys"]
+  sec_out = sec_res.value_or ""
+  if not (sec_out.contains "sec:")
+    return PassphraseVerifyResult { ok: false, message: "No OpenPGP or S/MIME secret key found in keyring" }
+
+  ## Verify passphrase by signing a tiny probe buffer with --pinentry-mode loopback
+  uid = "${time_unix_secs}"
+  pw_tmp = "/tmp/almanac_gpg_pw_$uid"
+  in_tmp = "/tmp/almanac_gpg_in_$uid"
+  _ = fs.write_text pw_tmp passphrase
+  _ = fs.write_text in_tmp "almanac-unlock-probe\n"
+  _ = process.run_cmd "chmod" ["600", pw_tmp]
+  sign_res = process.run_cmd gpg_bin [
+    "--batch", "--no-tty", "--yes",
+    "--pinentry-mode", "loopback",
+    "--passphrase-file", pw_tmp,
+    "--output", "/dev/null",
+    "--detach-sign", in_tmp
+  ]
+  _ = fs.remove_file pw_tmp
+  _ = fs.remove_file in_tmp
+  if sign_res.is_ok
+    return PassphraseVerifyResult { ok: true, message: "OpenPGP keyring unlocked" }
+  PassphraseVerifyResult { ok: false, message: "That passphrase isn't right" }

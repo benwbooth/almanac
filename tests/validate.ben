@@ -250,14 +250,18 @@ def record_case pdb:String suite:String name:String status:String msg:String ctr
   TestCounters { passed: p, failed: f, skipped: s }
 
 def run_suite -> i64
-  proj = "/home/ben/src/almanac-ben"
+  proj = "/home/ben/src/almanac"
   orig = "/home/ben/src/almanac"
-  ben_bin = "/home/ben/.local/bin/ben"
-  app_bin = "$proj/out/almanac_ben"
+  ben_bin = "/home/ben/src/benos/out/ben"
+  app_bin = "$proj/out/almanac"
   pdb = "/home/ben/src/benos/out/progress_db"
   shot_ppm = "/tmp/almanac-ben_benui.ppm"
   ref_ppm_local = "$proj/tests/ref_qt.ppm"
   ref_ppm_tmp = "/tmp/almanac-ben_qt.ppm"
+  iso_dir = "/tmp/almanac_val_data"
+  _ = process.run_cmd "rm" ["-rf", iso_dir]
+  _ = fs.mkdir_p iso_dir
+  env.set_env "ALMANAC_DATA_DIR" iso_dir
 
   print "=== almanac-ben Pure-BenLang Validation Suite ==="
   mut ctr = TestCounters { passed: 0, failed: 0, skipped: 0 }
@@ -275,34 +279,27 @@ def run_suite -> i64
   else
     ctr = record_case pdb "compile" "check_src_main" "fail" (first_line chk_main.out) ctr
 
-  emit_cpp = "/tmp/almanac_ben_emit_test.cpp"
   emit_bin = "/tmp/almanac_ben_emit_test"
-  _ = fs.remove_file emit_cpp
   _ = fs.remove_file emit_bin
-  emit_res = run_sh_capture "cd '$proj' && timeout 10 '$ben_bin' lang emit-cpp src/main.ben '$emit_cpp'"
-  if emit_res.rc == 0 and (fs.path_exists emit_cpp) and (not (emit_res.out.contains ": error:"))
-    gpp_res = run_sh_capture "timeout 15 g++ -std=c++23 -O2 -pthread '$emit_cpp' -ldl -o '$emit_bin'"
-    if gpp_res.rc == 0 and (fs.path_exists emit_bin)
-      ctr = record_case pdb "compile" "native_build_src_main" "pass" "emit-cpp + g++ C++23 build succeeded" ctr
-      compile_status = "pass"
-    else
-      ctr = record_case pdb "compile" "native_build_src_main" "fail" "g++ failed: ${first_line gpp_res.out}" ctr
+  build_res = run_sh_capture "cd '$proj' && mkdir -p .ben-cache/src && timeout 120 '$ben_bin' lang build src/main.ben -o '$emit_bin'"
+  if build_res.rc == 0 and (fs.path_exists emit_bin)
+    ctr = record_case pdb "compile" "native_build_src_main" "pass" "ben lang build succeeded" ctr
+    compile_status = "pass"
   else
-    ctr = record_case pdb "compile" "native_build_src_main" "fail" "emit-cpp failed (no output): ${first_line emit_res.out}" ctr
-  _ = fs.remove_file emit_cpp
+    ctr = record_case pdb "compile" "native_build_src_main" "fail" "ben lang build failed: ${first_line build_res.out}" ctr
   _ = fs.remove_file emit_bin
 
-  chk_ported = run_sh_capture "cd '$proj' && timeout 10 '$ben_bin' lang check ported/src/main.ben"
-  if chk_ported.rc == 0 and (chk_ported.out.contains "ok:") and (not (chk_ported.out.contains "error["))
-    ctr = record_case pdb "compile" "check_ported_main" "pass" (first_line chk_ported.out) ctr
+  chk_ui = run_sh_capture "cd '$proj' && timeout 10 '$ben_bin' lang check src/ui_main_window.ben"
+  if chk_ui.rc == 0 and (chk_ui.out.contains "ok:") and (not (chk_ui.out.contains "error["))
+    ctr = record_case pdb "compile" "check_ui_main_window" "pass" (first_line chk_ui.out) ctr
   else
-    ctr = record_case pdb "compile" "check_ported_main" "fail" (first_line chk_ported.out) ctr
+    ctr = record_case pdb "compile" "check_ui_main_window" "fail" (first_line chk_ui.out) ctr
 
   has_prebuilt = fs.path_exists app_bin
   if has_prebuilt
-    ctr = record_case pdb "compile" "prebuilt_binary_exists" "pass" "prebuilt out/almanac_ben present" ctr
+    ctr = record_case pdb "compile" "prebuilt_binary_exists" "pass" "prebuilt out/almanac present" ctr
   else
-    ctr = record_case pdb "compile" "prebuilt_binary_exists" "fail" "out/almanac_ben missing" ctr
+    ctr = record_case pdb "compile" "prebuilt_binary_exists" "fail" "out/almanac missing" ctr
 
   ## 2. CLI Surface
   mut cli_status = "fail"
@@ -391,13 +388,13 @@ def run_suite -> i64
     free_byte_buf ppm.buf
 
     ## Check multi-view QML parity (WelcomeGuide vs Mail/Calendar/Contacts/Settings/Compose)
-    mw_txt = (fs.read_text "$proj/src/ui/main_window.ben") ?? ""
+    mw_txt = (fs.read_text "$proj/src/ui_main_window.ben") ?? ""
     if (mw_txt.contains "MailView") and (mw_txt.contains "CalendarView") and (mw_txt.contains "ContactsView")
       ctr = record_case pdb "ui" "benui_multi_view_parity" "pass" "Mail/Calendar/Contacts views wired" ctr
       if ui_status == "partial"
         ui_status = "pass"
     else
-      ctr = record_case pdb "ui" "benui_multi_view_parity" "fail" "only WelcomeGuide ported in src/ui/main_window.ben; 67 QML views (Mail/Calendar/Contacts/Compose/Settings) missing or uncompiled" ctr
+      ctr = record_case pdb "ui" "benui_multi_view_parity" "fail" "missing multi-view wiring in src/ui_main_window.ben" ctr
   else
     ctr = record_case pdb "ui" "ui_skipped_no_binary" "skip" "no executable binary available" ctr
 
@@ -437,7 +434,10 @@ def run_suite -> i64
   _ = process.run_cmd pdb ["add-gap", "almanac-ben", "stdlib", "medium", "CLI surface from almanac/src/cli.rs (--events FROM TO JSON, --compose mailto:, --open-event, --help, --version) is not wired in src/main.ben"]
   _ = process.run_cmd pdb ["add-gap", "almanac-ben", "native_lib", "medium", "Missing native/stdlib replacements for imap, lettre/SMTP, rustls, openssl S/MIME, chrono-tz, syntect, pulldown-cmark, harper-core, keyring, and zbus"]
 
+  _ = process.run_cmd "rm" ["-rf", iso_dir]
   print "=== Summary: passed=${ctr.passed} failed=${ctr.failed} skipped=${ctr.skipped} ==="
+  if ctr.failed > 0
+    return 1
   0
 
 exit (run_suite)

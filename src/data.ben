@@ -3,6 +3,7 @@ import dirs
 import env
 import fs
 import json
+import sqlite
 import string
 
 struct AccountProvider
@@ -981,7 +982,117 @@ def save_db_json db:AlmanacDb -> ()
   save_settings_json db.settings
   ()
 
-## Loads persisted user settings and full database from settings.json and data.json.
+def _infer_folder_kind fid:String -> String
+  low = fid.to_lower
+  if low.ends_with "/inbox" or low == "inbox"
+    return "inbox"
+  if low.ends_with "/drafts" or low == "drafts"
+    return "drafts"
+  if low.ends_with "/sent" or low == "sent"
+    return "sent"
+  if low.ends_with "/junk" or low.ends_with "/spam" or low == "junk"
+    return "junk"
+  if low.ends_with "/trash" or low.ends_with "/bin" or low == "trash"
+    return "trash"
+  if low.ends_with "/archive" or low.ends_with "/all mail" or low == "archive"
+    return "archive"
+  "other"
+
+def _fmt_ts_label ts:i64 -> String
+  if ts <= 0
+    return ""
+  dp = civil_from_days (ts / 86400)
+  mn = month_name dp.month
+  mut sh = mn
+  if mn.length > 3
+    sh = mn[0:3]
+  "$sh ${dp.day}"
+
+def _has_folder db:AlmanacDb fid:String -> bool
+  for f in db.folders
+    if f.id == fid
+      return true
+  false
+
+def _has_msg_id db:AlmanacDb mid:i64 -> bool
+  for m in db.messages
+    if m.id == mid
+      return true
+  false
+
+def _load_mail_sqlite inout db:AlmanacDb -> ()
+  mp = "${data_dir}/mail.sqlite"
+  if not (fs.path_exists mp)
+    return ()
+  mut sdb = sqlite.open mp
+  if not (sqlite.is_open sdb)
+    return ()
+  ## Keep next_id ahead of SQLite message IDs
+  max_rows = sqlite.query sdb "SELECT COALESCE(MAX(id), 0) FROM messages;"
+  if (not max_rows.is_empty) and (not max_rows[0].is_empty)
+    mx = string.parse_i64 max_rows[0][0] 0
+    if mx >= db.next_id
+      db.next_id = mx + 1
+  ## Load distinct folders from mail.sqlite
+  f_rows = sqlite.query sdb "SELECT DISTINCT folder FROM messages WHERE folder != '' LIMIT 200;"
+  for row in f_rows
+    if not row.is_empty
+      fid = row[0].trim
+      if (not fid.is_empty) and (not (_has_folder db fid))
+        mut acct = "local"
+        mut fname = fid
+        sl = fid.find "/" ?? -1
+        if sl > 0
+          acct = fid[0:sl]
+          fname = fid[(sl + 1):]
+        db.folders.push (MailFolder {
+          id: fid,
+          account: acct,
+          name: fname,
+          kind: _infer_folder_kind fid
+        })
+  ## Load flag_colors map if table exists
+  fc_rows = sqlite.query sdb "SELECT id, color FROM flag_colors LIMIT 2000;"
+  ## Load up to 500 most recent messages without corrupting TSV parsing on tabs/newlines
+  sql = "SELECT id, replace(replace(replace(COALESCE(folder,''), char(9), ' '), char(13), ''), char(10), ' '), replace(replace(replace(COALESCE(from_name,''), char(9), ' '), char(13), ''), char(10), ' '), replace(replace(replace(COALESCE(from_email,''), char(9), ' '), char(13), ''), char(10), ' '), replace(replace(replace(COALESCE(to_addr,''), char(9), ' '), char(13), ''), char(10), ' '), replace(replace(replace(COALESCE(cc,''), char(9), ' '), char(13), ''), char(10), ' '), replace(replace(replace(COALESCE(subject,''), char(9), ' '), char(13), ''), char(10), ' '), replace(replace(replace(substr(COALESCE(body,''), 1, 4000), char(9), ' '), char(13), ''), char(10), '\\n'), replace(replace(replace(substr(COALESCE(html,''), 1, 8000), char(9), ' '), char(13), ''), char(10), '\\n'), COALESCE(date, 0), COALESCE(read, 0), COALESCE(flagged, 0), replace(replace(COALESCE(attachments, '[]'), char(9), ' '), char(10), ' '), replace(replace(replace(COALESCE(invite,''), char(9), ' '), char(13), ''), char(10), ' ') FROM messages ORDER BY date DESC LIMIT 500;"
+  m_rows = sqlite.query sdb sql
+  for row in m_rows
+    if row.length >= 14
+      mid = string.parse_i64 row[0] 0
+      if mid > 0 and (not (_has_msg_id db mid))
+        dts = string.parse_i64 row[9] 0
+        mut fcol: i64 = 0
+        for fcr in fc_rows
+          if fcr.length >= 2 and (string.parse_i64 fcr[0] 0) == mid
+            fcol = string.parse_i64 fcr[1] 0
+            break
+        mut atts: Array[String] = []
+        if row[12].starts_with "["
+          atts = _json_str_array row[12]
+        body_txt = string.replace row[7] "\\n" "\n"
+        html_txt = string.replace row[8] "\\n" "\n"
+        db.messages.push (MailMessage {
+          id: mid,
+          folder: row[1],
+          from_name: row[2],
+          from_email: row[3],
+          to: row[4],
+          cc: row[5],
+          subject: row[6],
+          body: body_txt,
+          html: html_txt,
+          date_ts: dts,
+          date_label: _fmt_ts_label dts,
+          is_read: (string.parse_i64 row[10] 0) != 0,
+          flagged: (string.parse_i64 row[11] 0) != 0,
+          flag_color: fcol,
+          attachments: atts,
+          invite: row[13]
+        })
+  sqlite.close sdb
+  ()
+
+## Loads persisted user settings and full database from settings.json, data.json, and mail.sqlite.
 def load_saved_db -> AlmanacDb
   mut db = empty_db
   sp = "${data_dir}/settings.json"
@@ -1178,6 +1289,7 @@ def load_saved_db -> AlmanacDb
               g: (o.get "g").as_i64 ?? 128,
               b: (o.get "b").as_i64 ?? 246
             })
+  _load_mail_sqlite db
   db
 
 def save_settings_json s:AlmanacSettings -> ()

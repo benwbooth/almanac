@@ -3,7 +3,12 @@
 ## + BenUI desktop window (WelcomeGuide, MailView, CalendarView, ContactsView, ComposeSheet, SettingsDialog).
 import cli
 import controller
+import data
 import env
+import fs
+import process
+import protocols
+import sqlite
 import ui
 import ui_main_window
 
@@ -28,7 +33,40 @@ def _click_action inout ctl:controller.AlmanacController tree:ui.UiTree target_a
   controller.ctl_dispatch ctl hit
   true
 
+def _clamp_mail_scrolls tree:ui.UiTree sidebar_shown:bool cur_sb:i64 cur_list:i64 cur_reader:i64 -> Array[i64]
+  mut vals: Array[i64] = []
+  for n in tree.nodes
+    if n.kind == "scroll"
+      vals.push n.value
+  mut sb = cur_sb
+  mut lst = cur_list
+  mut rdr = cur_reader
+  if sidebar_shown
+    if vals.length >= 1
+      sb = vals[0]
+    if vals.length >= 2
+      lst = vals[1]
+    if vals.length >= 3
+      rdr = vals[2]
+  else
+    if vals.length >= 1
+      lst = vals[0]
+    if vals.length >= 2
+      rdr = vals[1]
+  [sb, lst, rdr]
+
+def _tree_has_text tree:ui.UiTree needle:String -> bool
+  for n in tree.nodes
+    if n.text.contains needle
+      return true
+  false
+
 def run_interactive_ui_test -> i64
+  ## Isolate ALMANAC_DATA_DIR so --ui-test never reads or mutates ~/.local/share/almanac
+  tmp_dir = "/tmp/almanac_ui_test_${time_unix_secs}"
+  _ = fs.mkdir_p tmp_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  env.set_env "ALMANAC_GOOGLE_CLIENT_ID" ""
   mut ok_all = true
   mut ctl = controller.almanac_controller_new
 
@@ -279,23 +317,104 @@ def run_interactive_ui_test -> i64
     print "UI_FAIL threads_remote_images_and_dynamic_vip"
     ok_all = false
 
-  ## 10. GoogleWizard, Outbox, Passphrase, CloudStorage, ActivityPanel sheets
+  ## 10. GoogleWizard (real OAuth client check + PKCE + Enter), Passphrase (masked + real verify + Enter), CloudStorage, Outbox/Activity dims
+  accts_before_gw = ctl.db.accounts.length
   controller.ctl_dispatch ctl "add:google"
   ctl.signin_email = "parity@gmail.com"
   t_gw = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
-  ok_gw = _click_action ctl t_gw "google:signin"
+  ok_gw_no_cid = (_click_action ctl t_gw "google:signin") and ctl.toast_error and ctl.db.accounts.length == accts_before_gw
+  ## With ALMANAC_GOOGLE_CLIENT_ID set, Enter (kc==28) submits google_wizard and generates full PKCE URL
+  env.set_env "ALMANAC_GOOGLE_CLIENT_ID" "test-client-id.apps.googleusercontent.com"
+  pkce_url = protocols.oauth_authorize_url "google" "parity@gmail.com"
+  ok_pkce = (pkce_url.contains "client_id=test-client-id") and (pkce_url.contains "redirect_uri=") and (pkce_url.contains "code_challenge=") and (pkce_url.contains "code_challenge_method=S256")
+  ok_gw_enter = (controller.ctl_handle_key ctl 28 "") and (not ctl.toast_error) and ctl.active_sheet.is_empty
+  env.set_env "ALMANAC_GOOGLE_CLIENT_ID" ""
+
+  ## Passphrase: input masked in UI, Enter submits, rejects when no PGP/S/MIME key exists
   controller.ctl_dispatch ctl "sheet:open:passphrase"
-  ctl.passphrase_input = "secret"
+  ctl.passphrase_input = "secret123"
   t_pp = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
-  ok_pp = _click_action ctl t_pp "passphrase:unlock"
+  ok_pp_masked = (not (_tree_has_text t_pp "secret123")) and (_tree_has_text t_pp "•••••••••")
+  ok_pp_enter = (controller.ctl_handle_key ctl 28 "") and (not ctl.passphrase_unlocked) and ctl.toast_error
+  controller.ctl_dispatch ctl "sheet:close"
+
+  ## CloudStorage select
   controller.ctl_dispatch ctl "sheet:open:cloud"
   t_cl = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
   ok_cl = _click_action ctl t_cl "cloud:select:Dropbox"
   controller.ctl_dispatch ctl "sheet:close"
-  if ok_gw and ok_pp and ctl.passphrase_unlocked and ok_cl and ctl.db.cloud_provider == "Dropbox"
+
+  if ok_gw_no_cid and ok_pkce and ok_gw_enter and ok_pp_masked and ok_pp_enter and ok_cl and ctl.db.cloud_provider == "Dropbox"
     print "UI_PASS google_passphrase_cloud_sheets"
   else
     print "UI_FAIL google_passphrase_cloud_sheets"
+    ok_all = false
+
+  ## 11. Attachment open does not fabricate placeholder file if absent
+  controller.ctl_dispatch ctl "att:open:nonexistent_doc.pdf"
+  ok_att = ctl.toast_error and (not (fs.path_exists "$tmp_dir/attachments/nonexistent_doc.pdf"))
+  if ok_att
+    print "UI_PASS attachment_no_fake_placeholder"
+  else
+    print "UI_FAIL attachment_no_fake_placeholder"
+    ok_all = false
+
+  ## 12. Contact notes rendered in detail pane
+  controller.ctl_dispatch ctl "nav:contacts"
+  controller.ctl_dispatch ctl "contact:new"
+  ctl.edit_contact_first = "Nora"
+  ctl.edit_contact_last = "Vance"
+  ctl.edit_contact_email = "nora@example.org"
+  ctl.edit_contact_notes = "Prefers morning meetings"
+  controller.ctl_dispatch ctl "contact:save"
+  t_cnote = ui_main_window.qml_almanac_window ctl 1120 700 0 0 0
+  if _tree_has_text t_cnote "Prefers morning meetings"
+    print "UI_PASS contact_notes_rendered"
+  else
+    print "UI_FAIL contact_notes_rendered"
+    ok_all = false
+
+  ## 13. Mail scroll clamping bounds sidebar, list, and reader
+  controller.ctl_dispatch ctl "nav:mail"
+  t_sc = ui_main_window.qml_almanac_window ctl 1120 700 99999 99999 99999
+  cl_sc = _clamp_mail_scrolls t_sc ctl.sidebar_shown 99999 99999 99999
+  if cl_sc[0] < 99999 and cl_sc[1] < 99999 and cl_sc[2] < 99999
+    print "UI_PASS mail_scroll_clamped"
+  else
+    print "UI_FAIL mail_scroll_clamped"
+    ok_all = false
+
+  ## 14. apply_cli_options (--open, --compose) preserves persisted user data (does not wipe with sample)
+  mut ctl2 = controller.almanac_controller_new
+  n_msgs_saved = ctl2.db.messages.length
+  opts_open = cli.parse_and_run_cli ["almanac", "--open", "mail"]
+  controller.apply_cli_options ctl2 opts_open
+  ok_no_wipe = (not ctl2.db.is_sample) and ctl2.db.messages.length == n_msgs_saved and n_msgs_saved > 0
+  if ok_no_wipe
+    print "UI_PASS cli_open_preserves_user_data"
+  else
+    print "UI_FAIL cli_open_preserves_user_data"
+    ok_all = false
+
+  ## 15. mail.sqlite reading via native sqlite module
+  sql_dir = "/tmp/almanac_sql_test_${time_unix_secs}"
+  _ = fs.mkdir_p sql_dir
+  mut sdb = sqlite.open "$sql_dir/mail.sqlite"
+  _ = sqlite.exec sdb "CREATE TABLE messages(id INTEGER PRIMARY KEY, folder TEXT, from_name TEXT, from_email TEXT, to_addr TEXT, cc TEXT, subject TEXT, body TEXT, html TEXT, date INTEGER, read INTEGER, flagged INTEGER, attachments TEXT, invite TEXT);"
+  _ = sqlite.exec sdb "INSERT INTO messages VALUES(777, 'imap/INBOX', 'Ada Lovelace', 'ada@analytical.org', 'me@local', '', 'Engine Notes', 'Line1\nLine2', '', 1734000000, 0, 1, '[]', '');"
+  sqlite.close sdb
+  env.set_env "ALMANAC_DATA_DIR" sql_dir
+  db_sq = data.load_saved_db
+  mut ok_sq = false
+  for m in db_sq.messages
+    if m.id == 777 and m.subject == "Engine Notes" and m.from_email == "ada@analytical.org" and m.flagged
+      ok_sq = true
+  _ = process.run_cmd "rm" ["-rf", sql_dir]
+  _ = process.run_cmd "rm" ["-rf", tmp_dir]
+  if ok_sq
+    print "UI_PASS mail_sqlite_loaded"
+  else
+    print "UI_FAIL mail_sqlite_loaded"
     ok_all = false
 
   if ok_all
@@ -319,7 +438,7 @@ def run_almanac -> i64
   ## Support BENUI_SECTION / BENUI_MENU / BENUI_SHEET env overrides for testing views
   dbg_sec = env.get_env_or "BENUI_SECTION" ""
   if not dbg_sec.is_empty
-    if dbg_sec != "welcome" and not ctl.db.is_sample
+    if dbg_sec != "welcome" and (not (controller.has_user_data ctl.db)) and (not ctl.db.is_sample)
       controller.load_sample_into ctl
     ctl.section = dbg_sec
   dbg_menu = env.get_env_or "BENUI_MENU" ""
@@ -387,6 +506,11 @@ def run_almanac -> i64
             scroll_cal = clamped
           elif ctl.section == "contacts"
             scroll_contacts = clamped
+          else
+            msc = _clamp_mail_scrolls tree ctl.sidebar_shown scroll_mail_sidebar scroll_mail_list scroll_mail_reader
+            scroll_mail_sidebar = msc[0]
+            scroll_mail_list = msc[1]
+            scroll_mail_reader = msc[2]
         ui.render_tree_hovered canvas tree hovered
         _ = ui.window_present canvas
         dirty = false

@@ -1,6 +1,12 @@
 ## Pure-BenLang Mail Protocols, Auto-Discovery, OAuth2, IMAP/POP3/EWS, and Cloud/MailDrop helpers.
 ## Covers almanac/src/{live,imap_pipe,ews,pop,discover,oauth,autoreg,browser,cloud,cloudfiles}.rs
+import data
+import encoding
+import env
+import fs
 import json
+import net
+import process
 import string
 
 struct ServerConfig
@@ -156,6 +162,106 @@ def provider_for_mx raw_mx:String -> String
     return "yahoo.com"
   ""
 
+def _http_get url:String -> String
+  res = process.run_cmd "curl" ["-fsSL", "--max-time", "4", url]
+  if res.is_ok
+    return res.value_or ""
+  ""
+
+def _url_encode s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    is_safe = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95 or b == 46 or b == 126
+    if is_safe
+      out += str_from_byte b
+    else
+      hi = (b >> 4) & 15
+      lo = b & 15
+      hex = "0123456789ABCDEF"
+      out += "%"
+      out += str_from_byte (str_byte_at hex hi)
+      out += str_from_byte (str_byte_at hex lo)
+    i += 1
+  out
+
+def _mx_hosts_doh domain:String -> Array[String]
+  mut hosts: Array[String] = []
+  body = _http_get "https://dns.google/resolve?name=${_url_encode domain}&type=MX"
+  if body.is_empty
+    return hosts
+  ## Extract MX exchange hostnames from DoH JSON Answer[].data ("10 aspmx.l.google.com.")
+  mut pos: i64 = 0
+  while pos < body.length
+    sub = body[pos:]
+    idx = sub.find "\"data\":" ?? -1
+    if idx < 0
+      break
+    start = pos + idx + 7
+    if start >= body.length
+      break
+    q1 = body[start:].find "\"" ?? -1
+    if q1 < 0
+      break
+    v_start = start + q1 + 1
+    q2 = body[v_start:].find "\"" ?? -1
+    if q2 < 0
+      break
+    val = body[v_start:(v_start + q2)].trim
+    parts = val.split " "
+    if parts.length >= 2
+      mut h = parts[parts.length - 1].trim.to_lower
+      if h.ends_with "."
+        h = h[0:(h.length - 1)]
+      if not h.is_empty
+        hosts.push h
+    pos = v_start + q2 + 1
+  hosts
+
+## Live ISPDB / autoconfig + MX DoH discovery (mirrors almanac/src/discover.rs).
+def discover_for_email_live email:String -> ServerConfig
+  p = preset_for_email email
+  if p.ok
+    return p
+  dom = _email_domain email
+  if dom.is_empty or (not (dom.contains "."))
+    return empty_server_config email
+  urls = [
+    "https://autoconfig.${dom}/mail/config-v1.1.xml",
+    "https://${dom}/.well-known/autoconfig/mail/config-v1.1.xml",
+    "https://autoconfig.thunderbird.net/v1.1/${dom}"
+  ]
+  descs = ["provider autoconfig", "provider well-known autoconfig", "Mozilla ISPDB"]
+  mut ui_idx: i64 = 0
+  while ui_idx < urls.length
+    xml = _http_get urls[ui_idx]
+    if not xml.is_empty
+      mut cfg = parse_autoconfig_xml xml email
+      if cfg.ok
+        cfg.source_desc = descs[ui_idx]
+        return cfg
+    ui_idx += 1
+  mxs = _mx_hosts_doh dom
+  for mx in mxs
+    prov = provider_for_mx mx
+    if not prov.is_empty
+      mut cfg = preset_for_email "x@${prov}"
+      cfg.email = email
+      cfg.username = email
+      cfg.source_desc = "MX ($mx)"
+      return cfg
+    m_parts = mx.split "."
+    if m_parts.length >= 2
+      hdom = "${m_parts[m_parts.length - 2]}.${m_parts[m_parts.length - 1]}"
+      xml2 = _http_get "https://autoconfig.thunderbird.net/v1.1/${hdom}"
+      if not xml2.is_empty
+        mut cfg2 = parse_autoconfig_xml xml2 email
+        if cfg2.ok
+          cfg2.source_desc = "MX ISPDB ($mx)"
+          return cfg2
+  empty_server_config email
+
 def discover_for_email email:String -> ServerConfig
   p = preset_for_email email
   if p.ok
@@ -176,7 +282,80 @@ def discover_for_email email:String -> ServerConfig
     source_desc: "domain convention"
   }
 
-## ── OAuth2 & XOAUTH2 ─────────────────────────────────────────────────────────
+## ── OAuth2 & XOAUTH2 (mirrors almanac/src/oauth.rs) ──────────────────────────
+
+struct OAuthClient
+  client_id: String
+  client_secret: String
+
+def load_oauth_client provider:String -> OAuthClient
+  up = provider.to_upper
+  env_id = env.get_env_or "ALMANAC_${up}_CLIENT_ID" ""
+  if not env_id.trim.is_empty
+    env_sec = env.get_env_or "ALMANAC_${up}_CLIENT_SECRET" ""
+    return OAuthClient { client_id: env_id.trim, client_secret: env_sec.trim }
+  cfg_path = "${data.data_dir}/oauth-clients.json"
+  if fs.path_exists cfg_path
+    raw = (fs.read_text cfg_path) ?? ""
+    if not raw.trim.is_empty
+      root = json.parse raw
+      pnode = root.get provider
+      cid = (pnode.get "client_id").as_str ?? ""
+      if not cid.trim.is_empty
+        csec = (pnode.get "client_secret").as_str ?? ""
+        return OAuthClient { client_id: cid.trim, client_secret: csec.trim }
+  OAuthClient { client_id: "", client_secret: "" }
+
+def _hex_nibble c:i64 -> i64
+  if c >= 48 and c <= 57
+    return c - 48
+  if c >= 97 and c <= 102
+    return c - 97 + 10
+  if c >= 65 and c <= 70
+    return c - 65 + 10
+  0
+
+def _hex_to_bytes h:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i + 1 < h.length
+    hi = _hex_nibble (str_byte_at h i)
+    lo = _hex_nibble (str_byte_at h (i + 1))
+    out += str_from_byte ((hi << 4) | lo)
+    i += 2
+  out
+
+def _b64url_nopad s:String -> String
+  b64 = encoding.base64_encode s
+  mut out = string.replace b64 "+" "-"
+  out = string.replace out "/" "_"
+  string.replace out "=" ""
+
+def random_token -> String
+  r = process.run_cmd "openssl" ["rand", "-hex", "24"]
+  if r.is_ok
+    v = (r.value_or "").trim
+    if not v.is_empty
+      return v
+  encoding.sha256_hex "almanac-nonce-${time_unix_secs}"
+
+def pkce_verifier -> String
+  random_token
+
+def pkce_challenge verifier:String -> String
+  digest_hex = encoding.sha256_hex verifier
+  raw_bytes = _hex_to_bytes digest_hex
+  _b64url_nopad raw_bytes
+
+## Binds a loopback OAuth2 callback listener on 127.0.0.1 and returns [fd, port] (or [-1, 0]).
+def oauth_bind_callback_port -> Array[i64]
+  mut port: i64 = 48210
+  while port < 48260
+    r = net.net_listen "127.0.0.1" port
+    if r.is_ok
+      return [r.value_or (-1), port]
+    port += 1
+  [-1, 0]
 
 def oauth_scopes provider:String resource:String -> String
   if provider == "google"
@@ -189,7 +368,7 @@ def oauth_scopes provider:String resource:String -> String
     return "mail-w sdct-w"
   ""
 
-def oauth_authorize_url provider:String email:String -> String
+def oauth_authorize_url_pkce provider:String email:String client_id:String redirect_uri:String challenge:String state:String -> String
   mut base = "https://accounts.google.com/o/oauth2/v2/auth"
   if provider == "outlook"
     base = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
@@ -197,8 +376,45 @@ def oauth_authorize_url provider:String email:String -> String
     base = "https://api.login.yahoo.com/oauth2/request_auth"
   elif provider == "aol"
     base = "https://api.login.aol.com/oauth2/request_auth"
-  sc = string.replace (oauth_scopes provider "mail") " " "%20"
-  "${base}?response_type=code&scope=${sc}&login_hint=${email}&code_challenge_method=S256"
+  sc = _url_encode (oauth_scopes provider "mail")
+  cid = _url_encode client_id
+  ruri = _url_encode redirect_uri
+  lh = _url_encode email
+  st = _url_encode state
+  "${base}?client_id=${cid}&redirect_uri=${ruri}&response_type=code&scope=${sc}&code_challenge=${challenge}&code_challenge_method=S256&state=${st}&access_type=offline&prompt=consent&login_hint=${lh}"
+
+def oauth_authorize_url provider:String email:String -> String
+  cli = load_oauth_client provider
+  ver = pkce_verifier
+  chal = pkce_challenge ver
+  st = random_token
+  oauth_authorize_url_pkce provider email cli.client_id "http://127.0.0.1:48210/callback" chal st
+
+struct SyncResult
+  ok: bool
+  status: String
+  error: String
+
+## Live IMAP / CalDAV / CardDAV reachability & sync probe for configured network accounts.
+def sync_account_live email:String provider:String source:String -> SyncResult
+  if source == "local" or source == "sample" or email.is_empty
+    return SyncResult { ok: true, status: "Local mailbox synced", error: "" }
+  cfg = preset_for_email email
+  mut host = cfg.imap_host
+  mut port = cfg.imap_port
+  if not cfg.ok
+    dom = _email_domain email
+    if dom.is_empty
+      return SyncResult { ok: false, status: "Invalid email", error: "No mail domain for $email" }
+    host = "imap.$dom"
+    port = 993
+  ## Probe TLS IMAP endpoint via curl (safe argv, no shell)
+  imap_url = "imaps://${host}:${port}/INBOX"
+  res = process.run_cmd "curl" ["--silent", "--show-error", "--max-time", "5", "--request", "CAPABILITY", imap_url]
+  if res.is_ok
+    return SyncResult { ok: true, status: "Synced ($host)", error: "" }
+  ## If curl returned exit code (e.g. 67 auth required vs 6/7/28 network unreachable), report accurately
+  SyncResult { ok: false, status: "Auth / network required ($host)", error: "IMAP sync requires valid credentials or network access to ${host}:${port}" }
 
 def oauth_providers_json -> String
   json.arr [
