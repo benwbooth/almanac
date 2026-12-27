@@ -1,0 +1,344 @@
+## BenUI runtime bridge for the generated Almanac QML components.
+import env
+import fs
+import json
+import datetime
+import lib
+import store
+from store import Store
+import Main
+import MailView
+import CalendarView
+import ContactsView
+import Theme
+import ui
+import wayland
+import WebBackend
+import qml_store as QmlStore
+import almanac_dbusmenu
+
+static mut UI_INIT: bool = false
+static mut SYNC_REV: i32 = -2147483647
+
+def _is_shot_mode -> bool
+  (lib.screenshot_path.is_some) or (not (env.get "BENUI_SCREENSHOT" ?? "").is_empty)
+
+def _snap st:Store -> json.Json
+  mut o = json.empty_obj
+  o.set "revision" (json.from_i64 (st.revision as i64))
+  o.set "busy" (json.from_bool st.busy)
+  o.set "loading" (json.from_bool st.loading)
+  o.set "progressTotal" (json.from_i64 (st.progress_total as i64))
+  o.set "progressDone" (json.from_i64 (st.progress_done as i64))
+  o.set "statusText" (json.from_str st.status_text)
+  o.set "registering" (json.from_str st.registering)
+  o.set "theme" (json.from_str st.theme)
+  o.set "accountsService" (json.from_bool st.accounts_service)
+  o.set "accountsFallback" (json.from_str st.accounts_fallback)
+  o.set "accountsGone" (json.from_str st.accounts_gone)
+  o.set "pgpStatusJson" (json.from_str st.pgp_status_json)
+  o.set "mailUndoText" (json.from_str st.mail_undo_text)
+  o.set "listJson" (json.from_str st.list_json)
+  o.set "onboarded" (json.from_bool st.onboarded)
+  o.set "signingIn" (json.from_str st.signing_in)
+  o.set "cloudUploadsJson" (json.from_str st.cloud_uploads_json)
+  o.set "attachmentsReady" (json.from_str st.attachments_ready)
+  o.set "screenshotPath" (json.from_str st.screenshot_path)
+  o.set "windowJson" (json.from_str st.window_json)
+  o.set "spelling" (json.from_str st.spelling)
+  o.set "signatureJson" (json.from_str st.signature_json)
+  o.set "serverSearching" (json.from_bool st.server_searching)
+  o.set "pageJson" (json.from_str st.page_json)
+  o.set "openRequest" (json.from_str st.open_request)
+  o.set "mailCheckDone" (json.from_str st.mail_check_done)
+  o.set "junkJson" (json.from_str st.junk_json)
+  o.set "junkSuspectsJson" (json.from_str st.junk_suspects_json)
+  o.set "imageStatsJson" (json.from_str st.image_stats_json)
+  o.set "googleProject" (json.from_str st.google_project)
+  o.set "discovered" (json.from_str st.discovered)
+  o.set "decryptedJson" (json.from_str st.decrypted_json)
+  o.set "alertsJson" (json.from_str st.alerts_json)
+  o.set "undoId" (json.from_i64 st.undo_id)
+  o.set "startSection" (json.from_i64 (st.start_section as i64))
+  o.set "startPanel" (json.from_str st.start_panel)
+  o.set "openUrl" (json.from_str st.open_url)
+  o.set "newMail" (json.from_i64 (st.new_mail as i64))
+  o.set "settings" (json.from_str st.settings)
+  o
+
+def _first_row_id page:json.Json -> i64
+  rows = page.get "rows"
+  if rows.length > 0
+    return (rows.at 0).get "id"
+  -1
+
+def _init_ui st:Store inout props:Main.MainProps -> ()
+  prefs = (json.try_parse st.settings) ?? json.empty_obj
+  props.mailView.sidebarShown = true
+  props.mailView.selection = "kind:inbox"
+  props.mailView.selectionName = "Inbox"
+  props.mailView.searchedIn = "kind:inbox"
+  props.mailView.query = ""
+  props.mailView.unreadOnly = false
+  props.mailView.threaded = (prefs.get "conversations").is_truthy
+  props.mailView.formatted = (prefs.get "show_formatted").is_truthy
+  props.mailView.textZoom = 1.0
+  props.mailView.selectedId = json.from_i64 (-1)
+  props.mailView.selectedIds = json.empty_arr
+  props.mailView.limit = 300
+  props.mailView.keepId = json.from_i64 (-1)
+  props.mailView.sortBy = if (prefs.get "sort_by").is_truthy then (prefs.get "sort_by").to_str else "date"
+  props.mailView.sortAscending = (prefs.get "sort_ascending").is_truthy
+  props.calendarView.sidebarShown = true
+  props.calendarView.search = ""
+  props.calendarView.searchActive = false
+  props.calendarView.view = if (prefs.get "calendar_view").is_truthy then (prefs.get "calendar_view").to_str else "week"
+  props.calendarView.keptSideW = 0.0
+  now_s = "${datetime.now_utc.timestamp_millis}"
+  props.calendarView.cursor = now_s
+  props.calendarView.today = now_s
+  props.contactsView.sidebarShown = true
+  props.contactsView.query = ""
+  props.contactsView.group = ""
+  props.contactsView.selectedId = json.from_i64 (-1)
+  props.contactsView.editing = false
+  props.contactsView.draft = json.null_val
+  UI_INIT = true
+
+pub def sync_from_store st:Store inout props:Main.MainProps -> ()
+  if (_is_shot_mode ()) and lib.theme_arg.is_none
+    Theme.set_mode "light"
+  elif not st.theme.is_empty
+    Theme.set_mode st.theme
+  QmlStore.set_store st
+  if not UI_INIT
+    _init_ui st props
+  props.store = _snap st
+  props.section = st.start_section as i64
+  if props.section < 0 or props.section > 2
+    props.section = 0
+  # Pick defaults for selected rows when none is chosen yet.
+  if props.mailView.selectedId.to_i64 < 0
+    page_j = (json.try_parse (st.message_page props.mailView.selection props.mailView.query props.mailView.threaded props.mailView.sortBy props.mailView.sortAscending props.mailView.unreadOnly (-1) 300)) ?? json.empty_obj
+    rid = _first_row_id page_j
+    if rid >= 0
+      props.mailView.selectedId = json.from_i64 rid
+  if props.contactsView.selectedId.to_i64 < 0
+    clist = (json.try_parse (st.contacts props.contactsView.group props.contactsView.query)) ?? json.empty_arr
+    if clist.length > 0
+      props.contactsView.selectedId = (clist.at 0).get "id"
+  if props.mailView.selectionName.is_empty
+    props.mailView.selectionName = "Inbox"
+
+def _render_frame st:Store props:Main.MainProps win_w:i64 win_h:i64 hovered:String -> (i64, ui.UiTree)
+  mut p = props
+  QmlStore.set_store st
+  p.width = win_w
+  p.height = win_h
+  p.visible = true
+  root_el = Main.render_Main p
+  ben_theme = ui.breeze_theme
+  tree = ui.build_themed root_el ben_theme win_w win_h
+  c = ui.canvas_new win_w win_h
+  ui.render_tree_hovered c tree hovered
+  (c, tree)
+
+pub def save_screenshot st:Store props:Main.MainProps path:String -> bool
+  mut p = props
+  sync_from_store st p
+  fr = _render_frame st p 1280 800 ""
+  WebBackend.wait_current 8000
+  ui.canvas_free fr.0
+  fr2 = _render_frame st p 1280 800 ""
+  ok = if path.ends_with ".ppm" then (ui.save_ppm fr2.0 path) else (ui.canvas_save_png fr2.0 path)
+  ui.canvas_free fr2.0
+  ok
+
+pub def global_menu_spec st:Store props:Main.MainProps -> String
+  ""
+
+def dispatch_action inout st:Store inout props:Main.MainProps act:String -> bool
+  if act == "win:close" or act == "window:close" or act == "menu:quit"
+    st.flush
+    return true
+  if act == "win:minimize" or act == "window:minimize" or act == "menu:minimize"
+    ui.window_minimize
+    return false
+  if act == "win:maximize" or act == "window:maximize" or act == "window:maximize" or act == "menu:zoom"
+    ui.window_toggle_maximize
+    return false
+  if act == "window:fullscreen"
+    ui.window_toggle_fullscreen
+    return false
+  false
+
+def _session_key props:Main.MainProps -> String
+  "${props.section}|${props.mailView.sidebarShown}|${props.mailView.selection}|${props.mailView.query}|${props.mailView.unreadOnly}|${props.mailView.selectedId.to_i64}|${props.mailView.sortBy}|${props.mailView.sortAscending}|${props.calendarView.sidebarShown}|${props.calendarView.view}|${props.calendarView.cursor}|${props.calendarView.search}|${props.contactsView.sidebarShown}|${props.contactsView.group}|${props.contactsView.query}|${props.contactsView.selectedId.to_i64}"
+
+def _save_session props:Main.MainProps -> ()
+  mut o = json.empty_obj
+  o.set "section" (json.from_i64 props.section)
+  o.set "mail_sidebar" (json.from_bool props.mailView.sidebarShown)
+  o.set "mail_selection" (json.from_str props.mailView.selection)
+  o.set "mail_selection_name" (json.from_str props.mailView.selectionName)
+  o.set "mail_query" (json.from_str props.mailView.query)
+  o.set "mail_unread_only" (json.from_bool props.mailView.unreadOnly)
+  o.set "mail_selected_id" (json.from_i64 props.mailView.selectedId.to_i64)
+  o.set "mail_sort_by" (json.from_str props.mailView.sortBy)
+  o.set "mail_sort_asc" (json.from_bool props.mailView.sortAscending)
+  o.set "cal_sidebar" (json.from_bool props.calendarView.sidebarShown)
+  o.set "cal_view" (json.from_str props.calendarView.view)
+  o.set "cal_cursor" (json.from_str props.calendarView.cursor)
+  o.set "cal_search" (json.from_str props.calendarView.search)
+  o.set "contacts_sidebar" (json.from_bool props.contactsView.sidebarShown)
+  o.set "contacts_group" (json.from_str props.contactsView.group)
+  o.set "contacts_query" (json.from_str props.contactsView.query)
+  o.set "contacts_selected_id" (json.from_i64 props.contactsView.selectedId.to_i64)
+  _ = ui.session_save "almanac" (json.stringify o)
+
+def _restore_session inout st:Store inout props:Main.MainProps -> ()
+  raw = ui.session_load "almanac"
+  if raw.is_empty
+    return ()
+  j = (json.try_parse raw) ?? json.null_val
+  if not j.is_object
+    return ()
+  if j.has "section" and (j.get "section").is_number
+    sec = (j.get "section").to_i64
+    if sec >= 0 and sec <= 2
+      props.section = sec
+      st.set_start_section (sec as i32)
+  if j.has "mail_sidebar" and (j.get "mail_sidebar").is_bool
+    props.mailView.sidebarShown = (j.get "mail_sidebar").is_truthy
+  if j.has "mail_selection" and (j.get "mail_selection").is_string
+    sel = (j.get "mail_selection").to_str
+    if not sel.is_empty
+      props.mailView.selection = sel
+      props.mailView.searchedIn = sel
+  if j.has "mail_selection_name" and (j.get "mail_selection_name").is_string
+    sname = (j.get "mail_selection_name").to_str
+    if not sname.is_empty
+      props.mailView.selectionName = sname
+  if j.has "mail_query" and (j.get "mail_query").is_string
+    props.mailView.query = (j.get "mail_query").to_str
+  if j.has "mail_unread_only" and (j.get "mail_unread_only").is_bool
+    props.mailView.unreadOnly = (j.get "mail_unread_only").is_truthy
+  if j.has "mail_selected_id" and (j.get "mail_selected_id").is_number
+    mid = (j.get "mail_selected_id").to_i64
+    if mid >= 0
+      props.mailView.selectedId = json.from_i64 mid
+  if j.has "mail_sort_by" and (j.get "mail_sort_by").is_string
+    sb = (j.get "mail_sort_by").to_str
+    if not sb.is_empty
+      props.mailView.sortBy = sb
+  if j.has "mail_sort_asc" and (j.get "mail_sort_asc").is_bool
+    props.mailView.sortAscending = (j.get "mail_sort_asc").is_truthy
+  if j.has "cal_sidebar" and (j.get "cal_sidebar").is_bool
+    props.calendarView.sidebarShown = (j.get "cal_sidebar").is_truthy
+  if j.has "cal_view" and (j.get "cal_view").is_string
+    cv = (j.get "cal_view").to_str
+    if cv == "day" or cv == "week" or cv == "month" or cv == "year"
+      props.calendarView.view = cv
+  if j.has "cal_cursor" and (j.get "cal_cursor").is_string
+    cc = (j.get "cal_cursor").to_str
+    if not cc.is_empty
+      props.calendarView.cursor = cc
+  if j.has "cal_search" and (j.get "cal_search").is_string
+    cs = (j.get "cal_search").to_str
+    props.calendarView.search = cs
+    props.calendarView.searchActive = not cs.is_empty
+  if j.has "contacts_sidebar" and (j.get "contacts_sidebar").is_bool
+    props.contactsView.sidebarShown = (j.get "contacts_sidebar").is_truthy
+  if j.has "contacts_group" and (j.get "contacts_group").is_string
+    props.contactsView.group = (j.get "contacts_group").to_str
+  if j.has "contacts_query" and (j.get "contacts_query").is_string
+    props.contactsView.query = (j.get "contacts_query").to_str
+  if j.has "contacts_selected_id" and (j.get "contacts_selected_id").is_number
+    cid = (j.get "contacts_selected_id").to_i64
+    if cid >= 0
+      props.contactsView.selectedId = json.from_i64 cid
+
+pub def run_window inout st:Store props_in:Main.MainProps -> i32
+  mut props = props_in
+  sync_from_store st props
+  _restore_session st props
+  if not (ui.window_open_app "Almanac" "almanac" true)
+    return 1
+  mut win_w: i64 = 1280
+  mut win_h: i64 = 800
+  iw = ui.window_width
+  ih = ui.window_height
+  if iw >= 600 and ih >= 480
+    win_w = iw
+    win_h = ih
+  props.width = win_w
+  props.height = win_h
+  props.visible = true
+  props.shown = true
+  mut ben_theme = ui.breeze_theme
+  mut canvas = ui.canvas_new win_w win_h
+  mut hovered = ""
+  mut dirty = true
+  mut last_rev: i32 = -1
+  mut last_tick = os_monotonic_ms ()
+  mut last_web_rev = WebBackend.revision ()
+  mut el_tree = Main.render_Main props
+  mut tree = ui.build_themed el_tree ben_theme win_w win_h
+  mut last_menu_spec = global_menu_spec st props
+  mut gmenu = almanac_dbusmenu.start last_menu_spec
+  mut last_saved_key = _session_key props
+  while true
+    _ = WebBackend.pump ()
+    st.drain_queue
+    if st.revision != last_rev
+      last_rev = st.revision
+      dirty = true
+    now = os_monotonic_ms ()
+    if now - last_tick >= 250
+      last_tick = now
+      before_rev = st.revision
+      st.tick
+      if st.revision != before_rev
+        last_rev = st.revision
+        dirty = true
+    if dirty
+      sync_from_store st props
+      props.width = win_w
+      props.height = win_h
+      ben_theme = ui.breeze_theme
+      new_el = Main.render_Main props
+      new_tree = ui.build_themed new_el ben_theme win_w win_h
+      el_tree = new_el
+      tree = new_tree
+      ui.render_tree_hovered canvas tree hovered
+      if not (ui.window_present canvas)
+        break
+      dirty = false
+      cur_key = _session_key props
+      if cur_key != last_saved_key
+        last_saved_key = cur_key
+        _save_session props
+    ev = ui.window_wait_event_timeout 33
+    if ev == -1
+      break
+    elif ev == 1
+      act = ui.hit_test tree ui.mouse_x ui.mouse_y
+      if not act.is_empty
+        if dispatch_action st props act
+          break
+        dirty = true
+    elif ev == 2
+      nw = ui.window_width
+      nh = ui.window_height
+      if nw >= 600 and nh >= 480 and (nw != win_w or nh != win_h)
+        win_w = nw
+        win_h = nh
+        ui.canvas_resize canvas win_w win_h
+        dirty = true
+    elif ev == 4
+      if ui.mod_ctrl and (ui.key_char == "q" or ui.key_char == "Q")
+        st.flush
+        break
+  _save_session props
+  ui.canvas_free canvas
+  0
