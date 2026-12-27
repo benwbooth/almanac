@@ -1,0 +1,246 @@
+## Auto-ported from autoreg.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import datetime
+import process
+import log
+import regex
+from regex import Regex
+from path import Path
+
+const OAUTH_GOOGLE: String = "google"
+const OAUTH_MICROSOFT: String = "microsoft"
+const OAUTH_YAHOO: String = "yahoo"
+
+## Finds a program on PATH (with .exe/.cmd on Windows).
+pub def find_tool name:String -> Option[Path]
+  mut path_s = (env.get "PATH")?
+  for dir_s in path_s.split ":"
+    if not dir_s.is_empty
+      mut p = (Path { raw: dir_s }).join name
+      if p.is_file
+        return Some p
+  None
+
+## How a tool can be run here: directly, or fetched on demand with Nix.
+def runner tool:String nix_pkg:String -> Option[Array[String]]
+  if let Some(_ifb0) = find_tool tool
+    mut p = _ifb0
+    return Some ["${p.display}"]
+  if (find_tool "nix-shell").is_some
+    return Some ["nix-shell", "-p", nix_pkg, "--run"]
+  None
+
+## Runs `tool args…` and returns its output (error text on failure).
+def run base:Array[String] args:Array[String] -> Result[String, String]
+  mut cmd = process.Command.new base[0]
+  if (base.first.map (fn (s:String) = s == "nix-shell")) ?? false
+    mut tool = if base[2] == "azure-cli" then "az" else "gcloud"
+    mut quoted: Array[String] = [tool]
+    for a in args
+      qf = a.replace "'" "'\\''"
+      quoted.push "'$qf'"
+    mut line = quoted.join " "
+    cmd.args base[1:]
+    cmd.arg line
+  else
+    cmd.args args
+  res = cmd.output
+  if let Err(e) = res
+    return Err "Could not start ${base[0]}: $e"
+  out = res.unwrap
+  mut stdout = out.stdout.trim
+  if out.status.success
+    Ok stdout
+  else
+    mut err = out.stderr.trim
+    Err (if err.is_empty then stdout else err)
+
+pub def tools_json -> json.Json
+  Dict { "az": (find_tool "az").is_some, "gcloud": (find_tool "gcloud").is_some, "nix": (find_tool "nix-shell").is_some }
+
+## Microsoft: signs in to Azure in the browser (only if not signed in yet),
+## finds or creates the "Almanac" app registration, makes sure its settings
+## are right, and returns its client ID. Safe to run again: it reuses the
+## registration it made before instead of making another one.
+pub def register_microsoft progress:fn (String) -> () -> Result[String, String]
+  _opt3 = runner "az" "azure-cli"
+  mut az = (if (_opt3.is_some) == true then Ok (_opt3.unwrap) else Err "Needs the Azure CLI (az). Install it from https://aka.ms/azcli and try again.")?
+  if (run az ["account", "show", "--output", "none"]).is_err
+    progress "Sign in to Microsoft in the browser window that opens…"
+    ((run az ["login", "--allow-no-subscriptions", "--only-show-errors", "--output", "none"]).map_err (fn (e) = "Microsoft sign-in did not finish: $e"))?
+  progress "Looking for an existing Almanac registration…"
+  mut found = (run az ["ad", "app", "list", "--display-name", "Almanac", "--query", "[0].{appId: appId, id: id}", "--output", "json"]) ?? ""
+  mut existing: json.Json = (json.try_parse found.trim) ?? json.null_val
+  _mv8 = do
+    _ms4 = ((existing.get_opt "appId").and_then (fn (_jv:json.Json) = _jv.as_str), (existing.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str))
+    mut _mf5 = false
+    mut _mres6: Option[(String, String)] = None
+    if not _mf5
+      if ((_ms4.0.is_some) and (_ms4.1.is_some))
+        mut a = (_ms4.0.unwrap)
+        mut o = (_ms4.1.unwrap)
+        _mf5 = true
+        progress "Found it; checking its settings…"
+        run az ["ad", "app", "update", "--id", a, "--public-client-redirect-uris", "http://localhost", "--is-fallback-public-client", "true"]
+        _mres6 = Some ((a, o))
+    if not _mf5
+      _mf5 = true
+      progress "Creating the Almanac app registration…"
+      mut created = ((run az ["ad", "app", "create", "--display-name", "Almanac", "--public-client-redirect-uris", "http://localhost", "--is-fallback-public-client", "true", "--query", "{appId: appId, id: id}", "--output", "json"]).map_err (fn (e) = "Could not create the registration: $e"))?
+      mut v: json.Json = ((json.try_parse created).map_err (fn (_) = "Unexpected answer from az: $created"))?
+      _opt7 = (v.get_opt "appId").and_then (fn (_jv:json.Json) = _jv.as_str)
+      mut a = (if (_opt7.is_some) == true then Ok (_opt7.unwrap) else Err "No app ID in the answer")?
+      mut o = ((v.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      _mres6 = Some ((a, o))
+    _mres6.unwrap
+  mut (app_id, object_id) = _mv8
+  progress "Allowing personal Microsoft accounts…"
+  if not object_id.is_empty
+    mut body = "{\"api\":{\"requestedAccessTokenVersion\":2},\"signInAudience\":\"AzureADandPersonalMicrosoftAccount\"}"
+    mut uri = "https://graph.microsoft.com/v1.0/applications/$object_id"
+    if let Err(_ifb9) = run az ["rest", "--method", "PATCH", "--uri", uri, "--headers", "Content-Type=application/json", "--body", body]
+      mut e = _ifb9
+      progress "Work and school accounts are ready; personal accounts could not be turned on ($e)."
+  Ok app_id
+
+## Google: signs in to Google Cloud (only if needed), finds or makes the
+## "Almanac" project and turns on Gmail, Calendar and People (turning on
+## again is harmless). Returns the project id. Safe to run again.
+pub def prepare_google known:String progress:fn (String) -> () -> Result[String, String]
+  _opt10 = runner "gcloud" "google-cloud-sdk"
+  mut gc = (if (_opt10.is_some) == true then Ok (_opt10.unwrap) else Err "Needs the Google Cloud CLI (gcloud). Install it from https://cloud.google.com/sdk and try again.")?
+  mut signed_in = (run gc ["auth", "list", "--filter=status:ACTIVE", "--format=value(account)"]) ?? ""
+  if signed_in.trim.is_empty
+    progress "Sign in to Google in the browser window that opens…"
+    ((run gc ["auth", "login", "--brief"]).map_err (fn (e) = "Google sign-in did not finish: $e"))?
+  progress "Looking for an existing Almanac project…"
+  mut project = ""
+  if (not known.is_empty) and (run gc ["projects", "describe", known, "--format=value(projectId)"]).is_ok
+    project = known
+  if project.is_empty
+    l_out = (run gc ["projects", "list", "--filter=name:Almanac AND lifecycleState:ACTIVE", "--format=value(projectId)", "--limit=1"]) ?? ""
+    ls = str_lines l_out
+    project = (if ls.length > 0 then ls[0] else "").trim
+  if project.is_empty
+    project = "almanac-${datetime.Utc.now.timestamp % 1000000000}"
+    progress "Creating the Google Cloud project $project…"
+    ((run gc ["projects", "create", project, "--name=Almanac", "--quiet"]).map_err (fn (e) = "Could not create the project: $e"))?
+  else
+    progress "Using your existing project $project…"
+  progress "Turning on Gmail, Calendar, Contacts and Drive for it…"
+  ((run gc ["services", "enable", "gmail.googleapis.com", "calendar-json.googleapis.com", "people.googleapis.com", "drive.googleapis.com", "--project", project]).map_err (fn (e) = "Could not turn on the services: $e"))?
+  Ok project
+
+## The two Google pages that finish the job for a prepared project.
+pub def google_pages project:String -> (String, String)
+  ("https://console.cloud.google.com/auth/overview/create?project=$project", "https://console.cloud.google.com/auth/clients/create?project=$project")
+
+## Instructions for an AI assistant that can use a web browser.
+pub def ai_prompt provider:String -> String
+  _mv11 = if provider == OAUTH_GOOGLE
+    "In the Google Cloud console (console.cloud.google.com), using my signed-in Google account:\n1. Create a project named \"Almanac\".\n2. Enable these APIs for it: Gmail API, Google Calendar API, People API.\n3. Set up the OAuth consent screen (Google Auth Platform): app name \"Almanac\", user type External, my email as support and developer contact. On the Branding page set Application home page to https://benwbooth.github.io/almanac/, Application privacy policy link to https://benwbooth.github.io/almanac/privacy.html, add the authorized domain benwbooth.github.io, and Save. On the Audience page add my Gmail address under Test users (ask me for it if you don't know it), then press Publish app and Confirm (leave it unverified), so Google doesn't sign it out every 7 days.\n4. Create an OAuth client ID of type \"Desktop app\" named \"Almanac\"."
+  elif provider == OAUTH_MICROSOFT
+    "In the Microsoft Entra admin center (entra.microsoft.com), using my signed-in Microsoft account:\n1. App registrations › New registration. Name \"Almanac\".\n2. Supported account types: \"Accounts in any organizational directory and personal Microsoft accounts\".\n3. Redirect URI: platform \"Public client/native (mobile & desktop)\", value http://localhost. Register.\n4. Under Authentication, turn on \"Allow public client flows\" and save."
+  elif provider == OAUTH_YAHOO
+    "On the Yahoo developer site (developer.yahoo.com/apps), using my signed-in Yahoo account:\n1. Create an app named \"Almanac\", type \"Installed Application\", redirect URI \"oob\".\n2. Give it the Mail API permission with Read/Write, and OpenID Connect Email."
+  else
+    "On the AOL developer site (developer.aol.com/apps), using my signed-in AOL account:\n1. Create an app named \"Almanac\", type \"Installed Application\", redirect URI \"oob\".\n2. Give it the Mail API permission with Read/Write, and OpenID Connect Email."
+  mut task = _mv11
+  "Please register my desktop mail app \"Almanac\" so it can sign in with OAuth. Do this in my web browser.\n\n$task\n\nWhen you're done, reply with exactly these lines and nothing secret besides them:\nclient_id=<the client ID>\nclient_secret=<the client secret, or leave empty if there is none>\n"
+
+## Picks the client ID and secret out of pasted text: an AI's answer,
+## copied page text, or Google's downloaded client_secret JSON file.
+pub def extract_ids provider:String text:String -> Option[(String, String)]
+  mut t = text.trim
+  if let Ok(_ifb12) = json.try_parse t
+    mut v = _ifb12
+    for path in ["/installed", "/web", "", "/$provider"]
+      if let Some(_ifb13) = (v.pointer "$path/client_id").and_then (fn (_jv:json.Json) = _jv.as_str)
+        mut id = _ifb13
+        mut secret = ((v.pointer "$path/client_secret").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+        return Some (id, secret)
+  _tmp14 = fn (key:String) -> Option[String]
+    mut re = (Regex.new "(?i)\\b$key\\b[\"']?\\s*[:=]\\s*[\"']?([A-Za-z0-9._~+/=\\-]+)").ok?
+    mut found: Option[String] = None
+    if let Some(c) = re.captures t
+      s = c.get_str 1
+      if not (s.starts_with "<")
+        found = Some s
+    found
+  mut kv = _tmp14
+  mut id = (kv "client[_ ]?id").or_else (fn () = kv "application \\(client\\) id")
+  mut secret = (kv "client[_ ]?secret") ?? ""
+  if provider == OAUTH_GOOGLE
+    if (id.map (fn (i:String) = not (i.ends_with ".apps.googleusercontent.com"))) ?? true
+      if let Ok(re_g) = Regex.new "\\b\\d+-[a-z0-9]+\\.apps\\.googleusercontent\\.com\\b"
+        if let Some(m) = re_g.find t
+          id = Some m.text
+    if secret.is_empty
+      if let Ok(re_s) = Regex.new "GOCSPX-[A-Za-z0-9_\\-]+"
+        if let Some(m) = re_s.find t
+          secret = m.text
+  elif provider == OAUTH_MICROSOFT
+    mut guid = (Regex.new "(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b").ok?
+    if (id.map (fn (i:String) = not (guid.is_match i))) ?? true
+      if let Some(m) = guid.find t
+        id = Some m.text
+  (id.filter (fn (i:String) = i.length >= 8)).map (fn (i:String) = (i, secret))
+
+@test
+def test_picks_ids_out_of_text -> ()
+  mut g = "{\"installed\":{\"client_id\":\"123-abc.apps.googleusercontent.com\",\"client_secret\":\"GOCSPX-xyz_1\",\"redirect_uris\":[\"http://localhost\"]}}"
+  assert_eq (extract_ids "google" g) (Some ("123-abc.apps.googleusercontent.com", "GOCSPX-xyz_1"))
+  mut ai = "Done! Here you go:\nclient_id=987-qwe.apps.googleusercontent.com\nclient_secret=GOCSPX-AbC-9\n"
+  assert_eq (extract_ids "google" ai) (Some ("987-qwe.apps.googleusercontent.com", "GOCSPX-AbC-9"))
+  mut ms = "Overview\nApplication (client) ID\n3f2504e0-4f89-11d3-9a0c-0305e82c3301\nDirectory (tenant) ID\n"
+  assert_eq ((extract_ids "microsoft" ms).map (fn (x:(String, String)) = x.0)) (Some "3f2504e0-4f89-11d3-9a0c-0305e82c3301")
+  mut y = "client_id=dj0yJmk9aGVsbG8mZD1YV2s5 \nclient_secret=0123456789abcdef0123456789abcdef01234567"
+  assert_eq ((extract_ids "yahoo" y).map (fn (x:(String, String)) = x.1.length)) (Some 40)
+  assert_eq (extract_ids "microsoft" "nothing useful here") None
+
+test "picks_ids_out_of_text"
+  test_picks_ids_out_of_text
+
+## Runs the Microsoft automation against a stand-in `az` program.
+@test
+def test_microsoft_automation_with_stand_in_az -> ()
+  mut dir = env.temp_dir.join "almanac-fake-az-${process.id}"
+  (fs.mkdir_p dir).unwrap
+  mut log = dir.join "calls.log"
+  mut script = "#!/bin/sh\necho \"$@\" >> '${log.display}'\ncase \"$1 $2 $3\" in\n  'ad app create') echo '{\"appId\":\"11111111-2222-3333-4444-555555555555\",\"id\":\"obj-1\"}' ;;\n  'ad app list') if [ -f '${log.display}.made' ]; then echo '{\"appId\":\"11111111-2222-3333-4444-555555555555\",\"id\":\"obj-1\"}'; else echo null; touch '${log.display}.made'; fi ;;\n  'account show '*|'account show') exit 1 ;;\nesac\nexit 0\n"
+  mut az = dir.join "az"
+  (fs.write_text az script).unwrap
+  fs.chmod "${az.display}" 493
+  mut old = (env.get "PATH") ?? ""
+  mut new_path = if old.is_empty then "${dir.display}" else "${dir.display}:$old"
+  env.set_var "PATH" new_path
+  mut id = match register_microsoft (fn (_) = ())
+    Ok(v) -> v
+    Err(e) -> panic "register failed: $e"
+  mut again = match register_microsoft (fn (_) = ())
+    Ok(v) -> v
+    Err(e) -> panic "register again failed: $e"
+  env.set_var "PATH" old
+  assert_eq id "11111111-2222-3333-4444-555555555555"
+  assert_eq again id
+  mut calls = (fs.read_text log).unwrap
+  assert (calls.contains "login")
+  assert (calls.contains "--public-client-redirect-uris http://localhost")
+  mut create_cnt: i64 = 0
+  mut pos: i64 = 0
+  while pos < calls.length
+    if let Some(hit) = calls[pos:].find "ad app create"
+      create_cnt += 1
+      pos = pos + hit + 13
+    else
+      break
+  assert_eq create_cnt 1
+  assert (calls.contains "ad app update --id 11111111-2222-3333-4444-555555555555")
+  assert (calls.contains "rest --method PATCH --uri https://graph.microsoft.com/v1.0/applications/obj-1")
+  fs.remove_dir_all dir
+
+test "microsoft_automation_with_stand_in_az"
+  test_microsoft_automation_with_stand_in_az
+

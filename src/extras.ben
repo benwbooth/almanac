@@ -1,0 +1,101 @@
+## Auto-ported from extras.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+## Re-exports rule/smart-folder/outbox types and alert helpers from `data_types`/`data`,
+## plus runs unit tests for alert formatting, mail rules, and duplicate contact merging.
+import datetime
+import data_types
+import data
+
+pub type Condition = data_types.Condition
+pub type RuleAction = data_types.RuleAction
+pub type MailRule = data_types.MailRule
+pub type SmartMailbox = data_types.SmartMailbox
+pub type SmartGroup = data_types.SmartGroup
+pub type Outgoing = data_types.Outgoing
+
+pub def alert_when start:datetime.NaiveDateTime now:datetime.NaiveDateTime all_day:bool -> String
+  data.alert_when start now all_day
+
+pub def span minutes:i64 -> String
+  data.span minutes
+
+def _dt s:String -> datetime.NaiveDateTime
+  (data_types.parse_dt s).unwrap
+
+@test
+def test_alert_says_which_day -> ()
+  now = _dt "2026-11-09T08:15"
+  assert_eq (alert_when (_dt "2026-11-10T08:15") now false) "Tomorrow at 08:15 (in 1 day)"
+  assert_eq (alert_when (_dt "2026-11-10T08:14") now false) "Tomorrow at 08:14 (in 23 h 59 min)"
+  assert_eq (span 1439) "23 h 59 min"
+  assert_eq (span (1440 + 180)) "1 day 3 h"
+  assert_eq (span (1440 + 5)) "1 day"
+  assert_eq (span (15 * 1440)) "2 weeks 1 day"
+  assert_eq (span (45 * 1440)) "1 month 2 weeks"
+  assert_eq (span 45) "45 min"
+  assert_eq (alert_when (_dt "2026-11-09T08:45") now false) "At 08:45 (in 30 min)"
+  assert_eq (alert_when (_dt "2026-11-09T10:15") now false) "At 10:15 (in 2 h)"
+  assert_eq (alert_when (_dt "2026-11-09T08:15") now false) "Now (08:15)"
+  assert_eq (alert_when (_dt "2026-11-11T00:00") now true) "Wednesday"
+  assert_eq (alert_when (_dt "2026-11-10T00:00") (_dt "2026-11-09T22:00") true) "Tomorrow"
+  assert_eq (alert_when (_dt "2026-11-09T00:00") now true) "Today"
+  assert_eq (alert_when (_dt "2026-11-20T09:00") now false) "Fri 20 Nov at 09:00 (in 1 week 4 days)"
+
+test "alert_says_which_day"
+  test_alert_says_which_day
+
+@test
+def test_rule_moves_and_flags_new_mail -> ()
+  mut db = data.Db.sample
+  mut id = (db.messages.find (fn (m:data_types.Message) = m.subject == "Weekend hike?")).unwrap.id
+  db.rules.push (MailRule {
+    id: "r",
+    name: "Sam",
+    enabled: true,
+    match_all: true,
+    conditions: [Condition { field: "from", op: "contains", value: "sam@" }],
+    actions: [RuleAction { kind: "flag", value: "" }, RuleAction { kind: "move", value: "local/archive" }]
+  })
+  mut ops = db.apply_rules [id]
+  assert_eq ops.length 2
+  mut m = (db.messages.find (fn (m:data_types.Message) = m.id == id)).unwrap
+  assert m.flagged
+  assert_eq m.folder "local/archive"
+
+test "rule_moves_and_flags_new_mail"
+  test_rule_moves_and_flags_new_mail
+
+@test
+def test_finds_and_merges_duplicates -> ()
+  mut db = data.Db.sample
+  orig = (db.contacts.find (fn (c:data_types.Contact) = c.first == "Alex")).unwrap
+  mut copy = data_types.Contact {
+    id: 9999,
+    first: orig.first,
+    last: orig.last,
+    company: orig.company,
+    job_title: orig.job_title,
+    emails: orig.emails,
+    phones: [data_types.Labeled { label: "work", value: "+1 555 9999" }],
+    address: orig.address,
+    birthday: orig.birthday,
+    notes: orig.notes,
+    groups: orig.groups,
+    source: orig.source,
+    uid: orig.uid,
+    href: orig.href,
+    etag: orig.etag,
+    raw: orig.raw,
+    nickname: orig.nickname,
+    urls: orig.urls,
+    photo: orig.photo
+  }
+  db.contacts.push copy
+  mut sets = db.duplicates
+  assert_eq sets.length 1
+  _ = db.merge_contacts sets[0]
+  mut alex: Array[data_types.Contact] = db.contacts.filter (fn (c:data_types.Contact) = c.first == "Alex")
+  assert_eq alex.length 1
+  assert_eq alex[0].phones.length 2
+
+test "finds_and_merges_duplicates"
+  test_finds_and_merges_duplicates

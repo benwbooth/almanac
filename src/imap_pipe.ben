@@ -1,0 +1,403 @@
+## Pipelined IMAP4rev1 client & response parser (ported from imap_pipe.rs).
+import datetime
+import encoding
+import libc
+import tls
+
+def _trim_start s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+
+## One message's part of a FETCH answer.
+pub struct Fetched
+  uid: u32
+  flags: Array[String]
+  internal_date: Option[i64]
+  r_header: Option[Array[u8]]
+  size: Option[u32]
+
+impl Fetched
+  pub def default -> Fetched
+    Fetched { uid: 0, flags: [], internal_date: None, r_header: None, size: None }
+
+  pub def default_val -> Fetched = Fetched.default
+
+## What came back for one command.
+pub struct Reply
+  ok: bool
+  info: String
+  fetches: Array[Fetched]
+  search: Array[u32]
+  ## LIST: (name, delimiter, attributes as the `imap` crate words them)
+  lists: Array[(String, String, Array[String])]
+  ## LIST-STATUS: (name, messages, uidnext, uidvalidity, highestmodseq)
+  statuses: Array[(String, u32, u32, u32, u64)]
+
+impl Reply
+  pub def default -> Reply
+    Reply { ok: false, info: "", fetches: [], search: [], lists: [], statuses: [] }
+
+  pub def default_val -> Reply = Reply.default
+
+pub struct Pipe
+  tls: tls.Stream
+  next: i64
+
+pub enum Auth
+  OAuth(String, String)
+  Password(String, String)
+
+## A flag as the `imap` crate's `{:?}` shows it, so the same checks work on both.
+def flag_name f:String -> String
+  match f
+    "\\Seen" -> "Seen"
+    "\\Answered" -> "Answered"
+    "\\Flagged" -> "Flagged"
+    "\\Deleted" -> "Deleted"
+    "\\Draft" -> "Draft"
+    "\\Recent" -> "Recent"
+    _ -> "Custom($f)"
+
+## "06-Nov-2026 10:00:00 -0800" (the day may start with a space).
+def internal_date s:String -> Option[i64]
+  parts = s.trim.split " "
+  if parts.length < 3
+    return None
+  dparts = parts[0].split "-"
+  if dparts.length != 3
+    return None
+  day = (dparts[0].parse[i64])?
+  mon = match dparts[1].to_lower
+    "jan" -> 1
+    "feb" -> 2
+    "mar" -> 3
+    "apr" -> 4
+    "may" -> 5
+    "jun" -> 6
+    "jul" -> 7
+    "aug" -> 8
+    "sep" -> 9
+    "oct" -> 10
+    "nov" -> 11
+    "dec" -> 12
+    _ -> return None
+  yr = (dparts[2].parse[i64])?
+  tparts = parts[1].split ":"
+  if tparts.length != 3
+    return None
+  hh = (tparts[0].parse[i64])?
+  mm = (tparts[1].parse[i64])?
+  ss = (tparts[2].parse[i64])?
+  tz_s = parts[2].trim
+  mut tz_off_secs: i64 = 0
+  if tz_s.length == 5 and ((tz_s.starts_with "+") or (tz_s.starts_with "-"))
+    th = (tz_s[1:3].parse[i64])?
+    tm = (tz_s[3:5].parse[i64])?
+    sgn = if tz_s.starts_with "-" then -1 else 1
+    tz_off_secs = sgn * ((th * 3600) + (tm * 60))
+  days = datetime.days_from_civil yr mon day
+  utc_secs = ((days * 86400) + (hh * 3600) + (mm * 60) + ss) - tz_off_secs
+  Some utc_secs
+
+## A string as an IMAP quoted string.
+pub def quote s:String -> String
+  inner = (s.replace "\\" "\\\\").replace "\"" "\\\""
+  "\"$inner\""
+
+def _find_literal_size line:String -> Option[i64]
+  t = line.trim_end
+  if not (t.ends_with "}")
+    return None
+  if let Some(lb) = t.rfind "{"
+    return t[(lb + 1):(t.length - 1)].parse[i64]
+  None
+
+def _parse_u32 s:String -> u32
+  match s.trim.parse[i64]
+    Some(v) ->
+      if v < 0 then (trunc_u32 0) else (trunc_u32 v)
+    None -> (trunc_u32 0)
+
+def _parse_u64 s:String -> u64
+  match s.trim.parse[i64]
+    Some(v) ->
+      if v < 0 then (0 as u64) else (v as u64)
+    None -> (0 as u64)
+
+def _read_quoted_or_atom s:String start:i64 -> (String, i64)
+  mut i = start
+  n = s.length
+  while i < n and ((str_byte_at s i) == 32 or (str_byte_at s i) == 9)
+    i += 1
+  if i >= n
+    return ("", n)
+  if (str_byte_at s i) == 34
+    i += 1
+    mut out = ""
+    while i < n
+      b = str_byte_at s i
+      if b == 92 and i + 1 < n
+        out += s[(i + 1):(i + 2)]
+        i += 2
+        continue
+      if b == 34
+        i += 1
+        break
+      out += s[i:(i + 1)]
+      i += 1
+    return (out, i)
+  mut j = i
+  while j < n and (str_byte_at s j) != 32 and (str_byte_at s j) != 40 and (str_byte_at s j) != 41
+    j += 1
+  (s[i:j], j)
+
+def _parse_paren_tokens s:String -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if b == 32 or b == 40 or b == 41 or b == 9
+      i += 1
+      continue
+    if b == 34
+      r = _read_quoted_or_atom s i
+      out.push r.0
+      i = r.1
+      continue
+    mut j = i
+    while j < n
+      cb = str_byte_at s j
+      if cb == 32 or cb == 40 or cb == 41 or cb == 9
+        break
+      j += 1
+    out.push s[i:j]
+    i = j
+  out
+
+def _read_imap_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
+  first = libc.bytes_to_string ((s.read_until_lf)?)
+  mut trimmed = first
+  if trimmed.ends_with "\n"
+    trimmed = trimmed[0:(trimmed.length - 1)]
+  if trimmed.ends_with "\r"
+    trimmed = trimmed[0:(trimmed.length - 1)]
+  mut lit: Array[u8] = []
+  if let Some(sz) = _find_literal_size trimmed
+    if sz > 0
+      lit = (s.read_exact sz)?
+    mut tail = libc.bytes_to_string ((s.read_until_lf)?)
+    if tail.ends_with "\n"
+      tail = tail[0:(tail.length - 1)]
+    if tail.ends_with "\r"
+      tail = tail[0:(tail.length - 1)]
+    trimmed += " $tail"
+  Ok (trimmed, lit)
+
+def _apply_fetch line:String lit:Array[u8] inout reply:Reply -> ()
+  mut f = Fetched.default
+  if not lit.is_empty
+    f.r_header = Some lit
+  if let Some(lp) = line.find "("
+    inner = line[(lp + 1):]
+    toks = _parse_paren_tokens inner
+    mut idx: i64 = 0
+    while idx < toks.length
+      k = toks[idx].to_upper
+      if k == "UID" and idx + 1 < toks.length
+        f.uid = _parse_u32 toks[idx + 1]
+        idx += 2
+        continue
+      if k == "RFC822.SIZE" and idx + 1 < toks.length
+        f.size = Some (_parse_u32 toks[idx + 1])
+        idx += 2
+        continue
+      if k == "INTERNALDATE" and idx + 1 < toks.length
+        f.internal_date = internal_date toks[idx + 1]
+        idx += 2
+        continue
+      if k == "FLAGS"
+        ## Collect flags until the next known attribute keyword
+        idx += 1
+        while idx < toks.length
+          fk = toks[idx]
+          fu = fk.to_upper
+          if fu == "UID" or fu == "RFC822.SIZE" or fu == "INTERNALDATE" or fu.starts_with "BODY" or fu.starts_with "RFC822."
+            break
+          f.flags.push (flag_name fk)
+          idx += 1
+        continue
+      idx += 1
+  reply.fetches.push f
+
+def _apply_untagged line:String lit:Array[u8] inout reply:Reply -> ()
+  rest = _trim_start line "* "
+  upper = rest.to_upper
+  if upper.starts_with "SEARCH"
+    for w in rest[6:].split " "
+      t = w.trim
+      if not t.is_empty
+        if let Some(v) = t.parse[i64]
+          if v > 0
+            reply.search.push (trunc_u32 v)
+    return ()
+  if upper.starts_with "LIST "
+    r_attrs_end = rest.find ")"
+    if let Some(rp) = r_attrs_end
+      if let Some(lp) = rest.find "("
+        attrs_raw = _parse_paren_tokens rest[(lp + 1):rp]
+        mut attrs: Array[String] = []
+        for a in attrs_raw
+          attrs.push (_trim_start a "\\")
+        after = rest[(rp + 1):]
+        d = _read_quoted_or_atom after 0
+        m = _read_quoted_or_atom after d.1
+        delim = if d.0 == "NIL" then "/" else d.0
+        reply.lists.push (m.0, delim, attrs)
+    return ()
+  if upper.starts_with "STATUS "
+    after_kw = rest[7:]
+    mbox = _read_quoted_or_atom after_kw 0
+    if let Some(lp) = after_kw[mbox.1:].find "("
+      toks = _parse_paren_tokens after_kw[(mbox.1 + lp + 1):]
+      mut m: u32 = (trunc_u32 0)
+      mut next: u32 = (trunc_u32 0)
+      mut valid: u32 = (trunc_u32 0)
+      mut modseq: u64 = (0 as u64)
+      mut idx: i64 = 0
+      while idx + 1 < toks.length
+        k = toks[idx].to_upper
+        v = toks[idx + 1]
+        if k == "MESSAGES"
+          m = _parse_u32 v
+        elif k == "UIDNEXT"
+          next = _parse_u32 v
+        elif k == "UIDVALIDITY"
+          valid = _parse_u32 v
+        elif k == "HIGHESTMODSEQ"
+          modseq = _parse_u64 v
+        idx += 2
+      reply.statuses.push (mbox.0, m, next, valid, modseq)
+    return ()
+  if upper.contains " FETCH "
+    _apply_fetch rest lit reply
+
+impl Pipe
+  ## Over an encrypted connection (its greeting not yet read): signed in.
+  pub def sign_in stream:tls.Stream auth:Auth -> Result[Pipe, String]
+    mut p = Pipe { tls: stream, next: 1 }
+    p.greeting?
+    cmd = match auth
+      Auth.OAuth(user, token) ->
+        raw = "user=$user\x01auth=Bearer $token\x01\x01"
+        "AUTHENTICATE XOAUTH2 ${encoding.base64_encode raw}"
+      Auth.Password(user, pass) ->
+        "LOGIN ${quote user} ${quote pass}"
+    mut r = (p.batch [cmd])?
+    if not r[0].ok
+      return Err "the server didn't accept the sign-in: ${r[0].info}"
+    Ok p
+
+  def greeting inout self -> Result[(), String]
+    while true
+      blk = (self.read_block)?
+      line = blk.0
+      if line.is_empty
+        return Err "the mail server closed the connection"
+      if line.starts_with "*"
+        return Ok ()
+    Ok ()
+
+  def read_block inout self -> Result[(String, Array[u8]), String]
+    _read_imap_block self.tls
+
+  ## Sends all the commands at once, then reads every answer.
+  pub def batch inout self cmds:Array[String] -> Result[Array[Reply], String]
+    mut first = self.next
+    mut out = ""
+    for c in cmds
+      out += "p${self.next} $c\r\n"
+      self.next += 1
+    (self.tls.write_str out)?
+
+    mut replies: Array[Reply] = []
+    mut k: i64 = 0
+    while k < cmds.length
+      replies.push (Reply.default)
+      k += 1
+
+    mut current: i64 = 0
+    while current < cmds.length
+      blk = (self.read_block)?
+      line = blk.0
+      lit = blk.1
+      if line.is_empty
+        return Err "the mail server closed the connection"
+      if line.starts_with "+ " or line == "+"
+        (self.tls.write_str "\r\n")?
+        continue
+      if line.starts_with "* "
+        _apply_untagged line lit replies[current]
+        continue
+      if line.starts_with "p"
+        sp = line.find " "
+        if let Some(si) = sp
+          tag_num_opt = line[1:si].parse[i64]
+          if let Some(n) = tag_num_opt
+            if n >= first
+              idx = n - first
+              if idx < replies.length
+                rest = line[(si + 1):].trim
+                up = rest.to_upper
+                if up.starts_with "OK"
+                  replies[idx].ok = true
+                  replies[idx].info = if rest.length > 2 then rest[2:].trim else ""
+                else
+                  replies[idx].ok = false
+                  if up.starts_with "NO " or up.starts_with "BAD "
+                    replies[idx].info = rest[3:].trim
+                  else
+                    replies[idx].info = rest
+                if idx + 1 > current
+                  current = idx + 1
+    Ok replies
+
+  pub def logout inout self -> ()
+    _ = self.tls.write_str "p${self.next} LOGOUT\r\n"
+    self.tls.close
+
+@test
+def test_flags_read_as_the_imap_crate_words_them -> ()
+  assert_eq (flag_name "\\Seen") "Seen"
+  assert_eq (flag_name "\\Flagged") "Flagged"
+  assert ((flag_name "\$MailFlagBit1").contains "\$MailFlagBit1")
+  assert_eq (internal_date " 6-Nov-2026 10:00:00 -0800") (Some 1793988000)
+  assert_eq (quote "a\"b\\c") "\"a\\\"b\\\\c\""
+
+test "flags_read_as_the_imap_crate_words_them"
+  test_flags_read_as_the_imap_crate_words_them
+
+@test
+def test_pipelined_imap_mock -> ()
+  mock = (
+    "* OK IMAP4rev1 Ready\r\n" +
+    "* 1 FETCH (UID 42 FLAGS (\\Seen \\Flagged) RFC822.SIZE 120 BODY[HEADER] {11}\r\nSubject: Hi\r\n)\r\n" +
+    "p1 OK FETCH completed\r\n"
+  ).bytes
+  mut p = Pipe { tls: tls.Stream.from_mock mock, next: 1 }
+  p.greeting.unwrap
+  rs = (p.batch ["UID FETCH 42 (UID FLAGS RFC822.SIZE BODY[HEADER])"]).unwrap
+  assert_eq rs.length 1
+  assert rs[0].ok
+  assert_eq rs[0].fetches.length 1
+  assert_eq rs[0].fetches[0].uid (trunc_u32 42)
+  assert_eq rs[0].fetches[0].flags ["Seen", "Flagged"]
+  assert_eq (rs[0].fetches[0].size.unwrap) (trunc_u32 120)
+  assert_eq (libc.bytes_to_string (rs[0].fetches[0].r_header.unwrap)) "Subject: Hi"
+
+test "pipelined_imap_mock"
+  test_pipelined_imap_mock

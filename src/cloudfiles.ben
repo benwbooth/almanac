@@ -1,0 +1,1385 @@
+## Auto-ported from cloudfiles.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import sync
+import datetime
+import process
+import ffi
+import libc
+import http_client
+import net
+import oauth
+import crypto
+import encoding
+from path import Path
+from sync import Mutex
+from net import TcpStream, TcpListener
+
+def _ben_fmt_dec val:i64 width:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0
+    neg = true
+    v = -v
+  mut s = "$v"
+  target_w = if neg == true then (width - 1) else width
+  while s.length < target_w
+    s = "0$s"
+  if neg
+    return "-$s"
+  s
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+
+def _split_once_s s:String sep:String -> Option[(String, String)]
+  if let Some(i) = s.find sep
+    return Some (s[:i], s[i + sep.length:])
+  None
+
+def _rsplit_once_s s:String sep:String -> Option[(String, String)]
+  idx = str_rfind s sep
+  if idx >= 0
+    return Some (s[0:idx], s[(idx + sep.length):])
+  None
+
+def _split_ws s:String -> Array[String]
+  mut out: Array[String] = []
+  mut cur = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 32 or b == 9 or b == 10 or b == 13
+      if not cur.is_empty
+        out.push cur
+        cur = ""
+    else
+      cur += str_from_byte b
+    i += 1
+  if not cur.is_empty
+    out.push cur
+  out
+
+def _file_name_s p:Path -> String
+  raw = p.display
+  if let Some(sp) = _rsplit_once_s raw "/"
+    if not sp.1.is_empty
+      return sp.1
+  if raw.is_empty then "file" else raw
+
+def _read_chunk fd:i64 want:i64 -> Result[Array[u8], String]
+  mut out: Array[u8] = []
+  if fd < 0
+    return Err "invalid file descriptor"
+  if want <= 0
+    return Ok out
+  mut err = ""
+  unsafe
+    buf = ffi.alloc want
+    if buf == 0
+      err = "out of memory"
+    else
+      mut got: i64 = 0
+      while got < want
+        n = libc.read fd (buf + got) (want - got)
+        if n < 0
+          err = "read failed"
+          break
+        if n == 0
+          break
+        got += n
+      if err.is_empty and got > 0
+        out = libc.ptr_to_bytes buf got
+      ffi.free buf
+  if not err.is_empty
+    return Err err
+  Ok out
+
+def _read_all_fd fd:i64 -> Result[Array[u8], String]
+  mut out: Array[u8] = []
+  while true
+    chunk = (_read_chunk fd (256 * 1024))?
+    if chunk.is_empty
+      break
+    out.extend chunk
+  Ok out
+
+def _http_call method:String url:String headers:Array[String] body:Array[u8] timeout_ms:i64 -> Result[(u16, String, Array[(String, String)]), String]
+  mut opts = http_client.default_options timeout_ms
+  opts.follow_redirects = false
+  resp = http_client.request_bytes method url body headers opts
+  if not resp.error.is_empty
+    return Err resp.error
+  mut hdrs: Array[(String, String)] = []
+  for h in resp.headers
+    hdrs.push (h.name.to_lower, h.value)
+  Ok (trunc_u16 resp.status, resp.body, hdrs)
+
+## A file uploaded and shared.
+@derive(Debug, Default, Eq, Json)
+pub struct Shared
+  name: String
+  size: u64
+  ## Where anyone with the link can see (and download) it.
+  url: String
+  ## "Google Drive", "OneDrive", …
+  provider: String
+  ## The service's own id for it (to remove it again).
+  id: String
+
+impl Shared
+  pub def default -> Shared
+    Shared
+      name: ""
+      size: 0
+      url: ""
+      provider: ""
+      id: ""
+  pub def default_val -> Shared = Shared.default
+
+## A cloud storage service that can take a file and share it by link.
+pub enum CloudStore
+  Google(GoogleDrive)
+  OneDrive(OneDrive)
+  Dropbox(Dropbox)
+  Box(BoxCom)
+  Nextcloud(Nextcloud)
+
+impl CloudStore
+  pub def name self -> String
+    match self
+      CloudStore.Google(g) -> g.name
+      CloudStore.OneDrive(o) -> o.name
+      CloudStore.Dropbox(d) -> d.name
+      CloudStore.Box(b) -> b.name
+      CloudStore.Nextcloud(n) -> n.name
+
+  ## Uploads `path` (in pieces that can be resumed), reporting (sent, total)
+  ## as it goes, then shares it with anyone who has the link.
+  pub def upload self path:Path progress:fn (u64, u64) -> () -> Result[Shared, String]
+    match self
+      CloudStore.Google(g) -> g.upload path progress
+      CloudStore.OneDrive(o) -> o.upload path progress
+      CloudStore.Dropbox(d) -> d.upload path progress
+      CloudStore.Box(b) -> b.upload path progress
+      CloudStore.Nextcloud(n) -> n.upload path progress
+
+  ## Removes a file it uploaded.
+  pub def delete self id:String -> Result[(), String]
+    match self
+      CloudStore.Google(g) -> g.delete id
+      CloudStore.OneDrive(o) -> o.delete id
+      CloudStore.Dropbox(d) -> d.delete id
+      CloudStore.Box(b) -> b.delete id
+      CloudStore.Nextcloud(n) -> n.delete id
+
+## The cloud storage that goes with a kind of mail account ("" for none yet).
+pub def store_name provider:String -> String
+  match provider
+    "google" -> "Google Drive"
+    "microsoft" -> "OneDrive"
+    _ -> ""
+
+## That storage, signed in with the account's token.
+pub def store_for provider:String token:String -> Option[CloudStore]
+  match provider
+    "google" -> Some (CloudStore.Google (GoogleDrive.new token))
+    "microsoft" -> Some (CloudStore.OneDrive (OneDrive.new token))
+    _ -> None
+
+## The largest message each kind of mail account takes, attachments included
+## (as sent: about a third bigger than the files themselves).
+pub def mail_limit provider:String -> u64
+  match provider
+    "microsoft" -> (20 * 1024) * 1024
+    _ -> (25 * 1024) * 1024
+
+## How big files get once in a message (base64: 4 bytes for every 3, plus line breaks).
+pub def as_sent bytes:u64 -> u64
+  (((bytes / 3) * 4) + ((bytes / 57) * 2)) + 4096
+
+## Pieces of 10 MB (Google wants multiples of 256 KB, OneDrive of 320 KB).
+const CHUNK: i64 = (10 * 1024) * 1024
+
+## OneDrive (Microsoft accounts, through Microsoft Graph): files go in an
+## "Almanac" folder, shared with "anyone with the link can view".
+pub struct OneDrive
+  token: String
+  base: String
+
+impl OneDrive
+  pub def new token:String -> OneDrive
+    mut base = (env.get "ALMANAC_ONEDRIVE_TEST_BASE") ?? "https://graph.microsoft.com/v1.0"
+    OneDrive { token: token, base: base }
+
+  pub def name self -> String = "OneDrive"
+
+  def call self method:String url:String body:Option[json.Json] -> Result[json.Json, String]
+    mut hdrs = ["Authorization: Bearer ${self.token}"]
+    mut bytes: Array[u8] = []
+    if let Some(jv) = body
+      hdrs.push "Content-Type: application/json"
+      bytes = libc.string_to_bytes (json.stringify jv)
+    res = (_http_call method url hdrs bytes (600 * 1000))?
+    status = res.0
+    text = res.1
+    mut v = (json.try_parse text) ?? json.null_val
+    if status >= 400
+      return Err (graph_error status v)
+    Ok v
+
+  pub def upload self path:Path progress:fn (u64, u64) -> () -> Result[Shared, String]
+    name = _file_name_s path
+    fd = libc.open path.display libc.O_RDONLY 0
+    if fd < 0
+      return Err "Could not read $name: open failed"
+    sz_i = fs.file_size path.display
+    if sz_i < 0
+      _ = libc.close fd
+      return Err "Could not read $name: stat failed"
+    size = trunc_u64 sz_i
+    mut ses_req = json.empty_obj
+    mut item_obj = json.empty_obj
+    item_obj.set "@microsoft.graph.conflictBehavior" (json.from_str "rename")
+    item_obj.set "name" (json.from_str name)
+    ses_req.set "item" item_obj
+    ses_res = self.call "POST" "${self.base}/me/drive/root:/Almanac/${path_part name}:/createUploadSession" (Some ses_req)
+    if let Err(e) = ses_res
+      _ = libc.close fd
+      return Err e
+    session = ses_res.unwrap
+    opt_u = (session.get_opt "uploadUrl").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_u.is_none
+      _ = libc.close fd
+      return Err "OneDrive didn't start the upload"
+    upload_url = opt_u.unwrap
+    mut sent: u64 = 0
+    progress 0 size
+    mut item = json.null_val
+    mut up_err = ""
+    while true
+      chk = _read_chunk fd CHUNK
+      if let Err(e) = chk
+        up_err = e
+        break
+      buf = chk.unwrap
+      n = buf.length
+      mx = if n > 1 then n else 1
+      hdrs = ["Content-Range: bytes $sent-${(sent + (trunc_u64 mx)) - 1}/$size"]
+      hr = _http_call "PUT" upload_url hdrs buf (600 * 1000)
+      if let Err(e) = hr
+        up_err = e
+        break
+      res = hr.unwrap
+      status = res.0
+      v = (json.try_parse res.1) ?? json.null_val
+      sent += trunc_u64 n
+      progress (if sent < size then sent else size) size
+      if (status as i64) == 202
+        continue
+      elif ((status as i64) == 200) or ((status as i64) == 201)
+        item = v
+        break
+      else
+        up_err = graph_error status v
+        break
+    _ = libc.close fd
+    if not up_err.is_empty
+      return Err up_err
+    opt_id = (item.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_id.is_none
+      return Err "OneDrive didn't say where the file went"
+    id = opt_id.unwrap
+    mut lreq = json.empty_obj
+    lreq.set "type" (json.from_str "view")
+    lreq.set "scope" (json.from_str "anonymous")
+    link = (self.call "POST" "${self.base}/me/drive/items/$id/createLink" (Some lreq))?
+    opt_url = (link.pointer "/link/webUrl").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_url.is_none
+      return Err "OneDrive gave no link"
+    Ok (Shared { name: name, size: size, url: opt_url.unwrap, provider: self.name, id: id })
+
+  pub def delete self id:String -> Result[(), String]
+    _ = (self.call "DELETE" "${self.base}/me/drive/items/$id" None)?
+    Ok ()
+
+## What a OneDrive (Graph) error means for the person.
+def graph_error status:u16 v:json.Json -> String
+  mut code = ((v.pointer "/error/code").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  mut msg = ((v.pointer "/error/message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if ((status as i64) == 401) or ((code == "accessDenied") and (msg.to_lower.contains "scope"))
+    return "Almanac isn't allowed to use your OneDrive yet: press Sign In Again in Accounts to allow it"
+  if (code == "quotaLimitReached") or (code == "insufficientStorage")
+    return "Your OneDrive is full"
+  if (code == "accessDenied") or (code == "notAllowed")
+    return "Your organization doesn't allow sharing files with anyone who has the link"
+  if msg.is_empty
+    "OneDrive: HTTP $status"
+  else
+    "OneDrive: $msg"
+
+## A name safe in a OneDrive path.
+def path_part name:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < name.length
+    b = str_byte_at name i
+    if ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)) or (b == 45 or b == 95 or b == 46 or b == 126 or b == 32 or b == 40 or b == 41)
+      if b == 32
+        out += "%20"
+      else
+        out += str_from_byte b
+    else
+      out += "%${_ben_fmt_hex b 2 true}"
+    i += 1
+  out
+
+## Google Drive (the drive.file permission: only files Almanac makes).
+pub struct GoogleDrive
+  token: String
+  ## The API's address (a test server in the tests).
+  base: String
+
+impl GoogleDrive
+  pub def new token:String -> GoogleDrive
+    mut base = (env.get "ALMANAC_DRIVE_TEST_BASE") ?? "https://www.googleapis.com"
+    GoogleDrive { token: token, base: base }
+
+  pub def name self -> String = "Google Drive"
+
+  def call_json self method:String url:String body:Option[json.Json] -> Result[json.Json, String]
+    mut hdrs = ["Authorization: Bearer ${self.token}", "Accept: application/json"]
+    mut bytes: Array[u8] = []
+    if let Some(jv) = body
+      hdrs.push "Content-Type: application/json; charset=UTF-8"
+      bytes = libc.string_to_bytes (json.stringify jv)
+    res = (_http_call method url hdrs bytes (600 * 1000))?
+    status = res.0
+    mut v = (json.try_parse res.1) ?? json.null_val
+    if status >= 400
+      return Err (drive_error status v)
+    Ok v
+
+  pub def upload self path:Path progress:fn (u64, u64) -> () -> Result[Shared, String]
+    name = _file_name_s path
+    fd = libc.open path.display libc.O_RDONLY 0
+    if fd < 0
+      return Err "Could not read $name: open failed"
+    sz_i = fs.file_size path.display
+    if sz_i < 0
+      _ = libc.close fd
+      return Err "Could not read $name: stat failed"
+    size = trunc_u64 sz_i
+    mut meta = json.empty_obj
+    meta.set "name" (json.from_str name)
+    hdrs0 = ["Authorization: Bearer ${self.token}", "Content-Type: application/json; charset=UTF-8", "X-Upload-Content-Length: $size"]
+    r0 = _http_call "POST" "${self.base}/upload/drive/v3/files?uploadType=resumable&fields=id" hdrs0 (libc.string_to_bytes (json.stringify meta)) (600 * 1000)
+    if let Err(e) = r0
+      _ = libc.close fd
+      return Err e
+    res0 = r0.unwrap
+    if res0.0 >= 400
+      _ = libc.close fd
+      v0 = (json.try_parse res0.1) ?? json.null_val
+      return Err (drive_error res0.0 v0)
+    mut session = ""
+    for h in res0.2
+      if h.0 == "location"
+        session = h.1
+        break
+    if session.is_empty
+      _ = libc.close fd
+      return Err "Google Drive didn't start the upload"
+    mut sent: u64 = 0
+    mut id = ""
+    mut up_err = ""
+    progress 0 size
+    while true
+      chk = _read_chunk fd CHUNK
+      if let Err(e) = chk
+        up_err = e
+        break
+      buf = chk.unwrap
+      n = buf.length
+      range = if size == 0 then "bytes */0" else "bytes $sent-${(sent + (trunc_u64 n)) - 1}/$size"
+      hr = _http_call "PUT" session ["Content-Range: $range"] buf (600 * 1000)
+      if let Err(e) = hr
+        up_err = e
+        break
+      res = hr.unwrap
+      status = res.0
+      sent += trunc_u64 n
+      progress (if sent < size then sent else size) size
+      if (status as i64) == 308
+        continue
+      elif ((status as i64) == 200) or ((status as i64) == 201)
+        v = (json.try_parse res.1) ?? json.null_val
+        id = ((v.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+        break
+      else
+        v = (json.try_parse res.1) ?? json.null_val
+        up_err = drive_error status v
+        break
+    _ = libc.close fd
+    if not up_err.is_empty
+      return Err up_err
+    if id.is_empty
+      return Err "Google Drive didn't say where the file went"
+    mut perm = json.empty_obj
+    perm.set "type" (json.from_str "anyone")
+    perm.set "role" (json.from_str "reader")
+    _ = (self.call_json "POST" "${self.base}/drive/v3/files/$id/permissions" (Some perm))?
+    v = (self.call_json "GET" "${self.base}/drive/v3/files/$id?fields=webViewLink" None)?
+    opt_url = (v.get_opt "webViewLink").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_url.is_none
+      return Err "Google Drive gave no link"
+    Ok (Shared { name: name, size: size, url: opt_url.unwrap, provider: self.name, id: id })
+
+  pub def delete self id:String -> Result[(), String]
+    _ = (self.call_json "DELETE" "${self.base}/drive/v3/files/$id" None)?
+    Ok ()
+
+## What a Drive error means for the person.
+def drive_error status:u16 v:json.Json -> String
+  mut msg = ((v.pointer "/error/message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  mut reason = ((v.pointer "/error/errors/0/reason").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if ((msg.contains "has not been used in project") or (msg.contains "is disabled")) or (reason == "accessNotConfigured")
+    return "The Google Drive API isn't turned on for your Google sign-in project: Sign-in Setup can turn it on"
+  if ((status as i64) == 401) or (((status as i64) == 403) and ((reason == "insufficientPermissions") or (msg.contains "insufficient")))
+    return "Almanac isn't allowed to use your Google Drive yet: sign in again in Accounts to allow it"
+  if reason == "storageQuotaExceeded"
+    return "Your Google Drive is full"
+  if msg.is_empty
+    "Google Drive: HTTP $status"
+  else
+    "Google Drive: $msg"
+
+## Dropbox (an app registered with Dropbox, signed in once): files go in an
+## "Almanac" folder, shared with "anyone with the link can view".
+pub struct Dropbox
+  token: String
+  ## api.dropboxapi.com and content.dropboxapi.com (test servers in the tests).
+  api: String
+  content: String
+
+impl Dropbox
+  pub def new token:String -> Dropbox
+    mut test = env.get "ALMANAC_DROPBOX_TEST_BASE"
+    Dropbox { token: token, api: test ?? "https://api.dropboxapi.com", content: test ?? "https://content.dropboxapi.com" }
+
+  pub def name self -> String = "Dropbox"
+
+  def rpc self path:String body:json.Json -> Result[json.Json, String]
+    hdrs = ["Authorization: Bearer ${self.token}", "Content-Type: application/json"]
+    res = (_http_call "POST" "${self.api}$path" hdrs (libc.string_to_bytes (json.stringify body)) (600 * 1000))?
+    status = res.0
+    mut v = (json.try_parse res.1) ?? json.null_val
+    if status >= 400
+      return Err (dropbox_error status v)
+    Ok v
+
+  ## One piece of a file to the content server (`arg`: Dropbox-API-Arg).
+  def content_call self path:String arg:json.Json bytes:Array[u8] -> Result[json.Json, String]
+    hdrs = ["Authorization: Bearer ${self.token}", "Content-Type: application/octet-stream", "Dropbox-API-Arg: ${json.stringify arg}"]
+    res = (_http_call "POST" "${self.content}$path" hdrs bytes (600 * 1000))?
+    status = res.0
+    mut v = (json.try_parse res.1) ?? json.null_val
+    if status >= 400
+      return Err (dropbox_error status v)
+    Ok v
+
+  pub def upload self path:Path progress:fn (u64, u64) -> () -> Result[Shared, String]
+    name = _file_name_s path
+    fd = libc.open path.display libc.O_RDONLY 0
+    if fd < 0
+      return Err "Could not read $name: open failed"
+    sz_i = fs.file_size path.display
+    if sz_i < 0
+      _ = libc.close fd
+      return Err "Could not read $name: stat failed"
+    size = trunc_u64 sz_i
+    progress 0 size
+    chk0 = _read_chunk fd DROPBOX_CHUNK
+    if let Err(e) = chk0
+      _ = libc.close fd
+      return Err e
+    b0 = chk0.unwrap
+    mut start_arg = json.empty_obj
+    start_arg.set "close" (json.from_bool false)
+    sres = self.content_call "/2/files/upload_session/start" start_arg b0
+    if let Err(e) = sres
+      _ = libc.close fd
+      return Err e
+    started = sres.unwrap
+    opt_ses = (started.get_opt "session_id").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_ses.is_none
+      _ = libc.close fd
+      return Err "Dropbox didn't start the upload"
+    session = opt_ses.unwrap
+    mut sent = trunc_u64 b0.length
+    progress (if sent < size then sent else size) size
+    mut up_err = ""
+    while true
+      chk = _read_chunk fd DROPBOX_CHUNK
+      if let Err(e) = chk
+        up_err = e
+        break
+      buf = chk.unwrap
+      if buf.is_empty
+        break
+      mut cur = json.empty_obj
+      cur.set "session_id" (json.from_str session)
+      cur.set "offset" (json.from_i64 (trunc_i64 sent))
+      mut app_arg = json.empty_obj
+      app_arg.set "cursor" cur
+      app_arg.set "close" (json.from_bool false)
+      ares = self.content_call "/2/files/upload_session/append_v2" app_arg buf
+      if let Err(e) = ares
+        up_err = e
+        break
+      sent += trunc_u64 buf.length
+      progress (if sent < size then sent else size) size
+    _ = libc.close fd
+    if not up_err.is_empty
+      return Err up_err
+    mut cur_f = json.empty_obj
+    cur_f.set "session_id" (json.from_str session)
+    cur_f.set "offset" (json.from_i64 (trunc_i64 sent))
+    mut com = json.empty_obj
+    com.set "path" (json.from_str "/Almanac/$name")
+    com.set "mode" (json.from_str "add")
+    com.set "autorename" (json.from_bool true)
+    com.set "mute" (json.from_bool true)
+    mut fin_arg = json.empty_obj
+    fin_arg.set "cursor" cur_f
+    fin_arg.set "commit" com
+    done = (self.content_call "/2/files/upload_session/finish" fin_arg [])?
+    opt_at = (done.get_opt "path_display").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_at.is_none
+      return Err "Dropbox didn't say where the file went"
+    at = opt_at.unwrap
+    mut set_obj = json.empty_obj
+    set_obj.set "requested_visibility" (json.from_str "public")
+    set_obj.set "audience" (json.from_str "public")
+    set_obj.set "access" (json.from_str "viewer")
+    mut link_req = json.empty_obj
+    link_req.set "path" (json.from_str at)
+    link_req.set "settings" set_obj
+    mut link = json.null_val
+    match self.rpc "/2/sharing/create_shared_link_with_settings" link_req
+      Ok(v) -> link = v
+      Err(e) ->
+        if e.contains "shared_link_already_exists"
+          mut list_req = json.empty_obj
+          list_req.set "path" (json.from_str at)
+          list_req.set "direct_only" (json.from_bool true)
+          lv = (self.rpc "/2/sharing/list_shared_links" list_req)?
+          link = (lv.pointer "/links/0") ?? json.null_val
+        else
+          return Err e
+    opt_url = (link.get_opt "url").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_url.is_none
+      return Err "Dropbox gave no link"
+    mut final_name = name
+    if let Some(sp) = _rsplit_once_s at "/"
+      final_name = sp.1
+    Ok (Shared { name: final_name, size: size, url: opt_url.unwrap, provider: self.name, id: at })
+
+  pub def delete self id:String -> Result[(), String]
+    mut req = json.empty_obj
+    req.set "path" (json.from_str id)
+    _ = (self.rpc "/2/files/delete_v2" req)?
+    Ok ()
+
+def dropbox_error status:u16 v:json.Json -> String
+  mut summary = ((v.get_opt "error_summary").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if (status as i64) == 401
+    return "Almanac isn't signed in to Dropbox any more: Connect it again in Settings › Mail"
+  if summary.contains "insufficient_space"
+    return "Your Dropbox is full"
+  if summary.is_empty
+    "Dropbox: HTTP $status"
+  else
+    "Dropbox: $summary"
+
+## Dropbox takes pieces of a multiple of 4 MB.
+const DROPBOX_CHUNK: i64 = (8 * 1024) * 1024
+
+## Box (an app registered with Box, signed in once): files go in an "Almanac"
+## folder, shared by an open link.
+pub struct BoxCom
+  token: String
+  ## api.box.com and upload.box.com (a test server in the tests).
+  api: String
+  upload: String
+
+impl BoxCom
+  pub def new token:String -> BoxCom
+    mut test = env.get "ALMANAC_BOX_TEST_BASE"
+    BoxCom { token: token, api: test ?? "https://api.box.com", upload: test ?? "https://upload.box.com" }
+
+  pub def name self -> String = "Box"
+
+  def call self method:String url:String headers:Array[(String, String)] body:Array[u8] -> Result[(u16, json.Json), String]
+    mut hdrs = ["Authorization: Bearer ${self.token}"]
+    for pair in headers
+      hdrs.push "${pair.0}: ${pair.1}"
+    res = (_http_call method url hdrs body (600 * 1000))?
+    status = res.0
+    mut v = (json.try_parse res.1) ?? json.null_val
+    if (status as i64) == 401
+      return Err "Almanac isn't signed in to Box any more: Connect it again in Settings › Mail"
+    Ok (status, v)
+
+  def json_call self method:String url:String body:json.Json -> Result[(u16, json.Json), String]
+    self.call method url [("Content-Type", "application/json")] (libc.string_to_bytes (json.stringify body))
+
+  ## The "Almanac" folder's id (made the first time).
+  def folder self -> Result[String, String]
+    mut parent = json.empty_obj
+    parent.set "id" (json.from_str "0")
+    mut req = json.empty_obj
+    req.set "name" (json.from_str "Almanac")
+    req.set "parent" parent
+    pair = (self.json_call "POST" "${self.api}/2.0/folders" req)?
+    st = pair.0
+    v = pair.1
+    mut id: Option[String] = None
+    if ((st as i64) == 200) or ((st as i64) == 201)
+      id = (v.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)
+    elif (st as i64) == 409
+      id = (v.pointer "/context_info/conflicts/0/id").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if let Some(fid) = id
+      return Ok fid
+    Err (box_error st v)
+
+  pub def upload self path:Path progress:fn (u64, u64) -> () -> Result[Shared, String]
+    mut name = _file_name_s path
+    fd = libc.open path.display libc.O_RDONLY 0
+    if fd < 0
+      return Err "Could not read $name: open failed"
+    sz_i = fs.file_size path.display
+    if sz_i < 0
+      _ = libc.close fd
+      return Err "Could not read $name: stat failed"
+    size = trunc_u64 sz_i
+    fld_res = self.folder
+    if let Err(e) = fld_res
+      _ = libc.close fd
+      return Err e
+    folder = fld_res.unwrap
+    progress 0 size
+    mut entry = json.null_val
+    if (trunc_i64 size) < ((20 * 1024) * 1024)
+      b_res = _read_all_fd fd
+      _ = libc.close fd
+      bytes = b_res?
+      boundary = "almanac-box-boundary"
+      mut parent_o = json.empty_obj
+      parent_o.set "id" (json.from_str folder)
+      mut attrs = json.empty_obj
+      attrs.set "name" (json.from_str name)
+      attrs.set "parent" parent_o
+      mut body = libc.string_to_bytes "--$boundary\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n${json.stringify attrs}\r\n--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+      body.extend bytes
+      body.extend (libc.string_to_bytes "\r\n--$boundary--\r\n")
+      pair = (self.call "POST" "${self.upload}/api/2.0/files/content" [("Content-Type", "multipart/form-data; boundary=$boundary")] body)?
+      st = pair.0
+      v = pair.1
+      if (st as i64) >= 300
+        return Err (box_error st v)
+      progress size size
+      entry = (v.pointer "/entries/0") ?? json.null_val
+    else
+      mut sreq = json.empty_obj
+      sreq.set "folder_id" (json.from_str folder)
+      sreq.set "file_size" (json.from_i64 (trunc_i64 size))
+      sreq.set "file_name" (json.from_str name)
+      sres = self.json_call "POST" "${self.upload}/api/2.0/files/upload_sessions" sreq
+      if let Err(e) = sres
+        _ = libc.close fd
+        return Err e
+      st0 = sres.unwrap.0
+      session = sres.unwrap.1
+      if (st0 as i64) >= 300
+        _ = libc.close fd
+        return Err (box_error st0 session)
+      opt_id = (session.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)
+      if opt_id.is_none
+        _ = libc.close fd
+        return Err "Box didn't start the upload"
+      id = opt_id.unwrap
+      part_size = trunc_i64 (((session.get_opt "part_size").and_then (fn (_jv:json.Json) = _jv.as_u64)) ?? trunc_u64 ((8 * 1024) * 1024))
+      mut whole_bytes: Array[u8] = []
+      mut parts: Array[json.Json] = []
+      mut sent: u64 = 0
+      mut up_err = ""
+      while true
+        chk = _read_chunk fd part_size
+        if let Err(e) = chk
+          up_err = e
+          break
+        buf = chk.unwrap
+        n = buf.length
+        if n == 0
+          break
+        whole_bytes.extend buf
+        pres = self.call "PUT" "${self.upload}/api/2.0/files/upload_sessions/$id" [("Content-Type", "application/octet-stream"), ("Content-Range", "bytes $sent-${(sent + (trunc_u64 n)) - 1}/$size"), ("Digest", "sha=${sha1_b64 buf}")] buf
+        if let Err(e) = pres
+          up_err = e
+          break
+        st = pres.unwrap.0
+        v = pres.unwrap.1
+        if (st as i64) >= 300
+          up_err = box_error st v
+          break
+        parts.push (v.get "part")
+        sent += trunc_u64 n
+        progress (if sent < size then sent else size) size
+      _ = libc.close fd
+      if not up_err.is_empty
+        return Err up_err
+      digest = sha1_b64 whole_bytes
+      mut tries: i64 = 0
+      while true
+        mut creq = json.empty_obj
+        creq.set "parts" (json.from_array parts)
+        pair = (self.call "POST" "${self.upload}/api/2.0/files/upload_sessions/$id/commit" [("Content-Type", "application/json"), ("Digest", "sha=$digest")] (libc.string_to_bytes (json.stringify creq)))?
+        st = pair.0
+        v = pair.1
+        if ((st as i64) == 200) or ((st as i64) == 201)
+          entry = (v.pointer "/entries/0") ?? json.null_val
+          break
+        elif ((st as i64) == 202) and (tries < 30)
+          tries += 1
+          sync.sleep_ms 1000
+        else
+          return Err (box_error st v)
+    opt_fid = (entry.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_fid.is_none
+      return Err "Box didn't say where the file went"
+    file_id = opt_fid.unwrap
+    mut sl = json.empty_obj
+    sl.set "access" (json.from_str "open")
+    mut preq = json.empty_obj
+    preq.set "shared_link" sl
+    lpair = (self.json_call "PUT" "${self.api}/2.0/files/$file_id?fields=shared_link" preq)?
+    st_f = lpair.0
+    v_f = lpair.1
+    if (st_f as i64) >= 300
+      return Err (box_error st_f v_f)
+    opt_url = (v_f.pointer "/shared_link/url").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_url.is_none
+      return Err "Box gave no link"
+    name = ((entry.get_opt "name").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? name
+    Ok (Shared { name: name, size: size, url: opt_url.unwrap, provider: self.name, id: file_id })
+
+  pub def delete self id:String -> Result[(), String]
+    pair = (self.call "DELETE" "${self.api}/2.0/files/$id" [] [])?
+    st = pair.0
+    v = pair.1
+    if ((st as i64) >= 300) and ((st as i64) != 404)
+      Err (box_error st v)
+    else
+      Ok ()
+
+def box_error status:u16 v:json.Json -> String
+  mut msg = ((v.get_opt "message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if ((v.get_opt "code").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "storage_limit_exceeded")
+    return "Your Box is full"
+  if msg.is_empty
+    "Box: HTTP $status"
+  else
+    "Box: $msg"
+
+def sha1_b64 bytes:Array[u8] -> String
+  encoding.base64_encode (libc.bytes_to_string (crypto.sha1_bytes bytes))
+
+## Nextcloud (any server; signed in through the browser with Nextcloud's own
+## login, which gives Almanac an app password): files go in an "Almanac"
+## folder, shared by a public link.
+pub struct Nextcloud
+  ## The server's address, e.g. https://cloud.example.com
+  server: String
+  user: String
+  app_password: String
+
+impl Nextcloud
+  pub def name self -> String = "Nextcloud"
+
+  def call self method:String url:String headers:Array[(String, String)] body:Array[u8] -> Result[(u16, String), String]
+    mut auth = encoding.base64_encode "${self.user}:${self.app_password}"
+    mut hdrs = ["Authorization: Basic $auth", "OCS-APIRequest: true"]
+    for pair in headers
+      hdrs.push "${pair.0}: ${pair.1}"
+    res = (_http_call method url hdrs body (600 * 1000))?
+    status = res.0
+    text = res.1
+    if (status as i64) == 401
+      return Err "Almanac isn't signed in to Nextcloud any more: Connect it again in Settings › Mail"
+    Ok (status, text)
+
+  def dav self rest:String -> String
+    srv = _ben_trim_end_matches self.server "/"
+    "$srv/remote.php/dav/files/${path_part self.user}/$rest"
+
+  pub def upload self path:Path progress:fn (u64, u64) -> () -> Result[Shared, String]
+    name = _file_name_s path
+    fd = libc.open path.display libc.O_RDONLY 0
+    if fd < 0
+      return Err "Could not read $name: open failed"
+    sz_i = fs.file_size path.display
+    if sz_i < 0
+      _ = libc.close fd
+      return Err "Could not read $name: stat failed"
+    size = trunc_u64 sz_i
+    r_mk = self.call "MKCOL" (self.dav "Almanac") [] []
+    if let Err(e) = r_mk
+      _ = libc.close fd
+      return Err e
+    st_mk = r_mk.unwrap.0 as i64
+    if (st_mk >= 400) and (st_mk != 405)
+      _ = libc.close fd
+      return Err "Nextcloud: couldn't make the Almanac folder (HTTP $st_mk)"
+    mut target = name
+    mut n_idx: i64 = 2
+    while n_idx < 50
+      r_pf = self.call "PROPFIND" (self.dav "Almanac/${path_part target}") [("Depth", "0")] []
+      if let Err(e) = r_pf
+        _ = libc.close fd
+        return Err e
+      if (r_pf.unwrap.0 as i64) == 404
+        break
+      mut stem = name
+      mut ext = ""
+      if let Some(sp) = _rsplit_once_s name "."
+        stem = sp.0
+        ext = ".${sp.1}"
+      target = "$stem ($n_idx)$ext"
+      n_idx += 1
+    srv = _ben_trim_end_matches self.server "/"
+    base = "$srv/remote.php/dav/uploads/${path_part self.user}"
+    upload = "$base/almanac-${datetime.now_utc.timestamp_millis}"
+    dest = self.dav "Almanac/${path_part target}"
+    r_up = self.call "MKCOL" upload [("Destination", dest)] []
+    if let Err(e) = r_up
+      _ = libc.close fd
+      return Err e
+    if (r_up.unwrap.0 as i64) >= 400
+      _ = libc.close fd
+      return Err "Nextcloud: couldn't start the upload (HTTP ${r_up.unwrap.0})"
+    mut sent: u64 = 0
+    mut part: i64 = 1
+    progress 0 size
+    mut up_err = ""
+    while true
+      chk = _read_chunk fd CHUNK
+      if let Err(e) = chk
+        up_err = e
+        break
+      buf = chk.unwrap
+      n = buf.length
+      if (n == 0) and (part > 1)
+        break
+      r_put = self.call "PUT" "$upload/${_ben_fmt_dec part 5}" [("Destination", dest)] buf
+      if let Err(e) = r_put
+        up_err = e
+        break
+      if (r_put.unwrap.0 as i64) >= 400
+        up_err = "Nextcloud: a piece of the file didn't go (HTTP ${r_put.unwrap.0})"
+        break
+      sent += trunc_u64 n
+      part += 1
+      progress (if sent < size then sent else size) size
+      if n == 0
+        break
+    _ = libc.close fd
+    if not up_err.is_empty
+      return Err up_err
+    r_mv = (self.call "MOVE" "$upload/.file" [("Destination", dest), ("OC-Total-Length", "$size")] [])?
+    if (r_mv.0 as i64) >= 400
+      return Err "Nextcloud: the file couldn't be put together (HTTP ${r_mv.0})"
+    form = "path=${enc_form "/Almanac/$target"}&shareType=3&permissions=1"
+    r_sh = (self.call "POST" "$srv/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json" [("Content-Type", "application/x-www-form-urlencoded")] (libc.string_to_bytes form))?
+    st_sh = r_sh.0 as i64
+    mut v = (json.try_parse r_sh.1) ?? json.null_val
+    if st_sh >= 400
+      mut msg = ((v.pointer "/ocs/meta/message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      extra = if msg.is_empty then "" else " ($msg)"
+      return Err "Nextcloud: couldn't share it by link$extra"
+    opt_url = (v.pointer "/ocs/data/url").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if opt_url.is_none
+      return Err "Nextcloud gave no link"
+    Ok (Shared { name: target, size: size, url: opt_url.unwrap, provider: self.name, id: "Almanac/$target" })
+
+  pub def delete self id:String -> Result[(), String]
+    mut enc_parts: Array[String] = []
+    for p in id.split "/"
+      enc_parts.push (path_part p)
+    r = (self.call "DELETE" (self.dav (enc_parts.join "/")) [] [])?
+    st = r.0 as i64
+    if (st >= 400) and (st != 404)
+      Err "Nextcloud: HTTP $st"
+    else
+      Ok ()
+
+## Signs in to a Nextcloud server with its own login page (Login Flow v2):
+## the page opens in the browser, and once the person has allowed Almanac
+## there, the server hands over an app password (polled for up to 10
+## minutes). Returns (server, user, app password).
+pub def nextcloud_login server_in:String open_url:fn (String) -> () -> Result[(String, String, String), String]
+  mut server = _ben_trim_end_matches server_in.trim "/"
+  if not ((server.starts_with "http://") or (server.starts_with "https://"))
+    server = "https://$server"
+  r0 = (_http_call "POST" "$server/index.php/login/v2" ["User-Agent: Almanac"] [] 30000).map_err (fn (e:String) = "Couldn't reach $server: $e")?
+  status0 = r0.0 as i64
+  v0 = (json.try_parse r0.1) ?? json.null_val
+  if status0 >= 400
+    return Err "$server doesn't look like a Nextcloud server (HTTP $status0)"
+  opt_login = (v0.get_opt "login").and_then (fn (_jv:json.Json) = _jv.as_str)
+  if opt_login.is_none
+    return Err "The server didn't give a sign-in page"
+  opt_token = (v0.pointer "/poll/token").and_then (fn (_jv:json.Json) = _jv.as_str)
+  if opt_token.is_none
+    return Err "The server didn't give a sign-in token"
+  opt_ep = (v0.pointer "/poll/endpoint").and_then (fn (_jv:json.Json) = _jv.as_str)
+  if opt_ep.is_none
+    return Err "The server didn't give a sign-in token"
+  login = opt_login.unwrap
+  token = opt_token.unwrap
+  endpoint = opt_ep.unwrap
+  open_url login
+  mut deadline = (os_monotonic_ms ()) + (600 * 1000)
+  poll_ms = if endpoint.starts_with "http://127.0.0.1:" then 50 else 2000
+  while (os_monotonic_ms ()) < deadline
+    sync.sleep_ms poll_ms
+    hr = _http_call "POST" endpoint ["Content-Type: application/x-www-form-urlencoded"] (libc.string_to_bytes "token=${enc_form token}") 30000
+    if let Err(_) = hr
+      continue
+    res = hr.unwrap
+    if (res.0 as i64) != 200
+      continue
+    v = (json.try_parse res.1) ?? json.null_val
+    s_opt = (v.get_opt "server").and_then (fn (_jv:json.Json) = _jv.as_str)
+    u_opt = (v.get_opt "loginName").and_then (fn (_jv:json.Json) = _jv.as_str)
+    p_opt = (v.get_opt "appPassword").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if s_opt.is_some and u_opt.is_some and p_opt.is_some
+      return Ok (s_opt.unwrap, u_opt.unwrap, p_opt.unwrap)
+  Err "Nextcloud sign-in timed out"
+
+def enc_form s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)) or (b == 45 or b == 95 or b == 46 or b == 126 or b == 47)
+      out += str_from_byte b
+    else
+      out += "%${_ben_fmt_hex b 2 true}"
+    i += 1
+  out
+
+## ── Test helpers ─────────────────────────────────────────────────────────────
+
+def _write_test_file path:Path fill_byte:i64 count:i64 -> ()
+  fd = libc.open path.display (libc.O_WRONLY | libc.O_CREAT | libc.O_TRUNC) 420
+  assert (fd >= 0)
+  mut rem = count
+  blk_sz = 1048576
+  unsafe
+    buf = ffi.alloc blk_sz
+    ffi.memset buf (fill_byte & 255) blk_sz
+    while rem > 0
+      w = if rem > blk_sz then blk_sz else rem
+      nw = libc.write fd buf w
+      assert (nw == w)
+      rem -= nw
+    ffi.free buf
+  _ = libc.close fd
+
+def _read_http_req s:TcpStream -> (String, String, Array[(String, String)], Array[u8])
+  mut first = ""
+  _ = s.read_line first
+  mut headers: Array[(String, String)] = []
+  mut clen: i64 = 0
+  while true
+    mut h = ""
+    n = (s.read_line h) ?? 0
+    if n <= 0 or h.trim.is_empty
+      break
+    if let Some(sp) = _split_once_s h ":"
+      k = sp.0.trim.to_lower
+      v = sp.1.trim
+      if k == "content-length"
+        clen = v.to_i64 ?? 0
+      headers.push (k, v)
+  mut body: Array[u8] = []
+  if clen > 0
+    if let Ok(b) = _read_chunk s.fd clen
+      body = b
+  ws = _split_ws first.trim
+  method = if ws.length > 0 then ws[0] else ""
+  req_path = if ws.length > 1 then ws[1] else ""
+  (method, req_path, headers, body)
+
+## A stand-in for Drive's API: the resumable upload, the sharing and the
+## link, checking what's sent. Returns its address and what it received.
+def fake_drive -> (String, Mutex[Array[String]])
+  listener = (TcpListener.bind "127.0.0.1:0").unwrap
+  mut base = "http://127.0.0.1:${listener.local_addr.unwrap.port}"
+  mut seen: Mutex[Array[String]] = Mutex.new []
+  mut session = "$base/session/1"
+  spawn fn ()
+    mut received: u64 = 0
+    mut received_od: u64 = 0
+    while true
+      match listener.accept
+        Ok(mut s) ->
+          req = _read_http_req s
+          method = req.0
+          req_path = req.1
+          headers = req.2
+          body = req.3
+          if method.is_empty
+            s.close
+            continue
+          mut range = ""
+          mut signed = false
+          for h in headers
+            if h.0 == "content-range"
+              range = h.1
+            elif h.0 == "authorization"
+              signed = true
+          mut xs = seen.raw_lock
+          xs.push "$method $req_path $range${if signed then " [signed]" else ""}"
+          seen.raw_store xs
+          seen.unlock
+          mut reply = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+          if req_path.starts_with "/upload/drive/v3/files"
+            reply = "HTTP/1.1 200 OK\r\nLocation: $session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+          elif req_path == "/session/1"
+            received += trunc_u64 body.length
+            mut total: u64 = 0
+            if let Some(sp) = _rsplit_once_s range "/"
+              if let Some(tv) = sp.1.to_i64
+                total = trunc_u64 tv
+            if received < total
+              reply = "HTTP/1.1 308 Resume Incomplete\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            else
+              b = "{\"id\":\"F1\"}"
+              reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b"
+          elif req_path.starts_with "/drive/v3/files/F1/permissions"
+            b = "{\"id\":\"anyoneWithLink\"}"
+            reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b"
+          elif req_path.starts_with "/drive/v3/files/F1"
+            b = "{\"webViewLink\":\"https://drive.google.com/file/d/F1/view\"}"
+            reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b"
+          elif (req_path.starts_with "/me/drive/root:/Almanac/") and (req_path.ends_with ":/createUploadSession")
+            b = "{\"uploadUrl\":\"$base/up/1\"}"
+            reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b"
+          elif req_path == "/up/1"
+            received_od += trunc_u64 body.length
+            mut total: u64 = 0
+            if let Some(sp) = _rsplit_once_s range "/"
+              if let Some(tv) = sp.1.to_i64
+                total = trunc_u64 tv
+            if received_od < total
+              b = "{}"
+              reply = "HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b"
+            else
+              b = "{\"id\":\"O1\"}"
+              reply = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b"
+          elif req_path == "/me/drive/items/O1/createLink"
+            b = "{\"link\":{\"webUrl\":\"https://1drv.ms/u/s!O1\"}}"
+            reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b"
+          _ = s.write_all reply
+          s.close
+        Err(_) -> break
+  (base, seen)
+
+@test
+def test_a_big_file_goes_up_in_pieces_and_comes_back_as_a_link -> ()
+  mut fd_res = fake_drive
+  mut base = fd_res.0
+  mut seen = fd_res.1
+  mut dir = env.temp_dir.join "almanac-drive-${process.id}"
+  _ = fs.mkdir_p dir
+  mut path = dir.join "big video.mp4"
+  _write_test_file path 7 ((CHUNK * 2) + 1000)
+  mut drive = GoogleDrive { token: "t", base: base }
+  mut steps: Mutex[Array[(u64, u64)]] = Mutex.new []
+  mut up_res = drive.upload path fn (sent:u64, total:u64)
+    mut xs = steps.raw_lock
+    xs.push (sent, total)
+    steps.raw_store xs
+    steps.unlock
+  mut shared = up_res.expect "uploaded"
+  assert_eq shared.name "big video.mp4"
+  assert_eq (trunc_i64 shared.size) ((CHUNK * 2) + 1000)
+  assert_eq shared.url "https://drive.google.com/file/d/F1/view"
+  assert_eq shared.provider "Google Drive"
+  assert_eq shared.id "F1"
+  mut log = seen.get
+  mut puts: Array[String] = log.filter (fn (l:String) = l.starts_with "PUT /session/1")
+  assert_eq puts.length 3
+  assert (puts[0].ends_with "bytes 0-${CHUNK - 1}/${(CHUNK * 2) + 1000}")
+  assert (log.any (fn (l:String) = l.starts_with "POST /drive/v3/files/F1/permissions"))
+  mut st_vec = steps.get
+  assert (not st_vec.is_empty)
+  last_st = st_vec[st_vec.length - 1]
+  assert_eq (trunc_i64 last_st.0) ((CHUNK * 2) + 1000)
+  assert_eq (trunc_i64 last_st.1) ((CHUNK * 2) + 1000)
+  _ = fs.remove_dir_all dir
+
+test "a_big_file_goes_up_in_pieces_and_comes_back_as_a_link"
+  test_a_big_file_goes_up_in_pieces_and_comes_back_as_a_link
+
+@test
+def test_onedrive_takes_a_big_file_too -> ()
+  mut fd_res = fake_drive
+  mut base = fd_res.0
+  mut seen = fd_res.1
+  mut dir = env.temp_dir.join "almanac-onedrive-${process.id}"
+  _ = fs.mkdir_p dir
+  mut path = dir.join "big video.mp4"
+  _write_test_file path 7 (CHUNK + 5000)
+  mut od = OneDrive { token: "t", base: base }
+  mut shared = (od.upload path (fn (_a:u64, _b:u64) = ())).expect "uploaded"
+  assert_eq shared.url "https://1drv.ms/u/s!O1"
+  assert_eq shared.id "O1"
+  assert_eq shared.provider "OneDrive"
+  mut log = seen.get
+  assert (log.any (fn (l:String) = (l.starts_with "POST /me/drive/root:/Almanac/big%20video.mp4:/createUploadSession") and (l.ends_with "[signed]")))
+  mut puts: Array[String] = log.filter (fn (l:String) = l.starts_with "PUT /up/1")
+  assert_eq puts.length 2
+  assert (puts.all (fn (l:String) = not (l.ends_with "[signed]")))
+  assert (puts[1].contains "bytes $CHUNK-${CHUNK + 4999}/${CHUNK + 5000}")
+  _ = fs.remove_dir_all dir
+
+test "onedrive_takes_a_big_file_too"
+  test_onedrive_takes_a_big_file_too
+
+## A stand-in server answering with `reply(method, path, headers, body)`.
+def serve reply:fn (String, String, Array[(String, String)], Array[u8]) -> (u16, String) -> (String, Mutex[Array[String]])
+  listener = (TcpListener.bind "127.0.0.1:0").unwrap
+  mut base = "http://127.0.0.1:${listener.local_addr.unwrap.port}"
+  mut seen: Mutex[Array[String]] = Mutex.new []
+  spawn fn ()
+    while true
+      match listener.accept
+        Ok(mut s) ->
+          req = _read_http_req s
+          method = req.0
+          req_path = req.1
+          headers = req.2
+          body = req.3
+          if method.is_empty
+            s.close
+            continue
+          mut xs = seen.raw_lock
+          xs.push "$method $req_path ${body.length}"
+          seen.raw_store xs
+          seen.unlock
+          mut ans = reply method req_path headers body
+          code = ans.0
+          text = ans.1
+          _ = s.write_all "HTTP/1.1 $code X\r\nContent-Type: application/json\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text"
+          s.close
+        Err(_) -> break
+  (base, seen)
+
+@test
+def test_dropbox_uploads_in_pieces_and_shares -> ()
+  mut reply_fn = fn (_m:String, path:String, headers:Array[(String, String)], _b:Array[u8]) -> (u16, String)
+    mut arg = ""
+    for h in headers
+      if h.0 == "dropbox-api-arg"
+        arg = h.1
+        break
+    if path == "/2/files/upload_session/start"
+      return (trunc_u16 200, "{\"session_id\":\"S1\"}")
+    elif path == "/2/files/upload_session/append_v2"
+      assert (arg.contains "\"session_id\":\"S1\"")
+      return (trunc_u16 200, "null")
+    elif path == "/2/files/upload_session/finish"
+      assert (arg.contains "/Almanac/big video.mp4")
+      return (trunc_u16 200, "{\"path_display\":\"/Almanac/big video.mp4\"}")
+    elif path == "/2/sharing/create_shared_link_with_settings"
+      return (trunc_u16 200, "{\"url\":\"https://www.dropbox.com/scl/fi/x/big%20video.mp4?dl=0\"}")
+    (trunc_u16 404, "{}")
+  mut srv = serve reply_fn
+  mut base = srv.0
+  assert (base.starts_with "http://")
+  mut seen = srv.1
+  mut dir = env.temp_dir.join "almanac-dropbox-${process.id}"
+  _ = fs.mkdir_p dir
+  mut path = dir.join "big video.mp4"
+  _write_test_file path 7 ((DROPBOX_CHUNK * 2) + 10)
+  mut d = Dropbox { token: "t", api: base, content: base }
+  mut d_res = d.upload path (fn (_a:u64, _b:u64) = ())
+  if let Err(e) = d_res
+    panic "dropbox: $e"
+  mut shared = d_res.unwrap
+  assert_eq shared.provider "Dropbox"
+  assert_eq shared.id "/Almanac/big video.mp4"
+  assert (shared.url.starts_with "https://www.dropbox.com/")
+  mut log = seen.get
+  assert_eq (log.filter (fn (l:String) = l.starts_with "POST /2/files/upload_session/append_v2")).length 2
+  _ = fs.remove_dir_all dir
+
+test "dropbox_uploads_in_pieces_and_shares"
+  test_dropbox_uploads_in_pieces_and_shares
+
+@test
+def test_nextcloud_uploads_in_pieces_and_shares -> ()
+  mut reply_fn = fn (method:String, path:String, headers:Array[(String, String)], _b:Array[u8]) -> (u16, String)
+    mut authed = false
+    mut dest = ""
+    for h in headers
+      if h.0 == "authorization" and (h.1.starts_with "Basic ")
+        authed = true
+      elif h.0 == "destination"
+        dest = h.1
+    assert authed
+    if method == "MKCOL" and (path.ends_with "/Almanac")
+      return (trunc_u16 201, "")
+    elif method == "PROPFIND"
+      return (trunc_u16 404, "")
+    elif method == "MKCOL" and (path.contains "/uploads/")
+      return (trunc_u16 201, "")
+    elif method == "PUT" and (path.contains "/uploads/")
+      return (trunc_u16 201, "")
+    elif method == "MOVE" and (path.ends_with "/.file")
+      assert (dest.ends_with "/remote.php/dav/files/ben/Almanac/big%20video.mp4")
+      return (trunc_u16 201, "")
+    elif method == "POST" and (path.contains "/files_sharing/api/v1/shares")
+      return (trunc_u16 200, "{\"ocs\":{\"meta\":{\"status\":\"ok\"},\"data\":{\"url\":\"https://cloud.example.com/s/AbC\"}}}")
+    (trunc_u16 404, "")
+  mut srv = serve reply_fn
+  mut base = srv.0
+  mut seen = srv.1
+  mut dir = env.temp_dir.join "almanac-nextcloud-${process.id}"
+  _ = fs.mkdir_p dir
+  mut path = dir.join "big video.mp4"
+  _write_test_file path 7 (CHUNK + 10)
+  mut n = Nextcloud { server: base, user: "ben", app_password: "app-pass" }
+  mut n_res = n.upload path (fn (_a:u64, _b:u64) = ())
+  if let Err(e) = n_res
+    panic "nextcloud: $e"
+  mut shared = n_res.unwrap
+  assert_eq shared.url "https://cloud.example.com/s/AbC"
+  assert_eq shared.provider "Nextcloud"
+  mut log = seen.get
+  assert_eq (log.filter (fn (l:String) = (l.starts_with "PUT ") and (l.contains "/uploads/"))).length 2
+  _ = fs.remove_dir_all dir
+
+test "nextcloud_uploads_in_pieces_and_shares"
+  test_nextcloud_uploads_in_pieces_and_shares
+
+@test
+def test_box_uploads_in_parts_and_shares -> ()
+  mut reply_fn = fn (method:String, path:String, headers:Array[(String, String)], body:Array[u8]) -> (u16, String)
+    if method == "POST" and path == "/2.0/folders"
+      return (trunc_u16 409, "{\"code\":\"item_name_in_use\",\"context_info\":{\"conflicts\":[{\"id\":\"F9\"}]}}")
+    elif method == "POST" and path == "/api/2.0/files/upload_sessions"
+      return (trunc_u16 201, "{\"id\":\"U1\",\"part_size\":8388608}")
+    elif method == "PUT" and path == "/api/2.0/files/upload_sessions/U1"
+      mut digest = ""
+      for h in headers
+        if h.0 == "digest"
+          digest = h.1
+          break
+      assert_eq digest "sha=${sha1_b64 body}"
+      return (trunc_u16 200, "{\"part\":{\"part_id\":\"P${body.length}\",\"size\":${body.length}}}")
+    elif method == "POST" and path == "/api/2.0/files/upload_sessions/U1/commit"
+      return (trunc_u16 201, "{\"entries\":[{\"id\":\"B1\",\"name\":\"big video.mp4\"}]}")
+    elif method == "PUT" and (path.starts_with "/2.0/files/B1")
+      return (trunc_u16 200, "{\"shared_link\":{\"url\":\"https://app.box.com/s/xyz\"}}")
+    (trunc_u16 404, "{}")
+  mut srv = serve reply_fn
+  mut base = srv.0
+  mut seen = srv.1
+  mut dir = env.temp_dir.join "almanac-box-${process.id}"
+  _ = fs.mkdir_p dir
+  mut path = dir.join "big video.mp4"
+  _write_test_file path 7 ((((8 * 1024) * 1024) * 3) + 5)
+  mut b = BoxCom { token: "t", api: base, upload: base }
+  mut b_res = b.upload path (fn (_a:u64, _b:u64) = ())
+  if let Err(e) = b_res
+    panic "box: $e"
+  mut shared = b_res.unwrap
+  assert_eq shared.url "https://app.box.com/s/xyz"
+  assert_eq shared.id "B1"
+  assert_eq shared.provider "Box"
+  mut log = seen.get
+  assert_eq (log.filter (fn (l:String) = l.starts_with "PUT /api/2.0/files/upload_sessions/U1")).length 4
+  _ = fs.remove_dir_all dir
+
+test "box_uploads_in_parts_and_shares"
+  test_box_uploads_in_parts_and_shares
+
+@test
+def test_nextcloud_login_hands_over_an_app_password -> ()
+  mut polls = sync.AtomicUsize.new 0
+  mut me = Mutex.new ""
+  mut reply_fn = fn (method:String, path:String, _h:Array[(String, String)], body:Array[u8]) -> (u16, String)
+    if method == "POST" and path == "/index.php/login/v2"
+      endpoint = "${me.get}/login/v2/poll"
+      return (trunc_u16 200, "{\"poll\":{\"token\":\"T1\",\"endpoint\":\"$endpoint\"},\"login\":\"https://cloud.example.com/login/v2/flow/abc\"}")
+    elif method == "POST" and path == "/login/v2/poll"
+      assert_eq (libc.bytes_to_string body) "token=T1"
+      if (polls.fetch_add 1 0) == 0
+        return (trunc_u16 404, "[]")
+      return (trunc_u16 200, "{\"server\":\"https://cloud.example.com\",\"loginName\":\"ben\",\"appPassword\":\"xyz\"}")
+    (trunc_u16 404, "{}")
+  mut srv = serve reply_fn
+  mut base = srv.0
+  me.set base
+  mut opened = Mutex.new ""
+  mut got = (nextcloud_login base fn (u:String)
+    opened.set u
+  ).expect "signed in"
+  assert_eq got.0 "https://cloud.example.com"
+  assert_eq got.1 "ben"
+  assert_eq got.2 "xyz"
+  assert_eq opened.get "https://cloud.example.com/login/v2/flow/abc"
+  assert_eq (polls.load 0) 2
+
+test "nextcloud_login_hands_over_an_app_password"
+  test_nextcloud_login_hands_over_an_app_password
+
+@test
+def test_sizes_once_in_a_message -> ()
+  assert ((as_sent ((18 * 1024) * 1024)) > (((mail_limit "google") * 9) / 10))
+  assert ((as_sent ((20 * 1024) * 1024)) > (mail_limit "google"))
+  assert ((as_sent (1024 * 1024)) < (mail_limit "google"))
+
+test "sizes_once_in_a_message"
+  test_sizes_once_in_a_message

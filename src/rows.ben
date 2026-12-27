@@ -1,0 +1,50 @@
+## Auto-ported from rows.rs via ben-port v3, adapted for BenUI.
+
+pub struct RowCountRust
+  n: i32
+
+impl RowCountRust
+  pub def default -> RowCountRust
+    RowCountRust { n: 0 }
+  pub def default_val -> RowCountRust = RowCountRust.default
+
+pub struct RowCount
+  mut inner: RowCountRust
+  mut dirty: bool
+  mut emitted_signals: Array[String]
+
+impl RowCount
+  pub def from_rust inner:RowCountRust -> RowCount
+    RowCount { inner, dirty: false, emitted_signals: [] }
+  pub def rust self -> RowCountRust = self.inner
+  pub def qt_thread self -> RowCount = self
+  pub def queue self cb:(inout RowCount -> ()) -> Result[(), String]
+    mut qtmp = self
+    cb qtmp
+    Ok ()
+  pub def n self -> i32 = self.inner.n
+
+  pub def count self -> i32
+    self.n
+
+  pub def insert_at inout self at_in:i32 n:i32 -> ()
+    if n <= 0
+      return ()
+    self.inner.n += n
+    self.dirty = true
+
+  pub def remove_at inout self at_in:i32 n_in:i32 -> ()
+    avail = self.n - (if at_in < 0 then 0 else at_in)
+    n = if n_in < avail then n_in else avail
+    if n <= 0
+      return ()
+    self.inner.n -= n
+    self.dirty = true
+
+  pub def set_count inout self n_in:i32 -> ()
+    had = self.n
+    n = if n_in > 0 then n_in else 0
+    if n > had
+      self.insert_at had (n - had)
+    elif n < had
+      self.remove_at n (had - n)

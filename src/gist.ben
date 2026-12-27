@@ -1,0 +1,344 @@
+## Auto-ported from gist.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import mime
+
+def _trim_start_chars s:String -> String
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 91 or b == 93 or b == 58 or b == 32 or (b >= 48 and b <= 57)
+      i += 1
+    else
+      break
+  s[i:]
+
+def _trim_end_punct s:String -> String
+  mut e = s.length
+  while e > 0
+    b = str_byte_at s (e - 1)
+    if b == 44 or b == 33 or b == 46 or b == 32
+      e -= 1
+    else
+      break
+  s[0:e]
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+## The heart of a message, for closed messages in a conversation: the first
+## few sentences the person actually wrote, without what's quoted from earlier
+## messages, greetings, signatures, or the boilerplate notifications wrap
+## around a comment ("X left a comment (repo#12)", "Reply to this email
+## directly…", "Unsubscribe"), so the flow of a conversation can be followed
+## with its messages closed.
+## At most this many sentences, and about this many characters.
+const SENTENCES: i64 = 3
+const CHARS: i64 = 280
+## The gist of a message from its plain text, or its HTML when there's none.
+pub def gist body:String html:String -> String
+  _ifv0 = do
+    if not body.trim.is_empty
+      body
+    elif not html.trim.is_empty
+      mime.html_to_text (without_html_quotes html)
+    else
+      return ""
+      ()
+  mut text = _ifv0
+  mut kept = heart_lines text
+  mut joined = tidy (kept.join " ")
+  if joined.is_empty
+    return first_sentences (tidy (((str_lines text).filter (fn (l:String) = not (l.trim_start.starts_with ">"))).join " "))
+  first_sentences joined
+
+## HTML without what it quotes: blockquotes (all of each, however nested) and
+## Gmail's / Outlook's quoted part (from where it starts to the end).
+def without_html_quotes html:String -> String
+  mut lower = html.to_lower
+  mut r_end = html.length
+  for marker in ["class=\"gmail_quote", "id=\"appendonsend", "id=\"divrplyfwdmsg", "class=\"yahoo_quoted", "id=\"stopspelling"]
+    if let Some(_ifb1) = lower.find marker
+      mut at = _ifb1
+      _rfi2 = str_rfind lower[:at] "<"
+      mut start = (if _rfi2 >= 0 then Some _rfi2 else None) ?? at
+      r_end = if (r_end < start) == true then r_end else start
+  mut html = html[:r_end]
+  mut lower = lower[:r_end]
+  mut out = ""
+  mut i = 0
+  while let Some(rel) = lower[i:].find "<blockquote"
+    mut start = i + rel
+    out += html[i:start]
+    mut depth = 0
+    mut j = start
+    while true
+      mut open = (lower[j:].find "<blockquote").map (fn (x) = j + x)
+      mut close = (lower[j:].find "</blockquote").map (fn (x) = j + x)
+      _m3 = (open, close)
+      mut _mf4 = false
+      if not _mf4
+        if ((_m3.0.is_some) and (_m3.1.is_some))
+          mut o = (_m3.0.unwrap)
+          mut c = (_m3.1.unwrap)
+          if (o < c)
+            _mf4 = true
+            depth += 1
+            j = o + 1
+      if not _mf4
+        if ((_m3.1.is_some))
+          mut c = (_m3.1.unwrap)
+          _mf4 = true
+          _ss5 = 1
+          depth = if (depth > _ss5) == true then (depth - _ss5) else 0
+          j = ((lower[c:].find ">").map (fn (x) = (c + x) + 1)) ?? lower.length
+          if depth == 0
+            break
+      if not _mf4
+        _mf4 = true
+        j = lower.length
+        break
+    i = j
+  out += html[i:]
+  out
+
+## Where what follows is no longer the person's own words.
+def ends_here line:String next:String -> bool
+  mut l = line.trim
+  mut low = l.to_lower
+  if (((((l == "--") or (l == "—")) or (l == "––")) or (low.starts_with "-----original message")) or (low.starts_with "---------- forwarded message")) or ((l.length >= 8) and ((_ben_utf8_chars l).all (fn (c:String) = (c == "_") or (c == "-"))))
+    return true
+  mut two = "$low ${next.trim.to_lower}"
+  for _for6 in [("on ", "wrote:"), ("am ", "schrieb"), ("le ", "a écrit"), ("el ", "escribió"), ("il ", "ha scritto"), ("op ", "geschreven:")]
+    mut start = _for6.0
+    mut r_end = _for6.1
+    if (low.starts_with start) and ((low.trim_end.ends_with r_end) or (((two.contains r_end) and (not (low.contains "."))) and (l.length < 140)))
+      return true
+  mut _sc8 = (((low.starts_with "from:") or (low.starts_with "von:")) or (low.starts_with "de:"))
+  if _sc8
+    _blk7 = do
+      mut n = next.trim.to_lower
+      ((((n.starts_with "sent:") or (n.starts_with "date:")) or (n.starts_with "to:")) or (n.starts_with "gesendet:")) or (n.starts_with "envoyé")
+    _sc8 = _blk7
+  if (_sc8 and true)
+    return true
+  for footer in ["sent from my ", "get outlook for", "reply to this email directly", "you are receiving this because", "view it on github", "unsubscribe", "manage notifications", "manage your notification", "you received this message because", "to unsubscribe", "this email was sent to", "if you no longer wish", "view this email in your browser", "update your preferences"]
+    if low.starts_with footer
+      return true
+  false
+
+## Lines that aren't the person's words but don't end them either.
+def skipped line:String -> bool
+  mut l = line.trim
+  if l.is_empty or (l.starts_with ">")
+    return true
+  mut low = l.to_lower
+  for doing in [" left a comment", " commented on", " requested changes", " approved this", " requested your review", " requested a review", " reviewed ", " pushed ", " merged ", " closed ", " reopened ", " mentioned you"]
+    if ((low.contains doing) and ((((l.ends_with ")") or (l.ends_with ".")) or (l.ends_with ":")) or (l.contains "#"))) and (l.length < 160)
+      return true
+  if (((low.starts_with "in ") and (l.ends_with ":")) and (l.contains "/")) and (l.split_whitespace.length <= 3)
+    return true
+  mut words = low.split_whitespace.length
+  if (words <= 4) and (l.length <= 40)
+    for hello in ["hi", "hello", "hey", "dear", "good morning", "good afternoon", "good evening", "greetings", "hiya", "howdy"]
+      if (((low == hello) or (low.starts_with "$hello ")) or (low.starts_with "$hello,")) or (low.starts_with "$hello!")
+        return true
+  mut bare = _trim_start_chars l
+  if (((bare.starts_with "http://") or (bare.starts_with "https://")) or (bare.starts_with "<http")) and (not (bare.contains " "))
+    return true
+  false
+
+## Sign-offs: what follows is a name.
+def sign_off line:String -> bool
+  mut low = _trim_end_punct (line.trim.to_lower)
+  (low.length <= 25) and (["thanks", "thank you", "thanks again", "many thanks", "best", "best regards", "regards", "kind regards", "cheers", "sincerely", "all the best", "warm regards", "talk soon", "take care"].contains low)
+
+def heart_lines text:String -> Array[String]
+  mut lines: Array[String] = str_lines text
+  mut kept: Array[String] = []
+  for _for12 in lines.enumerate
+    mut k = _for12.0
+    mut line = _for12.1
+    mut next = (lines.get (k + 1)) ?? ""
+    if (ends_here line next) or ((sign_off line) and (not kept.is_empty))
+      break
+    if not (skipped line)
+      kept.push line.trim
+  kept
+
+## Markdown links to their words, markup marks dropped, spaces collapsed.
+def tidy s:String -> String
+  mut out = ""
+  mut chars: Array[String] = _ben_utf8_chars s
+  mut i = 0
+  while i < chars.length
+    if chars[i] == "["
+      mut close: i64 = -1
+      mut j = i + 1
+      while j < chars.length
+        if chars[j] == "]"
+          close = j
+          break
+        j += 1
+      if close >= 0 and close + 1 < chars.length and chars[close + 1] == "("
+        mut r_end: i64 = -1
+        mut k = close + 2
+        while k < chars.length
+          if chars[k] == ")"
+            r_end = k
+            break
+          k += 1
+        if r_end >= 0
+          out += chars[(i + 1):close].join ""
+          i = r_end + 1
+          continue
+    if (chars[i] != "*") and (chars[i] != "`")
+      out += chars[i]
+    i += 1
+  ((out.split " ").filter (fn (w:String) = not w.trim.is_empty)).join " "
+
+## The first few sentences, cut at a word if they run long.
+def first_sentences s:String -> String
+  mut chars: Array[String] = _ben_utf8_chars s
+  mut count = 0
+  mut r_end = chars.length
+  mut word_start = 0
+  for _for15 in chars.enumerate
+    mut i = _for15.0
+    mut c = _for15.1
+    if c.is_whitespace
+      word_start = i + 1
+      continue
+    mut next_space = (chars.get (i + 1)).is_none_or (fn (n:String) = n.is_whitespace)
+    _ifl16 = c
+    if ((_ifl16 == ".") or (_ifl16 == "!") or (_ifl16 == "?"))
+      if (next_space and true)
+        mut word: String = chars[word_start:i]
+        mut _sc19 = (not word.is_empty)
+        if _sc19
+          _call18 = (_ben_utf8_chars word).all fn (x:String)
+            _asc17 = x
+            ((if (_asc17.is_empty) == true then -1 else (str_byte_at _asc17 0)) >= 48) and ((if (_asc17.is_empty) == true then -1 else (str_byte_at _asc17 0)) <= 57)
+          _sc19 = _call18
+        mut listish = _sc19
+        _ms20 = word.to_lower
+        mut short = (_ms20 == "e.g") or (_ms20 == "i.e") or (_ms20 == "etc") or (_ms20 == "vs") or (_ms20 == "mr") or (_ms20 == "mrs") or (_ms20 == "dr") or (_ms20 == "approx")
+        if ((not listish) and (not short)) and (not word.is_empty)
+          count += 1
+          if count == SENTENCES
+            r_end = i + 1
+            break
+  mut out: String = chars[:r_end].join ""
+  mut o_chars = _ben_utf8_chars out
+  if o_chars.length > CHARS
+    mut cut: String = o_chars[:CHARS].join ""
+    _rfi21 = str_rfind cut " "
+    mut at = if _rfi21 >= 0 then _rfi21 else cut.length
+    _fmt22 = _trim_end_punct (cut[:at].replace ":" "")
+    out = "${_trim_end_punct cut[:at]}…"
+  out
+
+@test
+def test_a_github_comment_is_just_what_was_said -> ()
+  mut body = "adamcstephens left a comment (NixOS/nixpkgs#582838)\r\n\r\nSorry if this merge was too quick for others. I clearly wasn't paying enough attention to its length of being open, but stand by my merge. Even if this package was being kept up to date\r\n\r\nI'm always happy to reconsider or roll back.\r\n\r\n-- \r\nReply to this email directly or view it on GitHub:\r\nhttps://github.com/NixOS/nixpkgs/pull/582838#issuecomment-1\r\nYou are receiving this because you are subscribed to this thread.\r\n"
+  mut g = gist body ""
+  assert (g.starts_with "Sorry if this merge was too quick for others.")
+  assert ((not (g.contains "left a comment")) and (not (g.contains "Reply to this email")))
+  assert (g.contains "I clearly wasn't")
+
+test "a_github_comment_is_just_what_was_said"
+  test_a_github_comment_is_just_what_was_said
+
+@test
+def test_a_reply_quoting_the_one_before_keeps_only_the_reply -> ()
+  mut body = "MagicRB left a comment (NixOS/nixpkgs#582838)\n\n> Why don't you drop Nyxt? It's a browser, and has no maintainers too.\n\nnyxt relies on webkitgtk which is technically the browser and that has maintainers. Same cannot be said for brave.\n\n-- \nReply to this email directly"
+  mut g = gist body ""
+  assert (g.starts_with "nyxt relies on webkitgtk")
+  assert (not (g.contains "Why don't you drop"))
+
+test "a_reply_quoting_the_one_before_keeps_only_the_reply"
+  test_a_reply_quoting_the_one_before_keeps_only_the_reply
+
+@test
+def test_an_ordinary_reply_loses_greeting_quote_and_sign_off -> ()
+  mut body = "Hi Ben,\n\nSounds good, Saturday works for me. I'll bring the map.\n\nThanks,\nSam\n\nOn Fri, 6 Nov 2026 at 17:57, Ben Booth <ben@example.com>\nwrote:\n> Want to do the lake loop trail?\n"
+  assert_eq (gist body "") "Sounds good, Saturday works for me. I'll bring the map."
+
+test "an_ordinary_reply_loses_greeting_quote_and_sign_off"
+  test_an_ordinary_reply_loses_greeting_quote_and_sign_off
+
+@test
+def test_an_outlook_reply_stops_at_the_quoted_header -> ()
+  mut body = "Approved, go ahead with the order.\n\nFrom: Jordan Diaz <jordan@example.com>\nSent: Thursday, November 5, 2026 9:12 AM\nTo: Me\nSubject: Draft budget\n\nHere is the draft budget."
+  assert_eq (gist body "") "Approved, go ahead with the order."
+
+test "an_outlook_reply_stops_at_the_quoted_header"
+  test_an_outlook_reply_stops_at_the_quoted_header
+
+@test
+def test_html_without_plain_text_drops_its_quotes -> ()
+  mut html = "<div>Looks great, ship it!</div><div class=\"gmail_quote\"><div>On Thu, Taylor wrote:</div><blockquote>Here's the new layout.</blockquote></div>"
+  assert_eq (gist "" html) "Looks great, ship it!"
+  mut inline = "<p>Agreed.</p><blockquote><p>Should we <blockquote>nested</blockquote> merge?</p></blockquote><p>Merging now.</p>"
+  assert_eq (gist "" inline) "Agreed. Merging now."
+
+test "html_without_plain_text_drops_its_quotes"
+  test_html_without_plain_text_drops_its_quotes
+
+@test
+def test_a_newsletter_keeps_its_opening_and_loses_its_footer -> ()
+  mut body = "Garden Club · Spring\n\nPlant swap Saturday 10–2 at the community hall. Workshops every Tuesday evening. Bring cuttings and seeds. Tomato contest in June.\n\nUnsubscribe | View this email in your browser"
+  mut g = gist body ""
+  assert (g.contains "Plant swap Saturday")
+  assert ((not (g.contains "Tomato contest")) and (not (g.contains "Unsubscribe")))
+
+test "a_newsletter_keeps_its_opening_and_loses_its_footer"
+  test_a_newsletter_keeps_its_opening_and_loses_its_footer
+
+@test
+def test_lists_and_numbers_dont_end_sentences_early -> ()
+  mut body = "Some data here:\n\n1. Over the past year the lag was ~1.25 days. 2. Brave itself lags 1 day. 3. Exploited CVEs lag more. 4. More."
+  mut g = gist body ""
+  assert (((g.contains "1.25 days") and (g.contains "lags 1 day")) and (g.contains "lag more."))
+  assert (not (g.contains "4. More"))
+
+test "lists_and_numbers_dont_end_sentences_early"
+  test_lists_and_numbers_dont_end_sentences_early
+
+@test
+def test_long_sentences_are_cut_at_a_word -> ()
+  mut body = str_repeat "word " 200
+  mut g = gist body ""
+  assert (((_ben_utf8_chars g).length <= 281) and (g.ends_with "…"))
+
+test "long_sentences_are_cut_at_a_word"
+  test_long_sentences_are_cut_at_a_word
+

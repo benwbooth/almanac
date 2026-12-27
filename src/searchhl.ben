@@ -1,0 +1,207 @@
+## Auto-ported from searchhl.rs via ben-port v3, wired with UTF-8 Latin accent folding.
+import string
+
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+
+def _is_word_ch c:String -> bool
+  if c.is_empty
+    return false
+  b = str_byte_at c 0
+  if b >= 128
+    ## Non-ASCII: treat combining diacritics U+0300..U+036F (CC 80 .. CD AF) as non-standalone
+    if c.length == 2
+      b1 = str_byte_at c 1
+      if (b == 0xCC and b1 >= 0x80) or (b == 0xCD and b1 <= 0xAF)
+        return false
+    return true
+  (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+
+## A character as the search compares it: lower case, without accents.
+def fold_char c:String -> String
+  if c.is_empty
+    return ""
+  b0 = str_byte_at c 0
+  if b0 < 128
+    return c.to_lower
+  if c.length == 2 and b0 == 0xC3
+    b1 = str_byte_at c 1
+    ## À-Æ / à-æ -> a / ae
+    if (b1 >= 0x80 and b1 <= 0x85) or (b1 >= 0xA0 and b1 <= 0xA5)
+      return "a"
+    if b1 == 0x86 or b1 == 0xA6
+      return "ae"
+    if b1 == 0x87 or b1 == 0xA7
+      return "c"
+    if (b1 >= 0x88 and b1 <= 0x8B) or (b1 >= 0xA8 and b1 <= 0xAB)
+      return "e"
+    if (b1 >= 0x8C and b1 <= 0x8F) or (b1 >= 0xAC and b1 <= 0xAF)
+      return "i"
+    if b1 == 0x91 or b1 == 0xB1
+      return "n"
+    if (b1 >= 0x92 and b1 <= 0x96) or b1 == 0x98 or (b1 >= 0xB2 and b1 <= 0xB6) or b1 == 0xB8
+      return "o"
+    if (b1 >= 0x99 and b1 <= 0x9C) or (b1 >= 0xB9 and b1 <= 0xBC)
+      return "u"
+    if b1 == 0x9D or b1 == 0xBD or b1 == 0xBF
+      return "y"
+    if b1 == 0x9F
+      return "ss"
+  if c.length == 2
+    b1 = str_byte_at c 1
+    if (b0 == 0xCC and b1 >= 0x80) or (b0 == 0xCD and b1 <= 0xAF)
+      return ""
+  c.to_lower
+
+## A query's words, folded.
+pub def words query:String -> Array[String]
+  mut out: Array[String] = []
+  mut cur = ""
+  for ch in _ben_utf8_chars query
+    if _is_word_ch ch
+      cur += fold_char ch
+    else
+      if not cur.is_empty
+        out.push cur
+        cur = ""
+  if not cur.is_empty
+    out.push cur
+  out
+
+## The matches in `text` (byte ranges): the start of each word of the text
+## that begins with one of `words`.
+pub def matches text:String words_in:Array[String] -> Array[(i64, i64)]
+  mut out: Array[(i64, i64)] = []
+  if words_in.is_empty
+    return out
+  n = text.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at text i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end_c = i + step
+    if end_c > n
+      end_c = n
+    ch = text[i:end_c]
+    if not (_is_word_ch ch)
+      i = end_c
+      continue
+    start = i
+    mut folded = ""
+    mut best: Option[i64] = None
+    mut j = i
+    while j < n
+      bj = str_byte_at text j
+      mut sj: i64 = 1
+      if (bj & 248) == 240
+        sj = 4
+      elif (bj & 240) == 224
+        sj = 3
+      elif (bj & 224) == 192
+        sj = 2
+      mut ej = j + sj
+      if ej > n
+        ej = n
+      cj = text[j:ej]
+      if not (_is_word_ch cj)
+        break
+      folded += fold_char cj
+      if best.is_none and (words_in.any (fn (w:String) = (folded.length >= w.length) and (folded.starts_with w)))
+        best = Some ej
+      j = ej
+    if let Some(e) = best
+      out.push (start, e)
+    i = j
+  out
+
+## The part of a message's text around its first match (a line or so, cut at
+## words, "…" where it's cut), or None when the words aren't in it.
+pub def snippet body:String words_in:Array[String] -> Option[String]
+  mut ws_parts: Array[String] = []
+  for p in body.split_whitespace
+    if not p.is_empty
+      ws_parts.push p
+  text = ws_parts.join " "
+  ms = matches text words_in
+  if ms.is_empty
+    return None
+  start = ms[0].0
+  before = _ben_utf8_chars text[0:start]
+  mut r_from: i64 = 0
+  if before.length > 30
+    mut cut: i64 = 0
+    mut k: i64 = 0
+    limit_b = before.length - 30
+    while k < limit_b
+      cut += before[k].length
+      k += 1
+    if let Some(sp) = text[cut:start].find " "
+      r_from = cut + sp + 1
+    else
+      r_from = cut
+  rest = text[r_from:]
+  rest_chars = _ben_utf8_chars rest
+  mut to = rest.length
+  if rest_chars.length > 140
+    mut limit: i64 = 0
+    mut ci: i64 = 0
+    while ci < 140
+      limit += rest_chars[ci].length
+      ci += 1
+    rfi = str_rfind rest[0:limit] " "
+    if rfi >= 0 and rfi > (start - r_from)
+      to = rfi
+    else
+      to = limit
+  mut out = ""
+  if r_from > 0
+    out += "…"
+  out += rest[0:to].trim
+  if to < rest.length
+    out += "…"
+  Some out
+
+@test
+def test_found_as_the_index_finds_them -> ()
+  w = words "Invoic café"
+  assert_eq w ["invoic", "cafe"]
+  t = "Your INVOICES from the Café are attached; reinvoice not."
+  m = matches t w
+  mut found: Array[String] = []
+  for pair in m
+    found.push t[pair.0:pair.1]
+  assert_eq found ["INVOIC", "Café"]
+  p1 = "word ".repeat 60
+  p2 = "more ".repeat 80
+  long = "$p1 the invoice is due $p2"
+  s = (snippet long (words "invoice")).unwrap
+  assert (((s.starts_with "…") and (s.ends_with "…")) and (s.contains "the invoice is due"))
+  assert ((_ben_utf8_chars s).length < 160)
+  assert_eq (snippet "short text" (words "invoice")) None
+  assert_eq (snippet "Hi, the invoice" (words "invoice")) (Some "Hi, the invoice")
+
+test "found_as_the_index_finds_them"
+  test_found_as_the_index_finds_them

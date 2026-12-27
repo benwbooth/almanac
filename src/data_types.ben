@@ -1,0 +1,607 @@
+## Shared PIM data structs and pure helpers extracted to keep module imports an acyclic DAG.
+import fs
+import env
+import path
+import sync
+import string
+import datetime
+import json
+import mime
+
+pub const SOURCE_LOCAL: String = "local"
+pub const BIRTHDAYS: String = "birthdays"
+pub const FLAG_NAMES: Array[String] = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"]
+pub const NO_COLOR: u8 = (trunc_u8 255)
+
+pub enum Arg
+  Integer(i64)
+  Text(String)
+  Real(f64)
+  Null
+
+pub struct JunkModel
+  spam_docs: u32
+  ham_docs: u32
+  counts: Dict[String, (u32, u32)]
+
+impl JunkModel
+  pub def default -> JunkModel
+    JunkModel { spam_docs: (trunc_u32 0), ham_docs: (trunc_u32 0), counts: Dict {} }
+
+  pub def default_val -> JunkModel = JunkModel.default
+
+  pub def learn inout self toks:Set[String] spam:bool forget:bool -> ()
+    if spam
+      if forget
+        self.spam_docs = if self.spam_docs > 0 then (trunc_u32 ((self.spam_docs as i64) - 1)) else (trunc_u32 0)
+      else
+        self.spam_docs = trunc_u32 ((self.spam_docs as i64) + 1)
+    else
+      if forget
+        self.ham_docs = if self.ham_docs > 0 then (trunc_u32 ((self.ham_docs as i64) - 1)) else (trunc_u32 0)
+      else
+        self.ham_docs = trunc_u32 ((self.ham_docs as i64) + 1)
+    for t in toks
+      prev = (self.counts.get t) ?? ((trunc_u32 0), (trunc_u32 0))
+      mut sa: i64 = prev.0 as i64
+      mut ha: i64 = prev.1 as i64
+      if spam
+        sa = if forget then (if sa > 0 then sa - 1 else 0) else (sa + 1)
+      else
+        ha = if forget then (if ha > 0 then ha - 1 else 0) else (ha + 1)
+      self.counts.insert t (trunc_u32 sa, trunc_u32 ha)
+
+  pub def ready self -> bool
+    ((self.spam_docs as i64) >= 10) and ((self.ham_docs as i64) >= 50)
+
+  pub def score self toks:Set[String] -> f64
+    self.score_with toks 15 0.3
+
+  pub def score_with self toks:Set[String] telling:i64 strength:f64 -> f64
+    if not self.ready
+      return 0.5
+    s0 = self.spam_docs as f64
+    h0 = self.ham_docs as f64
+    s = if s0 > 1.0 then s0 else 1.0
+    h = if h0 > 1.0 then h0 else 1.0
+    mut leanings: Array[f64] = []
+    for t in toks
+      if let Some(ab) = self.counts.get t
+        a = ab.0 as i64
+        b = ab.1 as i64
+        n = (a + b) as f64
+        if n < 1.0
+          continue
+        fs = (a as f64) / s
+        fh = (b as f64) / h
+        p = fs / (fs + fh)
+        cl = ((strength * 0.5) + (n * p)) / (strength + n)
+        f = if cl < 0.001 then 0.001 else (if cl > 0.999 then 0.999 else cl)
+        leanings.push (math_log (f / (1.0 - f)))
+    ## Sort descending by |leaning|
+    mut i: i64 = 0
+    while i < leanings.length and i < telling
+      mut best = i
+      mut best_abs = if leanings[i] < 0.0 then (0.0 - leanings[i]) else leanings[i]
+      mut j = i + 1
+      while j < leanings.length
+        ja = if leanings[j] < 0.0 then (0.0 - leanings[j]) else leanings[j]
+        if ja > best_abs
+          best_abs = ja
+          best = j
+        j += 1
+      if best != i
+        tmp = leanings[i]
+        leanings[i] = leanings[best]
+        leanings[best] = tmp
+      i += 1
+    mut sum: f64 = 0.0
+    mut k: i64 = 0
+    while k < leanings.length and k < telling
+      sum += leanings[k]
+      k += 1
+    clamped = if sum < -50.0 then -50.0 else (if sum > 50.0 then 50.0 else sum)
+    1.0 / (1.0 + (math_exp (0.0 - clamped)))
+
+pub struct Account
+  id: String
+  name: String
+  email: String
+  source: String
+
+impl Account
+  pub def default -> Account
+    Account { id: "", name: "", email: "", source: "" }
+
+  pub def default_val -> Account = Account.default
+
+pub struct Folder
+  id: String
+  account: String
+  name: String
+  kind: String
+  path: String
+
+impl Folder
+  pub def default -> Folder
+    Folder { id: "", account: "", name: "", kind: "", path: "" }
+
+  pub def default_val -> Folder = Folder.default
+
+pub struct Message
+  id: i64
+  preview: String
+  folder: String
+  from_name: String
+  from_email: String
+  to: String
+  cc: String
+  subject: String
+  body: String
+  date: i64
+  read: bool
+  flagged: bool
+  flag_color: u8
+  source: String
+  attachments: Array[String]
+  uid: u32
+  html: String
+  invite: String
+  raw_ref: String
+  remind_at: i64
+  message_id: String
+  partial: bool
+  in_reply_to: String
+  references: String
+  reply_to: String
+  list_heads: String
+
+impl Message
+  pub def default -> Message
+    Message {
+      id: 0, preview: "", folder: "", from_name: "", from_email: "",
+      to: "", cc: "", subject: "", body: "", date: 0,
+      read: false, flagged: false, flag_color: (trunc_u8 0), source: "",
+      attachments: [], uid: (trunc_u32 0), html: "", invite: "",
+      raw_ref: "", remind_at: 0, message_id: "", partial: false,
+      in_reply_to: "", references: "", reply_to: "", list_heads: ""
+    }
+
+  pub def default_val -> Message = Message.default
+
+pub struct Calendar
+  id: String
+  name: String
+  color: String
+  visible: bool
+  source: String
+  url: String
+  account: String
+
+impl Calendar
+  pub def default -> Calendar
+    Calendar { id: "", name: "", color: "", visible: false, source: "", url: "", account: "" }
+
+  pub def default_val -> Calendar = Calendar.default
+
+pub struct Attendee
+  email: String
+  name: String
+  status: String
+
+impl Attendee
+  pub def default -> Attendee
+    Attendee { email: "", name: "", status: "" }
+
+  pub def default_val -> Attendee = Attendee.default
+
+pub struct Event
+  id: i64
+  calendar: String
+  title: String
+  start: String
+  r_end: String
+  all_day: bool
+  location: String
+  notes: String
+  rrule: String
+  source: String
+  tz: String
+  exdates: Array[String]
+  uid: String
+  href: String
+  etag: String
+  raw: String
+  alarms: Array[i64]
+  attendees: Array[Attendee]
+  organizer: String
+  notes_html: String
+  url: String
+  recurrence_id: String
+
+impl Event
+  pub def default -> Event
+    Event {
+      id: 0, calendar: "", title: "", start: "", r_end: "", all_day: false,
+      location: "", notes: "", rrule: "", source: "", tz: "", exdates: [],
+      uid: "", href: "", etag: "", raw: "", alarms: [], attendees: [],
+      organizer: "", notes_html: "", url: "", recurrence_id: ""
+    }
+
+  pub def default_val -> Event = Event.default
+
+pub struct Labeled
+  label: String
+  value: String
+
+impl Labeled
+  pub def default -> Labeled
+    Labeled { label: "", value: "" }
+
+  pub def default_val -> Labeled = Labeled.default
+
+pub struct Contact
+  id: i64
+  first: String
+  last: String
+  company: String
+  job_title: String
+  emails: Array[Labeled]
+  phones: Array[Labeled]
+  address: String
+  birthday: String
+  notes: String
+  groups: Array[String]
+  source: String
+  uid: String
+  href: String
+  etag: String
+  raw: String
+  nickname: String
+  urls: Array[Labeled]
+  photo: String
+
+impl Contact
+  pub def default -> Contact
+    Contact {
+      id: 0, first: "", last: "", company: "", job_title: "",
+      emails: [], phones: [], address: "", birthday: "", notes: "",
+      groups: [], source: "", uid: "", href: "", etag: "", raw: "",
+      nickname: "", urls: [], photo: ""
+    }
+
+  pub def default_val -> Contact = Contact.default
+
+pub struct Group
+  id: String
+  name: String
+  source: String
+  url: String
+
+impl Group
+  pub def default -> Group
+    Group { id: "", name: "", source: "", url: "" }
+
+  pub def default_val -> Group = Group.default
+
+pub struct SourceSettings
+  id: String
+  auto_import: bool
+  last_import: String
+
+impl SourceSettings
+  pub def default -> SourceSettings
+    SourceSettings { id: "", auto_import: false, last_import: "" }
+
+  pub def default_val -> SourceSettings = SourceSettings.default
+
+pub struct FolderMark
+  validity: u32
+  uid_next: u32
+  exists: u32
+  modseq: u64
+
+impl FolderMark
+  pub def default -> FolderMark
+    FolderMark { validity: (trunc_u32 0), uid_next: (trunc_u32 0), exists: (trunc_u32 0), modseq: (0 as u64) }
+
+  pub def default_val -> FolderMark = FolderMark.default
+
+pub struct MailDelta
+  started: i64
+  new: Array[Message]
+  flags: Array[(String, u32, bool, bool, u8)]
+  gone: Array[(String, u32)]
+  marks: Array[(String, FolderMark)]
+
+impl MailDelta
+  pub def default -> MailDelta
+    MailDelta { started: os_monotonic_ms (), new: [], flags: [], gone: [], marks: [] }
+
+  pub def default_val -> MailDelta = MailDelta.default
+
+pub struct Imported
+  mail_delta: Option[MailDelta]
+  source: String
+  accounts: Array[Account]
+  folders: Array[Folder]
+  messages: Array[Message]
+  calendars: Array[Calendar]
+  events: Array[Event]
+  contacts: Array[Contact]
+  groups: Array[Group]
+  server_truth: bool
+  failed: Array[String]
+
+impl Imported
+  pub def default -> Imported
+    Imported {
+      mail_delta: None, source: "", accounts: [], folders: [], messages: [],
+      calendars: [], events: [], contacts: [], groups: [],
+      server_truth: false, failed: []
+    }
+
+  pub def default_val -> Imported = Imported.default
+
+def data_dirs -> (Path, Path)
+  home = Path ((env.get "HOME") ?? ((env.get "USERPROFILE") ?? "."))
+  base = Path ((env.get "XDG_DATA_HOME") ?? (home.join ".local/share").display)
+  (base.join "almanac", base.join "craft-pim")
+
+pub def data_dir -> Path
+  if let Some(p) = env.get "ALMANAC_TEST_DATA"
+    return Path p
+  if let Some(p) = env.get "ALMANAC_DATA_DIR"
+    return Path p
+  dirs = data_dirs
+  dir = dirs.0
+  old = dirs.1
+  if (not dir.exists) and (old.join "data.json").exists
+    _ = fs.mkdir_p dir
+    if (old.join "data.json").exists
+      if let Ok(txt) = fs.read_text (old.join "data.json")
+        _ = fs.write_text (dir.join "data.json") txt
+  dir
+
+pub def data_file -> Path
+  data_dir.join "data.json"
+
+def _pad2 n:i64 -> String
+  if n < 10 then "0$n" else "$n"
+
+def _pad4 n:i64 -> String
+  mut s = "$n"
+  while s.length < 4
+    s = "0$s"
+  s
+
+pub def fmt_dt dt:datetime.NaiveDateTime -> String
+  "${_pad4 dt.date.year}-${_pad2 dt.date.month}-${_pad2 dt.date.day}T${_pad2 dt.time.hour}:${_pad2 dt.time.minute}"
+
+pub def parse_dt s_in:String -> Option[datetime.NaiveDateTime]
+  s = s_in.trim
+  if s.length >= 16 and (str_byte_at s 4) == 45 and (str_byte_at s 7) == 45 and ((str_byte_at s 10) == 84 or (str_byte_at s 10) == 32) and (str_byte_at s 13) == 58
+    y = (s[0:4].parse[i64])?
+    m = (s[5:7].parse[i64])?
+    d = (s[8:10].parse[i64])?
+    hh = (s[11:13].parse[i64])?
+    mm = (s[14:16].parse[i64])?
+    ss = if s.length >= 19 and (str_byte_at s 16) == 58 then ((s[17:19].parse[i64]) ?? 0) else 0
+    if let Some(nd) = datetime.NaiveDate.from_ymd_opt y m d
+      return nd.and_hms_opt hh mm ss
+  if s.length >= 10 and (str_byte_at s 4) == 45 and (str_byte_at s 7) == 45
+    y = (s[0:4].parse[i64])?
+    m = (s[5:7].parse[i64])?
+    d = (s[8:10].parse[i64])?
+    if let Some(nd) = datetime.NaiveDate.from_ymd_opt y m d
+      return nd.and_hms_opt 0 0 0
+  None
+
+pub def display_name c:Contact -> String
+  n = "${c.first} ${c.last}".trim
+  if not n.is_empty
+    return n
+  if not c.company.is_empty
+    return c.company
+  if c.emails.length > 0
+    return c.emails[0].value
+  "No Name"
+
+def _trim_chars_set s:String chars:String -> String
+  mut i: i64 = 0
+  n = s.length
+  while i < n and (chars.contains s[i:(i + 1)])
+    i += 1
+  mut j = n
+  while j > i and (chars.contains s[(j - 1):j])
+    j -= 1
+  s[i:j]
+
+def _is_forward_mark t:String -> bool
+  l = (_trim_chars_set t "-_= \t\r\n").to_lower
+  if (t.starts_with "--") or (t.starts_with "__") or (l == "begin forwarded message:")
+    trimmed = if l.ends_with ":" then l[0:(l.length - 1)] else l
+    return (trimmed == "forwarded message") or (trimmed == "original message") or (trimmed == "begin forwarded message") or (trimmed == "message transféré") or (trimmed == "weitergeleitete nachricht") or (trimmed == "mensaje reenviado")
+  false
+
+def _is_link_tok w_in:String -> bool
+  w = (_trim_chars_set w_in "<>()[]{}\"'.,;:!?").to_lower
+  (w.starts_with "http://") or (w.starts_with "https://") or (w.starts_with "www.") or (w.starts_with "mailto:")
+
+def _without_links line:String -> String
+  mut spaced = ""
+  mut rest = line
+  while let Some(i) = rest.find "<"
+    spaced += rest[:i]
+    after = rest[(i + 1):]
+    mut handled = false
+    if let Some(j) = after.find ">"
+      inner = after[:j]
+      if (_is_link_tok inner) and (not (inner.contains " ")) and (not (inner.contains "\t"))
+        spaced += " "
+        rest = after[(j + 1):]
+        handled = true
+    if not handled
+      spaced += "<"
+      rest = after
+  spaced += rest
+  mut out: Array[String] = []
+  for w in spaced.split " "
+    t = w.trim
+    if t.is_empty
+      continue
+    if (_is_link_tok t) or (t == "()") or (t == "[]") or (t == "<>")
+      continue
+    out.push t
+  out.join " "
+
+def _is_sep_word w:String -> bool
+  if w.length < 3
+    return false
+  mut all_dots = true
+  mut i: i64 = 0
+  while i < w.length
+    ch = w[i:(i + 1)]
+    if ch != "."
+      all_dots = false
+    if not ("-_=*~#+.·•–—―─━═┄┅┈┉╌╍<>|/\\".contains ch)
+      return false
+    i += 1
+  not all_dots
+
+pub def tidy_preview s:String -> String
+  mut out: Array[String] = []
+  for w in s.split " "
+    t = w.trim
+    if t.is_empty or (_is_sep_word t)
+      continue
+    out.push t
+  out.join " "
+
+pub def strip_preview body_in:String -> String
+  body = mime.drop_stray_headers body_in
+  if (mime.looks_like_html body) or (body.contains "<!--")
+    return strip_preview (mime.html_to_text body)
+  mut out = ""
+  mut in_forward_head = false
+  for line in body.split "\n"
+    t = line.trim
+    if t.starts_with ">"
+      continue
+    if _is_forward_mark t
+      in_forward_head = true
+      continue
+    if in_forward_head
+      mut field = ""
+      if let Some(col) = t.find ":"
+        field = t[0:col].trim.to_lower
+      if t.is_empty or (["from", "date", "sent", "subject", "to", "cc", "bcc", "reply-to"].contains field)
+        continue
+      in_forward_head = false
+    unlinked = _without_links line
+    tidied = tidy_preview unlinked
+    if tidied.is_empty
+      continue
+    if not out.is_empty
+      out += " "
+    out += tidied
+    if out.length > 220
+      break
+  mime.first_chars out 200
+
+pub def preview_from body:String html:String -> String
+  if not html.trim.is_empty
+    h = strip_preview (mime.html_to_text html)
+    if not h.trim.is_empty
+      return h
+  strip_preview body
+
+pub def fetched_preview body:String html:String -> String
+  p = preview_from body html
+  if not p.trim.is_empty
+    return p
+  "\u{200B}"
+
+pub def without_subject preview:String subject_in:String -> String
+  subject = subject_in.trim
+  mut rest = preview.trim_start
+  if subject.length >= 4
+    head = mime.first_chars rest subject.length
+    if head.to_lower == subject.to_lower
+      after = _trim_chars_set rest[head.length:] " \t:-–—|·"
+      if not after.is_empty
+        rest = after
+  rest
+
+@derive(Debug, Default, Json, FromJson)
+pub struct Condition
+  field: String
+  op: String
+  value: String
+
+impl Condition
+  pub def default -> Condition
+    Condition { field: "", op: "", value: "" }
+  pub def default_val -> Condition = Condition.default
+
+@derive(Debug, Default, Json, FromJson)
+pub struct RuleAction
+  kind: String
+  value: String
+
+impl RuleAction
+  pub def default -> RuleAction
+    RuleAction { kind: "", value: "" }
+  pub def default_val -> RuleAction = RuleAction.default
+
+@derive(Debug, Default, Json, FromJson)
+pub struct MailRule
+  id: String
+  name: String
+  enabled: bool
+  match_all: bool
+  conditions: Array[Condition]
+  actions: Array[RuleAction]
+
+impl MailRule
+  pub def default -> MailRule
+    MailRule { id: "", name: "", enabled: false, match_all: false, conditions: [], actions: [] }
+  pub def default_val -> MailRule = MailRule.default
+
+@derive(Debug, Default, Json, FromJson)
+pub struct SmartMailbox
+  id: String
+  name: String
+  match_all: bool
+  conditions: Array[Condition]
+  include_trash: bool
+
+impl SmartMailbox
+  pub def default -> SmartMailbox
+    SmartMailbox { id: "", name: "", match_all: false, conditions: [], include_trash: false }
+  pub def default_val -> SmartMailbox = SmartMailbox.default
+
+@derive(Debug, Default, Json, FromJson)
+pub struct SmartGroup
+  id: String
+  name: String
+  match_all: bool
+  conditions: Array[Condition]
+
+impl SmartGroup
+  pub def default -> SmartGroup
+    SmartGroup { id: "", name: "", match_all: false, conditions: [] }
+  pub def default_val -> SmartGroup = SmartGroup.default
+
+@derive(Debug, Default, Json, FromJson)
+pub struct Outgoing
+  id: i64
+  payload: json.Json
+  send_at: i64
+  scheduled: bool
+
+impl Outgoing
+  pub def default -> Outgoing
+    Outgoing { id: 0, payload: json.Json.Null, send_at: 0, scheduled: false }
+  pub def default_val -> Outgoing = Outgoing.default
+

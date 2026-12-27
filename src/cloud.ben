@@ -1,0 +1,1003 @@
+## Auto-ported from cloud.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import datetime
+import libc
+import http_client
+import data_types as data
+import live_types as live
+import tz
+import ics
+import mime
+from data_types import Calendar, Attendee, Event, Labeled, Contact, Group, Imported, parse_dt, fmt_dt, display_name
+from live_types import LiveAccount
+from datetime import DateTime, Duration, NaiveDateTime, Utc
+
+def _ben_fmt_dec val:i64 width:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0
+    neg = true
+    v = -v
+  mut s = "$v"
+  target_w = if neg == true then (width - 1) else width
+  while s.length < target_w
+    s = "0$s"
+  if neg
+    return "-$s"
+  s
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+
+def _trim_alpha_end s:String -> String
+  mut cur = s
+  while not cur.is_empty
+    b = str_byte_at cur (cur.length - 1)
+    if (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+      cur = cur[0:(cur.length - 1)]
+    else
+      break
+  cur
+
+def enc s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)) or (b == 45 or b == 95 or b == 46 or b == 126)
+      out += str_from_byte b
+    else
+      out += "%${_ben_fmt_hex b 2 true}"
+    i += 1
+  out
+
+## One JSON request. Returns the parsed body (Null for empty bodies).
+def api token:String method:String url:String body:Option[json.Json] extra:Array[(String, String)] -> Result[json.Json, String]
+  mut hdrs = ["Authorization: Bearer $token", "Accept: application/json"]
+  for pair in extra
+    hdrs.push "${pair.0}: ${pair.1}"
+  mut bytes: Array[u8] = []
+  if let Some(jv) = body
+    hdrs.push "Content-Type: application/json"
+    bytes = libc.string_to_bytes (json.stringify jv)
+  opts = http_client.default_options (90 * 1000)
+  resp = http_client.request_bytes method url bytes hdrs opts
+  if not resp.error.is_empty
+    return Err "$url: ${resp.error}"
+  mut v = if resp.body.trim.is_empty then json.null_val else ((json.try_parse resp.body) ?? json.null_val)
+  if resp.status >= 400
+    msg = ((v.pointer "/error/message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "HTTP ${resp.status}"
+    return Err msg
+  Ok v
+
+## All items of a paged list (Google "nextPageToken" or Graph "@odata.nextLink").
+def list_all token:String url:String items_key:String extra:Array[(String, String)] -> Result[Array[json.Json], String]
+  mut out: Array[json.Json] = []
+  mut next: Option[String] = Some url
+  mut guard: i64 = 0
+  while true
+    if next.is_none
+      break
+    u = next.unwrap
+    next = None
+    mut v = (api token "GET" u None extra)?
+    if let Some(a) = (v.get_opt items_key).and_then (fn (_jv:json.Json) = _jv.as_array)
+      out.extend a
+    if let Some(link) = (v.get_opt "@odata.nextLink").and_then (fn (_jv:json.Json) = _jv.as_str)
+      next = Some link
+    elif let Some(tok) = (v.get_opt "nextPageToken").and_then (fn (_jv:json.Json) = _jv.as_str)
+      mut base = url
+      if let Some(idx) = url.find "&pageToken="
+        base = url[:idx]
+      sep = if base.contains "?" then "&" else "?"
+      next = Some "$base${sep}pageToken=${enc tok}"
+    guard += 1
+    if guard > 200
+      break
+  Ok out
+
+def s v:json.Json k:String -> String
+  ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+
+def utc_rfc3339 t:NaiveDateTime -> String
+  "${_ben_fmt_dec t.date.year 4}-${_ben_fmt_dec t.date.month 2}-${_ben_fmt_dec t.date.day 2}T${_ben_fmt_dec t.time.hour 2}:${_ben_fmt_dec t.time.minute 2}:${_ben_fmt_dec t.time.second 2}Z"
+
+## An RFC 3339 time ("2026-11-03T09:00:00-08:00") as UTC.
+def parse_rfc3339 v:String -> Option[NaiveDateTime]
+  if let Ok(d) = datetime.parse_rfc3339 v
+    return Some d.to_utc.naive_utc
+  None
+
+const GCAL: String = "https://www.googleapis.com/calendar/v3"
+const PEOPLE: String = "https://people.googleapis.com/v1"
+
+def g_time v:json.Json zone:String -> Option[(NaiveDateTime, bool)]
+  if let Some(d) = (v.get_opt "date").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if let Some(t) = parse_dt d
+      return Some (t, true)
+    return None
+  if let Some(ds) = (v.get_opt "dateTime").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if let Some(utc) = parse_rfc3339 ds
+      return Some (tz.utc_to_wall utc zone, false)
+  None
+
+def g_status st:String -> String
+  match st
+    "accepted" -> "ACCEPTED"
+    "tentative" -> "TENTATIVE"
+    "declined" -> "DECLINED"
+    _ -> "NEEDS-ACTION"
+
+pub def google_sync_calendars a:LiveAccount token:String inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+  mut cals = (list_all token "$GCAL/users/me/calendarList?maxResults=250" "items" [])?
+  mut now_u = Utc.now.naive_utc
+  mut r_from = utc_rfc3339 (now_u.sub_duration (Duration.days 400))
+  mut to = utc_rfc3339 (now_u.add_duration (Duration.days 800))
+  for c in cals
+    mut cid = s c "id"
+    mut sum_ov = s c "summaryOverride"
+    mut name = if sum_ov.is_empty then (s c "summary") else sum_ov
+    progress "${a.name}: reading calendar $name…"
+    mut cal_zone = tz.canonical (s c "timeZone")
+    mut defaults: Array[i64] = []
+    if let Some(arr) = (c.get_opt "defaultReminders").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for x in arr
+        if let Some(mins) = (x.get_opt "minutes").and_then (fn (_jv:json.Json) = _jv.as_i64)
+          defaults.push mins
+    mut cal_id = "${a.source}:google:$cid"
+    vis = ((c.get_opt "selected").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? true
+    imp.calendars.push (Calendar { id: cal_id, name: name, color: s c "backgroundColor", visible: vis, source: a.source, url: "google:$cid", account: a.id })
+    mut url = "$GCAL/calendars/${enc cid}/events?maxResults=2500&singleEvents=false&timeMin=${enc r_from}&timeMax=${enc to}"
+    items_res = list_all token url "items" []
+    if let Err(e) = items_res
+      progress "${a.name}: $e"
+      continue
+    items = items_res.unwrap
+    mut evs: Array[Event] = []
+    mut cancelled: Array[(String, String)] = []
+    for it in items
+      mut z = ((it.pointer "/start/timeZone").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      mut zone = if z.is_empty then cal_zone else (tz.canonical z)
+      mut master_id = s it "recurringEventId"
+      mut orig: Option[String] = None
+      if let Some(ost) = it.get_opt "originalStartTime"
+        if let Some(gt) = g_time ost zone
+          orig = Some (fmt_dt gt.0)
+      if (s it "status") == "cancelled"
+        if (not master_id.is_empty) and orig.is_some
+          cancelled.push (master_id, orig.unwrap)
+        continue
+      mut st_opt: Option[(NaiveDateTime, bool)] = None
+      if let Some(sv) = it.get_opt "start"
+        st_opt = g_time sv zone
+      if st_opt.is_none
+        continue
+      start = st_opt.unwrap.0
+      all_day = st_opt.unwrap.1
+      mut r_end = start.add_duration (Duration.hours 1)
+      if let Some(ev_o) = it.get_opt "end"
+        if let Some(et) = g_time ev_o zone
+          r_end = et.0
+      mut rrule = ""
+      mut exdates: Array[String] = []
+      if let Some(rec_arr) = (it.get_opt "recurrence").and_then (fn (_jv:json.Json) = _jv.as_array)
+        for r in rec_arr
+          line = r.as_str ?? ""
+          if line.starts_with "RRULE:"
+            rrule = line[6:]
+          elif line.starts_with "EXDATE"
+            mut fake = "BEGIN:VEVENT\nDTSTART:20000101T000000Z\n$line\nEND:VEVENT\n"
+            vevs = ics.parse_vevents fake
+            if not vevs.is_empty
+              for x in vevs[0].exdates
+                if let Some(t) = parse_dt x
+                  exdates.push (fmt_dt (tz.utc_to_wall t (if zone.is_empty then "UTC" else zone)))
+      mut alarms: Array[i64] = defaults
+      if let Some(rem) = it.get_opt "reminders"
+        use_def = ((rem.get_opt "useDefault").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? true
+        if not use_def
+          alarms = []
+          if let Some(ovs) = (rem.get_opt "overrides").and_then (fn (_jv:json.Json) = _jv.as_array)
+            for xo in ovs
+              if let Some(mins) = (xo.get_opt "minutes").and_then (fn (_jv:json.Json) = _jv.as_i64)
+                alarms.push mins
+      mut attendees: Array[Attendee] = []
+      if let Some(att_arr) = (it.get_opt "attendees").and_then (fn (_jv:json.Json) = _jv.as_array)
+        for xa in att_arr
+          attendees.push (Attendee { email: s xa "email", name: s xa "displayName", status: g_status (s xa "responseStatus") })
+      mut ev = Event.default
+      ev.calendar = cal_id
+      sum_s = s it "summary"
+      ev.title = if sum_s.is_empty then "(No title)" else sum_s
+      ev.start = fmt_dt start
+      ev.r_end = fmt_dt r_end
+      ev.all_day = all_day
+      ev.location = s it "location"
+      desc_s = s it "description"
+      ev.notes = mime.html_to_text desc_s
+      ev.notes_html = if desc_s.contains "<" then desc_s else ""
+      mut vid_url = s it "hangoutLink"
+      if vid_url.is_empty
+        if let Some(eps) = (it.pointer "/conferenceData/entryPoints").and_then (fn (_jv:json.Json) = _jv.as_array)
+          for ep in eps
+            if (s ep "entryPointType") == "video"
+              vid_url = s ep "uri"
+              break
+      ev.url = vid_url
+      ev.rrule = rrule
+      ev.source = a.source
+      ev.tz = if all_day then "" else zone
+      ev.exdates = exdates
+      ev.uid = if master_id.is_empty then (s it "id") else master_id
+      ev.href = s it "id"
+      ev.etag = s it "etag"
+      ev.alarms = alarms
+      ev.attendees = attendees
+      ev.organizer = ((it.pointer "/organizer/email").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      ev.recurrence_id = if master_id.is_empty then "" else (orig ?? "")
+      evs.push ev
+    mut all_cancel: Array[(String, String)] = []
+    for c_pair in cancelled
+      all_cancel.push c_pair
+    for e_it in evs
+      if not e_it.recurrence_id.is_empty
+        all_cancel.push (e_it.uid, e_it.recurrence_id)
+    for cp in all_cancel
+      mid = cp.0
+      w = cp.1
+      mut ei: i64 = 0
+      while ei < evs.length
+        if (evs[ei].uid == mid) and evs[ei].recurrence_id.is_empty
+          mut m = evs[ei]
+          if not (m.exdates.contains w)
+            m.exdates.push w
+            evs[ei] = m
+          break
+        ei += 1
+    imp.events.extend evs
+  Ok ()
+
+def g_event_body e:Event with_recurrence:bool -> json.Json
+  mut zone = if e.tz.is_empty then tz.system_zone else e.tz
+  mut st_o = json.empty_obj
+  if e.all_day
+    st_o.set "date" (json.from_str (if e.start.length >= 10 then e.start[:10] else e.start))
+  else
+    st_o.set "dateTime" (json.from_str "${e.start}:00")
+    st_o.set "timeZone" (json.from_str zone)
+  mut en_o = json.empty_obj
+  if e.all_day
+    en_o.set "date" (json.from_str (if e.r_end.length >= 10 then e.r_end[:10] else e.r_end))
+  else
+    en_o.set "dateTime" (json.from_str "${e.r_end}:00")
+    en_o.set "timeZone" (json.from_str zone)
+  mut ovs: Array[json.Json] = []
+  for m in e.alarms
+    mut o = json.empty_obj
+    o.set "method" (json.from_str "popup")
+    o.set "minutes" (json.from_i64 m)
+    ovs.push o
+  mut rem = json.empty_obj
+  rem.set "useDefault" (json.from_bool false)
+  rem.set "overrides" (json.from_array ovs)
+  mut v = json.empty_obj
+  v.set "summary" (json.from_str e.title)
+  v.set "location" (json.from_str e.location)
+  v.set "description" (json.from_str (if e.notes_html.is_empty then e.notes else e.notes_html))
+  v.set "start" st_o
+  v.set "end" en_o
+  v.set "reminders" rem
+  if not e.attendees.is_empty
+    mut atts: Array[json.Json] = []
+    for a in e.attendees
+      mut ao = json.empty_obj
+      ao.set "email" (json.from_str a.email)
+      ao.set "displayName" (json.from_str a.name)
+      atts.push ao
+    v.set "attendees" (json.from_array atts)
+  if with_recurrence and (not e.rrule.is_empty)
+    mut rec = [json.from_str "RRULE:${e.rrule}"]
+    for x in e.exdates
+      if let Some(t) = parse_dt x
+        if e.all_day
+          rec.push (json.from_str "EXDATE;VALUE=DATE:${_ben_fmt_dec t.date.year 4}${_ben_fmt_dec t.date.month 2}${_ben_fmt_dec t.date.day 2}")
+        else
+          rec.push (json.from_str "EXDATE;TZID=$zone:${_ben_fmt_dec t.date.year 4}${_ben_fmt_dec t.date.month 2}${_ben_fmt_dec t.date.day 2}T${_ben_fmt_dec t.time.hour 2}${_ben_fmt_dec t.time.minute 2}${_ben_fmt_dec t.time.second 2}")
+    v.set "recurrence" (json.from_array rec)
+  v
+
+## The id of one occurrence of a Google series (to change just that one).
+def g_instance_id token:String cal:String master:Event wall:String -> Result[String, String]
+  opt_t = parse_dt wall
+  if opt_t.is_none
+    return Err "bad time"
+  mut t = opt_t.unwrap
+  mut zone = if master.all_day then "" else master.tz
+  mut utc = tz.wall_to_utc t zone
+  mut url = "$GCAL/calendars/${enc cal}/events/${enc master.href}/instances?timeMin=${enc (utc_rfc3339 (utc.sub_duration (Duration.minutes 1)))}&timeMax=${enc (utc_rfc3339 (utc.add_duration (Duration.days 1)))}&maxResults=5"
+  mut v = (api token "GET" url None [])?
+  if let Some(arr) = (v.get_opt "items").and_then (fn (_jv:json.Json) = _jv.as_array)
+    if not arr.is_empty
+      fid = s arr[0] "id"
+      if not fid.is_empty
+        return Ok fid
+  Err "That occurrence was not found on the server"
+
+pub def google_push_event token:String cal:String master:Event overrides:Array[Event] -> Result[(String, String), String]
+  mut base = "$GCAL/calendars/${enc cal}/events"
+  mut body = g_event_body master true
+  mut r = if master.href.is_empty then ((api token "POST" "$base?sendUpdates=all" (Some body) [])?) else ((api token "PUT" "$base/${enc master.href}?sendUpdates=all" (Some body) [])?)
+  mut m = master
+  m.href = s r "id"
+  for o in overrides
+    mut id = if (not o.href.is_empty) and (o.href != master.href) then o.href else ((g_instance_id token cal m o.recurrence_id)?)
+    _ = (api token "PUT" "$base/${enc id}?sendUpdates=all" (Some (g_event_body o false)) [])?
+  Ok (s r "id", s r "etag")
+
+pub def google_delete_event token:String cal:String id:String -> Result[(), String]
+  _ = (api token "DELETE" "$GCAL/calendars/${enc cal}/events/${enc id}?sendUpdates=all" None [])?
+  Ok ()
+
+pub def google_sync_contacts a:LiveAccount token:String inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+  progress "${a.name}: reading contacts…"
+  mut fields = "names,nicknames,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,urls,photos"
+  mut people = (list_all token "$PEOPLE/people/me/connections?pageSize=1000&personFields=$fields" "connections" [])?
+  mut group_id = "${a.source}:google-contacts"
+  imp.groups.push (Group { id: group_id, name: "Contacts (${a.name})", source: a.source, url: "google:contacts" })
+  opts_img = http_client.default_options 30000
+  for p in people
+    mut name = json.null_val
+    if let Some(arr) = (p.get_opt "names").and_then (fn (_jv:json.Json) = _jv.as_array)
+      if not arr.is_empty
+        name = arr[0]
+    mut org = json.null_val
+    if let Some(arr) = (p.get_opt "organizations").and_then (fn (_jv:json.Json) = _jv.as_array)
+      if not arr.is_empty
+        org = arr[0]
+    mut birthday = ""
+    if let Some(arr) = (p.get_opt "birthdays").and_then (fn (_jv:json.Json) = _jv.as_array)
+      if not arr.is_empty
+        if let Some(d) = arr[0].get_opt "date"
+          y = ((d.get_opt "year").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 1604
+          m_opt = (d.get_opt "month").and_then (fn (_jv:json.Json) = _jv.as_i64)
+          d_opt = (d.get_opt "day").and_then (fn (_jv:json.Json) = _jv.as_i64)
+          if m_opt.is_some and d_opt.is_some
+            birthday = "${_ben_fmt_dec y 4}-${_ben_fmt_dec m_opt.unwrap 2}-${_ben_fmt_dec d_opt.unwrap 2}"
+    mut photo_url = ""
+    if let Some(arr) = (p.get_opt "photos").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for x in arr
+        if not (((x.get_opt "default").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false)
+          photo_url = s x "url"
+          break
+    mut photo = ""
+    if not photo_url.is_empty
+      resp = http_client.request_bytes "GET" photo_url [] [] opts_img
+      if resp.error.is_empty and resp.status < 400 and (not resp.body_bytes.is_empty)
+        photo = ics.store_photo resp.body_bytes
+    mut ct = Contact.default
+    ct.first = s name "givenName"
+    ct.last = s name "familyName"
+    if let Some(arr) = (p.get_opt "nicknames").and_then (fn (_jv:json.Json) = _jv.as_array)
+      if not arr.is_empty
+        ct.nickname = s arr[0] "value"
+    ct.company = s org "name"
+    ct.job_title = s org "title"
+    mut ems: Array[Labeled] = []
+    if let Some(arr) = (p.get_opt "emailAddresses").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for x in arr
+        tp = s x "type"
+        ems.push (Labeled { label: if tp.is_empty then "other" else tp, value: s x "value" })
+    ct.emails = ems
+    mut phs: Array[Labeled] = []
+    if let Some(arr) = (p.get_opt "phoneNumbers").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for x in arr
+        tp = s x "type"
+        phs.push (Labeled { label: if tp.is_empty then "other" else tp, value: s x "value" })
+    ct.phones = phs
+    mut uls: Array[Labeled] = []
+    if let Some(arr) = (p.get_opt "urls").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for x in arr
+        tp = s x "type"
+        uls.push (Labeled { label: if tp.is_empty then "other" else tp, value: s x "value" })
+    ct.urls = uls
+    if let Some(arr) = (p.get_opt "addresses").and_then (fn (_jv:json.Json) = _jv.as_array)
+      if not arr.is_empty
+        ct.address = s arr[0] "formattedValue"
+    ct.birthday = birthday
+    if let Some(arr) = (p.get_opt "biographies").and_then (fn (_jv:json.Json) = _jv.as_array)
+      if not arr.is_empty
+        ct.notes = s arr[0] "value"
+    ct.groups = [group_id]
+    ct.source = a.source
+    ct.href = s p "resourceName"
+    ct.etag = s p "etag"
+    ct.photo = photo
+    imp.contacts.push ct
+  Ok ()
+
+def g_person c:Contact -> json.Json
+  mut n_o = json.empty_obj
+  n_o.set "givenName" (json.from_str c.first)
+  n_o.set "familyName" (json.from_str c.last)
+  mut nicknames: Array[json.Json] = []
+  if not c.nickname.is_empty
+    mut nk = json.empty_obj
+    nk.set "value" (json.from_str c.nickname)
+    nicknames.push nk
+  mut emails: Array[json.Json] = []
+  for e in c.emails
+    mut eo = json.empty_obj
+    eo.set "value" (json.from_str e.value)
+    eo.set "type" (json.from_str e.label)
+    emails.push eo
+  mut phones: Array[json.Json] = []
+  for p in c.phones
+    mut po = json.empty_obj
+    po.set "value" (json.from_str p.value)
+    po.set "type" (json.from_str p.label)
+    phones.push po
+  mut urls: Array[json.Json] = []
+  for u in c.urls
+    mut uo = json.empty_obj
+    uo.set "value" (json.from_str u.value)
+    uo.set "type" (json.from_str u.label)
+    urls.push uo
+  mut orgs: Array[json.Json] = []
+  if (not c.company.is_empty) or (not c.job_title.is_empty)
+    mut oo = json.empty_obj
+    oo.set "name" (json.from_str c.company)
+    oo.set "title" (json.from_str c.job_title)
+    orgs.push oo
+  mut addrs: Array[json.Json] = []
+  if not c.address.is_empty
+    mut ao = json.empty_obj
+    ao.set "streetAddress" (json.from_str c.address)
+    addrs.push ao
+  mut bios: Array[json.Json] = []
+  if not c.notes.is_empty
+    mut bo = json.empty_obj
+    bo.set "value" (json.from_str c.notes)
+    bo.set "contentType" (json.from_str "TEXT_PLAIN")
+    bios.push bo
+  mut v = json.empty_obj
+  v.set "names" (json.from_array [n_o])
+  v.set "nicknames" (json.from_array nicknames)
+  v.set "emailAddresses" (json.from_array emails)
+  v.set "phoneNumbers" (json.from_array phones)
+  v.set "urls" (json.from_array urls)
+  v.set "organizations" (json.from_array orgs)
+  v.set "addresses" (json.from_array addrs)
+  v.set "biographies" (json.from_array bios)
+  if c.birthday.length >= 10
+    y = c.birthday[0:4].to_i64 ?? 0
+    m = c.birthday[5:7].to_i64 ?? 1
+    d = c.birthday[8:10].to_i64 ?? 1
+    mut dt = json.empty_obj
+    if y > 1604
+      dt.set "year" (json.from_i64 y)
+    dt.set "month" (json.from_i64 m)
+    dt.set "day" (json.from_i64 d)
+    mut bwrap = json.empty_obj
+    bwrap.set "date" dt
+    v.set "birthdays" (json.from_array [bwrap])
+  v
+
+pub def google_push_contact token:String c:Contact -> Result[(String, String), String]
+  mut body = g_person c
+  mut r = if c.href.is_empty
+    (api token "POST" "$PEOPLE/people:createContact" (Some body) [])?
+  else
+    body.set "etag" (json.from_str c.etag)
+    mut fields = "names,nicknames,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,urls"
+    (api token "PATCH" "$PEOPLE/${c.href}:updateContact?updatePersonFields=$fields" (Some body) [])?
+  Ok (s r "resourceName", s r "etag")
+
+pub def google_delete_contact token:String href:String -> Result[(), String]
+  _ = (api token "DELETE" "$PEOPLE/$href:deleteContact" None [])?
+  Ok ()
+
+const GRAPH: String = "https://graph.microsoft.com/v1.0"
+const UTC_PREF: (String, String) = ("Prefer", "outlook.timezone=\"UTC\"")
+const DAYS: Array[(String, String)] = [("monday", "MO"), ("tuesday", "TU"), ("wednesday", "WE"), ("thursday", "TH"), ("friday", "FR"), ("saturday", "SA"), ("sunday", "SU")]
+const INDEX: Array[(String, i32)] = [("first", 1), ("second", 2), ("third", 3), ("fourth", 4), ("last", -1)]
+
+def _day_long_from_abbr abbr:String -> String
+  for d in DAYS
+    if abbr.ends_with d.1
+      return d.0
+  "monday"
+
+def _day_abbr_from_long long_n:String -> String
+  lw = long_n.to_lower
+  for d in DAYS
+    if d.0 == lw
+      return d.1
+  ""
+
+def _index_word ord:i64 -> String
+  for pair in INDEX
+    if (pair.1 as i64) == ord
+      return pair.0
+  "first"
+
+def _index_num name:String -> i64
+  for pair in INDEX
+    if pair.0 == name
+      return pair.1 as i64
+  1
+
+## Graph recurrence → RRULE.
+pub def graph_to_rrule r:json.Json -> String
+  mut p = (r.get_opt "pattern") ?? json.null_val
+  ival0 = ((p.get_opt "interval").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 1
+  mut interval = if ival0 > 1 then ival0 else 1
+  mut days: Array[String] = []
+  if let Some(arr) = (p.get_opt "daysOfWeek").and_then (fn (_jv:json.Json) = _jv.as_array)
+    for d in arr
+      if let Some(ds) = d.as_str
+        ab = _day_abbr_from_long ds
+        if not ab.is_empty
+          days.push ab
+  mut idx = _index_num (s p "index")
+  mut byday_n_arr: Array[String] = []
+  for ab in days
+    byday_n_arr.push "$idx$ab"
+  byday_n = byday_n_arr.join ","
+  pt = s p "type"
+  mut rule = ""
+  if pt == "daily"
+    rule = "FREQ=DAILY;INTERVAL=$interval"
+  elif pt == "weekly"
+    rule = "FREQ=WEEKLY;INTERVAL=$interval;BYDAY=${days.join ","}"
+  elif pt == "absoluteMonthly"
+    dom = ((p.get_opt "dayOfMonth").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 1
+    rule = "FREQ=MONTHLY;INTERVAL=$interval;BYMONTHDAY=$dom"
+  elif pt == "relativeMonthly"
+    rule = "FREQ=MONTHLY;INTERVAL=$interval;BYDAY=$byday_n"
+  elif pt == "absoluteYearly"
+    mo = ((p.get_opt "month").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 1
+    dom = ((p.get_opt "dayOfMonth").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 1
+    rule = "FREQ=YEARLY;INTERVAL=$interval;BYMONTH=$mo;BYMONTHDAY=$dom"
+  elif pt == "relativeYearly"
+    mo = ((p.get_opt "month").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 1
+    rule = "FREQ=YEARLY;INTERVAL=$interval;BYMONTH=$mo;BYDAY=$byday_n"
+  else
+    return ""
+  mut range = (r.get_opt "range") ?? json.null_val
+  rt = s range "type"
+  if rt == "endDate"
+    ed = (s range "endDate").replace "-" ""
+    rule += ";UNTIL=$ed"
+  elif rt == "numbered"
+    cnt = ((range.get_opt "numberOfOccurrences").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 1
+    rule += ";COUNT=$cnt"
+  rule
+
+## RRULE → Graph recurrence (start date needed for the range).
+pub def rrule_to_graph rule:String start:String zone:String -> json.Json
+  mut freq = ""
+  mut interval: i64 = 1
+  mut byday: Array[String] = []
+  mut monthday: Option[i64] = None
+  mut month: Option[i64] = None
+  mut count: Option[i64] = None
+  mut until = ""
+  for part in rule.split ";"
+    mut k = part
+    mut v = ""
+    if let Some(eq) = part.find "="
+      k = part[:eq]
+      v = part[eq + 1:]
+    ku = k.to_upper
+    if ku == "FREQ"
+      freq = v
+    elif ku == "INTERVAL"
+      interval = v.to_i64 ?? 1
+    elif ku == "BYDAY"
+      byday = v.split ","
+    elif ku == "BYMONTHDAY"
+      ps = v.split ","
+      if not ps.is_empty
+        monthday = ps[0].to_i64
+    elif ku == "BYMONTH"
+      ps = v.split ","
+      if not ps.is_empty
+        month = ps[0].to_i64
+    elif ku == "COUNT"
+      count = v.to_i64
+    elif ku == "UNTIL"
+      if v.length >= 8
+        until = "${v[0:4]}-${v[4:6]}-${v[6:8]}"
+  mut ord: i64 = 0
+  if not byday.is_empty
+    ord = (_trim_alpha_end byday[0]).to_i64 ?? 0
+  index = _index_word ord
+  start_date = if start.length >= 10 then start[:10] else start
+  sd = parse_dt start
+  mut sd_day: i64 = 1
+  mut sd_month: i64 = 1
+  mut sd_wd = "monday"
+  if let Some(d) = sd
+    sd_day = d.date.day
+    sd_month = d.date.month
+    sd_wd = DAYS[d.date.weekday_iso - 1].0
+  mut pattern = json.empty_obj
+  fu = freq.to_upper
+  if fu == "DAILY"
+    pattern.set "type" (json.from_str "daily")
+    pattern.set "interval" (json.from_i64 interval)
+  elif fu == "WEEKLY"
+    mut darr: Array[json.Json] = []
+    if byday.is_empty
+      darr.push (json.from_str sd_wd)
+    else
+      for bd in byday
+        darr.push (json.from_str (_day_long_from_abbr bd))
+    pattern.set "type" (json.from_str "weekly")
+    pattern.set "interval" (json.from_i64 interval)
+    pattern.set "daysOfWeek" (json.from_array darr)
+    pattern.set "firstDayOfWeek" (json.from_str "sunday")
+  elif (fu == "MONTHLY") and (not byday.is_empty) and (ord != 0)
+    mut darr: Array[json.Json] = []
+    for bd in byday
+      darr.push (json.from_str (_day_long_from_abbr bd))
+    pattern.set "type" (json.from_str "relativeMonthly")
+    pattern.set "interval" (json.from_i64 interval)
+    pattern.set "daysOfWeek" (json.from_array darr)
+    pattern.set "index" (json.from_str index)
+  elif fu == "MONTHLY"
+    pattern.set "type" (json.from_str "absoluteMonthly")
+    pattern.set "interval" (json.from_i64 interval)
+    pattern.set "dayOfMonth" (json.from_i64 (monthday ?? sd_day))
+  elif (fu == "YEARLY") and (not byday.is_empty) and (ord != 0)
+    mut darr: Array[json.Json] = []
+    for bd in byday
+      darr.push (json.from_str (_day_long_from_abbr bd))
+    pattern.set "type" (json.from_str "relativeYearly")
+    pattern.set "interval" (json.from_i64 interval)
+    pattern.set "month" (json.from_i64 (month ?? 1))
+    pattern.set "daysOfWeek" (json.from_array darr)
+    pattern.set "index" (json.from_str index)
+  else
+    pattern.set "type" (json.from_str "absoluteYearly")
+    pattern.set "interval" (json.from_i64 interval)
+    pattern.set "month" (json.from_i64 (month ?? sd_month))
+    pattern.set "dayOfMonth" (json.from_i64 (monthday ?? sd_day))
+  mut range = json.empty_obj
+  range.set "startDate" (json.from_str start_date)
+  range.set "recurrenceTimeZone" (json.from_str zone)
+  if not until.is_empty
+    range.set "type" (json.from_str "endDate")
+    range.set "endDate" (json.from_str until)
+  elif let Some(c) = count
+    range.set "type" (json.from_str "numbered")
+    range.set "numberOfOccurrences" (json.from_i64 c)
+  else
+    range.set "type" (json.from_str "noEnd")
+  mut out = json.empty_obj
+  out.set "pattern" pattern
+  out.set "range" range
+  out
+
+def m_time v:json.Json zone:String all_day:bool -> Option[NaiveDateTime]
+  mut t = s v "dateTime"
+  if t.length > 19
+    t = t[:19]
+  if let Ok(utc) = datetime.NaiveDateTime.parse_from_str t "%Y-%m-%dT%H:%M:%S"
+    if all_day
+      return Some utc
+    return Some (tz.utc_to_wall utc zone)
+  None
+
+def m_status r:String -> String
+  match r
+    "accepted" -> "ACCEPTED"
+    "organizer" -> "ACCEPTED"
+    "tentativelyAccepted" -> "TENTATIVE"
+    "declined" -> "DECLINED"
+    _ -> "NEEDS-ACTION"
+
+def m_event it:json.Json cal_id:String a:LiveAccount -> Option[Event]
+  all_day = ((it.get_opt "isAllDay").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+  mut zone = if all_day then "" else (tz.canonical (s it "originalStartTimeZone"))
+  if zone.is_empty and (not all_day)
+    zone = "UTC"
+  mut start_opt: Option[NaiveDateTime] = None
+  if let Some(sv) = it.get_opt "start"
+    start_opt = m_time sv zone all_day
+  if start_opt.is_none
+    return None
+  start = start_opt.unwrap
+  mut r_end = start.add_duration (Duration.hours 1)
+  if let Some(ev_v) = it.get_opt "end"
+    if let Some(et) = m_time ev_v zone all_day
+      r_end = et
+  mut body = ((it.pointer "/body/content").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  ct_type = ((it.pointer "/body/contentType").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  mut notes = if ct_type == "html" then (mime.html_to_text body) else body
+  mut attendees: Array[Attendee] = []
+  if let Some(att_arr) = (it.get_opt "attendees").and_then (fn (_jv:json.Json) = _jv.as_array)
+    for x in att_arr
+      em = ((x.pointer "/emailAddress/address").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      nm = ((x.pointer "/emailAddress/name").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      st_s = ((x.pointer "/status/response").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      attendees.push (Attendee { email: em, name: nm, status: m_status st_s })
+  rem_on = ((it.get_opt "isReminderOn").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+  rem_min = ((it.get_opt "reminderMinutesBeforeStart").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 15
+  mut alarms: Array[i64] = if rem_on then [rem_min] else []
+  mut ev = Event.default
+  ev.calendar = cal_id
+  subj = s it "subject"
+  ev.title = if subj.is_empty then "(No title)" else subj
+  ev.start = fmt_dt start
+  ev.r_end = fmt_dt r_end
+  ev.all_day = all_day
+  ev.location = ((it.pointer "/location/displayName").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  ev.notes = notes.trim
+  if let Some(rec) = it.get_opt "recurrence"
+    if not rec.is_null
+      ev.rrule = graph_to_rrule rec
+  ev.source = a.source
+  ev.tz = zone
+  ev.uid = s it "id"
+  ev.href = s it "id"
+  ev.etag = s it "@odata.etag"
+  ev.alarms = alarms
+  ev.attendees = attendees
+  ev.organizer = ((it.pointer "/organizer/emailAddress/address").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  ev.notes_html = if ct_type == "html" then body else ""
+  ev.url = ((it.pointer "/onlineMeeting/joinUrl").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? (s it "onlineMeetingUrl")
+  Some ev
+
+pub def graph_sync_calendars a:LiveAccount token:String inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+  mut cals = (list_all token "$GRAPH/me/calendars?\$top=100" "value" [])?
+  now_u = Utc.now.naive_utc
+  mut r_from = utc_rfc3339 (now_u.sub_duration (Duration.days 400))
+  mut to = utc_rfc3339 (now_u.add_duration (Duration.days 800))
+  palette = ["#2f7cf6", "#e8453c", "#34a853", "#f5a623", "#9b59d0", "#1abc9c"]
+  mut ci: i64 = 0
+  while ci < cals.length
+    c = cals[ci]
+    mut cid = s c "id"
+    mut name = s c "name"
+    progress "${a.name}: reading calendar $name…"
+    mut cal_id = "${a.source}:graph:$cid"
+    mut color = s c "hexColor"
+    imp.calendars.push (Calendar { id: cal_id, name: name, color: if color.is_empty then palette[ci % 6] else color, visible: true, source: a.source, url: "graph:$cid", account: a.id })
+    mut items = (list_all token "$GRAPH/me/calendars/$cid/events?\$top=200" "value" [UTC_PREF])?
+    mut evs: Array[Event] = []
+    for it in items
+      if let Some(ev) = m_event it cal_id a
+        evs.push ev
+    mut view = (list_all token "$GRAPH/me/calendars/$cid/calendarView?startDateTime=${enc r_from}&endDateTime=${enc to}&\$top=500" "value" [UTC_PREF]) ?? []
+    for it in view
+      if (s it "type") != "exception"
+        continue
+      mut master = s it "seriesMasterId"
+      mut e_opt = m_event it cal_id a
+      if e_opt.is_none
+        continue
+      mut e = e_opt.unwrap
+      mut zone = e.tz
+      for m in evs
+        if m.uid == master
+          zone = m.tz
+          break
+      mut orig = ""
+      if let Some(os_s) = (it.get_opt "originalStart").and_then (fn (_jv:json.Json) = _jv.as_str)
+        if let Some(u) = parse_rfc3339 os_s
+          orig = fmt_dt (if e.all_day then u else (tz.utc_to_wall u zone))
+      e.uid = master
+      e.recurrence_id = orig
+      e.rrule = ""
+      mut ei: i64 = 0
+      while ei < evs.length
+        if (evs[ei].uid == master) and evs[ei].recurrence_id.is_empty
+          mut m = evs[ei]
+          if not (m.exdates.contains orig)
+            m.exdates.push orig
+            evs[ei] = m
+          break
+        ei += 1
+      evs.push e
+    imp.events.extend evs
+    ci += 1
+  Ok ()
+
+def m_event_body e:Event with_recurrence:bool -> json.Json
+  mut zone = if e.all_day or e.tz.is_empty then tz.system_zone else e.tz
+  mut st_o = json.empty_obj
+  st_o.set "dateTime" (json.from_str "${if e.all_day then "${if e.start.length >= 10 then e.start[:10] else e.start}T00:00" else e.start}:00")
+  st_o.set "timeZone" (json.from_str zone)
+  mut en_o = json.empty_obj
+  en_o.set "dateTime" (json.from_str "${if e.all_day then "${if e.r_end.length >= 10 then e.r_end[:10] else e.r_end}T00:00" else e.r_end}:00")
+  en_o.set "timeZone" (json.from_str zone)
+  mut body_o = json.empty_obj
+  if e.notes_html.is_empty
+    body_o.set "contentType" (json.from_str "text")
+    body_o.set "content" (json.from_str e.notes)
+  else
+    body_o.set "contentType" (json.from_str "html")
+    body_o.set "content" (json.from_str e.notes_html)
+  mut loc_o = json.empty_obj
+  loc_o.set "displayName" (json.from_str e.location)
+  rem_mins = if e.alarms.is_empty then 15 else e.alarms[0]
+  mut v = json.empty_obj
+  v.set "subject" (json.from_str e.title)
+  v.set "body" body_o
+  v.set "location" loc_o
+  v.set "start" st_o
+  v.set "end" en_o
+  v.set "isAllDay" (json.from_bool e.all_day)
+  v.set "isReminderOn" (json.from_bool (not e.alarms.is_empty))
+  v.set "reminderMinutesBeforeStart" (json.from_i64 rem_mins)
+  if not e.attendees.is_empty
+    mut atts: Array[json.Json] = []
+    for a in e.attendees
+      mut ea = json.empty_obj
+      ea.set "address" (json.from_str a.email)
+      ea.set "name" (json.from_str a.name)
+      mut ao = json.empty_obj
+      ao.set "emailAddress" ea
+      ao.set "type" (json.from_str "required")
+      atts.push ao
+    v.set "attendees" (json.from_array atts)
+  if with_recurrence and (not e.rrule.is_empty)
+    v.set "recurrence" (rrule_to_graph e.rrule e.start zone)
+  v
+
+def m_instance_id token:String master:Event wall:String -> Result[String, String]
+  opt_t = parse_dt wall
+  if opt_t.is_none
+    return Err "bad time"
+  mut t = opt_t.unwrap
+  mut utc = tz.wall_to_utc t (if master.all_day then "" else master.tz)
+  mut url = "$GRAPH/me/events/${master.href}/instances?startDateTime=${enc (utc_rfc3339 (utc.sub_duration (Duration.minutes 1)))}&endDateTime=${enc (utc_rfc3339 (utc.add_duration (Duration.days 1)))}"
+  mut v = (api token "GET" url None [UTC_PREF])?
+  if let Some(arr) = (v.get_opt "value").and_then (fn (_jv:json.Json) = _jv.as_array)
+    if not arr.is_empty
+      fid = s arr[0] "id"
+      if not fid.is_empty
+        return Ok fid
+  Err "That occurrence was not found on the server"
+
+pub def graph_push_event token:String cal:String master:Event overrides:Array[Event] -> Result[(String, String), String]
+  mut body = m_event_body master true
+  mut r = if master.href.is_empty then ((api token "POST" "$GRAPH/me/calendars/$cal/events" (Some body) [])?) else ((api token "PATCH" "$GRAPH/me/events/${master.href}" (Some body) [])?)
+  mut m = master
+  m.href = s r "id"
+  for o in overrides
+    mut id = if (not o.href.is_empty) and (o.href != master.href) then o.href else ((m_instance_id token m o.recurrence_id)?)
+    _ = (api token "PATCH" "$GRAPH/me/events/$id" (Some (m_event_body o false)) [])?
+  Ok (s r "id", s r "@odata.etag")
+
+pub def graph_delete token:String gpath:String -> Result[(), String]
+  _ = (api token "DELETE" "$GRAPH/me/$gpath" None [])?
+  Ok ()
+
+pub def graph_sync_contacts a:LiveAccount token:String inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+  progress "${a.name}: reading contacts…"
+  mut list = (list_all token "$GRAPH/me/contacts?\$top=500" "value" [])?
+  mut group_id = "${a.source}:graph-contacts"
+  imp.groups.push (Group { id: group_id, name: "Contacts (${a.name})", source: a.source, url: "graph:contacts" })
+  for p in list
+    mut phones: Array[Labeled] = []
+    mob = s p "mobilePhone"
+    if not mob.is_empty
+      phones.push (Labeled { label: "mobile", value: mob })
+    for hp in [("homePhones", "home"), ("businessPhones", "work")]
+      if let Some(arr) = (p.get_opt hp.0).and_then (fn (_jv:json.Json) = _jv.as_array)
+        for x in arr
+          if let Some(v) = x.as_str
+            phones.push (Labeled { label: hp.1, value: v })
+    mut addr = (p.get_opt "homeAddress") ?? json.null_val
+    mut addr_parts: Array[String] = []
+    for k in ["street", "city", "state", "postalCode", "countryOrRegion"]
+      part = s addr k
+      if not part.is_empty
+        addr_parts.push part
+    mut address = addr_parts.join "\n"
+    mut homepage = s p "businessHomePage"
+    mut ct = Contact.default
+    ct.first = s p "givenName"
+    ct.last = s p "surname"
+    ct.nickname = s p "nickName"
+    ct.company = s p "companyName"
+    ct.job_title = s p "jobTitle"
+    mut ems: Array[Labeled] = []
+    if let Some(arr) = (p.get_opt "emailAddresses").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for e in arr
+        ems.push (Labeled { label: "email", value: s e "address" })
+    ct.emails = ems
+    ct.phones = phones
+    ct.urls = if homepage.is_empty then [] else [Labeled { label: "homepage", value: homepage }]
+    ct.address = address
+    bday_s = s p "birthday"
+    ct.birthday = if bday_s.length >= 10 then bday_s[:10] else ""
+    ct.notes = s p "personalNotes"
+    ct.groups = [group_id]
+    ct.source = a.source
+    ct.href = s p "id"
+    ct.etag = s p "@odata.etag"
+    imp.contacts.push ct
+  Ok ()
+
+pub def graph_push_contact token:String c:Contact -> Result[(String, String), String]
+  mut mobile = ""
+  mut home: Array[json.Json] = []
+  mut work: Array[json.Json] = []
+  for p in c.phones
+    if p.label == "mobile"
+      if mobile.is_empty
+        mobile = p.value
+    elif p.label == "home"
+      home.push (json.from_str p.value)
+    else
+      work.push (json.from_str p.value)
+  mut ems: Array[json.Json] = []
+  for e in c.emails
+    mut eo = json.empty_obj
+    eo.set "address" (json.from_str e.value)
+    eo.set "name" (json.from_str (display_name c))
+    ems.push eo
+  mut ha = json.empty_obj
+  ha.set "street" (json.from_str c.address)
+  mut hp = if c.urls.is_empty then "" else c.urls[0].value
+  mut body = json.empty_obj
+  body.set "givenName" (json.from_str c.first)
+  body.set "surname" (json.from_str c.last)
+  body.set "nickName" (json.from_str c.nickname)
+  body.set "companyName" (json.from_str c.company)
+  body.set "jobTitle" (json.from_str c.job_title)
+  body.set "personalNotes" (json.from_str c.notes)
+  body.set "mobilePhone" (json.from_str mobile)
+  body.set "homePhones" (json.from_array home)
+  body.set "businessPhones" (json.from_array work)
+  body.set "emailAddresses" (json.from_array ems)
+  body.set "homeAddress" ha
+  body.set "businessHomePage" (json.from_str hp)
+  if c.birthday.length >= 10
+    body.set "birthday" (json.from_str "${c.birthday[:10]}T00:00:00Z")
+  mut r = if c.href.is_empty then ((api token "POST" "$GRAPH/me/contacts" (Some body) [])?) else ((api token "PATCH" "$GRAPH/me/contacts/${c.href}" (Some body) [])?)
+  Ok (s r "id", s r "@odata.etag")
+
+@test
+def test_graph_recurrence_round_trip -> ()
+  mut pat = json.empty_obj
+  pat.set "type" (json.from_str "relativeMonthly")
+  pat.set "interval" (json.from_i64 1)
+  pat.set "daysOfWeek" (json.from_array [json.from_str "tuesday"])
+  pat.set "index" (json.from_str "second")
+  mut rng = json.empty_obj
+  rng.set "type" (json.from_str "numbered")
+  rng.set "startDate" (json.from_str "2026-01-13")
+  rng.set "numberOfOccurrences" (json.from_i64 5)
+  mut g = json.empty_obj
+  g.set "pattern" pat
+  g.set "range" rng
+  mut r = graph_to_rrule g
+  assert_eq r "FREQ=MONTHLY;INTERVAL=1;BYDAY=2TU;COUNT=5"
+  mut back = rrule_to_graph r "2026-01-13T10:00" "Europe/Berlin"
+  assert_eq ((back.pointer "/pattern/type").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "relativeMonthly")
+  assert_eq ((back.pointer "/pattern/index").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "second")
+  assert_eq ((back.pointer "/range/numberOfOccurrences").and_then (fn (_jv:json.Json) = _jv.as_i64)) (Some 5)
+
+test "graph_recurrence_round_trip"
+  test_graph_recurrence_round_trip

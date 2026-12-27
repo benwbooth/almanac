@@ -1,0 +1,889 @@
+## Auto-ported from oauth.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import sync
+import ffi
+import libc
+import http_client
+import net
+import data_types as data
+import live_types as live
+import crypto
+import encoding
+from net import TcpListener, TcpStream
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+pub const GOOGLE: String = "google"
+pub const MICROSOFT: String = "microsoft"
+pub const YAHOO: String = "yahoo"
+pub const AOL: String = "aol"
+## Cloud storage for big attachments (not mail accounts): signed in with an
+## app registered with them, whose return address is this fixed one.
+pub const DROPBOX: String = "dropbox"
+pub const BOX: String = "box"
+pub const STORAGE_PORT: u16 = 53682
+## Sign-in providers: (id, name shown, what it syncs).
+pub const PROVIDERS: Array[(String, String, String)] = [(GOOGLE, "Google", "Gmail, Google Calendar and Contacts"), (MICROSOFT, "Microsoft", "Outlook.com, Hotmail, Live and Microsoft 365: mail, calendars and contacts"), (YAHOO, "Yahoo", "Yahoo Mail"), (AOL, "AOL", "AOL Mail")]
+## The app registration for a provider, if one comes with the app:
+## built in when packaged, from the environment, or from `oauth-clients.json`
+## ({"google": {"client_id": "…", "client_secret": "…"}, …}).
+def _leading_digits s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b >= 48 and b <= 57
+      out += str_from_byte b
+      i += 1
+    else
+      break
+  out
+
+def _poll_fd fd:i64 timeout_ms:i64 -> bool
+  if fd < 0
+    return false
+  mut ready = false
+  unsafe
+    h = ffi.dlopen ""
+    fn_poll = ffi.dlsym h "poll"
+    if fn_poll != 0
+      pfd = ffi.alloc 8
+      ffi.write_i32 pfd 0 fd
+      ## POLLIN = 1
+      ffi.write_i32 pfd 4 1
+      rc = (ffi.call3 fn_poll pfd 1 timeout_ms) & 4294967295
+      rev = ffi.read_i32 pfd 4
+      ffi.free pfd
+      if rc > 0 and ((rev >> 16) & 1) != 0
+        ready = true
+  ready
+
+def _split_once_s s:String sep:String -> Option[(String, String)]
+  if let Some(i) = s.find sep
+    return Some (s[:i], s[i + sep.length:])
+  None
+
+def builtin_client provider:String -> Option[(String, String)]
+  mut up = provider.to_upper
+  mut built: Option[(String, String)] = None
+  if provider == GOOGLE
+    built = (env.get "ALMANAC_GOOGLE_CLIENT_ID").map (fn (i:String) = (i, (env.get "ALMANAC_GOOGLE_CLIENT_SECRET") ?? ""))
+  elif provider == MICROSOFT
+    built = (env.get "ALMANAC_MICROSOFT_CLIENT_ID").map (fn (i:String) = (i, ""))
+  elif provider == YAHOO
+    built = (env.get "ALMANAC_YAHOO_CLIENT_ID").map (fn (i:String) = (i, (env.get "ALMANAC_YAHOO_CLIENT_SECRET") ?? ""))
+  elif provider == AOL
+    built = (env.get "ALMANAC_AOL_CLIENT_ID").map (fn (i:String) = (i, (env.get "ALMANAC_AOL_CLIENT_SECRET") ?? ""))
+  if let Some(b) = built
+    if not b.0.is_empty
+      return Some b
+  if let Ok(i) = env.var "ALMANAC_${up}_CLIENT_ID"
+    if not i.is_empty
+      return Some (i, (env.var "ALMANAC_${up}_CLIENT_SECRET") ?? "")
+  mut places = [data.data_dir.join "oauth-clients.json"]
+  if let Ok(exe) = env.current_exe
+    places.push (exe.parent.join "oauth-clients.json")
+  for p in places
+    if let Ok(text) = fs.read_text p.display
+      if let Ok(v) = json.try_parse text
+        if let Some(id) = ((v.pointer "/$provider/client_id").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (x:String) = not x.is_empty)
+          secret = ((v.pointer "/$provider/client_secret").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+          return Some (id, secret)
+  None
+
+pub def providers_json -> json.Json
+  mut items: Array[json.Json] = []
+  for p in PROVIDERS
+    mut obj = json.empty_obj
+    obj.set "id" (json.from_str p.0)
+    obj.set "name" (json.from_str p.1)
+    obj.set "detail" (json.from_str p.2)
+    obj.set "ready" (json.from_bool (builtin_client p.0).is_some)
+    items.push obj
+  json.from_array items
+
+def _provider_console p:String -> String
+  if p == GOOGLE
+    "https://console.cloud.google.com/apis/credentials"
+  elif p == MICROSOFT
+    "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+  elif p == YAHOO
+    "https://developer.yahoo.com/apps/"
+  else
+    "https://developer.aol.com/apps/"
+
+def _step title:String detail:String substeps:Array[String] done:String trouble:String url:String action:String -> json.Json
+  mut o = json.empty_obj
+  o.set "title" (json.from_str title)
+  o.set "detail" (json.from_str detail)
+  mut ss: Array[json.Json] = []
+  for s in substeps
+    ss.push (json.from_str s)
+  o.set "substeps" (json.from_array ss)
+  if not done.is_empty
+    o.set "done" (json.from_str done)
+  if not trouble.is_empty
+    o.set "trouble" (json.from_str trouble)
+  if not url.is_empty
+    o.set "url" (json.from_str url)
+  if not action.is_empty
+    o.set "action" (json.from_str action)
+  o
+
+def _provider_steps p:String -> json.Json
+  if p == GOOGLE
+    return json.from_array []
+  elif p == MICROSOFT
+    mut items: Array[json.Json] = [
+      _step "Open App registrations" "Microsoft's page for registering apps. It's free." ["Press Open page.", "Sign in with your Microsoft account (the same one you use for Outlook is fine).", "If Microsoft asks you to set up a free Azure account or directory first, follow its steps. It takes a minute and costs nothing."] "You see a page titled App registrations." "" "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" "",
+      _step "Register Almanac" "This tells Microsoft that your copy of Almanac exists." ["Press Open page, or press + New registration.", "Name: type Almanac.", "Supported account types: choose “Accounts in any organizational directory and personal Microsoft accounts”.", "Redirect URI: in the first list choose “Public client/native (mobile & desktop)”. In the box next to it type http://localhost", "Press Register."] "You see Almanac's Overview page." "Already registered Almanac before? Don't register again. Open App registrations, press All applications and click Almanac." "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade" "",
+      _step "Allow desktop sign-in" "This setting lets a desktop app like Almanac sign in." ["On Almanac's page, click Authentication in the list on the left.", "Scroll to the bottom, to Advanced settings.", "Set “Allow public client flows” to Yes.", "Press Save at the top or bottom."] "“Allow public client flows” shows Yes." "" "" "",
+      _step "Copy the Application ID" "This is the only thing Almanac needs from Microsoft." ["Click Overview in the list on the left.", "Find “Application (client) ID”. It looks like 3f2504e0-4f89-11d3-9a0c-0305e82c3301.", "Press the copy icon next to it.", "Click the box below in Almanac and paste (Ctrl+V), then press Use This and Sign In."] "" "" "" "paste",
+      _step "Sign in" "Microsoft's own page opens in your browser. Almanac never sees your password." ["Sign in with your Outlook, Hotmail, Live or work account.", "Press Accept to allow access to mail, calendars and contacts.", "When the page says Signed in, close it and go back to Almanac."] "Your account appears in Almanac's sidebar and starts syncing." "" "" "signin"
+    ]
+    return json.from_array items
+  else
+    site = if p == YAHOO then "https://developer.yahoo.com/apps/" else "https://developer.aol.com/apps/"
+    mut items: Array[json.Json] = [
+      _step "Open the developer apps page" "The provider's free page for registering apps." ["Press Open page.", "Sign in with your account.", "Press Create an App."] "" "Already made an Almanac app? Don't make another. Open the existing one and go to the Copy step." site "",
+      _step "Describe the app" "Fill in the form." ["Application name: type Almanac.", "Application type: choose Installed Application.", "Redirect URI: type oob", "API permissions: tick Mail and choose Read/Write. Tick OpenID Connect Permissions and choose Email.", "Press Create App."] "" "" "" "",
+      _step "Copy the Client ID and Client Secret" "They're shown on the app's page." ["Copy Client ID and paste it into the box below.", "Copy Client Secret and paste it into the same box on a new line.", "Press Use This and Sign In."] "" "" "" "paste",
+      _step "Sign in" "The provider's own page opens in your browser." ["Sign in and press Agree.", "The page shows a short code. Copy it.", "Paste it into the box Almanac shows and press Continue."] "Your account appears in Almanac's sidebar." "" "" "signin"
+    ]
+    return json.from_array items
+
+pub def setup_json -> json.Json
+  mut project = load_extra "google_project"
+  if project.is_empty
+    if let Some(bc) = builtin_client GOOGLE
+      project = _leading_digits bc.0
+  mut items: Array[json.Json] = []
+  for p in PROVIDERS
+    id = p.0
+    name = p.1
+    what = p.2
+    bc_opt = builtin_client id
+    mut cid = ""
+    mut secret = ""
+    if let Some(bc) = bc_opt
+      cid = bc.0
+      secret = bc.1
+    mut key_project = if id == GOOGLE then (_leading_digits cid) else ""
+    mut audience = ""
+    if id == GOOGLE
+      if not key_project.is_empty
+        audience = "https://console.cloud.google.com/auth/audience?project=$key_project"
+      elif project.is_empty
+        audience = "https://console.cloud.google.com/auth/audience"
+      else
+        audience = "https://console.cloud.google.com/auth/audience?project=$project"
+    mut obj = json.empty_obj
+    obj.set "audience" (json.from_str audience)
+    obj.set "keyProject" (json.from_str key_project)
+    obj.set "id" (json.from_str id)
+    obj.set "name" (json.from_str name)
+    obj.set "detail" (json.from_str what)
+    obj.set "ready" (json.from_bool (not cid.is_empty))
+    obj.set "source" (json.from_str (client_source id))
+    obj.set "clientId" (json.from_str cid)
+    obj.set "hasSecret" (json.from_bool (not secret.is_empty))
+    obj.set "needsSecret" (json.from_bool (id != MICROSOFT))
+    obj.set "console" (json.from_str (_provider_console id))
+    obj.set "steps" (_provider_steps id)
+    obj.set "pasteCode" (json.from_bool ((id == YAHOO) or (id == AOL)))
+    items.push obj
+  json.from_array items
+
+## Mail servers used with each provider's sign-in: (IMAP, SMTP, SMTP port).
+pub def mail_servers provider:String -> (String, String, u16)
+  if provider == GOOGLE
+    return ("imap.gmail.com", "smtp.gmail.com", trunc_u16 465)
+  elif provider == MICROSOFT
+    return ("outlook.office365.com", "smtp.office365.com", trunc_u16 587)
+  elif provider == YAHOO
+    return ("imap.mail.yahoo.com", "smtp.mail.yahoo.com", trunc_u16 465)
+  ("imap.aol.com", "smtp.aol.com", trunc_u16 465)
+
+## What each kind of access is for.
+pub enum Resource
+  ## IMAP + SMTP
+  Mail
+  ## Calendars and contacts (Google APIs / Microsoft Graph)
+  Data
+  ## Files Almanac puts in the account's cloud storage (big attachments sent
+  ## as links): Google Drive (only files Almanac made), OneDrive.
+  Drive
+
+## Stand-in provider used by the automated tests (address from ALMANAC_OAUTH_TEST_BASE).
+const TEST: String = "test"
+def test_base -> String
+  (env.var "ALMANAC_OAUTH_TEST_BASE") ?? ""
+
+def auth_url provider:String tenant:String -> String
+  if provider == DROPBOX
+    return "https://www.dropbox.com/oauth2/authorize"
+  elif provider == BOX
+    return "https://account.box.com/api/oauth2/authorize"
+  elif provider == TEST
+    tb = test_base ()
+    return "$tb/auth"
+  elif provider == GOOGLE
+    return "https://accounts.google.com/o/oauth2/v2/auth"
+  elif provider == YAHOO
+    return "https://api.login.yahoo.com/oauth2/request_auth"
+  elif provider == AOL
+    return "https://api.login.aol.com/oauth2/request_auth"
+  t = if tenant.is_empty then "common" else tenant
+  "https://login.microsoftonline.com/$t/oauth2/v2.0/authorize"
+
+def token_url provider:String tenant:String -> String
+  if provider == DROPBOX
+    return "https://api.dropboxapi.com/oauth2/token"
+  elif provider == BOX
+    return "https://api.box.com/oauth2/token"
+  elif provider == TEST
+    tb = test_base ()
+    return "$tb/token"
+  elif provider == GOOGLE
+    return "https://oauth2.googleapis.com/token"
+  elif provider == YAHOO
+    return "https://api.login.yahoo.com/oauth2/get_token"
+  elif provider == AOL
+    return "https://api.login.aol.com/oauth2/get_token"
+  t = if tenant.is_empty then "common" else tenant
+  "https://login.microsoftonline.com/$t/oauth2/v2.0/token"
+
+pub def scopes provider:String r:Resource -> String
+  if (provider == GOOGLE) and (r == Resource.Drive)
+    return "https://www.googleapis.com/auth/drive.file"
+  if provider == GOOGLE
+    return "openid email https://mail.google.com/ https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/contacts"
+  if (provider == YAHOO) or (provider == AOL)
+    return "openid email mail-w"
+  if provider == TEST
+    return "openid email"
+  if r == Resource.Mail
+    return "offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
+  if r == Resource.Drive
+    return "offline_access https://graph.microsoft.com/Files.ReadWrite"
+  "offline_access openid email https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/Contacts.ReadWrite"
+
+def _b64_urlsafe_no_pad s:String -> String
+  mut b = (encoding.base64_encode s).replace "+" "-"
+  b = b.replace "/" "_"
+  while b.ends_with "="
+    b = b[0:(b.length - 1)]
+  b
+
+def _b64url_val c:i64 -> i64
+  if c >= 65 and c <= 90
+    return c - 65
+  if c >= 97 and c <= 122
+    return c - 97 + 26
+  if c >= 48 and c <= 57
+    return c - 48 + 52
+  if c == 43 or c == 45
+    return 62
+  if c == 47 or c == 95
+    return 63
+  -1
+
+def _b64_urlsafe_decode s:String -> Result[String, String]
+  n = s.length
+  mut out = ""
+  mut acc: i64 = 0
+  mut bits: i64 = 0
+  mut i: i64 = 0
+  while i < n
+    c = str_byte_at s i
+    if c == 61 or c == 10 or c == 13 or c == 32
+      i += 1
+      continue
+    v = _b64url_val c
+    if v < 0
+      return Err "invalid base64"
+    acc = (acc << 6) | v
+    bits += 6
+    if bits >= 8
+      bits -= 8
+      out += str_from_byte ((acc >> bits) & 255)
+    i += 1
+  Ok out
+
+def _bytes_to_str bs:Array[u8] -> String
+  mut out = ""
+  for x in bs
+    out += str_from_byte (x as i64)
+  out
+
+def random_string n:i64 -> String
+  bytes = (crypto.random_bytes n) ?? []
+  _b64_urlsafe_no_pad (_bytes_to_str bytes)
+
+def pkce_challenge verifier:String -> String
+  mut bs: Array[u8] = []
+  mut i: i64 = 0
+  while i < verifier.length
+    bs.push (trunc_u8 (str_byte_at verifier i))
+    i += 1
+  d = crypto.sha256_bytes bs
+  _b64_urlsafe_no_pad (_bytes_to_str d)
+
+def enc s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if ((b >= 48) and (b <= 57)) or ((b >= 65) and (b <= 90)) or ((b >= 97) and (b <= 122)) or b == 45 or b == 95 or b == 46 or b == 126
+      out += str_from_byte b
+    else
+      out += "%${_ben_fmt_hex b 2 true}"
+    i += 1
+  out
+
+def dec s:String -> String
+  mut out: Array[u8] = []
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if (b == 37) and ((i + 2) < s.length)
+      if let Ok(x) = _ben_from_str_radix_u8 s[i + 1:i + 3] 16
+        out.push x
+        i += 3
+        continue
+    out.push (trunc_u8 (if b == 43 then 32 else b))
+    i += 1
+  libc.bytes_to_string out
+
+def form pairs:Array[(String, String)] -> String
+  mut parts: Array[String] = []
+  for p in pairs
+    parts.push "${enc p.0}=${enc p.1}"
+  parts.join "&"
+
+## Posts a form to a token endpoint. `basic` = (client id, secret) for
+## providers that want the app's registration in an Authorization header.
+def post_form url:String body:String basic:Option[(String, String)] -> Result[json.Json, String]
+  mut hdrs = ["Content-Type: application/x-www-form-urlencoded", "Accept: application/json"]
+  if let Some(bs) = basic
+    mut token = encoding.base64_encode "${bs.0}:${bs.1}"
+    hdrs.push "Authorization: Basic $token"
+  to_ms = if not (test_base ()).is_empty then 2000 else 60000
+  opts = http_client.default_options to_ms
+  resp = http_client.request_bytes "POST" url (libc.string_to_bytes body) hdrs opts
+  if not resp.error.is_empty
+    return Err "Could not reach the sign-in service ($url): ${resp.error}"
+  mut text = resp.body
+  mut v: json.Json = (json.try_parse text) ?? json.null_val
+  if let Some(err) = v.get_opt "error"
+    mut desc = ((v.get_opt "error_description").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    mut code = err.as_str ?? "error"
+    mut hint = ""
+    if code == "invalid_client" or code == "unauthorized_client"
+      hint = " (check the app's client ID and secret in Sign-in Setup)"
+    elif code == "invalid_grant"
+      hint = " (signed out: press Sign In Again; all your mail is kept)"
+    elif code == "access_denied"
+      hint = " (Google: add your address under Test users on the project's Audience page, then sign in again)"
+    return Err ("Sign-in failed: $code $desc$hint").trim
+  if v.is_null
+    return Err "Sign-in failed: unexpected answer from $url"
+  Ok v
+
+def basic_for provider:String id:String secret:String -> Option[(String, String)]
+  if ((provider == YAHOO) or (provider == AOL)) and (not secret.is_empty)
+    return Some (id, secret)
+  None
+
+## A code pasted by the person from the provider's page.
+static mut PASTED_LOCK: Mutex[i64] = Mutex.new 0
+static mut PASTED_VAL: String = ""
+static mut SIGN_IN_ROUND: sync.AtomicUsize = sync.AtomicUsize.new 0
+pub const SIGN_IN_STOPPED: String = "Sign-in stopped."
+
+pub def cancel_sign_in -> ()
+  _ = SIGN_IN_ROUND.fetch_add 1 0
+
+pub def paste_code code:String -> ()
+  mut c = code.trim
+  if let Some(p) = _split_once_s c "code="
+    tail = p.1
+    if let Some(a) = _split_once_s tail "&"
+      c = a.0
+    else
+      c = tail
+  _ = PASTED_LOCK.raw_lock
+  PASTED_VAL = dec c
+  PASTED_LOCK.unlock
+
+## Saves an app registration for a provider. An empty id forgets the saved one.
+pub def save_client provider:String id:String secret:String -> Result[(), String]
+  mut path = data.data_dir.join "oauth-clients.json"
+  mut v = json.empty_obj
+  if let Ok(t) = fs.read_text path.display
+    if let Ok(jv) = json.try_parse t
+      v = jv
+  if not v.is_object
+    v = json.empty_obj
+  if id.trim.is_empty
+    _ = v.remove provider
+  else
+    mut keep = ((v.pointer "/$provider/client_secret").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    mut sec = if secret.trim.is_empty then keep else secret.trim
+    mut entry = json.empty_obj
+    entry.set "client_id" (json.from_str id.trim)
+    entry.set "client_secret" (json.from_str sec)
+    v.set provider entry
+  _ = fs.mkdir_p data.data_dir
+  fs.write_text path.display (json.stringify v)
+
+## Small extra values kept with the registrations (e.g. the Google project).
+pub def save_extra key:String value:String -> Result[(), String]
+  mut path = data.data_dir.join "oauth-clients.json"
+  mut v = json.empty_obj
+  if let Ok(t) = fs.read_text path.display
+    if let Ok(jv) = json.try_parse t
+      v = jv
+  if not v.is_object
+    v = json.empty_obj
+  mut ex = v.get "_extra"
+  if not ex.is_object
+    ex = json.empty_obj
+  ex.set key (json.from_str value)
+  v.set "_extra" ex
+  _ = fs.mkdir_p data.data_dir
+  fs.write_text path.display (json.stringify v)
+
+pub def load_extra key:String -> String
+  if let Ok(t) = fs.read_text (data.data_dir.join "oauth-clients.json").display
+    if let Ok(v) = json.try_parse t
+      return ((v.pointer "/_extra/$key").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  ""
+
+## Where a provider's registration comes from: "saved", "built in" or "".
+pub def client_source provider:String -> String
+  mut saved = false
+  if let Ok(t) = fs.read_text (data.data_dir.join "oauth-clients.json").display
+    if let Ok(v) = json.try_parse t
+      saved = ((v.pointer "/$provider/client_id").and_then (fn (_jv:json.Json) = _jv.as_str)).map (fn (s:String) = not s.is_empty) ?? false
+  if saved
+    "saved"
+  elif (builtin_client provider).is_some
+    "built in"
+  else
+    ""
+
+pub struct SignIn
+  refresh_token: String
+  email: String
+  ## The permissions granted (Google lets each be unticked on its page).
+  scope: String
+
+## Runs the browser sign-in. `open_url` is called with the page to show.
+pub def sign_in provider:String client_id:String client_secret:String tenant:String open_url:fn (String) -> () -> Result[SignIn, String]
+  if client_id.trim.is_empty
+    return Err "Enter the app (client) ID first."
+  mut storage = (provider == DROPBOX) or (provider == BOX)
+  mut listener = if storage then (((TcpListener.bind "127.0.0.1:${STORAGE_PORT}").map_err (fn (e:String) = "Port $STORAGE_PORT is busy ($e): close what's using it and try again."))?) else ((TcpListener.bind "127.0.0.1:0")?)
+  mut port = (listener.local_addr?).port
+  mut manual = (provider == YAHOO) or (provider == AOL)
+  mut redirect = if manual then "oob" else (if ((provider == GOOGLE) or (provider == TEST)) or storage then "http://127.0.0.1:$port" else "http://localhost:$port")
+  _ = PASTED_LOCK.raw_lock
+  PASTED_VAL = ""
+  PASTED_LOCK.unlock
+  mut round = (SIGN_IN_ROUND.fetch_add 1 0) + 1
+  mut verifier = random_string 48
+  mut state = random_string 16
+  mut scope = ""
+  if provider == DROPBOX
+    scope = "files.content.write files.content.read sharing.write sharing.read"
+  elif provider == BOX
+    scope = ""
+  elif provider == GOOGLE
+    scope = "${scopes GOOGLE Resource.Data} ${scopes GOOGLE Resource.Drive}"
+  elif provider != MICROSOFT
+    scope = scopes provider Resource.Data
+  else
+    scope = "${scopes MICROSOFT Resource.Data} https://graph.microsoft.com/Files.ReadWrite https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
+  mut params: Array[(String, String)] = [("client_id", client_id), ("response_type", "code"), ("redirect_uri", redirect), ("scope", scope), ("state", state), ("code_challenge", pkce_challenge verifier), ("code_challenge_method", "S256")]
+  if provider == GOOGLE
+    params.push ("access_type", "offline")
+    params.push ("prompt", "select_account consent")
+    params.push ("include_granted_scopes", "true")
+  elif provider == MICROSOFT
+    params.push ("prompt", "select_account")
+  elif provider == DROPBOX
+    params.push ("token_access_type", "offline")
+  mut clean_params: Array[(String, String)] = []
+  for pr in params
+    if not ((pr.0 == "scope") and pr.1.is_empty)
+      clean_params.push pr
+  mut query = form clean_params
+  open_url "${auth_url provider tenant}?$query"
+  mut deadline_ms = if not (test_base ()).is_empty then 3000 else (300 * 1000)
+  mut deadline = (os_monotonic_ms ()) + deadline_ms
+  mut got_code = ""
+  while true
+    if (os_monotonic_ms ()) > deadline
+      listener.close
+      return Err "Sign-in timed out."
+    if (SIGN_IN_ROUND.load 0) != round
+      listener.close
+      return Err SIGN_IN_STOPPED
+    _ = PASTED_LOCK.raw_lock
+    c_pasted = PASTED_VAL
+    if not c_pasted.is_empty
+      PASTED_VAL = ""
+    PASTED_LOCK.unlock
+    if not c_pasted.is_empty
+      got_code = c_pasted
+      break
+    if _poll_fd listener.fd 150
+      if let Ok(mut stream) = listener.accept
+        mut line = ""
+        _ = stream.read_line line
+        parts_ws = line.trim.split " "
+        mut path = if parts_ws.length > 1 then parts_ws[1] else ""
+        mut qs = ""
+        if let Some(sp) = _split_once_s path "?"
+          qs = sp.1
+        mut q = query_of "?$qs"
+        mut ok = (q.get "code").is_some and ((q.get "state") == (Some state))
+        mut page = if ok then "<html><body style='font-family:sans-serif;padding:40px'><h2>Signed in</h2>You can close this page and go back to Almanac.</body></html>" else "<html><body style='font-family:sans-serif;padding:40px'><h2>Sign-in did not finish</h2>Go back to Almanac and try again.</body></html>"
+        _ = stream.write_all "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.length}\r\nConnection: close\r\n\r\n$page"
+        stream.close
+        if let Some(err) = q.get "error"
+          listener.close
+          mut hint = if (provider == GOOGLE) and (err == "access_denied") then " — if Google said “Access blocked”, add your Gmail address under Test users on the project's Audience page, then sign in again." else ""
+          mut ed = (q.get "error_description") ?? ""
+          return Err "Sign-in was not allowed: $err $ed$hint"
+        if ok
+          got_code = (q.get "code") ?? ""
+          break
+  listener.close
+  mut body: Array[(String, String)] = [("client_id", client_id), ("grant_type", "authorization_code"), ("code", got_code), ("redirect_uri", redirect), ("code_verifier", verifier)]
+  if not client_secret.is_empty
+    body.push ("client_secret", client_secret)
+  mut ms_scope = scopes MICROSOFT Resource.Data
+  if provider == MICROSOFT
+    body.push ("scope", ms_scope)
+  mut basic = basic_for provider client_id client_secret
+  mut v = (post_form (token_url provider tenant) (form body) basic)?
+  mut refresh = ((v.get_opt "refresh_token").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if refresh.is_empty
+    return Err "The provider gave no refresh token"
+  mut access = ((v.get_opt "access_token").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  mut email = who_am_i provider access (((v.get_opt "id_token").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "")
+  mut res_scope = ((v.get_opt "scope").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  Ok (SignIn { refresh_token: refresh, email: email, scope: res_scope })
+
+## The signed-in address, from the ID token or the provider's profile.
+def who_am_i provider:String access:String id_token:String -> String
+  if (provider == DROPBOX) or (provider == BOX)
+    return ""
+  jwt_parts = id_token.split "."
+  if jwt_parts.length >= 2
+    payload = jwt_parts[1]
+    if let Ok(bytes) = _b64_urlsafe_decode payload
+      if let Ok(v) = json.try_parse bytes
+        for k in ["email", "preferred_username", "upn"]
+          if let Some(e) = (v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)
+            if e.contains "@"
+              return e
+  mut url = "https://graph.microsoft.com/v1.0/me"
+  if provider == GOOGLE
+    url = "https://openidconnect.googleapis.com/v1/userinfo"
+  elif provider == YAHOO
+    url = "https://api.login.yahoo.com/openid/v1/userinfo"
+  elif provider == AOL
+    url = "https://api.login.aol.com/openid/v1/userinfo"
+  opts = http_client.default_options 15000
+  resp = http_client.request_bytes "GET" url [] ["Authorization: Bearer $access"] opts
+  if (not resp.error.is_empty) or resp.status >= 400
+    return ""
+  if let Ok(v) = json.try_parse resp.body
+    for k in ["email", "mail", "userPrincipalName"]
+      if let Some(e) = (v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)
+        return e
+  ""
+
+static mut TOKENS_LOCK: Mutex[i64] = Mutex.new 0
+static mut TOKENS_KEYS: Array[String] = []
+static mut TOKENS_VALS: Array[String] = []
+static mut TOKENS_EXP: Array[i64] = []
+## A current access token for the account (refreshed when needed).
+pub def refresh_with provider:String client_id:String client_secret:String tenant:String refresh:String r:Resource -> Result[(String, u64, Option[String]), String]
+  mut scope = scopes provider r
+  mut body: Array[(String, String)] = [("client_id", client_id), ("grant_type", "refresh_token"), ("refresh_token", refresh)]
+  if provider == MICROSOFT
+    body.push ("scope", scope)
+  if not client_secret.is_empty
+    body.push ("client_secret", client_secret)
+  mut basic = basic_for provider client_id client_secret
+  mut v = (post_form (token_url provider tenant) (form body) basic)?
+  mut tok = ((v.get_opt "access_token").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if tok.is_empty
+    return Err "No access token"
+  mut secs: i64 = 3000
+  if let Some(ev) = v.get_opt "expires_in"
+    if let Some(u) = ev.as_u64
+      secs = trunc_i64 u
+    elif let Some(s) = ev.as_str
+      if let Some(p) = s.to_i64
+        secs = p
+  mut new_refresh: Option[String] = None
+  if let Some(nr) = (v.get_opt "refresh_token").and_then (fn (_jv:json.Json) = _jv.as_str)
+    if nr != refresh
+      new_refresh = Some nr
+  Ok (tok, trunc_u64 secs, new_refresh)
+
+## A current access token for the account (refreshed when needed).
+pub def access_token account_id:String provider:String client_id:String client_secret:String tenant:String r:Resource -> Result[String, String]
+  mut tag = match r
+    Resource.Mail -> "mail"
+    Resource.Data -> "data"
+    Resource.Drive -> "drive"
+  mut key = "$account_id:$tag"
+  _ = TOKENS_LOCK.raw_lock
+  mut hit = ""
+  mut ti: i64 = 0
+  while ti < TOKENS_KEYS.length
+    if TOKENS_KEYS[ti] == key and (os_monotonic_ms ()) < TOKENS_EXP[ti]
+      hit = TOKENS_VALS[ti]
+      break
+    ti += 1
+  TOKENS_LOCK.unlock
+  if not hit.is_empty
+    return Ok hit
+  mut refresh = live.password "$account_id:refresh" ?? ""
+  if refresh.is_empty
+    return Err "Sign in again in Accounts (the sign-in has expired)."
+  mut ref_res = (refresh_with provider client_id client_secret tenant refresh r)?
+  tok = ref_res.0
+  secs = ref_res.1 as i64
+  if let Some(n) = ref_res.2
+    live.save_password "$account_id:refresh" n
+  wait_s = if (secs - 120) > 60 then (secs - 120) else 60
+  exp = (os_monotonic_ms ()) + (wait_s * 1000)
+  _ = TOKENS_LOCK.raw_lock
+  mut updated = false
+  mut wi: i64 = 0
+  while wi < TOKENS_KEYS.length
+    if TOKENS_KEYS[wi] == key
+      TOKENS_VALS[wi] = tok
+      TOKENS_EXP[wi] = exp
+      updated = true
+      break
+    wi += 1
+  if not updated
+    TOKENS_KEYS.push key
+    TOKENS_VALS.push tok
+    TOKENS_EXP.push exp
+  TOKENS_LOCK.unlock
+  Ok tok
+
+## Whether a sync error means the account's sign-in has run out.
+pub def is_signed_out error:String -> bool
+  ((error.contains "invalid_grant") or (error.contains "the sign-in has expired")) or (error.starts_with "Signed out")
+
+## Drop cached access tokens for an account (after signing in again).
+pub def forget_tokens account_id:String -> ()
+  _ = TOKENS_LOCK.raw_lock
+  mut nk: Array[String] = []
+  mut nv: Array[String] = []
+  mut ne: Array[i64] = []
+  mut i: i64 = 0
+  while i < TOKENS_KEYS.length
+    if not (TOKENS_KEYS[i].starts_with "$account_id:")
+      nk.push TOKENS_KEYS[i]
+      nv.push TOKENS_VALS[i]
+      ne.push TOKENS_EXP[i]
+    i += 1
+  TOKENS_KEYS = nk
+  TOKENS_VALS = nv
+  TOKENS_EXP = ne
+  TOKENS_LOCK.unlock
+
+## IMAP XOAUTH2 sign-in.
+pub struct XOAuth2
+  user: String
+  token: String
+
+impl XOAuth2
+  pub def response self -> String
+    "user=${self.user}\x01auth=Bearer ${self.token}\x01\x01"
+
+def _read_http_req s:TcpStream -> String
+  mut head = ""
+  mut expected_body: i64 = 0
+  while true
+    mut line = ""
+    n = (s.read_line line) ?? 0
+    if n <= 0
+      break
+    head += line
+    trimmed = line.trim
+    if trimmed.is_empty
+      break
+    ll = trimmed.to_lower
+    if ll.starts_with "content-length:"
+      expected_body = ll[15:].trim.to_i64 ?? 0
+  mut body = ""
+  if expected_body > 0
+    body = net.unix_read_n s.fd expected_body
+  "$head$body"
+
+## A tiny stand-in sign-in service: checks PKCE and hands out tokens.
+def fake_provider challenge:Mutex[String] -> String
+  l = (TcpListener.bind "127.0.0.1:0").unwrap
+  mut base = "http://127.0.0.1:${l.local_addr.unwrap.port}"
+  spawn fn ()
+    while true
+      match l.accept
+        Ok(mut s) ->
+          req = _read_http_req s
+          mut body = ""
+          if let Some(sp) = _split_once_s req "\r\n\r\n"
+            body = sp.1
+          mut f = query_of "?$body"
+          mut gt = (f.get "grant_type") ?? ""
+          mut json_s = "{\"error\":\"invalid_request\"}"
+          if gt == "authorization_code"
+            cv = (f.get "code_verifier") ?? ""
+            ok = ((f.get "code") == (Some "the-code")) and ((pkce_challenge cv) == challenge.get)
+            if ok
+              payload = _b64_urlsafe_no_pad "{\"email\":\"tester@example.com\"}"
+              json_s = "{\"access_token\":\"at1\",\"refresh_token\":\"rt1\",\"expires_in\":3600,\"id_token\":\"h.$payload.s\"}"
+            else
+              json_s = "{\"error\":\"invalid_grant\"}"
+          elif gt == "refresh_token"
+            if (f.get "refresh_token") == (Some "rt1")
+              json_s = "{\"access_token\":\"at2\",\"expires_in\":\"3599\",\"refresh_token\":\"rt2\"}"
+          _ = s.write_all "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json_s.length}\r\nConnection: close\r\n\r\n$json_s"
+          s.close
+        Err(_) -> break
+  base
+
+def query_of url:String -> Dict[String, String]
+  mut qs = ""
+  if let Some(sp) = _split_once_s url "?"
+    qs = sp.1
+  mut out: Dict[String, String] = Dict {}
+  for kv in qs.split "&"
+    if let Some(p) = _split_once_s kv "="
+      out.insert p.0 (dec p.1)
+  out
+
+@test
+def test_signed_out_errors_are_recognised -> ()
+  assert (is_signed_out "Sign-in failed: invalid_grant Token has been expired or revoked. (signed out: press Sign In Again; all your mail is kept)")
+  assert (is_signed_out "Sign in again in Accounts (the sign-in has expired).")
+  assert (not (is_signed_out "Could not reach the sign-in service: timeout"))
+  assert (not (is_signed_out ""))
+
+test "signed_out_errors_are_recognised"
+  test_signed_out_errors_are_recognised
+
+@test
+def test_sign_in_round_trip_with_stand_in_provider -> ()
+  mut challenge = Mutex.new ""
+  env.set_var "ALMANAC_OAUTH_TEST_BASE" (fake_provider challenge)
+  mut open = fn (url:String)
+    mut q = query_of url
+    assert_eq (q.get "code_challenge_method") (Some "S256")
+    challenge.set (q.get "code_challenge" ?? "")
+    ruri = q.get "redirect_uri" ?? ""
+    st = enc (q.get "state" ?? "")
+    back = "$ruri/?code=the-code&state=$st"
+    spawn fn ()
+      opts = http_client.default_options 5000
+      _ = http_client.request_bytes "GET" back [] [] opts
+  mut si = (sign_in TEST "client-1" "" "" open).expect "sign in"
+  assert_eq si.refresh_token "rt1"
+  assert_eq si.email "tester@example.com"
+  mut rf = (refresh_with TEST "client-1" "" "" "rt1" Resource.Mail).expect "refresh"
+  assert_eq rf.0 "at2"
+  assert_eq (trunc_i64 rf.1) 3599
+  assert_eq rf.2 (Some "rt2")
+  assert (refresh_with TEST "client-1" "" "" "wrong" Resource.Mail).is_err
+  mut open2 = fn (url:String)
+    q = query_of url
+    challenge.set (q.get "code_challenge" ?? "")
+    spawn fn ()
+      sync.sleep_ms 200
+      paste_code "http://localhost/?code=the-code&state=x"
+  mut si2 = (sign_in TEST "client-1" "" "" open2).expect "sign in by pasted code"
+  assert_eq si2.refresh_token "rt1"
+
+test "sign_in_round_trip_with_stand_in_provider"
+  test_sign_in_round_trip_with_stand_in_provider
+

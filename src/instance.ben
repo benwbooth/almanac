@@ -1,0 +1,220 @@
+## Auto-ported from instance.rs via ben-port v3 -> BenLang LLVM 21 + libdbus-1.so.3 FFI.
+import string
+import json
+import sync
+import ffi
+import libc
+import dbus
+import data_types
+import signin_codes
+from dbus import RequestNameFlags, RequestNameReply
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+
+## 64-bit FNV-1a hash of a String for stable bus naming across runs.
+def _fnv1a64 s:String -> i64
+  ## 0xcbf29ce484222325 in signed 64-bit two's complement:
+  mut h: i64 = -3750763034362895579
+  prime: i64 = 1099511628211
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    h = (h ^ b) * prime
+    i += 1
+  h
+
+static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
+static mut CONN_BUS_OK: bool = false
+static mut SERVING: bool = false
+
+## The bus name of Almanac for this data folder (test copies with their own
+## folders don't count as "already running").
+pub def bus_name -> String
+  h = _fnv1a64 "${data_types.data_dir.display}"
+  "org.craft.Almanac.Instance.d${_ben_fmt_hex h 16 false}"
+
+def _notify_existing name:String req:Option[String] -> ()
+  mut i: i64 = 0
+  while i < 20
+    mut empty: Array[String] = []
+    mut call: Result[Array[String], String] = Err "not sent"
+    if let Some(r) = req
+      call = dbus.call_method dbus.BUS_SESSION name "/Instance" "org.craft.Almanac.Instance" "Open" [r] 3000
+    else
+      call = dbus.call_method dbus.BUS_SESSION name "/Instance" "org.craft.Almanac.Instance" "Show" empty 3000
+    if call.is_ok
+      break
+    if let Err(e) = call
+      eprint "  (not answering yet: $e)"
+    sync.sleep_ms 250
+    i += 1
+
+## Takes the name for this run. False when another Almanac already has it:
+## that one has been asked to show its window, and this one should stop.
+pub def claim_req req:Option[String] -> bool
+  conn = dbus.connect dbus.BUS_SESSION
+  if conn == 0
+    return true
+  zc = dbus.ZbusConn { bus_type: dbus.BUS_SESSION }
+  name = bus_name ()
+  res = dbus.request_name_with_flags zc name RequestNameFlags.DoNotQueue
+  match res
+    Ok(reply) ->
+      if (reply == RequestNameReply.PrimaryOwner) or (reply == RequestNameReply.AlreadyOwner)
+        CONN_LOCK.raw_lock
+        CONN_BUS_OK = true
+        CONN_LOCK.unlock
+        return true
+      eprint "Almanac is already running: bringing its window forward."
+      _notify_existing name req
+      return false
+    Err(e) ->
+      if e == "NameTaken"
+        eprint "Almanac is already running: bringing its window forward."
+        _notify_existing name req
+        return false
+      eprint "single instance check: $e"
+      return true
+
+pub def claim -> bool
+  claim_req None
+
+## Hands an open request (`openRequest` JSON) to the Almanac already running
+## for this data folder. False when none is (start one with it instead).
+pub def forward req:String -> bool
+  if (dbus.connect dbus.BUS_SESSION) == 0
+    return false
+  (dbus.call_method dbus.BUS_SESSION (bus_name ()) "/Instance" "org.craft.Almanac.Instance" "Open" [req] 3000).is_ok
+
+## Sign-in codes for Latch (`signin_codes`): a well-known name, since Latch
+## doesn't know this data folder's instance name.
+def _recent_code host:String since:i64 -> String
+  if let Some(f) = signin_codes.find host since
+    mut o = json.empty_obj ()
+    o.set "code" (json.from_str f.code)
+    o.set "from" (json.from_str f.r_from)
+    o.set "subject" (json.from_str f.subject)
+    o.set "date" (json.from_i64 f.date)
+    return o.raw
+  "{}"
+
+def _reply_empty conn:i64 fn_mr:i64 msg_ptr:i64 -> ()
+  if fn_mr == 0
+    return ()
+  unsafe
+    rp = ffi.call1 fn_mr msg_ptr
+    if rp != 0
+      mut rm = dbus.DbusMessage { ptr: rp }
+      _ = dbus.send_no_reply conn rm
+      dbus.msg_unref rm
+
+def _reply_string conn:i64 fn_mr:i64 msg_ptr:i64 val:String -> ()
+  if fn_mr == 0
+    return ()
+  unsafe
+    rp = ffi.call1 fn_mr msg_ptr
+    if rp != 0
+      mut rm = dbus.DbusMessage { ptr: rp }
+      mut it = dbus.iter_init_append rm
+      _ = it.append_string val
+      it.free
+      _ = dbus.send_no_reply conn rm
+      dbus.msg_unref rm
+
+## Answers "Show" from a second start by calling `show`, and "Open" (an
+## event, a new event) by calling `open` (from the running app).
+pub def serve show:fn () -> () open:fn (String) -> () -> ()
+  CONN_LOCK.raw_lock
+  ok = CONN_BUS_OK
+  already = SERVING
+  if ok and not already
+    SERVING = true
+  CONN_LOCK.unlock
+  if not ok or already
+    return ()
+  zc = dbus.ZbusConn { bus_type: dbus.BUS_SESSION }
+  _ = dbus.request_name_with_flags zc "org.craft.Almanac.Codes" RequestNameFlags.DoNotQueue
+  _srv = fn ()
+    conn = dbus.connect dbus.BUS_SESSION
+    if conn == 0
+      return ()
+    mut fn_rw: i64 = 0
+    mut fn_pop: i64 = 0
+    mut fn_mr: i64 = 0
+    unsafe
+      mut h = ffi.dlopen "libdbus-1.so.3"
+      if h == 0
+        h = ffi.dlopen "libdbus-1.so"
+      if h != 0
+        fn_rw = ffi.dlsym h "dbus_connection_read_write"
+        fn_pop = ffi.dlsym h "dbus_connection_pop_message"
+        fn_mr = ffi.dlsym h "dbus_message_new_method_return"
+    if fn_rw == 0 or fn_pop == 0
+      return ()
+    while true
+      unsafe
+        _ = ffi.call2 fn_rw conn 200
+      while true
+        mut mp: i64 = 0
+        unsafe
+          mp = ffi.call1 fn_pop conn
+        if mp == 0
+          break
+        mut m = dbus.DbusMessage { ptr: mp }
+        if (dbus.msg_type m) == (dbus.MSG_METHOD_CALL)
+          p = dbus.msg_path m
+          memb = dbus.msg_member m
+          if p == "/Instance" and memb == "Show"
+            show ()
+            _reply_empty conn fn_mr mp
+          elif p == "/Instance" and memb == "Open"
+            mut req_s = ""
+            if let Some(it0) = dbus.iter_init_read m
+              mut it = it0
+              req_s = it.read_string
+              it.free
+            open req_s
+            _reply_empty conn fn_mr mp
+          elif p == "/Codes" and (memb == "RecentCode" or memb == "recent_code")
+            mut host = ""
+            mut since: i64 = 0
+            if let Some(it0) = dbus.iter_init_read m
+              mut it = it0
+              host = it.read_string
+              if it.next
+                since = it.read_i64
+              it.free
+            ans = _recent_code host since
+            _reply_string conn fn_mr mp ans
+        dbus.msg_unref m
+  _ = spawn _srv
+  ()
+
+@test
+def test_bus_name_format -> ()
+  bn = bus_name ()
+  assert (bn.starts_with "org.craft.Almanac.Instance.d")
+  assert_eq bn.length ("org.craft.Almanac.Instance.d".length + 16)
+  assert_eq (_fnv1a64 "") (-3750763034362895579)
+  assert (not (forward "{}"))
+
+test "bus_name_format"
+  test_bus_name_format

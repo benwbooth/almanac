@@ -1,0 +1,239 @@
+## Auto-ported from tz.rs via ben-port v3, wired to stdlib datetime (TZif v1/v2/v3 + POSIX TZ).
+import datetime
+import fs
+import string
+from datetime import DateTime
+from datetime import Duration
+from datetime import Local
+from datetime import LocalResult
+from datetime import NaiveDateTime
+from datetime import Utc
+
+pub struct Tz
+  name: String
+
+impl Tz
+  pub def from_str raw:String -> Result[Tz, String]
+    n = raw.trim
+    if n.is_empty
+      return Err "empty zone"
+    if n == "UTC" or n == "GMT" or n == "Etc/UTC"
+      return Ok (Tz { name: "UTC" })
+    match datetime.tz_lookup n 0
+      Ok(_) -> Ok (Tz { name: n })
+      Err(e) -> Err e
+
+  pub def from_utc_datetime self utc:NaiveDateTime -> DateTime
+    dt_u = Utc.from_utc_datetime utc
+    if self.name == "UTC"
+      return dt_u
+    match datetime.in_timezone dt_u self.name
+      Ok(d) -> d
+      Err(_) -> dt_u
+
+  pub def from_local_datetime self wall:NaiveDateTime -> LocalResult
+    if self.name == "UTC"
+      return LocalResult.Single (Utc.from_utc_datetime wall)
+    local_s = wall.to_utc_secs
+    off_a = match datetime.tz_lookup self.name (local_s - 50400)
+      Ok(i) -> i.offset_secs
+      Err(_) -> 0
+    off_b = match datetime.tz_lookup self.name (local_s + 50400)
+      Ok(i) -> i.offset_secs
+      Err(_) -> 0
+    cand1 = local_s - off_a
+    cand2 = local_s - off_b
+    dt1 = match datetime.in_timezone (datetime.from_timestamp_utc cand1 wall.time.nanosecond) self.name
+      Ok(d) -> d
+      Err(_) -> datetime.from_timestamp_utc cand1 wall.time.nanosecond
+    dt2 = match datetime.in_timezone (datetime.from_timestamp_utc cand2 wall.time.nanosecond) self.name
+      Ok(d) -> d
+      Err(_) -> datetime.from_timestamp_utc cand2 wall.time.nanosecond
+    ok1 = (cand1 + dt1.offset_secs) == local_s
+    ok2 = (cand2 + dt2.offset_secs) == local_s
+    if ok1 and ok2
+      if cand1 == cand2
+        return LocalResult.Single dt1
+      if cand1 < cand2
+        return LocalResult.Ambiguous dt1 dt2
+      return LocalResult.Ambiguous dt2 dt1
+    if ok1
+      return LocalResult.Single dt1
+    if ok2
+      return LocalResult.Single dt2
+    LocalResult.Empty
+
+def _trim_quotes s:String -> String
+  mut cur = s.trim
+  while cur.starts_with "\""
+    cur = cur[1:]
+  while cur.ends_with "\""
+    cur = cur[0:(cur.length - 1)]
+  cur
+
+## Windows / Outlook zone names that show up in invitations.
+const WINDOWS_ZONES: Array[(String, String)] = [
+  ("Dateline Standard Time", "Etc/GMT+12"),
+  ("Hawaiian Standard Time", "Pacific/Honolulu"),
+  ("Alaskan Standard Time", "America/Anchorage"),
+  ("Pacific Standard Time", "America/Los_Angeles"),
+  ("Mountain Standard Time", "America/Denver"),
+  ("US Mountain Standard Time", "America/Phoenix"),
+  ("Central Standard Time", "America/Chicago"),
+  ("Canada Central Standard Time", "America/Regina"),
+  ("Central America Standard Time", "America/Guatemala"),
+  ("Mexico Standard Time", "America/Mexico_City"),
+  ("Eastern Standard Time", "America/New_York"),
+  ("US Eastern Standard Time", "America/Indiana/Indianapolis"),
+  ("Atlantic Standard Time", "America/Halifax"),
+  ("Newfoundland Standard Time", "America/St_Johns"),
+  ("E. South America Standard Time", "America/Sao_Paulo"),
+  ("Argentina Standard Time", "America/Argentina/Buenos_Aires"),
+  ("SA Pacific Standard Time", "America/Bogota"),
+  ("Pacific SA Standard Time", "America/Santiago"),
+  ("UTC", "UTC"),
+  ("Coordinated Universal Time", "UTC"),
+  ("GMT Standard Time", "Europe/London"),
+  ("Greenwich Standard Time", "Atlantic/Reykjavik"),
+  ("W. Europe Standard Time", "Europe/Berlin"),
+  ("Central Europe Standard Time", "Europe/Budapest"),
+  ("Central European Standard Time", "Europe/Warsaw"),
+  ("Romance Standard Time", "Europe/Paris"),
+  ("E. Europe Standard Time", "Europe/Chisinau"),
+  ("FLE Standard Time", "Europe/Kiev"),
+  ("GTB Standard Time", "Europe/Bucharest"),
+  ("Russian Standard Time", "Europe/Moscow"),
+  ("Turkey Standard Time", "Europe/Istanbul"),
+  ("Israel Standard Time", "Asia/Jerusalem"),
+  ("Egypt Standard Time", "Africa/Cairo"),
+  ("South Africa Standard Time", "Africa/Johannesburg"),
+  ("W. Central Africa Standard Time", "Africa/Lagos"),
+  ("E. Africa Standard Time", "Africa/Nairobi"),
+  ("Arabian Standard Time", "Asia/Dubai"),
+  ("Arab Standard Time", "Asia/Riyadh"),
+  ("Iran Standard Time", "Asia/Tehran"),
+  ("Pakistan Standard Time", "Asia/Karachi"),
+  ("India Standard Time", "Asia/Kolkata"),
+  ("Nepal Standard Time", "Asia/Kathmandu"),
+  ("Bangladesh Standard Time", "Asia/Dhaka"),
+  ("SE Asia Standard Time", "Asia/Bangkok"),
+  ("China Standard Time", "Asia/Shanghai"),
+  ("Singapore Standard Time", "Asia/Singapore"),
+  ("Taipei Standard Time", "Asia/Taipei"),
+  ("Tokyo Standard Time", "Asia/Tokyo"),
+  ("Korea Standard Time", "Asia/Seoul"),
+  ("AUS Eastern Standard Time", "Australia/Sydney"),
+  ("E. Australia Standard Time", "Australia/Brisbane"),
+  ("Cen. Australia Standard Time", "Australia/Adelaide"),
+  ("AUS Central Standard Time", "Australia/Darwin"),
+  ("W. Australia Standard Time", "Australia/Perth"),
+  ("Tasmania Standard Time", "Australia/Hobart"),
+  ("New Zealand Standard Time", "Pacific/Auckland")
+]
+
+## Reads a zone name the way calendars write it: IANA names, Windows names,
+## and prefixed forms like "/mozilla.org/20050126_1/Europe/Berlin".
+pub def parse_tz name:String -> Option[Tz]
+  n = _trim_quotes name
+  if n.is_empty or (n.eq_ignore_ascii_case "floating")
+    return None
+  if n == "Z" or (n.eq_ignore_ascii_case "utc") or (n.eq_ignore_ascii_case "gmt")
+    return Some (Tz { name: "UTC" })
+  if let Ok(tz) = Tz.from_str n
+    return Some tz
+  for entry in WINDOWS_ZONES
+    if entry.0.eq_ignore_ascii_case n
+      return (Tz.from_str entry.1).ok
+  mut parts: Array[String] = []
+  for p in n.split "/"
+    if not p.is_empty
+      parts.push p
+  for take in [3, 2, 1]
+    if parts.length >= take
+      cand = parts[(parts.length - take):].join "/"
+      if let Ok(tz) = Tz.from_str cand
+        return Some tz
+  None
+
+## Canonical name for storage ("" = floating).
+pub def canonical name:String -> String
+  ((parse_tz name).map (fn (t:Tz) = t.name)) ?? ""
+
+## This computer's zone, e.g. "Europe/Berlin" (falls back to "UTC").
+pub def system_zone -> String
+  loc = datetime.local_timezone_name
+  c = canonical loc
+  if not c.is_empty
+    return c
+  "UTC"
+
+def _resolve_tz r:LocalResult tz:Tz wall:NaiveDateTime -> DateTime
+  match r
+    LocalResult.Single(d) -> d
+    LocalResult.Ambiguous(a, _) -> a
+    LocalResult.Empty ->
+      shifted = wall.add_duration (Duration.hours 1)
+      ((tz.from_local_datetime shifted).earliest) ?? (tz.from_utc_datetime wall)
+
+def _resolve_local r:LocalResult wall:NaiveDateTime -> DateTime
+  match r
+    LocalResult.Single(d) -> d
+    LocalResult.Ambiguous(a, _) -> a
+    LocalResult.Empty ->
+      shifted = wall.add_duration (Duration.hours 1)
+      ((Local.from_local_datetime shifted).earliest) ?? (Utc.from_utc_datetime wall).to_local
+
+## Wall time in `zone` → this computer's local wall time.
+pub def to_local wall:NaiveDateTime zone:String -> NaiveDateTime
+  match parse_tz zone
+    None -> wall
+    Some(tz) -> (_resolve_tz (tz.from_local_datetime wall) tz wall).to_local.naive_local
+
+## This computer's local wall time → wall time in `zone`.
+pub def from_local local:NaiveDateTime zone:String -> NaiveDateTime
+  match parse_tz zone
+    None -> local
+    Some(tz) ->
+      dt = _resolve_local (Local.from_local_datetime local) local
+      match datetime.in_timezone dt tz.name
+        Ok(zdt) -> zdt.naive_local
+        Err(_) -> dt.to_local.naive_local
+
+## UTC time → wall time in `zone` (floating zones get local time).
+pub def utc_to_wall utc:NaiveDateTime zone:String -> NaiveDateTime
+  match parse_tz zone
+    None -> (Utc.from_utc_datetime utc).to_local.naive_local
+    Some(tz) -> (tz.from_utc_datetime utc).naive_local
+
+## Wall time in `zone` → UTC.
+pub def wall_to_utc wall:NaiveDateTime zone:String -> NaiveDateTime
+  match parse_tz zone
+    None -> (_resolve_local (Local.from_local_datetime wall) wall).naive_utc
+    Some(tz) -> (_resolve_tz (tz.from_local_datetime wall) tz wall).naive_utc
+
+## All zone names for the event editor.
+pub def all_zones -> Array[String]
+  mut out: Array[String] = ["UTC"]
+  for tab in ["/usr/share/zoneinfo/zone1970.tab", "/etc/zoneinfo/zone1970.tab"]
+    if fs.path_exists tab
+      if let Ok(txt) = fs.read_text tab
+        for line in txt.lines
+          t = line.trim
+          if t.is_empty or t.starts_with "#"
+            continue
+          cols = t.split "\t"
+          if cols.length >= 3
+            z = cols[2].trim
+            if not z.is_empty and not (out.contains z)
+              out.push z
+      if out.length > 1
+        out.sort
+        return out
+  [
+    "UTC", "America/New_York", "America/Chicago", "America/Denver",
+    "America/Los_Angeles", "America/Phoenix", "America/Anchorage",
+    "Pacific/Honolulu", "America/Toronto", "America/Sao_Paulo",
+    "Europe/London", "Europe/Berlin", "Europe/Paris", "Europe/Zurich",
+    "Europe/Moscow", "Asia/Tokyo", "Asia/Shanghai", "Asia/Kolkata",
+    "Asia/Dubai", "Asia/Singapore", "Australia/Sydney", "Pacific/Auckland"
+  ]

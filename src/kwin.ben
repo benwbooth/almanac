@@ -1,0 +1,220 @@
+## Auto-ported from kwin.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import fs
+import env
+import path
+import process
+import dbus
+import data_types as data
+from path import Path
+
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+
+def _lines s:String -> Array[String]
+  if s.is_empty
+    return []
+  mut trimmed = if s.ends_with "\n" then s[0:(s.length - 1)] else s
+  mut out: Array[String] = []
+  for l in str_lines trimmed
+    out.push (if l.ends_with "\r" then l[0:(l.length - 1)] else l)
+  out
+def _round_i64 x:f64 -> i64
+  if x >= 0.0
+    trunc_i64 (x + 0.5)
+  else
+    -(trunc_i64 ((-x) + 0.5))
+
+## The rule's name in KWin's rules (kwinrulesrc).
+const RULE: String = "almanac-main-window"
+
+## Plasma on Wayland (where this is needed and KWin can do it).
+pub def wanted -> bool
+  wayland = (env.get "WAYLAND_DISPLAY").is_some
+  kde = ((env.var "XDG_CURRENT_DESKTOP").map (fn (d:String) = d.to_upper.contains "KDE")) ?? false
+  qpa = ((env.var "QT_QPA_PLATFORM").map (fn (p:String) = p.is_empty or (p.starts_with "wayland"))) ?? true
+  wayland and kde and qpa
+
+## KWin's rules file (ALMANAC_KWIN_CONFIG: the folder it's in, for checks run
+## with a config folder of their own).
+def rules_file -> Path
+  base = (env.get "ALMANAC_KWIN_CONFIG") ?? ((env.get "XDG_CONFIG_HOME") ?? "")
+  mut dir = if base.is_empty then ((Path { raw: (env.get "HOME") ?? "" }).join ".config") else (Path { raw: base })
+  dir.join "kwinrulesrc"
+
+## KWin's rules with Almanac's added (None: it's there already, and stays as
+## it is: KWin keeps the remembered place in it). `seed`: where the window
+## was last time, if known, so the first start with the rule comes back there.
+def with_rule text:String seed:Option[(f64, f64)] maximized:bool -> Option[String]
+  mut sec_names: Array[String] = [""]
+  mut sec_lines: Array[Array[String]] = [[]]
+  if not text.is_empty
+    for line in _lines text
+      mut t = line.trim
+      if (t.starts_with "[") and (t.ends_with "]")
+        sec_names.push t[1:(t.length - 1)]
+        sec_lines.push []
+      else
+        last_i = sec_lines.length - 1
+        mut arr = sec_lines[last_i]
+        arr.push line
+        sec_lines[last_i] = arr
+
+  mut rule_idx: i64 = -1
+  mut general_idx: i64 = -1
+  mut idx: i64 = 0
+  while idx < sec_names.length
+    if sec_names[idx] == RULE
+      rule_idx = idx
+    elif sec_names[idx] == "General"
+      general_idx = idx
+    idx += 1
+
+  if rule_idx >= 0
+    lines = sec_lines[rule_idx]
+    mut has_size_rule = false
+    mut kept: Array[String] = []
+    for l in lines
+      if l.starts_with "sizerule="
+        has_size_rule = true
+      if (not (l.starts_with "size=")) and (not (l.starts_with "sizerule="))
+        kept.push l
+    if not has_size_rule
+      return None
+    sec_lines[rule_idx] = kept
+    return Some (join sec_names sec_lines)
+
+  if general_idx < 0
+    sec_names.insert 1 "General"
+    sec_lines.insert 1 []
+    general_idx = 1
+
+  mut gen_lines = sec_lines[general_idx]
+  mut rules_now = ""
+  mut gen_kept: Array[String] = []
+  for l in gen_lines
+    if l.starts_with "rules="
+      rules_now = l[6:]
+    elif not (l.starts_with "count=")
+      gen_kept.push l
+  while (not gen_kept.is_empty) and gen_kept[gen_kept.length - 1].trim.is_empty
+    _ = gen_kept.pop_opt
+
+  mut rules: Array[String] = []
+  for r in rules_now.split ","
+    rt = r.trim
+    if not rt.is_empty
+      rules.push rt
+  rules.push RULE
+
+  mut new_gen: Array[String] = ["count=${rules.length}", "rules=${rules.join ","}"]
+  new_gen.extend gen_kept
+  new_gen.push ""
+  sec_lines[general_idx] = new_gen
+
+  mut rule = ["Description=Almanac: its main window back where it was", "Enabled=true"]
+  if let Some(pt) = seed
+    rule.push "position=${_round_i64 pt.0},${_round_i64 pt.1}"
+  rule.push "positionrule=4"
+  if maximized
+    rule.push "maximizehoriz=true"
+    rule.push "maximizevert=true"
+  rule.push "maximizehorizrule=4"
+  rule.push "maximizevertrule=4"
+  rule.push "title=^(Mail|Calendar|Contacts) — Almanac\$"
+  rule.push "titlematch=3"
+  rule.push "types=1"
+  rule.push "wmclass=almanac"
+  rule.push "wmclasscomplete=false"
+  rule.push "wmclassmatch=1"
+
+  last_i = sec_lines.length - 1
+  mut last_arr = sec_lines[last_i]
+  if (not last_arr.is_empty) and (not last_arr[last_arr.length - 1].trim.is_empty)
+    last_arr.push ""
+    sec_lines[last_i] = last_arr
+
+  sec_names.push RULE
+  sec_lines.push rule
+  Some (join sec_names sec_lines)
+
+def join names:Array[String] lines_list:Array[Array[String]] -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < names.length
+    if i > 0
+      out += "[${names[i]}]\n"
+    for l in lines_list[i]
+      out += l
+      out += "\n"
+    i += 1
+  out
+
+## Has KWin remember the main window's place (adds the rule if it isn't
+## there yet, and has KWin read its rules again). False where it can't.
+pub def remember_place seed:Option[(f64, f64)] maximized:bool -> bool
+  mut path = rules_file
+  mut text = (fs.read_text path.display) ?? ""
+  if let Some(new_txt) = with_rule text seed maximized
+    if (fs.write_text path.display new_txt).is_err
+      return false
+    mut empty: Array[String] = []
+    _ = dbus.call_method dbus.BUS_SESSION "org.kde.KWin" "/KWin" "org.kde.KWin" "reconfigure" empty 1500
+  forget_old_scripts
+  true
+
+## Window scripts earlier versions of Almanac gave KWin: taken out again.
+def forget_old_scripts -> ()
+  for name in fs.list_dir data.data_dir.display
+    if (name.starts_with "almanac-window-") and (name.ends_with ".js")
+      _ = dbus.call_method dbus.BUS_SESSION "org.kde.KWin" "/Scripting" "org.kde.kwin.Scripting" "unloadScript" [_ben_trim_end_matches name ".js"] 1500
+      _ = fs.remove_file (data.data_dir.join name).display
+
+## Brings the main window up on the desktop you're on: un-minimised, moved
+## to the current virtual desktop and made active. (Plasma ignores an app's
+## own "activate me" unless it comes with a click's permission, which the
+## tray and a second start don't carry.) False when KWin can't be asked.
+pub def bring_forward -> bool
+  if (dbus.connect dbus.BUS_SESSION) == 0
+    return false
+  mut pid = process.id
+  mut name = "almanac-raise-$pid"
+  mut path = data.data_dir.join "$name.js"
+  mut js = "// Bring Almanac's main window to the current desktop and make it active.\nfor (const w of workspace.windowList()) {\n    if (w.pid !== $pid || !/^(Mail|Calendar|Contacts) — Almanac\$/.test(w.caption)) continue;\n    w.minimized = false;\n    if (!w.onAllDesktops) w.desktops = [workspace.currentDesktop];\n    workspace.activeWindow = w;\n}\n"
+  if (fs.write_text path.display js).is_err
+    return false
+  _ = dbus.call_method dbus.BUS_SESSION "org.kde.KWin" "/Scripting" "org.kde.kwin.Scripting" "unloadScript" [name] 1500
+  mut ok = false
+  if let Ok(vals) = dbus.call_method dbus.BUS_SESSION "org.kde.KWin" "/Scripting" "org.kde.kwin.Scripting" "loadScript" [path.display, name] 1500
+    if not vals.is_empty
+      if (vals[0].to_i64 ?? -1) >= 0
+        mut empty: Array[String] = []
+        ok = (dbus.call_method dbus.BUS_SESSION "org.kde.KWin" "/Scripting" "org.kde.kwin.Scripting" "start" empty 1500).is_ok
+  _ = dbus.call_method dbus.BUS_SESSION "org.kde.KWin" "/Scripting" "org.kde.kwin.Scripting" "unloadScript" [name] 1500
+  _ = fs.remove_file path.display
+  ok
+
+@test
+def test_rule_is_added_once_beside_others -> ()
+  mut theirs = "[General]\ncount=1\nrules=kog-main-window\n\n[kog-main-window]\nDescription=Kog\npositionrule=4\nwmclass=org.kog.player\n"
+  mut out = (with_rule theirs (Some (300.0, 200.0)) false).unwrap
+  assert (out.starts_with "[General]\ncount=2\nrules=kog-main-window,almanac-main-window\n\n[kog-main-window]\n")
+  assert (out.contains "wmclass=org.kog.player\n\n[almanac-main-window]\n")
+  assert (out.contains "position=300,200\npositionrule=4\n")
+  assert (not (out.contains "sizerule"))
+  assert (out.contains "wmclass=almanac\n")
+  assert (with_rule out None false).is_none
+  mut fresh = (with_rule "" None true).unwrap
+  assert (fresh.starts_with "[General]\ncount=1\nrules=almanac-main-window\n\n[almanac-main-window]\n")
+  assert (fresh.contains "maximizehoriz=true\nmaximizevert=true\n")
+  mut first = out.replace "position=300,200\npositionrule=4\n" "position=300,200\npositionrule=4\nsize=1000,700\nsizerule=4\n"
+  mut fixed = (with_rule first None false).unwrap
+  assert_eq fixed out
+
+test "rule_is_added_once_beside_others"
+  test_rule_is_added_once_beside_others

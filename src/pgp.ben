@@ -1,0 +1,940 @@
+## Auto-ported from pgp.rs via ben-port v3 -> BenLang LLVM 21.
+import fs
+import env
+import libc
+import datetime
+import process
+import ffi
+import mime
+
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+
+def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
+  mut out: Array[String] = []
+  for x in a
+    out.push x
+  for y in b
+    out.push y
+  out
+
+def _bytes_to_str raw:Array[u8] -> String
+  libc.bytes_to_string raw
+
+def _str_to_bytes s:String -> Array[u8]
+  libc.string_to_bytes s
+
+def _lines s:String -> Array[String]
+  mut out: Array[String] = []
+  mut cur = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if b == 10
+      if cur.ends_with "\r"
+        cur = cur[0:(cur.length - 1)]
+      out.push cur
+      cur = ""
+    else
+      cur += str_from_byte b
+    i += 1
+  if not cur.is_empty
+    if cur.ends_with "\r"
+      cur = cur[0:(cur.length - 1)]
+    out.push cur
+  out
+
+## What a message is, as far as OpenPGP goes.
+@derive(Debug, Eq)
+pub enum Kind
+  ## multipart/signed with an application/pgp-signature part.
+  Signed
+  ## multipart/encrypted (application/pgp-encrypted).
+  Encrypted
+  ## "-----BEGIN PGP SIGNED MESSAGE-----" in the text.
+  InlineSigned
+  ## "-----BEGIN PGP MESSAGE-----" in the text.
+  InlineEncrypted
+
+## The outcome of checking a signature.
+@derive(Debug, Default, Eq, Json)
+pub struct Check
+  ## "good", "bad", "expired", "revoked", "unknown-key", "error"
+  state: String
+  ## Who signed it, as the key says ("Name <address>"); "" if not known.
+  signer: String
+  ## The key's fingerprint (or its id, when the key isn't here).
+  key: String
+  ## How far the key is trusted: "ultimate", "full", "marginal", "never", "unknown".
+  trust: String
+  ## A line of explanation for errors.
+  detail: String
+
+impl Check
+  pub def default -> Check
+    Check
+      state: ""
+      signer: ""
+      key: ""
+      trust: ""
+      detail: ""
+  pub def default_val -> Check = Check.default
+
+## The top-level headers of a raw message (unfolded), and where its body starts.
+def headers raw:Array[u8] -> (Array[(String, String)], i64)
+  mut text = _bytes_to_str raw
+  mut r_end = text.length
+  if let Some(p) = text.find "\r\n\r\n"
+    r_end = p + 4
+  elif let Some(p2) = text.find "\n\n"
+    r_end = p2 + 2
+  mut out: Array[(String, String)] = []
+  for line in _lines text[0:r_end]
+    if (line.starts_with " ") or (line.starts_with "\t")
+      if out.length > 0
+        idx = out.length - 1
+        mut prev = out[idx]
+        prev.1 = "${prev.1} ${line.trim}"
+        out[idx] = prev
+    else
+      idx_col = str_index_of line ":"
+      if idx_col >= 0
+        k = line[0:idx_col]
+        v = line[(idx_col + 1):]
+        out.push (k.trim.to_lower, v.trim)
+  (out, r_end)
+
+## A parameter of a header value ("boundary", "protocol"), unquoted.
+def param value:String name:String -> Option[String]
+  parts = value.split ";"
+  mut pi: i64 = 1
+  while pi < parts.length
+    part = parts[pi]
+    eq = str_index_of part "="
+    if eq >= 0
+      k = part[0:eq]
+      v = part[(eq + 1):]
+      if k.trim.eq_ignore_ascii_case name
+        cleaned = _ben_trim_end_matches (_ben_trim_start_matches v.trim "\"") "\""
+        return Some cleaned
+    pi += 1
+  None
+
+def _find_header h:Array[(String, String)] key:String -> Option[String]
+  for pair in h
+    if pair.0 == key
+      return Some pair.1
+  None
+
+## Whether (and how) a raw message is signed or encrypted.
+pub def kind raw:Array[u8] -> Option[Kind]
+  (h, body_at) = headers raw
+  ct = (_find_header h "content-type") ?? ""
+  low = ct.to_lower
+  if (low.starts_with "multipart/signed") and ((param ct "protocol").is_some_and (fn (p:String) = p.eq_ignore_ascii_case "application/pgp-signature"))
+    return Some Kind.Signed
+  if low.starts_with "multipart/encrypted"
+    return Some Kind.Encrypted
+  mut text = _bytes_to_str raw
+  if body_at < text.length
+    text = text[body_at:]
+  else
+    text = ""
+  if text.contains "-----BEGIN PGP SIGNED MESSAGE-----"
+    return Some Kind.InlineSigned
+  if text.contains "-----BEGIN PGP MESSAGE-----"
+    return Some Kind.InlineEncrypted
+  None
+
+## Whether a message (as the app keeps it) may well be signed or encrypted:
+## worth fetching its original to check.
+pub def looks_signed attachments:Array[String] body:String html:String -> bool
+  found = attachments.any fn (a:String)
+    low = a.to_lower
+    (low == "signature.asc") or (low.ends_with ".sig") or (low == "encrypted.asc") or (low == "openpgp.asc") or (low.starts_with "openpgp_signature") or (low == "msg.asc")
+  found or (body.contains "-----BEGIN PGP") or (html.contains "-----BEGIN PGP")
+
+## Line endings made CRLF (how signed MIME parts are signed).
+def crlf b:Array[u8] -> Array[u8]
+  mut out: Array[u8] = []
+  mut i: i64 = 0
+  while i < b.length
+    c = b[i]
+    if (c == 10) and ((i == 0) or (b[i - 1] != 13))
+      out.push 13
+    out.push c
+    i += 1
+  out
+
+def _find_byte_from buf:Array[u8] start:i64 target:u8 -> Option[i64]
+  mut i = start
+  while i < buf.length
+    if buf[i] == target
+      return Some i
+    i += 1
+  None
+
+def _bytes_starts_with buf:Array[u8] pfx:Array[u8] -> bool
+  if buf.length < pfx.length
+    return false
+  mut i: i64 = 0
+  while i < pfx.length
+    if buf[i] != pfx[i]
+      return false
+    i += 1
+  true
+
+def _line_at body:Array[u8] s:i64 -> Array[u8]
+  e = (_find_byte_from body s 10) ?? body.length
+  mut end_idx = e
+  if (end_idx > s) and (body[end_idx - 1] == 13)
+    end_idx -= 1
+  mut out: Array[u8] = []
+  mut i = s
+  while i < end_idx
+    out.push body[i]
+    i += 1
+  out
+
+def _after_line body:Array[u8] s:i64 -> i64
+  if let Some(nl) = _find_byte_from body s 10
+    return nl + 1
+  body.length
+
+## A multipart/signed message's signed part, exactly as signed (its own
+## headers and body, lines ending CRLF), and its signature.
+def signed_parts raw:Array[u8] -> Option[(Array[u8], Array[u8])]
+  (h, body_at) = headers raw
+  ct = (_find_header h "content-type")?
+  boundary = (param ct "boundary")?
+  mut body: Array[u8] = []
+  mut bi = body_at
+  while bi < raw.length
+    body.push raw[bi]
+    bi += 1
+  delim_bytes = _str_to_bytes "--$boundary"
+  mut delims: Array[i64] = []
+  mut i: i64 = 0
+  while i <= body.length
+    if i < body.length
+      ln = _line_at body i
+      if _bytes_starts_with ln delim_bytes
+        delims.push i
+    if let Some(nl) = _find_byte_from body i 10
+      i = nl + 1
+    else
+      break
+  if delims.length < 2
+    return None
+  part1_start = _after_line body delims[0]
+  mut part1_end = delims[1]
+  if (part1_end > part1_start) and (body[part1_end - 1] == 10)
+    part1_end -= 1
+    if (part1_end > part1_start) and (body[part1_end - 1] == 13)
+      part1_end -= 1
+  mut p1: Array[u8] = []
+  mut pi = part1_start
+  while pi < part1_end
+    p1.push body[pi]
+    pi += 1
+  signed = crlf p1
+  part2_start = _after_line body delims[1]
+  part2_end = if delims.length > 2 then delims[2] else body.length
+  mut p2: Array[u8] = []
+  mut p2i = part2_start
+  while p2i < part2_end
+    p2.push body[p2i]
+    p2i += 1
+  text = _bytes_to_str p2
+  sig_at = (text.find "-----BEGIN PGP SIGNATURE-----")?
+  sig_rel_end = (text[sig_at:].find "-----END PGP SIGNATURE-----")?
+  sig_end = (sig_at + sig_rel_end) + "-----END PGP SIGNATURE-----".length
+  Some (signed, _str_to_bytes text[sig_at:sig_end])
+
+## The `gpg` program, if there is one.
+def gpg -> Option[String]
+  for name in ["gpg", "gpg2"]
+    mut cmd = process.Command.new name
+    cmd.arg "--version"
+    cmd.stdout 2
+    cmd.stderr 2
+    if let Ok(st) = cmd.status
+      if st.success
+        return Some name
+  None
+
+def _split_3_ws rest:String -> (String, String, String)
+  s1 = str_index_of rest " "
+  if s1 < 0
+    return (rest, "", "")
+  tag = rest[0:s1]
+  r1 = rest[(s1 + 1):]
+  s2 = str_index_of r1 " "
+  if s2 < 0
+    return (tag, r1, "")
+  (tag, r1[0:s2], r1[(s2 + 1):])
+
+## Reads gpg's status lines (--status-fd) into a Check.
+def from_status status:String -> Check
+  mut c = Check { state: "", signer: "", key: "", trust: "unknown", detail: "" }
+  for line in _lines status
+    if not (line.starts_with "[GNUPG:] ")
+      continue
+    rest = line["[GNUPG:] ".length:]
+    (tag, a, b) = _split_3_ws rest
+    if tag == "GOODSIG"
+      c.state = "good"
+      c.key = a
+      c.signer = b
+    elif tag == "BADSIG"
+      c.state = "bad"
+      c.key = a
+      c.signer = b
+    elif tag == "EXPSIG" or tag == "EXPKEYSIG"
+      c.state = "expired"
+      c.key = a
+      c.signer = b
+    elif tag == "REVKEYSIG"
+      c.state = "revoked"
+      c.key = a
+      c.signer = b
+    elif tag == "ERRSIG"
+      if c.state.is_empty
+        c.state = "unknown-key"
+        c.key = a
+    elif tag == "NO_PUBKEY"
+      c.state = "unknown-key"
+      c.key = a
+    elif tag == "VALIDSIG"
+      c.key = a
+    elif tag == "TRUST_ULTIMATE"
+      c.trust = "ultimate"
+    elif tag == "TRUST_FULLY"
+      c.trust = "full"
+    elif tag == "TRUST_MARGINAL"
+      c.trust = "marginal"
+    elif tag == "TRUST_NEVER"
+      c.trust = "never"
+    elif tag == "TRUST_UNDEFINED"
+      c.trust = "unknown"
+  if c.state.is_empty
+    c.state = "error"
+    c.detail = "No signature could be checked"
+  c
+
+def _write_fd_all fd:i64 data:Array[u8] -> bool
+  if fd < 0
+    return false
+  if data.is_empty
+    return true
+  mut ok = true
+  unsafe
+    h = ffi.dlopen ""
+    fn_wr = ffi.dlsym h "write"
+    if fn_wr == 0
+      return false
+    ptr = libc.bytes_to_ptr data
+    if ptr == 0
+      return false
+    mut off: i64 = 0
+    while off < data.length
+      w = ffi.call3 fn_wr fd (ptr + off) (data.length - off)
+      if w <= 0
+        ok = false
+        break
+      off += w
+    ffi.free ptr
+  ok
+
+def _close_fd fd:i64 -> ()
+  if fd >= 0
+    unsafe
+      h = ffi.dlopen ""
+      fn_cl = ffi.dlsym h "close"
+      if fn_cl != 0
+        _ = ffi.call1 fn_cl fd
+
+def _spawn_stdin_writer mut ch:process.Child data:Array[u8] -> (process.Child, Option[i64])
+  mut fd: i64 = -1
+  if let Some(p) = ch.stdin
+    fd = p.fd
+    ch.stdin = None
+  if fd < 0
+    return (ch, None)
+  mut done_flag = Mutex.new 0
+  done_flag.raw_lock
+  fd_cap = fd
+  _wfn = fn ()
+    _ = _write_fd_all fd_cap data
+    _close_fd fd_cap
+    done_flag.unlock
+    ()
+  _ = spawn _wfn
+  ## Wait inside wait helper below via mutex; pack handle unavailable -> use wait on mutex
+  ## Actually wait_with_output blocks on gpg stdout EOF which implies gpg consumed or closed stdin.
+  (ch, None)
+
+def _run_with_stdin cmd_in:process.Command input:Array[u8] -> Result[process.Output, String]
+  mut cmd = cmd_in
+  cmd.stdin 1
+  cmd.stdout 1
+  cmd.stderr 1
+  mut child = (cmd.spawn)?
+  mut in_fd: i64 = -1
+  if let Some(p) = child.stdin
+    in_fd = p.fd
+    child.stdin = None
+  if in_fd >= 0
+    in_fd_cap = in_fd
+    _wf = fn ()
+      _ = _write_fd_all in_fd_cap input
+      _close_fd in_fd_cap
+      ()
+    _ = spawn _wf
+  child.wait_with_output
+
+## Checks a signed message's signature with the person's keyring
+## (GNUPGHOME / the default). None: not a signed message.
+pub def verify raw:Array[u8] -> Option[Check]
+  k = (kind raw)?
+  gpg_bin = match gpg ()
+    Some(g) -> g
+    None ->
+      return Some (Check { state: "error", signer: "", key: "", trust: "unknown", detail: "GnuPG isn't installed" })
+  dir = (tempdir ())?
+  mut out_opt: Option[process.Output] = None
+  if k == Kind.Signed
+    if let Some(parts) = signed_parts raw
+      dp = "$dir/data"
+      sp = "$dir/sig.asc"
+      if (fs.write_bytes dp parts.0).is_ok and (fs.write_bytes sp parts.1).is_ok
+        mut cmd = process.Command.new gpg_bin
+        cmd.args ["--batch", "--no-tty", "--status-fd", "1", "--verify", sp, dp]
+        out_opt = cmd.output.ok
+  elif k == Kind.InlineSigned
+    (_, body_at) = headers raw
+    raw_s = _bytes_to_str raw
+    text = if body_at < raw_s.length then raw_s[body_at:] else ""
+    if let Some(start) = text.find "-----BEGIN PGP SIGNED MESSAGE-----"
+      if let Some(rel_end) = text[start:].find "-----END PGP SIGNATURE-----"
+        r_end = (start + rel_end) + "-----END PGP SIGNATURE-----".length
+        mut cmd = process.Command.new gpg_bin
+        cmd.args ["--batch", "--no-tty", "--status-fd", "1", "--verify"]
+        out_opt = (_run_with_stdin cmd (_str_to_bytes text[start:r_end])).ok
+  else
+    _ = fs.remove_dir_all dir
+    return None
+  _ = fs.remove_dir_all dir
+  out = out_opt?
+  Some (from_status out.stdout)
+
+## An encrypted message, decrypted (kept in memory only, never saved).
+@derive(Debug, Default, Json)
+pub struct Decrypted
+  ## "ok" or "error"
+  state: String
+  body: String
+  html: String
+  attachments: Array[String]
+  ## A signature inside the encrypted part, if there was one.
+  signature: Option[Check]
+  detail: String
+
+impl Decrypted
+  pub def default -> Decrypted
+    Decrypted
+      state: ""
+      body: ""
+      html: ""
+      attachments: []
+      signature: None
+      detail: ""
+  pub def default_val -> Decrypted = Decrypted.default
+
+## Whether a message (as the app keeps it) looks encrypted.
+pub def looks_encrypted attachments:Array[String] body:String html:String -> bool
+  found = attachments.any fn (a:String)
+    low = a.to_lower
+    (low == "encrypted.asc") or (low == "msg.asc") or (low == "openpgp-encrypted-message.asc")
+  found or (body.contains "-----BEGIN PGP MESSAGE-----") or (html.contains "-----BEGIN PGP MESSAGE-----")
+
+## Decrypts an encrypted message with the person's keys (with `passphrase`,
+## or one gpg-agent remembers; state "locked" when it's needed). None: not an
+## encrypted message.
+pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
+  k = (kind raw)?
+  if not ((k == Kind.Encrypted) or (k == Kind.InlineEncrypted))
+    return None
+  if (gpg ()).is_none
+    return Some (Decrypted { state: "error", body: "", html: "", attachments: [], signature: None, detail: "GnuPG isn't installed" })
+  text = _bytes_to_str raw
+  start = (text.find "-----BEGIN PGP MESSAGE-----")?
+  rel_end = (text[start:].find "-----END PGP MESSAGE-----")?
+  r_end = (start + rel_end) + "-----END PGP MESSAGE-----".length
+  mut out: process.Output = process.Output { status: process.ExitStatus { raw_code: 1, has_code: true, success: false }, stdout: "", stderr: "" }
+  match gpg_secret ["--decrypt"] (_str_to_bytes text[start:r_end]) passphrase
+    Ok(o) ->
+      out = o
+    Err(e) ->
+      return Some (Decrypted { state: "error", body: "", html: "", attachments: [], signature: None, detail: e })
+  status = out.stderr
+  if not (status.contains "[GNUPG:] DECRYPTION_OKAY")
+    why = secret_failure status passphrase.is_some
+    if (why == NEED_PASSPHRASE) or (why == BAD_PASSPHRASE)
+      return Some (Decrypted { state: "locked", body: "", html: "", attachments: [], signature: None, detail: why })
+    if status.contains "NO_SECKEY"
+      return Some (Decrypted { state: "error", body: "", html: "", attachments: [], signature: None, detail: "This message was encrypted for a key you don't have" })
+    return Some (Decrypted { state: "error", body: "", html: "", attachments: [], signature: None, detail: "It couldn't be decrypted" })
+  mut sig: Option[Check] = None
+  if (status.contains "GOODSIG") or (status.contains "BADSIG") or (status.contains "ERRSIG") or (status.contains "EXPKEYSIG")
+    sig = Some (from_status status)
+  plain = _str_to_bytes out.stdout
+  mut d = Decrypted { state: "ok", body: "", html: "", attachments: [], signature: sig, detail: "" }
+  if k == Kind.Encrypted
+    p = mime.parse plain
+    d.body = p.body
+    d.html = p.html
+    d.attachments = p.attachments.filter (fn (a:String) = not (a.eq_ignore_ascii_case "signature.asc"))
+    if d.signature.is_none and ((kind plain) == (Some Kind.Signed))
+      d.signature = verify plain
+  else
+    d.body = "${text[0:start].trim_end}${out.stdout}${text[r_end:]}"
+    mut at_opt = d.body.find "\r\n\r\n"
+    if at_opt.is_none
+      at_opt = d.body.find "\n\n"
+    if let Some(at) = at_opt
+      d.body = d.body[at:].trim
+  Some d
+
+## The plain addresses in a To / Cc / Bcc line ("Name <a@b>, c@d").
+pub def addresses list:String -> Array[String]
+  mut out: Array[String] = []
+  for part in list.split ","
+    p = part.trim
+    a = str_rfind p "<"
+    b = str_rfind p ">"
+    addr_raw = if a >= 0 and b > a then p[(a + 1):b] else p
+    addr = addr_raw.trim.to_lower
+    if (addr.contains "@") and (not (out.contains addr))
+      out.push addr
+  out
+
+## Whether the keyring has a key that can encrypt to this address (not
+## expired, revoked or disabled).
+def has_encryption_key gpg_bin:String addr:String -> bool
+  mut cmd = process.Command.new gpg_bin
+  cmd.args ["--batch", "--with-colons", "--list-keys", "<$addr>"]
+  out = match cmd.output
+    Ok(o) -> o
+    Err(_) -> return false
+  mut key_ok = false
+  for line in _lines out.stdout
+    f: Array[String] = line.split ":"
+    tag = (f.get 0) ?? ""
+    if tag == "pub"
+      st = (f.get 1) ?? ""
+      cap = (f.get 11) ?? ""
+      key_ok = (not (st == "r" or st == "e" or st == "d")) and (cap.contains "E")
+    elif tag == "sub"
+      st = (f.get 1) ?? ""
+      cap = (f.get 11) ?? ""
+      if key_ok and (not (st == "r" or st == "e")) and (cap.contains "e")
+        return true
+  false
+
+## Whether there's a secret key that can sign as this address.
+pub def can_sign addr:String -> bool
+  gpg_bin = match gpg ()
+    Some(g) -> g
+    None -> return false
+  mut cmd = process.Command.new gpg_bin
+  cmd.args ["--batch", "--with-colons", "--list-secret-keys", "<$addr>"]
+  out = match cmd.output
+    Ok(o) -> o
+    Err(_) -> return false
+  (_lines out.stdout).any fn (l:String)
+    f: Array[String] = l.split ":"
+    tag = (f.get 0) ?? ""
+    st = (f.get 1) ?? ""
+    cap = (f.get 11) ?? ""
+    (tag == "sec") and (not (st == "r" or st == "e" or st == "d")) and (cap.contains "S")
+
+## Whether GnuPG is installed.
+pub def available -> bool
+  (gpg ()).is_some
+
+## Of these addresses, the ones without a key to encrypt to (all of them
+## when GnuPG isn't installed).
+pub def missing_keys addrs:Array[String] -> Array[String]
+  gpg_bin = match gpg ()
+    Some(g) -> g
+    None ->
+      mut copy: Array[String] = []
+      for a in addrs
+        copy.push a
+      return copy
+  addrs.filter (fn (a:String) = not (has_encryption_key gpg_bin a))
+
+def _last_gpg_err s:String fallback:String -> String
+  mut found = fallback
+  for l in _lines s
+    if l.starts_with "gpg:"
+      found = _ben_trim_start_matches l "gpg: "
+  found
+
+def run_gpg args:Array[String] input:Array[u8] -> Result[Array[u8], String]
+  gpg_bin = match gpg ()
+    Some(g) -> g
+    None -> return Err "GnuPG isn't installed"
+  mut cmd = process.Command.new gpg_bin
+  cmd.args ["--batch", "--no-tty"]
+  cmd.args args
+  out = (_run_with_stdin cmd input)?
+  if not out.status.success
+    return Err (_last_gpg_err out.stderr "gpg failed")
+  Ok (_str_to_bytes out.stdout)
+
+## What comes back when the key's passphrase is needed (not given, and not
+## remembered by gpg-agent), and when the one given is wrong.
+pub const NEED_PASSPHRASE: String = "Your key's passphrase is needed"
+pub const BAD_PASSPHRASE: String = "That passphrase isn't right"
+
+def _write_secret_passphrase passphrase:String -> Result[String, String]
+  tmp_base = env.get_env_or "TMPDIR" "/tmp"
+  p = "$tmp_base/almanac-pp-${next_seq ()}"
+  mut fd: i64 = -1
+  unsafe
+    h = ffi.dlopen ""
+    fn_open = ffi.dlsym h "open"
+    if fn_open != 0
+      cp = ffi.cstr p
+      ## O_WRONLY | O_CREAT | O_TRUNC = 577, mode 0600 = 384
+      fd = libc.c_i32 (ffi.call3 fn_open cp 577 384)
+      ffi.free cp
+  if fd < 0
+    return Err "couldn't create passphrase file"
+  ok = _write_fd_all fd (_str_to_bytes "$passphrase\n")
+  _close_fd fd
+  if not ok
+    _ = fs.remove_file p
+    return Err "couldn't write passphrase file"
+  Ok p
+
+## gpg run for something that uses your secret key. GnuPG's own passphrase
+## prompt (pinentry) isn't relied on: Almanac supplies any passphrase via a
+## private 0600 file in loopback mode; without one, a cached passphrase is used.
+def gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> Result[process.Output, String]
+  gpg_bin = match gpg ()
+    Some(g) -> g
+    None -> return Err "GnuPG isn't installed"
+  mut cmd = process.Command.new gpg_bin
+  cmd.args ["--batch", "--no-tty", "--status-fd", "2", "--pinentry-mode", "loopback"]
+  mut pass_file: Option[String] = None
+  if let Some(p) = passphrase
+    pf = (_write_secret_passphrase p)?
+    pass_file = Some pf
+    cmd.args ["--passphrase-file", pf]
+  cmd.args args
+  res = _run_with_stdin cmd input
+  if let Some(pf) = pass_file
+    _ = fs.remove_file pf
+  res
+
+## Why a secret-key operation failed, from gpg's status lines and messages.
+def secret_failure stderr:String given:bool -> String
+  if ((stderr.contains "[GNUPG:] BAD_PASSPHRASE") or (stderr.contains "Bad passphrase")) and given
+    return BAD_PASSPHRASE
+  if (stderr.contains "[GNUPG:] BAD_PASSPHRASE") or (stderr.contains "[GNUPG:] MISSING_PASSPHRASE") or (stderr.contains "[GNUPG:] NEED_PASSPHRASE") or (stderr.contains "No pinentry") or (stderr.contains "can't get input")
+    return if given then BAD_PASSPHRASE else NEED_PASSPHRASE
+  _last_gpg_err stderr "gpg failed"
+
+def run_gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> Result[Array[u8], String]
+  out = (gpg_secret args input passphrase)?
+  if not out.status.success
+    return Err (secret_failure out.stderr passphrase.is_some)
+  Ok (_str_to_bytes out.stdout)
+
+## A detached, armored signature over `data` with the key for `signer`
+## (gpg-agent asks for its passphrase).
+pub def sign_detached data:Array[u8] signer:String -> Result[String, String]
+  out = (run_gpg_secret ["--armor", "--detach-sign", "--digest-algo", "SHA256", "--local-user", "<$signer>"] data None)?
+  Ok (_bytes_to_str out)
+
+## `data` encrypted (armored) to each recipient and to the sender too (so
+## it can be read in Sent), signed as well with `sign_as`.
+pub def encrypt_to data:Array[u8] recipients:Array[String] me:String sign_as:Option[String] -> Result[String, String]
+  mut args: Array[String] = ["--armor", "--trust-model", "always", "--encrypt"]
+  if let Some(s) = sign_as
+    args.push "--sign"
+    args.push "--digest-algo"
+    args.push "SHA256"
+    args.push "--local-user"
+    args.push "<$s>"
+  for r in _ben_arr_concat_str recipients [me.to_lower]
+    args.push "--recipient"
+    args.push "<$r>"
+  out = if sign_as.is_some then (run_gpg_secret args data None)? else (run_gpg args data)?
+  Ok (_bytes_to_str out)
+
+## Your own key for an address, if there is one: its fingerprint.
+pub def own_key addr:String -> Option[String]
+  gpg_bin = (gpg ())?
+  mut cmd = process.Command.new gpg_bin
+  cmd.args ["--batch", "--with-colons", "--list-secret-keys", "<$addr>"]
+  out = cmd.output.ok?
+  mut usable = false
+  for line in _lines out.stdout
+    f: Array[String] = line.split ":"
+    tag = (f.get 0) ?? ""
+    if tag == "sec"
+      st = (f.get 1) ?? ""
+      usable = not (st == "r" or st == "e" or st == "d")
+    elif tag == "fpr" and usable
+      if let Some(fpr) = f.get 9
+        return Some "$fpr"
+  None
+
+## A new key for `name <addr>` (ed25519 for signing, cv25519 for encryption,
+## for two years), protected by `passphrase` (asked for by Almanac).
+pub def create_key name:String addr:String passphrase:String -> Result[String, String]
+  uid = if name.trim.is_empty or (name.contains "@") then "<$addr>" else "${name.trim} <$addr>"
+  _ = (run_gpg_secret ["--quick-generate-key", uid, "ed25519", "sign,cert", "2y"] [] (Some passphrase))?
+  fpr = match own_key addr
+    Some(f) -> f
+    None -> return Err "The key was made but can't be found"
+  _ = (run_gpg_secret ["--quick-add-key", fpr, "cv25519", "encrypt", "2y"] [] (Some passphrase))?
+  _ = unlock addr passphrase
+  Ok fpr
+
+## Unlocks the signing key for `addr` with its passphrase: gpg-agent then
+## remembers it for a while (10 minutes since last use, by default).
+pub def unlock addr:String passphrase:String -> Result[(), String]
+  _ = (run_gpg_secret ["--armor", "--detach-sign", "--local-user", "<$addr>"] (_str_to_bytes "almanac") (Some passphrase))?
+  Ok ()
+
+## Whether the key for `addr` can sign right now without asking (its
+## passphrase is remembered, or it has none).
+pub def ready_to_sign addr:String -> bool
+  (run_gpg_secret ["--armor", "--detach-sign", "--local-user", "<$addr>"] (_str_to_bytes "almanac") None).is_ok
+
+## Keys from a file (yours, or other people's): what gpg says it imported.
+pub def import_keys file_path:String -> Result[String, String]
+  gpg_bin = match gpg ()
+    Some(g) -> g
+    None -> return Err "GnuPG isn't installed"
+  mut cmd = process.Command.new gpg_bin
+  cmd.args ["--batch", "--status-fd", "1", "--import", file_path]
+  out = (cmd.output)?
+  n = ((_lines out.stdout).filter (fn (l:String) = l.starts_with "[GNUPG:] IMPORT_OK")).length
+  if n == 0
+    return Err (_last_gpg_err out.stderr "No keys found in that file")
+  Ok "$n key(s) imported"
+
+## Your public key uploaded to keys.openpgp.org (they email the address to
+## confirm before showing it). Only ever done when asked.
+pub def publish fingerprint:String -> Result[(), String]
+  _ = (run_gpg ["--keyserver", "hkps://keys.openpgp.org", "--send-keys", fingerprint] [])?
+  Ok ()
+
+## Someone's key looked up (their mail provider's Web Key Directory, then
+## keys.openpgp.org) and added to the keyring. Only when asked.
+pub def look_up addr:String -> Result[String, String]
+  _ = (run_gpg ["--auto-key-locate", "clear,wkd,keyserver", "--keyserver", "hkps://keys.openpgp.org", "--locate-external-keys", addr] [])?
+  Ok "Found a key for $addr"
+
+static mut SEQ_LOCK: Mutex[i64] = Mutex.new 0
+static mut TMP_SEQ: i64 = 0
+
+def next_seq -> String
+  SEQ_LOCK.raw_lock
+  TMP_SEQ += 1
+  n = TMP_SEQ
+  SEQ_LOCK.unlock
+  "${process.id}-$n"
+
+## A private scratch folder for one check (removed after).
+def tempdir -> Option[String]
+  tmp_base = env.get_env_or "TMPDIR" "/tmp"
+  d = "$tmp_base/almanac-pgp-${next_seq ()}"
+  (fs.mkdir_p d).ok?
+  _ = fs.chmod d 0o700
+  Some d
+
+## (The tests set GNUPGHOME for the whole process: one at a time.)
+static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
+
+## A throwaway keyring with one new key (no passphrase), for the tests.
+def test_home -> Option[String]
+  _ = (gpg ())?
+  home = (tempdir ())?
+  mut cmd = process.Command.new "gpg"
+  cmd.env "GNUPGHOME" home
+  cmd.args ["--batch", "--passphrase", "", "--quick-gen-key", "Test Signer <signer@example.org>", "ed25519", "sign", "never"]
+  cmd.stdout 2
+  cmd.stderr 2
+  st = cmd.status.ok?
+  if st.success
+    return Some home
+  _ = fs.remove_dir_all home
+  None
+
+def sign home:String data:Array[u8] -> String
+  mut cmd = process.Command.new "gpg"
+  cmd.env "GNUPGHOME" home
+  cmd.args ["--batch", "--armor", "--detach-sign", "--digest-algo", "SHA256"]
+  out = (_run_with_stdin cmd data).unwrap
+  out.stdout
+
+def signed_message home:String text:String -> Array[u8]
+  part = "Content-Type: text/plain; charset=utf-8\r\n\r\n$text\r\n"
+  sig = sign home (_str_to_bytes part)
+  _str_to_bytes "From: Test Signer <signer@example.org>\r\nTo: me@example.com\r\nSubject: Signed\r\nMIME-Version: 1.0\r\nContent-Type: multipart/signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"; boundary=\"XYZ\"\r\n\r\n--XYZ\r\n$part\r\n--XYZ\r\nContent-Type: application/pgp-signature; name=\"signature.asc\"\r\n\r\n$sig\r\n--XYZ--\r\n"
+
+@test
+def test_a_pgp_mime_encrypted_message_is_decrypted -> ()
+  ONE_AT_A_TIME.raw_lock
+  home = match test_home ()
+    Some(h) -> h
+    None ->
+      ONE_AT_A_TIME.unlock
+      return ()
+  mut lcmd = process.Command.new "gpg"
+  lcmd.env "GNUPGHOME" home
+  lcmd.args ["--batch", "--with-colons", "--list-keys", "signer@example.org"]
+  lout = lcmd.output.unwrap
+  mut fpr = ""
+  for l in _lines lout.stdout
+    if l.starts_with "fpr:"
+      parts = l.split ":"
+      if parts.length > 9
+        fpr = parts[9]
+        break
+  assert (not fpr.is_empty)
+  mut acmd = process.Command.new "gpg"
+  acmd.env "GNUPGHOME" home
+  acmd.args ["--batch", "--passphrase", "", "--quick-add-key", fpr, "cv25519", "encrypt", "never"]
+  assert acmd.status.unwrap.success
+  inner = "Content-Type: text/plain; charset=utf-8\r\n\r\nThe secret plan.\r\n"
+  mut ecmd = process.Command.new "gpg"
+  ecmd.env "GNUPGHOME" home
+  ecmd.args ["--batch", "--armor", "--trust-model", "always", "--encrypt", "-r", "signer@example.org"]
+  armored = (_run_with_stdin ecmd (_str_to_bytes inner)).unwrap.stdout
+  raw = "From: a@example.org\r\nSubject: Secret\r\nMIME-Version: 1.0\r\nContent-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n\r\n--B\r\nContent-Type: application/octet-stream; name=\"encrypted.asc\"\r\n\r\n$armored\r\n--B--\r\n"
+  env.set_var "GNUPGHOME" home
+  d = (decrypt (_str_to_bytes raw) None).unwrap
+  assert_eq d.state "ok"
+  assert (d.body.contains "The secret plan.")
+  other = (test_home ()).unwrap
+  env.set_var "GNUPGHOME" other
+  d2 = (decrypt (_str_to_bytes raw) None).unwrap
+  assert_eq d2.state "error"
+  env.remove_var "GNUPGHOME"
+  _ = fs.remove_dir_all home
+  _ = fs.remove_dir_all other
+  ONE_AT_A_TIME.unlock
+
+test "a_pgp_mime_encrypted_message_is_decrypted"
+  test_a_pgp_mime_encrypted_message_is_decrypted
+
+@test
+def test_a_key_is_made_for_an_address -> ()
+  ONE_AT_A_TIME.raw_lock
+  if (gpg ()).is_none
+    ONE_AT_A_TIME.unlock
+    return ()
+  home = (tempdir ()).unwrap
+  env.set_var "GNUPGHOME" home
+  assert_eq (own_key "new@example.org") None
+  fpr = (create_key "New Person" "new@example.org" "correct horse").unwrap
+  assert_eq (own_key "new@example.org") (Some fpr)
+  assert (can_sign "new@example.org")
+  assert (missing_keys ["new@example.org"]).is_empty
+  assert (ready_to_sign "new@example.org")
+  mut kcmd = process.Command.new "gpgconf"
+  kcmd.args ["--kill", "gpg-agent"]
+  _ = kcmd.status
+  assert (not (ready_to_sign "new@example.org"))
+  assert_eq (sign_detached (_str_to_bytes "hi") "new@example.org").unwrap_err NEED_PASSPHRASE
+  assert_eq (unlock "new@example.org" "wrong").unwrap_err BAD_PASSPHRASE
+  _ = (unlock "new@example.org" "correct horse").unwrap
+  assert (sign_detached (_str_to_bytes "hi") "new@example.org").is_ok
+  enc = (encrypt_to (_str_to_bytes "Content-Type: text/plain\r\n\r\nsecret words") [] "new@example.org" None).unwrap
+  raw = "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=b\r\n\r\n--b\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n--b\r\nContent-Type: application/octet-stream\r\n\r\n$enc\r\n--b--\r\n"
+  mut kcmd2 = process.Command.new "gpgconf"
+  kcmd2.args ["--kill", "gpg-agent"]
+  _ = kcmd2.status
+  d1 = (decrypt (_str_to_bytes raw) None).unwrap
+  assert_eq d1.state "locked"
+  assert_eq d1.detail NEED_PASSPHRASE
+  d2 = (decrypt (_str_to_bytes raw) (Some "nope")).unwrap
+  assert_eq d2.state "locked"
+  assert_eq d2.detail BAD_PASSPHRASE
+  d3 = (decrypt (_str_to_bytes raw) (Some "correct horse")).unwrap
+  assert_eq d3.state "ok"
+  assert (d3.body.contains "secret words")
+  mut kcmd3 = process.Command.new "gpgconf"
+  kcmd3.args ["--kill", "gpg-agent"]
+  _ = kcmd3.status
+  env.remove_var "GNUPGHOME"
+  _ = fs.remove_dir_all home
+  ONE_AT_A_TIME.unlock
+
+test "a_key_is_made_for_an_address"
+  test_a_key_is_made_for_an_address
+
+@test
+def test_kinds_are_told_apart -> ()
+  signed = _str_to_bytes "Content-Type: multipart/signed; protocol=\"application/pgp-signature\"; boundary=x\r\n\r\n--x\r\n"
+  assert_eq (kind signed) (Some Kind.Signed)
+  assert_eq (kind (_str_to_bytes "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=y\r\n\r\n")) (Some Kind.Encrypted)
+  assert_eq (kind (_str_to_bytes "Subject: x\r\n\r\n-----BEGIN PGP SIGNED MESSAGE-----\r\n")) (Some Kind.InlineSigned)
+  assert_eq (kind (_str_to_bytes "Subject: x\r\n\r\nHello\r\n")) None
+  assert (looks_signed ["signature.asc"] "" "")
+  assert (looks_signed ["OpenPGP_signature"] "" "")
+  assert (not (looks_signed ["photo.jpg"] "Hello" ""))
+
+test "kinds_are_told_apart"
+  test_kinds_are_told_apart
+
+@test
+def test_a_pgp_mime_signature_is_checked -> ()
+  ONE_AT_A_TIME.raw_lock
+  home = match test_home ()
+    Some(h) -> h
+    None ->
+      ONE_AT_A_TIME.unlock
+      return ()
+  env.set_var "GNUPGHOME" home
+  raw = signed_message home "Meet at noon."
+  c = (verify raw).unwrap
+  assert_eq c.state "good"
+  assert (c.signer.contains "signer@example.org")
+  assert_eq c.trust "ultimate"
+  tampered = _str_to_bytes ((_bytes_to_str raw).replace "Meet at noon." "Meet at one.")
+  assert_eq (verify tampered).unwrap.state "bad"
+  lf = _str_to_bytes ((_bytes_to_str raw).replace "\r\n" "\n")
+  assert_eq (verify lf).unwrap.state "good"
+  other = (test_home ()).unwrap
+  env.set_var "GNUPGHOME" other
+  assert_eq (verify (signed_message home "Hi")).unwrap.state "unknown-key"
+  env.remove_var "GNUPGHOME"
+  _ = fs.remove_dir_all home
+  _ = fs.remove_dir_all other
+  ONE_AT_A_TIME.unlock
+
+test "a_pgp_mime_signature_is_checked"
+  test_a_pgp_mime_signature_is_checked

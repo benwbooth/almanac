@@ -1,0 +1,186 @@
+## Auto-ported from pop.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import fs
+import libc
+import tls
+import live_types as live
+import data_types as data
+import mime
+from data_types import Account
+from data_types import Folder
+from data_types import Imported
+from data_types import MailDelta
+from data_types import Message
+from live_types import LiveAccount
+
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+pub struct Pop
+  r: tls.Stream
+
+impl Pop
+  ## Connects (encrypted from the start on 995, upgraded with STLS otherwise) and signs in.
+  pub def connect host:String port:u16 user:String pass:String -> Result[Pop, String]
+    p_i64 = port as i64
+    mut pop = if port == (trunc_u16 995)
+      mut p = Pop { r: (tls.Stream.connect_tls host p_i64)? }
+      p.reply?
+      p
+    else
+      mut plain = Pop { r: (tls.Stream.connect_plain host p_i64)? }
+      plain.reply?
+      ((plain.command "STLS").map_err (fn (_) = "$host doesn't offer an encrypted connection on port $port; try port 995"))?
+      (plain.r.upgrade_tls host)?
+      plain
+    (pop.command "USER $user")?
+    ((pop.command "PASS $pass").map_err (fn (e) = "$host did not accept the sign-in: $e"))?
+    Ok pop
+
+  def reply inout self -> Result[String, String]
+    line = (self.r.read_line_str)?
+    if line.starts_with "+OK"
+      Ok line
+    else
+      Err (_ben_trim_start_matches line.trim "-ERR").trim
+
+  def command inout self cmd:String -> Result[String, String]
+    (self.r.write_str "$cmd\r\n")?
+    self.reply
+
+  ## The lines after a "+OK" up to the lone ".", with dot-stuffing undone.
+  def multiline inout self -> Result[Array[u8], String]
+    mut out: Array[u8] = []
+    while true
+      line = (self.r.read_until_lf)?
+      if line.is_empty
+        return Err "connection closed"
+      if (line == [46, 13, 10]) or (line == [46, 10])
+        return Ok out
+      start = if line.length >= 2 and (line[0] as i64) == 46 and (line[1] as i64) == 46 then 1 else 0
+      mut i: i64 = start
+      while i < line.length
+        out.push line[i]
+        i += 1
+    Ok out
+
+  ## Each message's number and its lasting id on the server.
+  pub def uidl inout self -> Result[Array[(u32, String)], String]
+    (self.command "UIDL")?
+    raw = (self.multiline)?
+    text = libc.bytes_to_string raw
+    mut out: Array[(u32, String)] = []
+    for l in text.split "\n"
+      parts = l.trim.split " "
+      if parts.length >= 2
+        if let Some(n) = parts[0].parse[i64]
+          id_str = parts[parts.length - 1].trim
+          if not id_str.is_empty
+            out.push (trunc_u32 n, id_str)
+    Ok out
+
+  pub def retr inout self n:u32 -> Result[Array[u8], String]
+    (self.command "RETR $n")?
+    self.multiline
+
+  pub def quit self_in:Pop -> ()
+    mut self = self_in
+    _ = self.command "QUIT"
+    self.r.close
+
+
+## A POP message's lasting id as a number (Almanac keeps server ids as numbers).
+pub def uid_of uidl:String -> u32
+  mut h: u32 = 0x811c9dc5
+  for b in uidl.bytes
+    h = (h ^ (trunc_u32 b))
+    h = h * 0x01000193
+  _mx3 = h & 0x7fffffff
+  _mx4 = 1
+  _tv5 = if (_mx3 > _mx4) == true then _mx3 else _mx4
+  _tv5
+
+## Downloads new mail into the account's Inbox (the newest `limit`, or all).
+pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all:bool progress:fn (String) -> () -> Result[(), String]
+  mut account = "${a.source}:mail"
+  mut folder_id = "$account/INBOX"
+  imp.accounts.push (Account { id: account, name: a.name, email: a.email, source: a.source })
+  imp.folders.push (Folder { id: folder_id, account: account, name: "Inbox", kind: "inbox", path: "INBOX" })
+  mut pass = (live.need_password a)?
+  progress "${a.name}: checking for new mail…"
+  mut pop = (Pop.connect a.imap_host a.imap_port a.username pass)?
+  mut list = pop.uidl?
+  mut here: Set[u32] = ((known.get folder_id).map (fn (v:Array[u32]) = v)) ?? Set {}
+  mut new: Array[(u32, String)] = list.filter (fn (_cp0) = not (here.contains (uid_of _cp0.1)))
+  new.sort_by (fn (x, y) = if (y.0 < x.0) == true then -1 else (if (y.0 > x.0) == true then 1 else 0))
+  if not all
+    new.truncate 400
+  mut dir = (data.data_dir.join "pop").join (a.id.replace ["/", "\\", ":"] "_")
+  fs.mkdir_p dir
+  mut delta = MailDelta.default_val
+  mut total = new.length
+  for _for6 in new.enumerate
+    mut i = _for6.0
+    mut n = (_for6.1).0
+    mut uidl = (_for6.1).1
+    if (total > 20) and ((i % 20) == 0)
+      progress (live.counted "${a.name}: downloading messages" i total)
+    mut raw = (pop.retr n)?
+    mut uid = uid_of uidl
+    mut file = dir.join "$uid.eml"
+    fs.write_text file raw
+    mut p = mime.parse raw
+    mut _su7 = Message.default
+    _su7.folder = folder_id
+    _su7.source = a.source
+    _su7.uid = uid
+    _su7.from_name = p.from_name
+    _su7.from_email = p.from_email
+    _su7.to = p.to
+    _su7.cc = p.cc
+    _su7.subject = p.subject
+    _su7.date = p.date
+    _su7.body = p.body
+    _su7.html = p.html
+    _su7.invite = p.invite
+    _su7.attachments = p.attachments
+    _su7.message_id = p.message_id
+    _su7.in_reply_to = p.in_reply_to
+    _su7.references = p.references
+    _su7.reply_to = p.reply_to
+    _su7.raw_ref = "mbox:${file.display}:0:${raw.length}"
+    delta.new.push _su7
+  pop.quit
+  imp.mail_delta = Some delta
+  Ok ()
+
+## Checks that the server takes the sign-in.
+pub def test a:LiveAccount -> Result[(), String]
+  mut pass = (live.need_password a)?
+  ((Pop.connect a.imap_host a.imap_port a.username pass)?).quit
+  Ok ()
+
+@test
+def test_lists_and_downloads_messages -> ()
+  mut answers = "+OK 2 messages\r\n1 AAA111\r\n2 BBB222\r\n.\r\n+OK 40 octets\r\nSubject: Hi\r\n\r\n..a line starting with a dot\r\nend\r\n.\r\n"
+  mut pop = Pop { r: tls.Stream.from_mock answers.bytes }
+  assert_eq pop.uidl.unwrap [(trunc_u32 1, "AAA111"), (trunc_u32 2, "BBB222")]
+  mut raw = libc.bytes_to_string (pop.retr (trunc_u32 2)).unwrap
+  assert_eq raw "Subject: Hi\r\n\r\n.a line starting with a dot\r\nend\r\n"
+  assert_eq (libc.bytes_to_string pop.r.mock_tx) "UIDL\r\nRETR 2\r\n"
+
+test "lists_and_downloads_messages"
+  test_lists_and_downloads_messages
+
+@test
+def test_server_ids_become_steady_numbers -> ()
+  assert_eq (uid_of "000001a2b3c4") (uid_of "000001a2b3c4")
+  assert_ne (uid_of "a") (uid_of "b")
+  assert ((uid_of "") >= 1)
+
+test "server_ids_become_steady_numbers"
+  test_server_ids_become_steady_numbers
+

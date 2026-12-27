@@ -1,0 +1,624 @@
+## Pure-BenLang Store helpers: desktop notifications, PDF previews, image luminance/color analysis,
+## attachment retrieval, list unsubscribe detection, and raw RFC822 Bcc extraction.
+import string
+import json
+import fs
+import env
+import path
+from path import Path
+import sync
+from sync import AtomicBool, Mutex
+import datetime
+import libc
+import ffi
+import dbus
+import http_client
+import image
+import lib
+import mailstore
+import data_types
+import data
+import live_types
+import live
+import query
+import unsubscribe
+import mime
+from data_types import Message, data_dir
+from live_types import LiveAccount
+from unsubscribe import ListInfo
+
+## Page count limit for inline PDF attachment previews.
+pub const PDF_PAGES: i32 = 50
+
+## Global shared caches & locks (replacing local Mutex[Option[...]] / __DEFAULT__).
+static mut PDFS_OPEN_LOCK: Mutex[i64] = Mutex.new 0
+static mut PDFS_OPEN: Array[(i64, String)] = []
+
+static mut MAKING_LOCK: Mutex[i64] = Mutex.new 0
+static mut MAKING: Array[(i64, String)] = []
+
+static mut ASKED_LOCK: Mutex[i64] = Mutex.new 0
+static mut ASKED: Array[i64] = []
+
+static mut SEEN_IMG_LOCK: Mutex[i64] = Mutex.new 0
+static mut SEEN_IMG: Dict[String, json.Json] = Dict {}
+
+static mut SLOW_LOCK: Mutex[i64] = Mutex.new 0
+static mut SLOW_VALUES: Dict[String, (json.Json, i64)] = Dict {}
+static mut SLOW_BUSY: Dict[String, bool] = Dict {}
+
+pub static mut PDF_READY: AtomicBool = AtomicBool.new false
+
+## Clean desktop notification via org.freedesktop.Notifications DBus.
+pub def notify_desktop title:String body:String sticky:bool -> ()
+  urg = if sticky then 2 else 1
+  spawn fn ()
+    _ = dbus.dbus_notify "Almanac" title body urg
+
+pub def pdf_pages_dir id:i64 name:String -> Path
+  ((mailstore.attachment_dir id).join ".pages").join (mailstore.safe_name name)
+
+pub def pdf_open id:i64 name:String -> bool
+  PDFS_OPEN_LOCK.raw_lock
+  mut found = false
+  for item in PDFS_OPEN
+    if item.0 == id and item.1 == name
+      found = true
+      break
+  PDFS_OPEN_LOCK.unlock
+  found
+
+pub def set_pdf_open_flag id:i64 name:String open:bool -> ()
+  PDFS_OPEN_LOCK.raw_lock
+  mut next: Array[(i64, String)] = []
+  for item in PDFS_OPEN
+    if not (item.0 == id and item.1 == name)
+      next.push item
+  if open
+    next.push (id, name)
+  PDFS_OPEN = next
+  PDFS_OPEN_LOCK.unlock
+
+pub def making_try_add id:i64 name:String -> bool
+  MAKING_LOCK.raw_lock
+  mut already = false
+  for item in MAKING
+    if item.0 == id and item.1 == name
+      already = true
+      break
+  if not already
+    MAKING.push (id, name)
+  MAKING_LOCK.unlock
+  not already
+
+pub def asked_try_add id:i64 -> bool
+  ASKED_LOCK.raw_lock
+  mut first = not (ASKED.contains id)
+  if first
+    ASKED.push id
+  ASKED_LOCK.unlock
+  first
+
+pub def asked_remove_all done:Array[i64] -> ()
+  ASKED_LOCK.raw_lock
+  mut next: Array[i64] = []
+  for x in ASKED
+    if not (done.contains x)
+      next.push x
+  ASKED = next
+  ASKED_LOCK.unlock
+
+pub def pdf_page_count id:i64 name:String bytes:Array[u8] -> i64
+  if let Ok(t) = fs.read_text ((pdf_pages_dir id name).join "done")
+    if let Some(n) = t.trim.parse[i64]
+      return n
+  txt = libc.bytes_to_string bytes
+  n = (txt.split "/Type /Page").length - 1
+  if n > 0 then n else 1
+
+pub def pdf_pages_so_far id:i64 name:String -> Array[String]
+  dir = pdf_pages_dir id name
+  match fs.read_dir dir
+    Err(_) -> []
+    Ok(listed) ->
+      mut files: Array[Path] = []
+      for item in listed
+        if let Ok(e) = item
+          p = e.path
+          if p.extension == "png"
+            files.push p
+      files.sort
+      mut out: Array[String] = []
+      for f in files
+        if let Ok(bs) = fs.read_bytes f
+          out.push (mime.b64_encode_bytes bs)
+      out
+
+pub def pdf_pages id:i64 name:String -> Option[(Array[String], i64)]
+  dir = pdf_pages_dir id name
+  done_s = (fs.read_text (dir.join "done")).ok?
+  total = done_s.trim.parse[i64]?
+  Some (pdf_pages_so_far id name, total)
+
+pub def downloads_dir -> Path
+  home = Path (((env.get "HOME").or_else (fn () = env.get "USERPROFILE")) ?? "")
+  d = home.join "Downloads"
+  if d.is_dir then d else data_types.data_dir
+
+pub def unique dir:Path name:String -> Path
+  mut clean = ""
+  for b in name.bytes
+    v = b as i64
+    ch = str_from_byte v
+    if v < 128 and ("/\\:*?\"<>|".contains ch)
+      clean += "_"
+    else
+      clean += ch
+  if clean.is_empty
+    clean = "file"
+  mut p = dir.join clean
+  mut n: i64 = 1
+  mut stem = clean
+  mut ext = ""
+  if let Some(dot) = clean.rfind "."
+    stem = clean[0:dot]
+    ext = clean[dot:]
+  while p.exists
+    p = dir.join "$stem ($n)$ext"
+    n += 1
+  p
+
+pub def file_url p:Path -> String
+  mut s = "${p.display}".replace "%" "%25"
+  s = s.replace " " "%20"
+  s = s.replace "#" "%23"
+  s = s.replace "?" "%3F"
+  "file://$s"
+
+pub def previewable name:String -> bool
+  n = name.to_lower
+  [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".pdf"].any (fn (e:String) = n.ends_with e)
+
+pub def sniff_type b:Array[u8] -> Option[String]
+  if b.length >= 4 and (b[0] as i64) == 37 and (b[1] as i64) == 80 and (b[2] as i64) == 68 and (b[3] as i64) == 70
+    return Some "application/pdf"
+  if b.length >= 4 and (b[0] as i64) == 137 and (b[1] as i64) == 80 and (b[2] as i64) == 78 and (b[3] as i64) == 71
+    return Some "image/png"
+  if b.length >= 3 and (b[0] as i64) == 255 and (b[1] as i64) == 216 and (b[2] as i64) == 255
+    return Some "image/jpeg"
+  if b.length >= 4 and (b[0] as i64) == 71 and (b[1] as i64) == 73 and (b[2] as i64) == 70 and (b[3] as i64) == 56
+    return Some "image/gif"
+  if b.length >= 12 and (b[0] as i64) == 82 and (b[1] as i64) == 73 and (b[2] as i64) == 70 and (b[3] as i64) == 70 and (b[8] as i64) == 87 and (b[9] as i64) == 69 and (b[10] as i64) == 66 and (b[11] as i64) == 80
+    return Some "image/webp"
+  if b.length >= 2 and (b[0] as i64) == 66 and (b[1] as i64) == 77
+    return Some "image/bmp"
+  lim = if b.length < 512 then b.length else 512
+  head = libc.bytes_to_string b[0:lim]
+  if head.contains "<svg"
+    return Some "image/svg+xml"
+  None
+
+pub def original_message m:Message live_arg:Option[(LiveAccount, String, u32)] -> Result[Array[u8], String]
+  if m.raw_ref.starts_with "mbox:"
+    rest = m.raw_ref[5:]
+    if let Some(c2) = rest.rfind ":"
+      len_s = rest[(c2 + 1):]
+      r1 = rest[0:c2]
+      if let Some(c1) = r1.rfind ":"
+        off_s = r1[(c1 + 1):]
+        path_s = r1[0:c1]
+        len_opt = len_s.parse[i64]
+        off_opt = off_s.parse[i64]
+        if len_opt.is_none or off_opt.is_none
+          return Err "bad ref"
+        len = len_opt.unwrap
+        off = off_opt.unwrap
+        mut f = (fs.File.open path_s)?
+        _ = (f.seek (fs.SeekFrom.Start (trunc_u64 off)))?
+        mut buf: Array[u8] = [trunc_u8 0; len]
+        (f.read_exact buf)?
+        return Ok buf
+    return Err "bad ref"
+  if let Some(tup) = live_arg
+    return live.fetch_full tup.0 tup.1 tup.2
+  Err "This message has no stored attachment."
+
+pub def attachment_path m:Message live_arg:Option[(LiveAccount, String, u32)] wanted:String -> Result[Path, String]
+  if let Some(p) = mailstore.attachment_file m.id wanted
+    return Ok p
+  if m.raw_ref.starts_with "msfiles:"
+    rest = m.raw_ref[8:]
+    lines = rest.split "\n"
+    if not lines.is_empty
+      dir = Path lines[0]
+      mut fid = ""
+      mut li: i64 = 1
+      while li < lines.length
+        line = lines[li]
+        if let Some(tb) = line.find "\t"
+          if line[0:tb] == wanted
+            fid = line[(tb + 1):]
+            break
+        li += 1
+      if fid.length < 4
+        return Err "Attachment not found"
+      p = (((dir.join fid[0:2]).join fid[2:4]).join fid).join wanted
+      bytes = (fs.read_bytes p).map_err (fn (_) = "Mailspring hasn't downloaded this attachment yet")?
+      return mailstore.store_attachment m.id wanted bytes
+    return Err "Attachment not found"
+  raw = (original_message m live_arg)?
+  mailstore.store_attachments_from m.id raw m.attachments
+  match mailstore.attachment_file m.id wanted
+    Some(p) -> Ok p
+    None -> Err "Attachment not found in the message"
+
+## A message's Bcc line (decoded), or "".
+pub def bcc_of raw:Array[u8] -> String
+  mut r_end = raw.length
+  mut i: i64 = 0
+  while i + 1 < raw.length
+    if (raw[i] as i64) == 10 and (raw[i + 1] as i64) == 10
+      r_end = i
+      break
+    if i + 3 < raw.length and (raw[i] as i64) == 13 and (raw[i + 1] as i64) == 10 and (raw[i + 2] as i64) == 13 and (raw[i + 3] as i64) == 10
+      r_end = i
+      break
+    i += 1
+  head = (libc.bytes_to_string raw[0:r_end]).replace "\r\n" "\n"
+  ((unsubscribe.r_header head "Bcc").map (fn (v:String) = mime.decode_words v)) ?? ""
+
+pub def list_of m:Message live_arg:Option[(LiveAccount, String, u32)] body:String html:String -> Option[ListInfo]
+  synced = (m.source.starts_with "live:") and m.raw_ref.is_empty
+  mut heads = match mailstore.list_heads m.id synced
+    Some(h) -> h
+    None ->
+      kept = (mailstore.attachment_dir m.id).join "original.eml"
+      mut raw_opt: Option[Array[u8]] = (fs.read_bytes kept).ok
+      if raw_opt.is_none
+        if m.raw_ref.starts_with "mbox:"
+          raw_opt = (original_message m None).ok
+        elif let Some(tup) = live_arg
+          raw_opt = (live.fetch_header tup.0 tup.1 tup.2).ok
+      raw = raw_opt?
+      h = unsubscribe.list_headers raw
+      mailstore.keep_list_heads m.id h
+      h
+  mut info_opt = unsubscribe.parse heads.bytes m.from_email
+  if let Some(info_in) = info_opt
+    mut i = info_in
+    if (i.list == i.key) and (not m.from_name.trim.is_empty)
+      i.list = m.from_name.trim
+    return Some i
+  unsubscribe.from_body html body m.from_name m.from_email
+
+pub def shown_text body:String html:String -> String
+  if html.is_empty then body else "$body\n${mime.html_to_text html}"
+
+pub def fetch_subscription_ics url:String -> String
+  clean = if url.starts_with "webcal://" then "https://${url[9:]}" else url
+  opts = http_client.RequestOptions {
+    timeout_ms: 60000,
+    connect_timeout_ms: 15000,
+    follow_redirects: true,
+    max_redirects: 10,
+    verify_tls: true,
+    ca_bundle: "",
+    user_agent: "Almanac/1.0"
+  }
+  resp = http_client.request_with_options "GET" clean "" [] opts
+  if resp.status >= 200 and resp.status < 300
+    return resp.body
+  ""
+
+pub def picture_bytes src:String -> Option[Array[u8]]
+  if src.starts_with "data:"
+    rest = src[5:]
+    if let Some(comma) = rest.find ","
+      head = rest[0:comma]
+      data_s = rest[(comma + 1):]
+      if head.ends_with ";base64"
+        return Some (mime.b64_decode data_s.trim.bytes)
+      return Some data_s.bytes
+    return None
+  if (not (src.starts_with "https://")) and (not (src.starts_with "http://"))
+    return None
+  resp = http_client.http_get src ["User-Agent: Mozilla/5.0"] 10000
+  if resp.status >= 200 and resp.status < 300 and resp.body_bytes.length <= ((3 * 1024) * 1024)
+    return Some resp.body_bytes
+  None
+
+## Decodes PNG with alpha via libpng16 (PNG_FORMAT_RGBA = 6 -> 4 bytes/px).
+def _decode_png_rgba raw:Array[u8] -> Option[(i64, i64, Array[u8])]
+  if raw.length < 8 or (raw[0] as i64) != 137 or (raw[1] as i64) != 80 or (raw[2] as i64) != 78 or (raw[3] as i64) != 71
+    return None
+  mut w: i64 = 0
+  mut h: i64 = 0
+  mut rgba: Array[u8] = []
+  mut ok = false
+  unsafe
+    mut hpng = ffi.dlopen "libpng16.so.16"
+    if hpng == 0
+      hpng = ffi.dlopen "libpng16.so"
+    if hpng == 0
+      return None
+    fn_beg = ffi.dlsym hpng "png_image_begin_read_from_memory"
+    fn_fin = ffi.dlsym hpng "png_image_finish_read"
+    fn_free = ffi.dlsym hpng "png_image_free"
+    if fn_beg == 0 or fn_fin == 0 or fn_free == 0
+      return None
+    st = ffi.alloc 128
+    src_p = libc.bytes_to_ptr raw
+    if st != 0 and src_p != 0
+      ffi.memset st 0 128
+      ffi.write_i32 st 8 1
+      rc_b = ffi.sext_i32 (ffi.call3 fn_beg st src_p raw.length)
+      if rc_b != 0
+        w = ffi.read_u32 st 12
+        h = ffi.read_u32 st 16
+        # PNG_FORMAT_RGBA = 3
+        ffi.write_i32 st 20 3
+        if w > 0 and h > 0 and w <= 16384 and h <= 16384
+          nbytes = w * h * 4
+          dst = ffi.alloc nbytes
+          if dst != 0
+            rc_f = ffi.sext_i32 (ffi.call5 fn_fin st 0 dst (w * 4) 0)
+            if rc_f != 0
+              rgba = libc.ptr_to_bytes dst nbytes
+              ok = true
+            ffi.free dst
+      _ = ffi.call1 fn_free st
+    if src_p != 0
+      ffi.free src_p
+    if st != 0
+      ffi.free st
+  if ok then (Some (w, h, rgba)) else None
+
+def _srgb_lin c:f64 -> f64
+  if c <= 0.04045 then (c / 12.92) else (math_exp ((math_log ((c + 0.055) / 1.055)) * 2.4))
+
+def _luminance r:f64 g:f64 b:f64 -> f64
+  ((0.2126 * (_srgb_lin r)) + (0.7152 * (_srgb_lin g))) + (0.0722 * (_srgb_lin b))
+
+def _rem_euclid6 a:f64 -> f64
+  mut r = a
+  while r < 0.0
+    r += 6.0
+  while r >= 6.0
+    r -= 6.0
+  r
+
+def _sort_f64 inout arr:Array[f64] -> ()
+  mut i: i64 = 1
+  while i < arr.length
+    key = arr[i]
+    mut j = i - 1
+    while j >= 0 and arr[j] > key
+      arr[j + 1] = arr[j]
+      j -= 1
+    arr[j + 1] = key
+    i += 1
+
+## Picture luminance/color analysis for dark-mode adaptive image treatment.
+pub def picture_stats bytes:Array[u8] -> Option[json.Json]
+  mut w: i64 = 0
+  mut h: i64 = 0
+  mut px: Array[u8] = []
+  mut stride_ch: i64 = 4
+  if let Some(png_res) = _decode_png_rgba bytes
+    w = png_res.0
+    h = png_res.1
+    px = png_res.2
+    stride_ch = 4
+  elif let Ok(img) = image.load_from_memory bytes
+    w = img.width
+    h = img.height
+    px = img.to_rgb8.as_raw
+    stride_ch = 3
+  else
+    return None
+  if w < 1 or h < 1 or px.length < (w * h * stride_ch)
+    return None
+  ceil_step = trunc_i64 (math_ceil (math_sqrt (((w as f64) * (h as f64)) / 40000.0)))
+  step = if ceil_step > 1 then ceil_step else 1
+  mut total: i64 = 0
+  mut clear: i64 = 0
+  mut lums: Array[f64] = []
+  mut lifts: Array[Array[f64]] = [[], [], [], [], [], [], [], [], []]
+  mut hues: Array[i64] = [0; 24]
+  mut colourful: i64 = 0
+  mut light: i64 = 0
+  mut dark: i64 = 0
+  mut black: i64 = 0
+  mut white: i64 = 0
+  mut y: i64 = 0
+  while y < h
+    mut x: i64 = 0
+    while x < w
+      off = ((y * w) + x) * stride_ch
+      r = (px[off] as f64) / 255.0
+      g = (px[off + 1] as f64) / 255.0
+      b = (px[off + 2] as f64) / 255.0
+      a = if stride_ch == 4 then ((px[off + 3] as f64) / 255.0) else 1.0
+      total += 1
+      if a < 0.5
+        clear += 1
+      else
+        l0 = _luminance r g b
+        lums.push l0
+        if l0 >= 0.6
+          light += 1
+        if l0 <= 0.05
+          dark += 1
+        mut k: i64 = 0
+        while k < 9
+          t = ((k + 1) as f64) / 10.0
+          lifts[k].push (_luminance (t + ((1.0 - t) * r)) (t + ((1.0 - t) * g)) (t + ((1.0 - t) * b)))
+          k += 1
+        mx_rg = if r > g then r else g
+        mn_rg = if r < g then r else g
+        mx = if mx_rg > b then mx_rg else b
+        mn = if mn_rg < b then mn_rg else b
+        l = (mx + mn) / 2.0
+        if l < 0.1
+          black += 1
+        if l > 0.9
+          white += 1
+        sat = if mx == mn then 0.0 else ((mx - mn) / (if (1.0 - (math_fabs ((2.0 * l) - 1.0))) > 1.0e-6 then (1.0 - (math_fabs ((2.0 * l) - 1.0))) else 1.0e-6))
+        if (sat > 0.2) and (l > 0.08) and (l < 0.92)
+          colourful += 1
+          d = mx - mn
+          hv = if mx == r then (_rem_euclid6 ((g - b) / d)) else (if mx == g then (((b - r) / d) + 2.0) else (((r - g) / d) + 4.0))
+          hue = hv / 6.0
+          hi = trunc_i64 (hue * 24.0)
+          hc = if hi < 23 then hi else 23
+          hues[hc] += 1
+      x += step
+    y += step
+  opaque_n = lums.length
+  if opaque_n == 0
+    return Some (Dict { "ok": true, "transparent": 1.0, "lum": 0.0, "pct": [], "light": 0.0, "dark": 0.0, "mono": true, "lift": [] })
+  _sort_f64 lums
+  mut pct: Array[json.Json] = []
+  mut k: i64 = 1
+  while k <= 9
+    idx1 = (opaque_n * k) / 10
+    idx = if idx1 < (opaque_n - 1) then idx1 else (opaque_n - 1)
+    pct.push (json.from_f64 lums[idx])
+    k += 1
+  mut lift: Array[json.Json] = []
+  mut lk: i64 = 0
+  while lk < 9
+    mut v = lifts[lk]
+    _sort_f64 v
+    lift.push (json.from_f64 v[v.length / 2])
+    lk += 1
+  greys = (colourful * 100) < (opaque_n * 15)
+  mut best_hue: i64 = 0
+  mut hi: i64 = 0
+  while hi < 24
+    sum3 = hues[hi] + hues[(hi + 1) % 24] + hues[(hi + 2) % 24]
+    if sum3 > best_hue
+      best_hue = sum3
+    hi += 1
+  one_hue = (best_hue * 100) >= (colourful * 85)
+  blk_frac = (black as f64) / (opaque_n as f64)
+  wht_frac = (white as f64) / (opaque_n as f64)
+  mono = greys or (one_hue and (blk_frac < 0.1) and (wht_frac < 0.1))
+  Some (Dict {
+    "ok": true,
+    "transparent": (clear as f64) / (total as f64),
+    "lum": lums[opaque_n / 2],
+    "pct": pct,
+    "light": (light as f64) / (opaque_n as f64),
+    "dark": (dark as f64) / (opaque_n as f64),
+    "mono": mono,
+    "lift": lift
+  })
+
+pub def seen_image_get src:String -> Option[json.Json]
+  SEEN_IMG_LOCK.raw_lock
+  res = SEEN_IMG.get src
+  SEEN_IMG_LOCK.unlock
+  res
+
+pub def seen_image_put src:String v:json.Json -> ()
+  SEEN_IMG_LOCK.raw_lock
+  if SEEN_IMG.length > 500
+    SEEN_IMG = Dict {}
+  SEEN_IMG.insert src v
+  SEEN_IMG_LOCK.unlock
+
+pub def slow_answer_poll key:String -> (Option[json.Json], bool)
+  SLOW_LOCK.raw_lock
+  kept = SLOW_VALUES.get key
+  mut cached: Option[json.Json] = None
+  mut fresh = false
+  if let Some(pair) = kept
+    cached = Some pair.0
+    if ((os_monotonic_ms ()) - pair.1) < (60 * 1000)
+      fresh = true
+  mut should_start = false
+  if not fresh and (not (SLOW_BUSY.contains_key key))
+    SLOW_BUSY.insert key true
+    should_start = true
+  SLOW_LOCK.unlock
+  (cached, should_start)
+
+pub def slow_answer_store key:String val:json.Json -> ()
+  SLOW_LOCK.raw_lock
+  _ = SLOW_BUSY.remove key
+  SLOW_VALUES.insert key (val, os_monotonic_ms ())
+  SLOW_LOCK.unlock
+
+pub def forget_slow_answers -> ()
+  SLOW_LOCK.raw_lock
+  SLOW_VALUES = Dict {}
+  SLOW_LOCK.unlock
+
+@test
+def test_desktop_takes_notifications -> ()
+  if (env.get "ALMANAC_NOTIFY_TEST").is_none
+    return ()
+  assert (dbus.dbus_notify "Almanac" "Almanac test: Checking notifications work" 2)
+
+test "desktop_takes_notifications"
+  test_desktop_takes_notifications
+
+@test
+def test_pictures_are_told_apart -> ()
+  b_mono = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAYCAYAAACmwZ5SAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUDwxcbtDyAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjE1OjEyKzAwOjAwIgfZvQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDoxNToxMiswMDowMFNaYQEAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MTU6MTIrMDA6MDAET0DeAAAAS0lEQVRYw+3PsREAEBBE0aMcrShJrCStaIdMIDZurP/CjfabAXhZ2IecyvA+dVrrdXVG7zO3EayOYHUEqyNYHcHqCFZHsLrvggExE9geBCK+Qfv/AAAAAElFTkSuQmCC"
+  mono = (picture_stats (mime.b64_decode b_mono.bytes)).expect "read"
+  assert (mono["transparent"].as_f64.unwrap > 0.2)
+  assert mono["mono"].as_bool.unwrap
+  assert (mono["lum"].as_f64.unwrap < 0.1)
+  lift: Array[f64] = mono["lift"].as_array.unwrap.map (fn (x:json.Json) = x.as_f64.unwrap)
+  assert_eq lift.length 9
+  mut li: i64 = 1
+  while li < lift.length
+    assert (lift[li] > lift[li - 1])
+    li += 1
+  assert (lift[8] > 0.6)
+
+  b_multi = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAYCAYAAACmwZ5SAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUDw0raeBkAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjE1OjEzKzAwOjAwhHDSCQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDoxNToxMyswMDowMPUtarUAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MTU6MTMrMDA6MDCiOEtqAAAAVklEQVRYw+3PsQ3AIBAEQaAK9MXRBHXQhIt70YWJICDHss874SWnDQHAl8V9sNrv06fecuyXHf+ZcvHVmZ46fQuC1RGsjmB1BKsjWB3B6ghW97tgQMwAypwIIvcLTMwAAAAASUVORK5CYII="
+  multi = (picture_stats (mime.b64_decode b_multi.bytes)).expect "read"
+  assert (not multi["mono"].as_bool.unwrap)
+
+  b_bb = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAYCAYAAACmwZ5SAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUIwv7Oy7/AAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjM1OjExKzAwOjAwS4N64QAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDozNToxMSswMDowMDrewl0AAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MzU6MTErMDA6MDBty+OCAAAATUlEQVRYw+3PsREAEBBEUVRhtKkObRpdkIkuErix/gs32h8CgJdFY5vep6yfpY7jX73l3Zm8S24jWB3B6ghWR7A6gtURrI5gdd8FA2IWkdwFIlz1K/4AAAAASUVORK5CYII="
+  bb = (picture_stats (mime.b64_decode b_bb.bytes)).expect "read"
+  assert (not bb["mono"].as_bool.unwrap)
+
+  b_badge = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAeCAYAAABwmH1PAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUIwv7Oy7/AAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjM1OjExKzAwOjAwS4N64QAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDozNToxMSswMDowMDrewl0AAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MzU6MTErMDA6MDBty+OCAAAAbklEQVRYw+3XsQ2AMAwFUYPYKJkJZoKZkpmgo0iHhTD6vldGsuSTq5hB2zQ+lLKe0Uu9rffj7pyjl/kaweoIVrd4B1vbo3e3WrfHM+kuTLA6gtURrI5gdQSrI1hdumD399DzNfuDdBcmWB3BEHMBvXoICf3lkvcAAAAASUVORK5CYII="
+  badge = (picture_stats (mime.b64_decode b_badge.bytes)).expect "read"
+  assert ((badge["light"].as_f64.unwrap >= 0.15) and (badge["dark"].as_f64.unwrap >= 0.15))
+
+  b_op = "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUDw0raeBkAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjE1OjEzKzAwOjAwhHDSCQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDoxNToxMyswMDowMPUtarUAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MTU6MTMrMDA6MDCiOEtqAAAAMklEQVRYw+3NAQ0AMAgAoPtKdrKTbY3h5qAAkdVvw19ZxWKxWCwWi8VisVgsFovFR+MBnyUBgmLuQ60AAAAASUVORK5CYII="
+  r_opaque = (picture_stats (mime.b64_decode b_op.bytes)).expect "read"
+  assert (r_opaque["transparent"].as_f64.unwrap < 0.01)
+  assert (picture_stats "not a picture".bytes).is_none
+  pb = (picture_bytes "data:image/png;base64,$b_mono").unwrap
+  assert_eq pb.length (mime.b64_decode b_mono.bytes).length
+
+test "pictures_are_told_apart"
+  test_pictures_are_told_apart
+
+@test
+def test_bcc_line_is_read_from_the_sent_copy -> ()
+  mut raw = "From: me@example.org\r\nTo: a@example.org\r\nBcc: =?UTF-8?Q?Jos=C3=A9?= <jose@example.org>,\r\n b@example.org\r\nSubject: Hi\r\n\r\nBcc: not@this.one\r\n".bytes
+  assert_eq (bcc_of raw) "José <jose@example.org>, b@example.org"
+  assert_eq (bcc_of "To: a@example.org\n\nhello".bytes) ""
+
+test "bcc_line_is_read_from_the_sent_copy"
+  test_bcc_line_is_read_from_the_sent_copy
+
+@test
+def test_only_what_the_message_shows_counts -> ()
+  styled = "<html><head><style>td{font-family:Arial}</style></head><body><p style=\"font-family:x\">Your visit today</p><span style=\"display:none\">family</span><a href=\"https://x.example/family\">Directions</a></body></html>"
+  mut m = Message.default_val
+  m.subject = "Visit"
+  q_node = query.parse "family"
+  assert (not (q_node.matches m (shown_text "Your visit today" styled)))
+  assert (q_node.matches m (shown_text "" "<p>Bring the <b>family</b></p>"))
+  assert (q_node.matches m (shown_text "Family dinner" ""))
+
+test "only_what_the_message_shows_counts"
+  test_only_what_the_message_shows_counts

@@ -1,344 +1,1816 @@
-## BenUI runtime bridge for the generated Almanac QML components.
-import env
-import fs
-import json
-import datetime
-import lib
+## BenUI QObject bridge for Almanac: Store (39 props + 182 invokables), RowCount, and CraftText.
+import math
 import store
 from store import Store
-import Main
-import MailView
-import CalendarView
-import ContactsView
-import Theme
-import ui
-import wayland
-import WebBackend
 import qml_store as QmlStore
-import almanac_dbusmenu
+import rows
+import ui_canvas
+import ui_core
+import ui_items
+import ui_js
+import ui_scene
 
-static mut UI_INIT: bool = false
-static mut SYNC_REV: i32 = -2147483647
+static mut G_REGISTERED: bool = false
+static mut G_STORE_IDX: i64 = -1
+static mut G_STORE_OBJ: i64 = -1
+static mut G_SYNCING: bool = false
+static mut G_HOOK_STATUS: i64 = -1
+static mut G_HOOK_ONBOARDED: i64 = -1
+static mut G_HOOK_BUSY: i64 = -1
+static mut G_HOOK_PROG_DONE: i64 = -1
+static mut G_HOOK_PROG_TOTAL: i64 = -1
+static mut G_HOOK_OPEN_URL: i64 = -1
+static mut G_HOOK_OPEN_REQ: i64 = -1
+static mut G_HOOK_NEW_MAIL: i64 = -1
+static mut G_ROWCOUNTS: Dict[i64, rows.RowCount] = Dict.new ()
 
-def _is_shot_mode -> bool
-  (lib.screenshot_path.is_some) or (not (env.get "BENUI_SCREENSHOT" ?? "").is_empty)
-
-def _snap st:Store -> json.Json
-  mut o = json.empty_obj
-  o.set "revision" (json.from_i64 (st.revision as i64))
-  o.set "busy" (json.from_bool st.busy)
-  o.set "loading" (json.from_bool st.loading)
-  o.set "progressTotal" (json.from_i64 (st.progress_total as i64))
-  o.set "progressDone" (json.from_i64 (st.progress_done as i64))
-  o.set "statusText" (json.from_str st.status_text)
-  o.set "registering" (json.from_str st.registering)
-  o.set "theme" (json.from_str st.theme)
-  o.set "accountsService" (json.from_bool st.accounts_service)
-  o.set "accountsFallback" (json.from_str st.accounts_fallback)
-  o.set "accountsGone" (json.from_str st.accounts_gone)
-  o.set "pgpStatusJson" (json.from_str st.pgp_status_json)
-  o.set "mailUndoText" (json.from_str st.mail_undo_text)
-  o.set "listJson" (json.from_str st.list_json)
-  o.set "onboarded" (json.from_bool st.onboarded)
-  o.set "signingIn" (json.from_str st.signing_in)
-  o.set "cloudUploadsJson" (json.from_str st.cloud_uploads_json)
-  o.set "attachmentsReady" (json.from_str st.attachments_ready)
-  o.set "screenshotPath" (json.from_str st.screenshot_path)
-  o.set "windowJson" (json.from_str st.window_json)
-  o.set "spelling" (json.from_str st.spelling)
-  o.set "signatureJson" (json.from_str st.signature_json)
-  o.set "serverSearching" (json.from_bool st.server_searching)
-  o.set "pageJson" (json.from_str st.page_json)
-  o.set "openRequest" (json.from_str st.open_request)
-  o.set "mailCheckDone" (json.from_str st.mail_check_done)
-  o.set "junkJson" (json.from_str st.junk_json)
-  o.set "junkSuspectsJson" (json.from_str st.junk_suspects_json)
-  o.set "imageStatsJson" (json.from_str st.image_stats_json)
-  o.set "googleProject" (json.from_str st.google_project)
-  o.set "discovered" (json.from_str st.discovered)
-  o.set "decryptedJson" (json.from_str st.decrypted_json)
-  o.set "alertsJson" (json.from_str st.alerts_json)
-  o.set "undoId" (json.from_i64 st.undo_id)
-  o.set "startSection" (json.from_i64 (st.start_section as i64))
-  o.set "startPanel" (json.from_str st.start_panel)
-  o.set "openUrl" (json.from_str st.open_url)
-  o.set "newMail" (json.from_i64 (st.new_mail as i64))
-  o.set "settings" (json.from_str st.settings)
-  o
-
-def _first_row_id page:json.Json -> i64
-  rows = page.get "rows"
-  if rows.length > 0
-    return (rows.at 0).get "id"
-  -1
-
-def _init_ui st:Store inout props:Main.MainProps -> ()
-  prefs = (json.try_parse st.settings) ?? json.empty_obj
-  props.mailView.sidebarShown = true
-  props.mailView.selection = "kind:inbox"
-  props.mailView.selectionName = "Inbox"
-  props.mailView.searchedIn = "kind:inbox"
-  props.mailView.query = ""
-  props.mailView.unreadOnly = false
-  props.mailView.threaded = (prefs.get "conversations").is_truthy
-  props.mailView.formatted = (prefs.get "show_formatted").is_truthy
-  props.mailView.textZoom = 1.0
-  props.mailView.selectedId = json.from_i64 (-1)
-  props.mailView.selectedIds = json.empty_arr
-  props.mailView.limit = 300
-  props.mailView.keepId = json.from_i64 (-1)
-  props.mailView.sortBy = if (prefs.get "sort_by").is_truthy then (prefs.get "sort_by").to_str else "date"
-  props.mailView.sortAscending = (prefs.get "sort_ascending").is_truthy
-  props.calendarView.sidebarShown = true
-  props.calendarView.search = ""
-  props.calendarView.searchActive = false
-  props.calendarView.view = if (prefs.get "calendar_view").is_truthy then (prefs.get "calendar_view").to_str else "week"
-  props.calendarView.keptSideW = 0.0
-  now_s = "${datetime.now_utc.timestamp_millis}"
-  props.calendarView.cursor = now_s
-  props.calendarView.today = now_s
-  props.contactsView.sidebarShown = true
-  props.contactsView.query = ""
-  props.contactsView.group = ""
-  props.contactsView.selectedId = json.from_i64 (-1)
-  props.contactsView.editing = false
-  props.contactsView.draft = json.null_val
-  UI_INIT = true
-
-pub def sync_from_store st:Store inout props:Main.MainProps -> ()
-  if (_is_shot_mode ()) and lib.theme_arg.is_none
-    Theme.set_mode "light"
-  elif not st.theme.is_empty
-    Theme.set_mode st.theme
+pub def set_store st:Store -> ()
+  G_STORE_IDX = st.store_idx
   QmlStore.set_store st
-  if not UI_INIT
-    _init_ui st props
-  props.store = _snap st
-  props.section = st.start_section as i64
-  if props.section < 0 or props.section > 2
-    props.section = 0
-  # Pick defaults for selected rows when none is chosen yet.
-  if props.mailView.selectedId.to_i64 < 0
-    page_j = (json.try_parse (st.message_page props.mailView.selection props.mailView.query props.mailView.threaded props.mailView.sortBy props.mailView.sortAscending props.mailView.unreadOnly (-1) 300)) ?? json.empty_obj
-    rid = _first_row_id page_j
-    if rid >= 0
-      props.mailView.selectedId = json.from_i64 rid
-  if props.contactsView.selectedId.to_i64 < 0
-    clist = (json.try_parse (st.contacts props.contactsView.group props.contactsView.query)) ?? json.empty_arr
-    if clist.length > 0
-      props.contactsView.selectedId = (clist.at 0).get "id"
-  if props.mailView.selectionName.is_empty
-    props.mailView.selectionName = "Inbox"
 
-def _render_frame st:Store props:Main.MainProps win_w:i64 win_h:i64 hovered:String -> (i64, ui.UiTree)
-  mut p = props
-  QmlStore.set_store st
-  p.width = win_w
-  p.height = win_h
-  p.visible = true
-  root_el = Main.render_Main p
-  ben_theme = ui.breeze_theme
-  tree = ui.build_themed root_el ben_theme win_w win_h
-  c = ui.canvas_new win_w win_h
-  ui.render_tree_hovered c tree hovered
-  (c, tree)
-
-pub def save_screenshot st:Store props:Main.MainProps path:String -> bool
-  mut p = props
-  sync_from_store st p
-  fr = _render_frame st p 1280 800 ""
-  WebBackend.wait_current 8000
-  ui.canvas_free fr.0
-  fr2 = _render_frame st p 1280 800 ""
-  ok = if path.ends_with ".ppm" then (ui.save_ppm fr2.0 path) else (ui.canvas_save_png fr2.0 path)
-  ui.canvas_free fr2.0
-  ok
-
-pub def global_menu_spec st:Store props:Main.MainProps -> String
-  ""
-
-def dispatch_action inout st:Store inout props:Main.MainProps act:String -> bool
-  if act == "win:close" or act == "window:close" or act == "menu:quit"
-    st.flush
-    return true
-  if act == "win:minimize" or act == "window:minimize" or act == "menu:minimize"
-    ui.window_minimize
-    return false
-  if act == "win:maximize" or act == "window:maximize" or act == "window:maximize" or act == "menu:zoom"
-    ui.window_toggle_maximize
-    return false
-  if act == "window:fullscreen"
-    ui.window_toggle_fullscreen
-    return false
-  false
-
-def _session_key props:Main.MainProps -> String
-  "${props.section}|${props.mailView.sidebarShown}|${props.mailView.selection}|${props.mailView.query}|${props.mailView.unreadOnly}|${props.mailView.selectedId.to_i64}|${props.mailView.sortBy}|${props.mailView.sortAscending}|${props.calendarView.sidebarShown}|${props.calendarView.view}|${props.calendarView.cursor}|${props.calendarView.search}|${props.contactsView.sidebarShown}|${props.contactsView.group}|${props.contactsView.query}|${props.contactsView.selectedId.to_i64}"
-
-def _save_session props:Main.MainProps -> ()
-  mut o = json.empty_obj
-  o.set "section" (json.from_i64 props.section)
-  o.set "mail_sidebar" (json.from_bool props.mailView.sidebarShown)
-  o.set "mail_selection" (json.from_str props.mailView.selection)
-  o.set "mail_selection_name" (json.from_str props.mailView.selectionName)
-  o.set "mail_query" (json.from_str props.mailView.query)
-  o.set "mail_unread_only" (json.from_bool props.mailView.unreadOnly)
-  o.set "mail_selected_id" (json.from_i64 props.mailView.selectedId.to_i64)
-  o.set "mail_sort_by" (json.from_str props.mailView.sortBy)
-  o.set "mail_sort_asc" (json.from_bool props.mailView.sortAscending)
-  o.set "cal_sidebar" (json.from_bool props.calendarView.sidebarShown)
-  o.set "cal_view" (json.from_str props.calendarView.view)
-  o.set "cal_cursor" (json.from_str props.calendarView.cursor)
-  o.set "cal_search" (json.from_str props.calendarView.search)
-  o.set "contacts_sidebar" (json.from_bool props.contactsView.sidebarShown)
-  o.set "contacts_group" (json.from_str props.contactsView.group)
-  o.set "contacts_query" (json.from_str props.contactsView.query)
-  o.set "contacts_selected_id" (json.from_i64 props.contactsView.selectedId.to_i64)
-  _ = ui.session_save "almanac" (json.stringify o)
-
-def _restore_session inout st:Store inout props:Main.MainProps -> ()
-  raw = ui.session_load "almanac"
-  if raw.is_empty
-    return ()
-  j = (json.try_parse raw) ?? json.null_val
-  if not j.is_object
-    return ()
-  if j.has "section" and (j.get "section").is_number
-    sec = (j.get "section").to_i64
-    if sec >= 0 and sec <= 2
-      props.section = sec
-      st.set_start_section (sec as i32)
-  if j.has "mail_sidebar" and (j.get "mail_sidebar").is_bool
-    props.mailView.sidebarShown = (j.get "mail_sidebar").is_truthy
-  if j.has "mail_selection" and (j.get "mail_selection").is_string
-    sel = (j.get "mail_selection").to_str
-    if not sel.is_empty
-      props.mailView.selection = sel
-      props.mailView.searchedIn = sel
-  if j.has "mail_selection_name" and (j.get "mail_selection_name").is_string
-    sname = (j.get "mail_selection_name").to_str
-    if not sname.is_empty
-      props.mailView.selectionName = sname
-  if j.has "mail_query" and (j.get "mail_query").is_string
-    props.mailView.query = (j.get "mail_query").to_str
-  if j.has "mail_unread_only" and (j.get "mail_unread_only").is_bool
-    props.mailView.unreadOnly = (j.get "mail_unread_only").is_truthy
-  if j.has "mail_selected_id" and (j.get "mail_selected_id").is_number
-    mid = (j.get "mail_selected_id").to_i64
-    if mid >= 0
-      props.mailView.selectedId = json.from_i64 mid
-  if j.has "mail_sort_by" and (j.get "mail_sort_by").is_string
-    sb = (j.get "mail_sort_by").to_str
-    if not sb.is_empty
-      props.mailView.sortBy = sb
-  if j.has "mail_sort_asc" and (j.get "mail_sort_asc").is_bool
-    props.mailView.sortAscending = (j.get "mail_sort_asc").is_truthy
-  if j.has "cal_sidebar" and (j.get "cal_sidebar").is_bool
-    props.calendarView.sidebarShown = (j.get "cal_sidebar").is_truthy
-  if j.has "cal_view" and (j.get "cal_view").is_string
-    cv = (j.get "cal_view").to_str
-    if cv == "day" or cv == "week" or cv == "month" or cv == "year"
-      props.calendarView.view = cv
-  if j.has "cal_cursor" and (j.get "cal_cursor").is_string
-    cc = (j.get "cal_cursor").to_str
-    if not cc.is_empty
-      props.calendarView.cursor = cc
-  if j.has "cal_search" and (j.get "cal_search").is_string
-    cs = (j.get "cal_search").to_str
-    props.calendarView.search = cs
-    props.calendarView.searchActive = not cs.is_empty
-  if j.has "contacts_sidebar" and (j.get "contacts_sidebar").is_bool
-    props.contactsView.sidebarShown = (j.get "contacts_sidebar").is_truthy
-  if j.has "contacts_group" and (j.get "contacts_group").is_string
-    props.contactsView.group = (j.get "contacts_group").to_str
-  if j.has "contacts_query" and (j.get "contacts_query").is_string
-    props.contactsView.query = (j.get "contacts_query").to_str
-  if j.has "contacts_selected_id" and (j.get "contacts_selected_id").is_number
-    cid = (j.get "contacts_selected_id").to_i64
-    if cid >= 0
-      props.contactsView.selectedId = json.from_i64 cid
-
-pub def run_window inout st:Store props_in:Main.MainProps -> i32
-  mut props = props_in
-  sync_from_store st props
-  _restore_session st props
-  if not (ui.window_open_app "Almanac" "almanac" true)
-    return 1
-  mut win_w: i64 = 1280
-  mut win_h: i64 = 800
-  iw = ui.window_width
-  ih = ui.window_height
-  if iw >= 600 and ih >= 480
-    win_w = iw
-    win_h = ih
-  props.width = win_w
-  props.height = win_h
-  props.visible = true
-  props.shown = true
-  mut ben_theme = ui.breeze_theme
-  mut canvas = ui.canvas_new win_w win_h
-  mut hovered = ""
-  mut dirty = true
-  mut last_rev: i32 = -1
-  mut last_tick = os_monotonic_ms ()
-  mut last_web_rev = WebBackend.revision ()
-  mut el_tree = Main.render_Main props
-  mut tree = ui.build_themed el_tree ben_theme win_w win_h
-  mut last_menu_spec = global_menu_spec st props
-  mut gmenu = almanac_dbusmenu.start last_menu_spec
-  mut last_saved_key = _session_key props
-  while true
-    _ = WebBackend.pump ()
+def ensure_store -> Store
+  if G_STORE_IDX < 0
+    mut st = Store.default
+    st.initialize
     st.drain_queue
-    if st.revision != last_rev
-      last_rev = st.revision
-      dirty = true
-    now = os_monotonic_ms ()
-    if now - last_tick >= 250
-      last_tick = now
-      before_rev = st.revision
-      st.tick
-      if st.revision != before_rev
-        last_rev = st.revision
-        dirty = true
-    if dirty
-      sync_from_store st props
-      props.width = win_w
-      props.height = win_h
-      ben_theme = ui.breeze_theme
-      new_el = Main.render_Main props
-      new_tree = ui.build_themed new_el ben_theme win_w win_h
-      el_tree = new_el
-      tree = new_tree
-      ui.render_tree_hovered canvas tree hovered
-      if not (ui.window_present canvas)
-        break
-      dirty = false
-      cur_key = _session_key props
-      if cur_key != last_saved_key
-        last_saved_key = cur_key
-        _save_session props
-    ev = ui.window_wait_event_timeout 33
-    if ev == -1
-      break
-    elif ev == 1
-      act = ui.hit_test tree ui.mouse_x ui.mouse_y
-      if not act.is_empty
-        if dispatch_action st props act
-          break
-        dirty = true
-    elif ev == 2
-      nw = ui.window_width
-      nh = ui.window_height
-      if nw >= 600 and nh >= 480 and (nw != win_w or nh != win_h)
-        win_w = nw
-        win_h = nh
-        ui.canvas_resize canvas win_w win_h
-        dirty = true
-    elif ev == 4
-      if ui.mod_ctrl and (ui.key_char == "q" or ui.key_char == "Q")
-        st.flush
-        break
-  _save_session props
-  ui.canvas_free canvas
-  0
+    set_store st
+    return st
+  Store.from_idx G_STORE_IDX
+
+pub def sync_store_obj obj:i64 -> ()
+  if obj < 0 or not (ui_core.alive obj)
+    return ()
+  st = ensure_store ()
+  G_SYNCING = true
+  ui_core.write_raw obj "revision" (ui_js.num (st.revision as f64))
+  ui_core.write_raw obj "startSection" (ui_js.num (st.start_section as f64))
+  ui_core.write_raw obj "newMail" (ui_js.num (st.new_mail as f64))
+  ui_core.write_raw obj "showRequests" (ui_js.num (st.show_requests as f64))
+  ui_core.write_raw obj "progressDone" (ui_js.num (st.progress_done as f64))
+  ui_core.write_raw obj "progressTotal" (ui_js.num (st.progress_total as f64))
+  ui_core.write_raw obj "undoId" (ui_js.num (st.undo_id as f64))
+  ui_core.write_raw obj "serverSearching" (ui_js.bool st.server_searching)
+  ui_core.write_raw obj "onboarded" (ui_js.bool st.onboarded)
+  ui_core.write_raw obj "busy" (ui_js.bool st.busy)
+  ui_core.write_raw obj "loading" (ui_js.bool st.loading)
+  ui_core.write_raw obj "accountsService" (ui_js.bool st.accounts_service)
+  ui_core.write_raw obj "screenshotPath" (ui_js.str st.screenshot_path)
+  ui_core.write_raw obj "theme" (ui_js.str st.theme)
+  ui_core.write_raw obj "startPanel" (ui_js.str st.start_panel)
+  ui_core.write_raw obj "openUrl" (ui_js.str st.open_url)
+  ui_core.write_raw obj "mailUndoText" (ui_js.str st.mail_undo_text)
+  ui_core.write_raw obj "windowJson" (ui_js.str st.window_json)
+  ui_core.write_raw obj "pageJson" (ui_js.str st.page_json)
+  ui_core.write_raw obj "mailCheckDone" (ui_js.str st.mail_check_done)
+  ui_core.write_raw obj "listJson" (ui_js.str st.list_json)
+  ui_core.write_raw obj "imageStatsJson" (ui_js.str st.image_stats_json)
+  ui_core.write_raw obj "junkJson" (ui_js.str st.junk_json)
+  ui_core.write_raw obj "junkSuspectsJson" (ui_js.str st.junk_suspects_json)
+  ui_core.write_raw obj "signingIn" (ui_js.str st.signing_in)
+  ui_core.write_raw obj "registering" (ui_js.str st.registering)
+  ui_core.write_raw obj "googleProject" (ui_js.str st.google_project)
+  ui_core.write_raw obj "attachmentsReady" (ui_js.str st.attachments_ready)
+  ui_core.write_raw obj "statusText" (ui_js.str st.status_text)
+  ui_core.write_raw obj "openRequest" (ui_js.str st.open_request)
+  ui_core.write_raw obj "discovered" (ui_js.str st.discovered)
+  ui_core.write_raw obj "spelling" (ui_js.str st.spelling)
+  ui_core.write_raw obj "alertsJson" (ui_js.str st.alerts_json)
+  ui_core.write_raw obj "signatureJson" (ui_js.str st.signature_json)
+  ui_core.write_raw obj "decryptedJson" (ui_js.str st.decrypted_json)
+  ui_core.write_raw obj "pgpStatusJson" (ui_js.str st.pgp_status_json)
+  ui_core.write_raw obj "cloudUploadsJson" (ui_js.str st.cloud_uploads_json)
+  ui_core.write_raw obj "accountsFallback" (ui_js.str st.accounts_fallback)
+  ui_core.write_raw obj "accountsGone" (ui_js.str st.accounts_gone)
+  G_SYNCING = false
+
+pub def pump -> ()
+  if G_STORE_IDX < 0
+    return ()
+  mut st = Store.from_idx G_STORE_IDX
+  st.drain_queue
+  if G_STORE_OBJ >= 0 and ui_core.alive G_STORE_OBJ
+    sync_store_obj G_STORE_OBJ
+
+def hook_status_text obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_status_text (ui_core.peek_str obj "statusText")
+
+def hook_onboarded obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_onboarded (ui_core.peek_bool obj "onboarded")
+
+def hook_busy obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_busy (ui_core.peek_bool obj "busy")
+
+def hook_progress_done obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_progress_done ((ui_core.peek_num obj "progressDone") as i32)
+
+def hook_progress_total obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_progress_total ((ui_core.peek_num obj "progressTotal") as i32)
+
+def hook_open_url obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_open_url (ui_core.peek_str obj "openUrl")
+
+def hook_open_request obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_open_request (ui_core.peek_str obj "openRequest")
+
+def hook_new_mail obj:i64 -> ()
+  if G_SYNCING
+    return ()
+  mut st = ensure_store ()
+  st.set_new_mail ((ui_core.peek_num obj "newMail") as i32)
+
+def init_store obj:i64 -> ()
+  G_STORE_OBJ = obj
+  _ = ensure_store ()
+  sync_store_obj obj
+  ui_core.slot_hook obj "statusText" G_HOOK_STATUS
+  ui_core.slot_hook obj "onboarded" G_HOOK_ONBOARDED
+  ui_core.slot_hook obj "busy" G_HOOK_BUSY
+  ui_core.slot_hook obj "progressDone" G_HOOK_PROG_DONE
+  ui_core.slot_hook obj "progressTotal" G_HOOK_PROG_TOTAL
+  ui_core.slot_hook obj "openUrl" G_HOOK_OPEN_URL
+  ui_core.slot_hook obj "openRequest" G_HOOK_OPEN_REQ
+  ui_core.slot_hook obj "newMail" G_HOOK_NEW_MAIL
+
+## ── Store.saveWindow (paints retained scene to PNG) ─────────────────────────
+def st_saveWindow r:ui_js.HostReq -> ui_js.Val
+  out_path = ui_js.to_str (ui_js.arg r.args 0)
+  if out_path.is_empty
+    return ui_js.bool false
+  wins = ui_scene.visible_windows ()
+  mut w: i64 = -1
+  if wins.length > 0
+    w = wins[0]
+  elif ui_items.windows.length > 0
+    w = ui_items.windows[0]
+  if w < 0 or not (ui_core.alive w)
+    return ui_js.bool false
+  ui_items.polish_all
+  sw = math.max_i64 1 ((ui_core.peek_num w "width" + 0.5) as i64)
+  sh = math.max_i64 1 ((ui_core.peek_num w "height" + 0.5) as i64)
+  cid = ui_canvas.canvas_new sw sh
+  ui_canvas.canvas_resize cid sw sh 1
+  ui_scene.paint_window w cid
+  ok = ui_canvas.canvas_save_png cid out_path
+  ui_canvas.canvas_free cid
+  ui_js.bool ok
+
+def st_mailSidebar r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.mailSidebar ()
+  ui_js.str res
+
+def st_messages r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.truthy (ui_js.arg r.args 2)
+  res = QmlStore.messages a0 a1 a2
+  ui_js.str res
+
+def st_thread r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  res = QmlStore.thread a0 a1
+  ui_js.str res
+
+def st_mailFolders r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.mailFolders ()
+  ui_js.str res
+
+def st_moveToFolder r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.moveToFolder a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_markAllRead r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.markAllRead a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_refreshAll r:ui_js.HostReq -> ui_js.Val
+  QmlStore.refreshAll ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_checkMail r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.checkMail a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.num (res as f64)
+
+def st_loadOlder r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.loadOlder a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_searchOnServer r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.searchOnServer a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_searchServerQuietly r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.searchServerQuietly a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_isServerMailbox r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.isServerMailbox a0
+  ui_js.bool res
+
+def st_canArchive r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.canArchive a0
+  ui_js.bool res
+
+def st_searchMarks r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.searchMarks a0
+  ui_js.str res
+
+def st_attachmentPreviews r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.attachmentPreviews a0
+  ui_js.str res
+
+def st_setPdfOpen r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.truthy (ui_js.arg r.args 2)
+  QmlStore.setPdfOpen a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_arg r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.arg a0
+  ui_js.str res
+
+def st_message r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.message a0
+  ui_js.str res
+
+def st_setRead r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  QmlStore.setRead a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_toggleFlag r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.toggleFlag a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_setFlagColor r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  QmlStore.setFlagColor a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_moveTo r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.moveTo a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_moveMany r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.moveMany a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_deleteMessage r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.deleteMessage a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_deleteMessages r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.deleteMessages a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_sendMessage r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.sendMessage a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.num (res as f64)
+
+def st_saveDraft r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.saveDraft a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.num (res as f64)
+
+def st_emailSuggestions r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.emailSuggestions a0
+  ui_js.str res
+
+def st_calendars r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.calendars ()
+  ui_js.str res
+
+def st_setCalendarVisible r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  QmlStore.setCalendarVisible a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_events r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.events a0 a1
+  ui_js.str res
+
+def st_saveEvent r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.saveEvent a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.num (res as f64)
+
+def st_deleteEvent r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.deleteEvent a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_searchEvents r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.searchEvents a0
+  ui_js.str res
+
+def st_addCalendar r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.addCalendar a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.str res
+
+def st_updateCalendar r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.updateCalendar a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_deleteCalendar r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.deleteCalendar a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_exportVcards r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.exportVcards a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_cardFile r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.cardFile a0
+  ui_js.str res
+
+def st_importVcards r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.importVcards a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_chooseTheme r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.chooseTheme a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_contactGroups r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.contactGroups ()
+  ui_js.str res
+
+def st_contacts r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.contacts a0 a1
+  ui_js.str res
+
+def st_contact r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.contact a0
+  ui_js.str res
+
+def st_saveContact r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.saveContact a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.num (res as f64)
+
+def st_deleteContact r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.deleteContact a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_addGroup r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.addGroup a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.str res
+
+def st_sources r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.sources ()
+  ui_js.str res
+
+def st_importSource r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.importSource a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_setAutoImport r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  QmlStore.setAutoImport a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_resetSampleData r:ui_js.HostReq -> ui_js.Val
+  QmlStore.resetSampleData ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_liveAccounts r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.liveAccounts ()
+  ui_js.str res
+
+def st_signedOutAccounts r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.signedOutAccounts ()
+  ui_js.str res
+
+def st_accountPreset r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.accountPreset a0
+  ui_js.str res
+
+def st_mailProviders r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.mailProviders ()
+  ui_js.str res
+
+def st_checkSpelling r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.truthy (ui_js.arg r.args 2)
+  QmlStore.checkSpelling a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_learnSpelling r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.learnSpelling a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_bridgeRunning r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.bridgeRunning ()
+  ui_js.bool res
+
+def st_discoverAccount r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.discoverAccount a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_saveLiveAccount r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.saveLiveAccount a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_removeLiveAccount r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.removeLiveAccount a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_openAccounts r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.openAccounts a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_signInAgain r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.signInAgain a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.bool res
+
+def st_forgetGoneAccount r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  QmlStore.forgetGoneAccount a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_senders r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.senders ()
+  ui_js.str res
+
+def st_messageAccount r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.messageAccount a0
+  ui_js.str res
+
+def st_nestListItem r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  res = QmlStore.nestListItem a0 a1
+  ui_js.str res
+
+def st_splitQuote r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.splitQuote a0
+  ui_js.str res
+
+def st_changeQuote r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  res = QmlStore.changeQuote a0 a1
+  ui_js.str res
+
+def st_adaptColours r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.adaptColours a0 a1
+  ui_js.str res
+
+def st_restoreColours r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.restoreColours a0 a1
+  ui_js.str res
+
+def st_codeBlockHtml r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.truthy (ui_js.arg r.args 2)
+  res = QmlStore.codeBlockHtml a0 a1 a2
+  ui_js.str res
+
+def st_refreshCodeBlocks r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  res = QmlStore.refreshCodeBlocks a0 a1
+  ui_js.str res
+
+def st_codeLanguages r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.codeLanguages ()
+  ui_js.str res
+
+def st_codeBlocksForEditing r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  res = QmlStore.codeBlocksForEditing a0 a1
+  ui_js.str res
+
+def st_markdownHtml r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  res = QmlStore.markdownHtml a0 a1
+  ui_js.str res
+
+def st_flush r:ui_js.HostReq -> ui_js.Val
+  QmlStore.flush ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_desktopName r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.desktopName ()
+  ui_js.str res
+
+def st_messagePage r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.truthy (ui_js.arg r.args 2)
+  a3 = ui_js.to_str (ui_js.arg r.args 3)
+  a4 = ui_js.truthy (ui_js.arg r.args 4)
+  a5 = ui_js.truthy (ui_js.arg r.args 5)
+  a6 = ui_js.to_i64 (ui_js.arg r.args 6)
+  a7 = ui_js.to_i64 (ui_js.arg r.args 7)
+  res = QmlStore.messagePage a0 a1 a2 a3 a4 a5 a6 a7
+  ui_js.str res
+
+def st_requestPage r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  a3 = ui_js.truthy (ui_js.arg r.args 3)
+  a4 = ui_js.to_str (ui_js.arg r.args 4)
+  a5 = ui_js.truthy (ui_js.arg r.args 5)
+  a6 = ui_js.truthy (ui_js.arg r.args 6)
+  a7 = ui_js.to_i64 (ui_js.arg r.args 7)
+  a8 = ui_js.to_i64 (ui_js.arg r.args 8)
+  QmlStore.requestPage a0 a1 a2 a3 a4 a5 a6 a7 a8
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_pageFile r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.pageFile a0 a1
+  ui_js.str res
+
+def st_rowsBefore r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  a3 = ui_js.truthy (ui_js.arg r.args 3)
+  a4 = ui_js.truthy (ui_js.arg r.args 4)
+  a5 = ui_js.to_i64 (ui_js.arg r.args 5)
+  res = QmlStore.rowsBefore a0 a1 a2 a3 a4 a5
+  ui_js.num (res as f64)
+
+def st_canWindow r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  a3 = ui_js.truthy (ui_js.arg r.args 3)
+  res = QmlStore.canWindow a0 a1 a2 a3
+  ui_js.bool res
+
+def st_buildConversations r:ui_js.HostReq -> ui_js.Val
+  QmlStore.buildConversations ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_requestWindow r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  a3 = ui_js.truthy (ui_js.arg r.args 3)
+  a4 = ui_js.to_str (ui_js.arg r.args 4)
+  a5 = ui_js.truthy (ui_js.arg r.args 5)
+  a6 = ui_js.truthy (ui_js.arg r.args 6)
+  a7 = ui_js.to_i64 (ui_js.arg r.args 7)
+  a8 = ui_js.to_i64 (ui_js.arg r.args 8)
+  a9 = ui_js.to_i64 (ui_js.arg r.args 9)
+  a10 = ui_js.truthy (ui_js.arg r.args 10)
+  QmlStore.requestWindow a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_requestPosition r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  a3 = ui_js.truthy (ui_js.arg r.args 3)
+  a4 = ui_js.to_str (ui_js.arg r.args 4)
+  a5 = ui_js.truthy (ui_js.arg r.args 5)
+  a6 = ui_js.truthy (ui_js.arg r.args 6)
+  a7 = ui_js.to_i64 (ui_js.arg r.args 7)
+  QmlStore.requestPosition a0 a1 a2 a3 a4 a5 a6 a7
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_listPosition r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.truthy (ui_js.arg r.args 2)
+  a3 = ui_js.to_str (ui_js.arg r.args 3)
+  a4 = ui_js.truthy (ui_js.arg r.args 4)
+  a5 = ui_js.truthy (ui_js.arg r.args 5)
+  a6 = ui_js.to_i64 (ui_js.arg r.args 6)
+  res = QmlStore.listPosition a0 a1 a2 a3 a4 a5 a6
+  ui_js.num (res as f64)
+
+def st_placeWindow r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_num (ui_js.arg r.args 0)
+  a1 = ui_js.to_num (ui_js.arg r.args 1)
+  a2 = ui_js.to_num (ui_js.arg r.args 2)
+  a3 = ui_js.to_num (ui_js.arg r.args 3)
+  a4 = ui_js.truthy (ui_js.arg r.args 4)
+  res = QmlStore.placeWindow a0 a1 a2 a3 a4
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.bool res
+
+def st_bringForward r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.bringForward ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.bool res
+
+def st_startupMark r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.startupMark a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_iconUrl r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.iconUrl a0
+  ui_js.str res
+
+def st_timeZones r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.timeZones ()
+  ui_js.str res
+
+def st_moveEvent r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  a3 = ui_js.to_str (ui_js.arg r.args 3)
+  a4 = ui_js.to_str (ui_js.arg r.args 4)
+  QmlStore.moveEvent a0 a1 a2 a3 a4
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_tick r:ui_js.HostReq -> ui_js.Val
+  QmlStore.tick ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_undoSend r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.undoSend ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.str res
+
+def st_undoMail r:ui_js.HostReq -> ui_js.Val
+  QmlStore.undoMail ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_outbox r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.outbox ()
+  ui_js.str res
+
+def st_cancelOutbox r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.cancelOutbox a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.str res
+
+def st_toggleVip r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.toggleVip a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_toggleBlocked r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.toggleBlocked a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_toggleMute r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.toggleMute a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_remindMe r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  QmlStore.remindMe a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_rules r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.rules ()
+  ui_js.str res
+
+def st_saveRule r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.saveRule a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_deleteRule r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.deleteRule a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_applyRulesNow r:ui_js.HostReq -> ui_js.Val
+  QmlStore.applyRulesNow ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_smartMailbox r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.smartMailbox a0
+  ui_js.str res
+
+def st_saveSmartMailbox r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.saveSmartMailbox a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.str res
+
+def st_deleteSmartMailbox r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.deleteSmartMailbox a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_signature r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.signature a0
+  ui_js.str res
+
+def st_setSignature r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.setSignature a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_openAttachment r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.truthy (ui_js.arg r.args 2)
+  QmlStore.openAttachment a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_saveAttachmentAs r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.saveAttachmentAs a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_downloadsFolder r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.downloadsFolder ()
+  ui_js.str res
+
+def st_attachmentUrl r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.attachmentUrl a0 a1
+  ui_js.str res
+
+def st_printAttachment r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.printAttachment a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_inviteInfo r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.inviteInfo a0
+  ui_js.str res
+
+def st_respondInvite r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.respondInvite a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_saveSmartGroup r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.saveSmartGroup a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.str res
+
+def st_deleteSmartGroup r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.deleteSmartGroup a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_deleteGroup r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.deleteGroup a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_renameGroup r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.renameGroup a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_duplicates r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.duplicates ()
+  ui_js.str res
+
+def st_mergeContacts r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.mergeContacts a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_setMyCard r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.setMyCard a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_setContactPhoto r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.setContactPhoto a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_printHtml r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.printHtml a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_exportPdf r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.exportPdf a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_finishSetup r:ui_js.HostReq -> ui_js.Val
+  QmlStore.finishSetup ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_checkSignature r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.checkSignature a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_pgpReady r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.pgpReady a0 a1
+  ui_js.str res
+
+def st_pgpKeys r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.pgpKeys ()
+  ui_js.str res
+
+def st_pgpCreateKey r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.pgpCreateKey a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_pgpUnlock r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.pgpUnlock a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_junkCheck r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.junkCheck a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_notJunk r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.notJunk a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_teachJunk r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  QmlStore.teachJunk a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_imageStats r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.imageStats a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_listInfo r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.listInfo a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_unsubscribe r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  res = QmlStore.unsubscribe a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.str res
+
+def st_inboxIdsFrom r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.inboxIdsFrom a0
+  ui_js.str res
+
+def st_smimeCerts r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.smimeCerts ()
+  ui_js.str res
+
+def st_smimeImport r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.smimeImport a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_smimeRemove r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.truthy (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.smimeRemove a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_pgpSignReady r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.pgpSignReady a0
+  ui_js.bool res
+
+def st_fileSize r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.fileSize a0
+  ui_js.num (res as f64)
+
+def st_cloudOffer r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  res = QmlStore.cloudOffer a0 a1
+  ui_js.str res
+
+def st_cloudStores r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.cloudStores ()
+  ui_js.str res
+
+def st_cloudConnect r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.cloudConnect a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_cloudDisconnect r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.cloudDisconnect a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_cloudUpload r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.cloudUpload a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_pgpImportKeys r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.pgpImportKeys a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_pgpPublishKey r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.pgpPublishKey a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_pgpLookUp r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.pgpLookUp a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_testAlert r:ui_js.HostReq -> ui_js.Val
+  QmlStore.testAlert ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_testMailNotification r:ui_js.HostReq -> ui_js.Val
+  QmlStore.testMailNotification ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_useSampleData r:ui_js.HostReq -> ui_js.Val
+  QmlStore.useSampleData ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_clearSampleData r:ui_js.HostReq -> ui_js.Val
+  QmlStore.clearSampleData ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_settings r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.settings ()
+  ui_js.str res
+
+def st_setSetting r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.setSetting a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_dismissAlert r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  QmlStore.dismissAlert a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_addSubscription r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.addSubscription a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_syncSubscriptions r:ui_js.HostReq -> ui_js.Val
+  QmlStore.syncSubscriptions ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_fetchAttachments r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.fetchAttachments a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_fetchSendAgain r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  QmlStore.fetchSendAgain a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_blockedAndVips r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.blockedAndVips ()
+  ui_js.str res
+
+def st_signInProviders r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.signInProviders ()
+  ui_js.str res
+
+def st_signInSetup r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.signInSetup ()
+  ui_js.str res
+
+def st_saveOauthClient r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.saveOauthClient a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_submitSignInCode r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.submitSignInCode a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_cancelSignIn r:ui_js.HostReq -> ui_js.Val
+  QmlStore.cancelSignIn ()
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_setupTools r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.setupTools ()
+  ui_js.str res
+
+def st_autoRegister r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  QmlStore.autoRegister a0
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_browserName r:ui_js.HostReq -> ui_js.Val
+  res = QmlStore.browserName ()
+  ui_js.str res
+
+def st_setUpInBrowser r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.truthy (ui_js.arg r.args 1)
+  QmlStore.setUpInBrowser a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_aiPrompt r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.aiPrompt a0
+  ui_js.str res
+
+def st_usePastedRegistration r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  res = QmlStore.usePastedRegistration a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.bool res
+
+def st_readTextFile r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  res = QmlStore.readTextFile a0
+  ui_js.str res
+
+def st_signInWith r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  a3 = ui_js.to_str (ui_js.arg r.args 3)
+  QmlStore.signInWith a0 a1 a2 a3
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_deleteEventOccurrence r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  a2 = ui_js.to_str (ui_js.arg r.args 2)
+  QmlStore.deleteEventOccurrence a0 a1 a2
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+def st_decryptMessage r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  a1 = ui_js.to_str (ui_js.arg r.args 1)
+  QmlStore.decryptMessage a0 a1
+  mut st = ensure_store ()
+  st.drain_queue
+  sync_store_obj r.h
+  ui_js.Val.Undef
+
+## ── RowCount QObject adapter ───────────────────────────────────────────────
+def ensure_rc obj:i64 -> ()
+  if not G_ROWCOUNTS.contains obj
+    G_ROWCOUNTS[obj] = rows.RowCount.from_rust rows.RowCountRust.default
+
+def init_rowcount obj:i64 -> ()
+  ensure_rc obj
+  ui_core.write_raw obj "count" (ui_js.num 0.0)
+
+def rc_count r:ui_js.HostReq -> ui_js.Val
+  ensure_rc r.h
+  ui_js.num ((G_ROWCOUNTS[r.h].count) as f64)
+
+def rc_setCount r:ui_js.HostReq -> ui_js.Val
+  ensure_rc r.h
+  n = (ui_js.to_i64 (ui_js.arg r.args 0)) as i32
+  mut rc = G_ROWCOUNTS[r.h]
+  rc.set_count n
+  G_ROWCOUNTS[r.h] = rc
+  ui_core.write_raw r.h "count" (ui_js.num (rc.count as f64))
+  ui_js.Val.Undef
+
+def rc_insertAt r:ui_js.HostReq -> ui_js.Val
+  ensure_rc r.h
+  at = (ui_js.to_i64 (ui_js.arg r.args 0)) as i32
+  n = (ui_js.to_i64 (ui_js.arg r.args 1)) as i32
+  mut rc = G_ROWCOUNTS[r.h]
+  rc.insert_at at n
+  G_ROWCOUNTS[r.h] = rc
+  ui_core.write_raw r.h "count" (ui_js.num (rc.count as f64))
+  ui_js.Val.Undef
+
+def rc_removeAt r:ui_js.HostReq -> ui_js.Val
+  ensure_rc r.h
+  at = (ui_js.to_i64 (ui_js.arg r.args 0)) as i32
+  n = (ui_js.to_i64 (ui_js.arg r.args 1)) as i32
+  mut rc = G_ROWCOUNTS[r.h]
+  rc.remove_at at n
+  G_ROWCOUNTS[r.h] = rc
+  ui_core.write_raw r.h "count" (ui_js.num (rc.count as f64))
+  ui_js.Val.Undef
+
+## ── CraftText singleton ────────────────────────────────────────────────────
+def ct_newParagraph _r:ui_js.HostReq -> ui_js.Val
+  ui_js.num (-1.0)
+
+def ct_plainText r:ui_js.HostReq -> ui_js.Val
+  edit = ui_js.raw_ref (ui_js.arg r.args 0)
+  if edit >= 0 and ui_core.alive edit
+    return ui_js.str (ui_core.peek_str edit "text")
+  ui_js.str ""
+
+def ct_pasteClean _r:ui_js.HostReq -> ui_js.Val
+  ui_js.num (-1.0)
+
+## ── Register all Almanac QObjects & Singletons ─────────────────────────────
+pub def register_almanac -> ()
+  if G_REGISTERED
+    return ()
+  G_REGISTERED = true
+  G_HOOK_STATUS = ui_core.add_hook hook_status_text
+  G_HOOK_ONBOARDED = ui_core.add_hook hook_onboarded
+  G_HOOK_BUSY = ui_core.add_hook hook_busy
+  G_HOOK_PROG_DONE = ui_core.add_hook hook_progress_done
+  G_HOOK_PROG_TOTAL = ui_core.add_hook hook_progress_total
+  G_HOOK_OPEN_URL = ui_core.add_hook hook_open_url
+  G_HOOK_OPEN_REQ = ui_core.add_hook hook_open_request
+  G_HOOK_NEW_MAIL = ui_core.add_hook hook_new_mail
+
+  ui_core.register_type "Store" "QtObject" false [
+    ui_core.prop "revision" "int" (ui_js.num 0.0),
+    ui_core.prop "startSection" "int" (ui_js.num 0.0),
+    ui_core.prop "newMail" "int" (ui_js.num 0.0),
+    ui_core.prop "showRequests" "int" (ui_js.num 0.0),
+    ui_core.prop "progressDone" "int" (ui_js.num 0.0),
+    ui_core.prop "progressTotal" "int" (ui_js.num 0.0),
+    ui_core.prop "undoId" "int" (ui_js.num 0.0),
+    ui_core.prop "serverSearching" "bool" (ui_js.bool false),
+    ui_core.prop "onboarded" "bool" (ui_js.bool false),
+    ui_core.prop "busy" "bool" (ui_js.bool false),
+    ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "accountsService" "bool" (ui_js.bool false),
+    ui_core.prop "screenshotPath" "string" (ui_js.str ""),
+    ui_core.prop "theme" "string" (ui_js.str ""),
+    ui_core.prop "startPanel" "string" (ui_js.str ""),
+    ui_core.prop "openUrl" "string" (ui_js.str ""),
+    ui_core.prop "mailUndoText" "string" (ui_js.str ""),
+    ui_core.prop "windowJson" "string" (ui_js.str ""),
+    ui_core.prop "pageJson" "string" (ui_js.str ""),
+    ui_core.prop "mailCheckDone" "string" (ui_js.str ""),
+    ui_core.prop "listJson" "string" (ui_js.str ""),
+    ui_core.prop "imageStatsJson" "string" (ui_js.str ""),
+    ui_core.prop "junkJson" "string" (ui_js.str ""),
+    ui_core.prop "junkSuspectsJson" "string" (ui_js.str ""),
+    ui_core.prop "signingIn" "string" (ui_js.str ""),
+    ui_core.prop "registering" "string" (ui_js.str ""),
+    ui_core.prop "googleProject" "string" (ui_js.str ""),
+    ui_core.prop "attachmentsReady" "string" (ui_js.str ""),
+    ui_core.prop "statusText" "string" (ui_js.str ""),
+    ui_core.prop "openRequest" "string" (ui_js.str ""),
+    ui_core.prop "discovered" "string" (ui_js.str ""),
+    ui_core.prop "spelling" "string" (ui_js.str ""),
+    ui_core.prop "alertsJson" "string" (ui_js.str ""),
+    ui_core.prop "signatureJson" "string" (ui_js.str ""),
+    ui_core.prop "decryptedJson" "string" (ui_js.str ""),
+    ui_core.prop "pgpStatusJson" "string" (ui_js.str ""),
+    ui_core.prop "cloudUploadsJson" "string" (ui_js.str ""),
+    ui_core.prop "accountsFallback" "string" (ui_js.str ""),
+    ui_core.prop "accountsGone" "string" (ui_js.str "")
+  ]
+  ui_core.type_init "Store" init_store
+  ui_core.native_method "Store" "mailSidebar" st_mailSidebar
+  ui_core.native_method "Store" "messages" st_messages
+  ui_core.native_method "Store" "thread" st_thread
+  ui_core.native_method "Store" "mailFolders" st_mailFolders
+  ui_core.native_method "Store" "moveToFolder" st_moveToFolder
+  ui_core.native_method "Store" "markAllRead" st_markAllRead
+  ui_core.native_method "Store" "refreshAll" st_refreshAll
+  ui_core.native_method "Store" "checkMail" st_checkMail
+  ui_core.native_method "Store" "loadOlder" st_loadOlder
+  ui_core.native_method "Store" "searchOnServer" st_searchOnServer
+  ui_core.native_method "Store" "searchServerQuietly" st_searchServerQuietly
+  ui_core.native_method "Store" "isServerMailbox" st_isServerMailbox
+  ui_core.native_method "Store" "canArchive" st_canArchive
+  ui_core.native_method "Store" "searchMarks" st_searchMarks
+  ui_core.native_method "Store" "attachmentPreviews" st_attachmentPreviews
+  ui_core.native_method "Store" "setPdfOpen" st_setPdfOpen
+  ui_core.native_method "Store" "arg" st_arg
+  ui_core.native_method "Store" "message" st_message
+  ui_core.native_method "Store" "setRead" st_setRead
+  ui_core.native_method "Store" "toggleFlag" st_toggleFlag
+  ui_core.native_method "Store" "setFlagColor" st_setFlagColor
+  ui_core.native_method "Store" "moveTo" st_moveTo
+  ui_core.native_method "Store" "moveMany" st_moveMany
+  ui_core.native_method "Store" "deleteMessage" st_deleteMessage
+  ui_core.native_method "Store" "deleteMessages" st_deleteMessages
+  ui_core.native_method "Store" "sendMessage" st_sendMessage
+  ui_core.native_method "Store" "saveDraft" st_saveDraft
+  ui_core.native_method "Store" "emailSuggestions" st_emailSuggestions
+  ui_core.native_method "Store" "calendars" st_calendars
+  ui_core.native_method "Store" "setCalendarVisible" st_setCalendarVisible
+  ui_core.native_method "Store" "events" st_events
+  ui_core.native_method "Store" "saveEvent" st_saveEvent
+  ui_core.native_method "Store" "deleteEvent" st_deleteEvent
+  ui_core.native_method "Store" "searchEvents" st_searchEvents
+  ui_core.native_method "Store" "addCalendar" st_addCalendar
+  ui_core.native_method "Store" "updateCalendar" st_updateCalendar
+  ui_core.native_method "Store" "deleteCalendar" st_deleteCalendar
+  ui_core.native_method "Store" "exportVcards" st_exportVcards
+  ui_core.native_method "Store" "cardFile" st_cardFile
+  ui_core.native_method "Store" "importVcards" st_importVcards
+  ui_core.native_method "Store" "chooseTheme" st_chooseTheme
+  ui_core.native_method "Store" "contactGroups" st_contactGroups
+  ui_core.native_method "Store" "contacts" st_contacts
+  ui_core.native_method "Store" "contact" st_contact
+  ui_core.native_method "Store" "saveContact" st_saveContact
+  ui_core.native_method "Store" "deleteContact" st_deleteContact
+  ui_core.native_method "Store" "addGroup" st_addGroup
+  ui_core.native_method "Store" "sources" st_sources
+  ui_core.native_method "Store" "importSource" st_importSource
+  ui_core.native_method "Store" "setAutoImport" st_setAutoImport
+  ui_core.native_method "Store" "resetSampleData" st_resetSampleData
+  ui_core.native_method "Store" "liveAccounts" st_liveAccounts
+  ui_core.native_method "Store" "signedOutAccounts" st_signedOutAccounts
+  ui_core.native_method "Store" "accountPreset" st_accountPreset
+  ui_core.native_method "Store" "mailProviders" st_mailProviders
+  ui_core.native_method "Store" "checkSpelling" st_checkSpelling
+  ui_core.native_method "Store" "learnSpelling" st_learnSpelling
+  ui_core.native_method "Store" "bridgeRunning" st_bridgeRunning
+  ui_core.native_method "Store" "discoverAccount" st_discoverAccount
+  ui_core.native_method "Store" "saveLiveAccount" st_saveLiveAccount
+  ui_core.native_method "Store" "removeLiveAccount" st_removeLiveAccount
+  ui_core.native_method "Store" "openAccounts" st_openAccounts
+  ui_core.native_method "Store" "signInAgain" st_signInAgain
+  ui_core.native_method "Store" "forgetGoneAccount" st_forgetGoneAccount
+  ui_core.native_method "Store" "senders" st_senders
+  ui_core.native_method "Store" "messageAccount" st_messageAccount
+  ui_core.native_method "Store" "nestListItem" st_nestListItem
+  ui_core.native_method "Store" "splitQuote" st_splitQuote
+  ui_core.native_method "Store" "changeQuote" st_changeQuote
+  ui_core.native_method "Store" "adaptColours" st_adaptColours
+  ui_core.native_method "Store" "restoreColours" st_restoreColours
+  ui_core.native_method "Store" "codeBlockHtml" st_codeBlockHtml
+  ui_core.native_method "Store" "refreshCodeBlocks" st_refreshCodeBlocks
+  ui_core.native_method "Store" "codeLanguages" st_codeLanguages
+  ui_core.native_method "Store" "codeBlocksForEditing" st_codeBlocksForEditing
+  ui_core.native_method "Store" "markdownHtml" st_markdownHtml
+  ui_core.native_method "Store" "flush" st_flush
+  ui_core.native_method "Store" "desktopName" st_desktopName
+  ui_core.native_method "Store" "messagePage" st_messagePage
+  ui_core.native_method "Store" "requestPage" st_requestPage
+  ui_core.native_method "Store" "pageFile" st_pageFile
+  ui_core.native_method "Store" "rowsBefore" st_rowsBefore
+  ui_core.native_method "Store" "canWindow" st_canWindow
+  ui_core.native_method "Store" "buildConversations" st_buildConversations
+  ui_core.native_method "Store" "requestWindow" st_requestWindow
+  ui_core.native_method "Store" "requestPosition" st_requestPosition
+  ui_core.native_method "Store" "listPosition" st_listPosition
+  ui_core.native_method "Store" "placeWindow" st_placeWindow
+  ui_core.native_method "Store" "bringForward" st_bringForward
+  ui_core.native_method "Store" "startupMark" st_startupMark
+  ui_core.native_method "Store" "iconUrl" st_iconUrl
+  ui_core.native_method "Store" "timeZones" st_timeZones
+  ui_core.native_method "Store" "moveEvent" st_moveEvent
+  ui_core.native_method "Store" "tick" st_tick
+  ui_core.native_method "Store" "undoSend" st_undoSend
+  ui_core.native_method "Store" "undoMail" st_undoMail
+  ui_core.native_method "Store" "outbox" st_outbox
+  ui_core.native_method "Store" "cancelOutbox" st_cancelOutbox
+  ui_core.native_method "Store" "toggleVip" st_toggleVip
+  ui_core.native_method "Store" "toggleBlocked" st_toggleBlocked
+  ui_core.native_method "Store" "toggleMute" st_toggleMute
+  ui_core.native_method "Store" "remindMe" st_remindMe
+  ui_core.native_method "Store" "rules" st_rules
+  ui_core.native_method "Store" "saveRule" st_saveRule
+  ui_core.native_method "Store" "deleteRule" st_deleteRule
+  ui_core.native_method "Store" "applyRulesNow" st_applyRulesNow
+  ui_core.native_method "Store" "smartMailbox" st_smartMailbox
+  ui_core.native_method "Store" "saveSmartMailbox" st_saveSmartMailbox
+  ui_core.native_method "Store" "deleteSmartMailbox" st_deleteSmartMailbox
+  ui_core.native_method "Store" "signature" st_signature
+  ui_core.native_method "Store" "setSignature" st_setSignature
+  ui_core.native_method "Store" "openAttachment" st_openAttachment
+  ui_core.native_method "Store" "saveAttachmentAs" st_saveAttachmentAs
+  ui_core.native_method "Store" "downloadsFolder" st_downloadsFolder
+  ui_core.native_method "Store" "attachmentUrl" st_attachmentUrl
+  ui_core.native_method "Store" "printAttachment" st_printAttachment
+  ui_core.native_method "Store" "inviteInfo" st_inviteInfo
+  ui_core.native_method "Store" "respondInvite" st_respondInvite
+  ui_core.native_method "Store" "saveSmartGroup" st_saveSmartGroup
+  ui_core.native_method "Store" "deleteSmartGroup" st_deleteSmartGroup
+  ui_core.native_method "Store" "deleteGroup" st_deleteGroup
+  ui_core.native_method "Store" "renameGroup" st_renameGroup
+  ui_core.native_method "Store" "duplicates" st_duplicates
+  ui_core.native_method "Store" "mergeContacts" st_mergeContacts
+  ui_core.native_method "Store" "setMyCard" st_setMyCard
+  ui_core.native_method "Store" "setContactPhoto" st_setContactPhoto
+  ui_core.native_method "Store" "printHtml" st_printHtml
+  ui_core.native_method "Store" "exportPdf" st_exportPdf
+  ui_core.native_method "Store" "finishSetup" st_finishSetup
+  ui_core.native_method "Store" "checkSignature" st_checkSignature
+  ui_core.native_method "Store" "pgpReady" st_pgpReady
+  ui_core.native_method "Store" "pgpKeys" st_pgpKeys
+  ui_core.native_method "Store" "pgpCreateKey" st_pgpCreateKey
+  ui_core.native_method "Store" "pgpUnlock" st_pgpUnlock
+  ui_core.native_method "Store" "junkCheck" st_junkCheck
+  ui_core.native_method "Store" "notJunk" st_notJunk
+  ui_core.native_method "Store" "teachJunk" st_teachJunk
+  ui_core.native_method "Store" "imageStats" st_imageStats
+  ui_core.native_method "Store" "listInfo" st_listInfo
+  ui_core.native_method "Store" "unsubscribe" st_unsubscribe
+  ui_core.native_method "Store" "inboxIdsFrom" st_inboxIdsFrom
+  ui_core.native_method "Store" "smimeCerts" st_smimeCerts
+  ui_core.native_method "Store" "smimeImport" st_smimeImport
+  ui_core.native_method "Store" "smimeRemove" st_smimeRemove
+  ui_core.native_method "Store" "pgpSignReady" st_pgpSignReady
+  ui_core.native_method "Store" "fileSize" st_fileSize
+  ui_core.native_method "Store" "cloudOffer" st_cloudOffer
+  ui_core.native_method "Store" "cloudStores" st_cloudStores
+  ui_core.native_method "Store" "cloudConnect" st_cloudConnect
+  ui_core.native_method "Store" "cloudDisconnect" st_cloudDisconnect
+  ui_core.native_method "Store" "cloudUpload" st_cloudUpload
+  ui_core.native_method "Store" "pgpImportKeys" st_pgpImportKeys
+  ui_core.native_method "Store" "pgpPublishKey" st_pgpPublishKey
+  ui_core.native_method "Store" "pgpLookUp" st_pgpLookUp
+  ui_core.native_method "Store" "testAlert" st_testAlert
+  ui_core.native_method "Store" "testMailNotification" st_testMailNotification
+  ui_core.native_method "Store" "useSampleData" st_useSampleData
+  ui_core.native_method "Store" "clearSampleData" st_clearSampleData
+  ui_core.native_method "Store" "settings" st_settings
+  ui_core.native_method "Store" "setSetting" st_setSetting
+  ui_core.native_method "Store" "dismissAlert" st_dismissAlert
+  ui_core.native_method "Store" "addSubscription" st_addSubscription
+  ui_core.native_method "Store" "syncSubscriptions" st_syncSubscriptions
+  ui_core.native_method "Store" "fetchAttachments" st_fetchAttachments
+  ui_core.native_method "Store" "fetchSendAgain" st_fetchSendAgain
+  ui_core.native_method "Store" "blockedAndVips" st_blockedAndVips
+  ui_core.native_method "Store" "signInProviders" st_signInProviders
+  ui_core.native_method "Store" "signInSetup" st_signInSetup
+  ui_core.native_method "Store" "saveOauthClient" st_saveOauthClient
+  ui_core.native_method "Store" "submitSignInCode" st_submitSignInCode
+  ui_core.native_method "Store" "cancelSignIn" st_cancelSignIn
+  ui_core.native_method "Store" "setupTools" st_setupTools
+  ui_core.native_method "Store" "autoRegister" st_autoRegister
+  ui_core.native_method "Store" "browserName" st_browserName
+  ui_core.native_method "Store" "setUpInBrowser" st_setUpInBrowser
+  ui_core.native_method "Store" "aiPrompt" st_aiPrompt
+  ui_core.native_method "Store" "usePastedRegistration" st_usePastedRegistration
+  ui_core.native_method "Store" "readTextFile" st_readTextFile
+  ui_core.native_method "Store" "signInWith" st_signInWith
+  ui_core.native_method "Store" "saveWindow" st_saveWindow
+  ui_core.native_method "Store" "deleteEventOccurrence" st_deleteEventOccurrence
+  ui_core.native_method "Store" "decryptMessage" st_decryptMessage
+
+  ui_core.register_type "RowCount" "QtObject" false [
+    ui_core.prop "count" "int" (ui_js.num 0.0)
+  ]
+  ui_core.type_init "RowCount" init_rowcount
+  ui_core.native_method "RowCount" "count" rc_count
+  ui_core.native_method "RowCount" "setCount" rc_setCount
+  ui_core.native_method "RowCount" "insertAt" rc_insertAt
+  ui_core.native_method "RowCount" "removeAt" rc_removeAt
+
+  ui_core.register_type "CraftText" "QtObject" false []
+  ui_core.native_method "CraftText" "newParagraph" ct_newParagraph
+  ui_core.native_method "CraftText" "plainText" ct_plainText
+  ui_core.native_method "CraftText" "pasteClean" ct_pasteClean
+  ct_obj = ui_core.create "CraftText" (ui_core.root_ctx ()) -1
+  ui_core.register_singleton "CraftText" ct_obj

@@ -1,0 +1,438 @@
+## Auto-ported from unsubscribe.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import regex
+import http_client
+import libc
+import net
+from net import TcpListener, TcpStream
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+## What a message's headers say about leaving its list.
+@derive(Debug, Default, Eq, Json)
+pub struct ListInfo
+  ## The list's name (List-Id's description, else its id, else the sender).
+  list: String
+  ## The list's id (List-Id), or the sender's address: what's remembered as
+  ## unsubscribed.
+  key: String
+  ## One click: an https address to POST "List-Unsubscribe=One-Click" to.
+  one_click: Option[String]
+  ## An address to email to leave (mailto:…).
+  mailto: Option[String]
+  ## A web page to leave on.
+  https: Option[String]
+
+impl ListInfo
+  pub def default -> ListInfo
+    ListInfo
+      list: ""
+      key: ""
+      one_click: None
+      mailto: None
+      https: None
+  pub def default_val -> ListInfo = ListInfo.default
+
+impl ListInfo
+  pub def can_unsubscribe self -> bool
+    (self.one_click.is_some or self.mailto.is_some) or self.https.is_some
+
+
+## A header's value (unfolded), by name.
+pub def r_header headers:String name:String -> Option[String]
+  mut out: Option[String] = None
+  for line in str_lines headers
+    if line.is_empty
+      break
+    if (line.starts_with " ") or (line.starts_with "\t")
+      if let Some(prev) = out
+        out = Some "${prev} ${line.trim}"
+      continue
+    if out.is_some
+      break
+    _so1 = line
+    _dlm2 = ":"
+    _soi3 = str_index_of _so1 _dlm2
+    _ifl4 = if _soi3 >= 0 then Some (_so1[0:_soi3], _so1[(_soi3 + _dlm2.length):]) else None
+    if (_ifl4.is_some)
+      mut k = ((_ifl4.unwrap)).0
+      mut v = ((_ifl4.unwrap)).1
+      if k.trim.eq_ignore_ascii_case name
+        out = Some v.trim
+  out
+
+def _find_hdr_end raw:Array[u8] -> i64
+  mut i: i64 = 0
+  n = raw.length
+  while i + 3 < n
+    if (raw[i] as i64) == 13 and (raw[i + 1] as i64) == 10 and (raw[i + 2] as i64) == 13 and (raw[i + 3] as i64) == 10
+      return i
+    i += 1
+  i = 0
+  while i + 1 < n
+    if (raw[i] as i64) == 10 and (raw[i + 1] as i64) == 10
+      return i
+    i += 1
+  n
+
+def _floor_utf8 s:String idx:i64 -> i64
+  if idx <= 0
+    return 0
+  mut p = if idx >= s.length then s.length else idx
+  while p > 0 and p < s.length and ((str_byte_at s p) & 192) == 128
+    p -= 1
+  p
+
+## The list's header lines from a message's headers (unfolded, CRLF ended),
+## to keep: "" when it isn't from a list.
+pub def list_headers raw:Array[u8] -> String
+  r_end = _find_hdr_end raw
+  mut text = (libc.bytes_to_string raw[:r_end]).replace "\r\n" "\n"
+  if (r_header text "List-Unsubscribe").is_none
+    return ""
+  mut out = ""
+  for name in ["List-Id", "List-Unsubscribe", "List-Unsubscribe-Post"]
+    if let Some(_ifb6) = r_header text name
+      mut v = _ifb6
+      out += "$name: $v\r\n"
+  out
+
+## Reads a message's headers (the start of its source: up to the first
+## blank line). None when it isn't from a list one can leave.
+pub def parse raw:Array[u8] from_email:String -> Option[ListInfo]
+  r_end = _find_hdr_end raw
+  mut text = (libc.bytes_to_string raw[:r_end]).replace "\r\n" "\n"
+  mut unsub = (r_header text "List-Unsubscribe")?
+  mut post = (r_header text "List-Unsubscribe-Post") ?? ""
+  mut info = ListInfo.default_val
+  for part in unsub.split ","
+    mut p = (_ben_trim_end_matches (_ben_trim_start_matches part.trim "<") ">").trim
+    mut lower = p.to_lower
+    if (lower.starts_with "mailto:") and info.mailto.is_none
+      info.mailto = Some p
+    elif (lower.starts_with "https://") and info.https.is_none
+      info.https = Some p
+  if (post.to_lower.replace " " "").contains "list-unsubscribe=one-click"
+    info.one_click = info.https
+  if not info.can_unsubscribe
+    return None
+  mut list_id = (r_header text "List-Id") ?? ""
+  _mv13 = do
+    _rfi8 = str_rfind list_id ">"
+    _ms9 = (list_id.find "<", if _rfi8 >= 0 then Some _rfi8 else None)
+    mut _mf10 = false
+    mut _mres11: Option[(String, String)] = None
+    if not _mf10
+      if ((_ms9.0.is_some) and (_ms9.1.is_some))
+        mut a = (_ms9.0.unwrap)
+        mut b = (_ms9.1.unwrap)
+        if (b > a)
+          _mf10 = true
+          _ts12 = _ben_trim_end_matches (_ben_trim_start_matches list_id[:a].trim "\"") "\""
+          _mres11 = Some (("$_ts12", list_id[a + 1:b].trim.to_lower))
+    if not _mf10
+      _mf10 = true
+      _mres11 = Some (("", list_id.trim.to_lower))
+    _mres11.unwrap
+  mut (name, id) = _mv13
+  info.key = if (id.is_empty) == true then from_email.trim.to_lower else id
+  _ifv14 = do
+    if not name.is_empty
+      name
+    elif not id.is_empty
+      id
+    else
+      from_email
+  info.list = _ifv14
+  Some info
+
+## The message's own unsubscribe link, for mail that leaves out the
+## List-Unsubscribe header (Steam, for one, puts its "Unsubscribe" only in
+## the text): a link reading "unsubscribe" or "opt out", or one whose address
+## says so, else a "click here" just after the word. The last one wins (it's
+## in the footer). Only web pages, which are opened, never visited by us.
+pub def body_link html:String text:String -> Option[String]
+  mut A: Option[regex.Regex] = None
+  mut TAG: Option[regex.Regex] = None
+  mut URL: Option[regex.Regex] = None
+  mut a = A ?? (regex.Regex.new "(?is)<a\\s[^>]*?href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))[^>]*>(.*?)</a\\s*>").unwrap
+  mut tag = TAG ?? (regex.Regex.new r"(?s)<[^>]*>").unwrap
+  mut url = URL ?? (regex.Regex.new "(?i)https?://[^\\s<>\"')\\]]+").unwrap
+  mut found: Option[String] = None
+  mut last_end = 0
+  for c in a.captures_iter html
+    mut whole = (c.get 0).unwrap
+    href_o = ((c.get 1).or_else (fn () = (c.get 2))).or_else (fn () = (c.get 3))
+    mut href = if href_o.is_some then href_o.unwrap.text else ""
+    mut label_raw = if (c.get 4).is_some then (c.get 4).unwrap.text else ""
+    mut s_lbl = tag.replace_all label_raw " "
+    s_lbl = ((s_lbl.replace "&nbsp;" " ").replace "&#160;" " ").to_lower
+    mut label = ((s_lbl.split " ").filter (fn (w:String) = not w.is_empty)).join " "
+    mut h = (href.trim.replace "&amp;" "&").replace "&#38;" "&"
+    mut hl = h.to_lower
+    if not ((hl.starts_with "https://") or (hl.starts_with "http://"))
+      last_end = whole.r_end
+      continue
+    start_w = _floor_utf8 html (if whole.start > 400 then whole.start - 400 else 0)
+    b_start = if last_end > start_w then last_end else start_w
+    mut s_bef = tag.replace_all html[b_start:whole.start] " "
+    s_bef = ((s_bef.replace "&nbsp;" " ").replace "&#160;" " ").to_lower
+    mut before = ((s_bef.split " ").filter (fn (w:String) = not w.is_empty)).join " "
+    b_chars = _ben_utf8_chars before
+    mut tail = if b_chars.length > 80 then (b_chars[(b_chars.length - 80):].join "") else before
+    mut here = (label == "here") or (label == "click here") or (label == "this link") or (label == "here.") or (label == "click here.")
+    lbl_c = (label.replace "-" " ").replace "_" " "
+    h_parts = h.to_lower.split "?"
+    h_pre = h_parts[0]
+    h_c = (h_pre.replace "-" " ").replace "_" " "
+    t_c = (tail.replace "-" " ").replace "_" " "
+    has_kw = fn (x:String) = (x.contains "unsubscribe") or (x.contains "opt out") or (x.contains "optout")
+    if (has_kw lbl_c) or (has_kw h_c) or (here and (has_kw t_c))
+      found = Some h
+    last_end = whole.r_end
+  if found.is_some
+    return found
+  for m in url.find_iter text
+    mut u = _ben_trim_end_matches (_ben_trim_end_matches (_ben_trim_end_matches m.text ".") ",") ";"
+    n_start = _floor_utf8 text (if m.start > 120 then m.start - 120 else 0)
+    mut near = text[n_start:m.start].to_lower
+    u_parts = u.to_lower.split "?"
+    u_pre = u_parts[0]
+    u_c = (u_pre.replace "-" " ").replace "_" " "
+    n_c = (near.replace "-" " ").replace "_" " "
+    if (u_c.contains "unsubscribe") or (u_c.contains "opt out") or (u_c.contains "optout") or (n_c.contains "unsubscribe") or (n_c.contains "opt out") or (n_c.contains "optout")
+      found = Some u
+  found
+
+## A message's list from its own unsubscribe link (no List-Unsubscribe
+## header): the sender is what's remembered as unsubscribed.
+pub def from_body html:String text:String from_name:String from_email:String -> Option[ListInfo]
+  mut link = (body_link html text)?
+  mut email = from_email.trim.to_lower
+  Some (ListInfo { list: if (from_name.trim.is_empty) == true then from_email else from_name.trim, key: email, one_click: None, mailto: None, https: Some link })
+
+## RFC 8058: POSTs "List-Unsubscribe=One-Click" to the list's https address
+## (no cookies, no following the person's browser session).
+def _one_click_post url:String -> Result[(), String]
+  mut opts = http_client.default_options 30000
+  opts.follow_redirects = false
+  opts.user_agent = "Almanac"
+  hdrs = ["Content-Type: application/x-www-form-urlencoded", "User-Agent: Almanac"]
+  res = http_client.request_bytes "POST" url "List-Unsubscribe=One-Click".bytes hdrs opts
+  if not res.error.is_empty
+    return Err "Couldn't reach the list: ${res.error}"
+  if res.status >= 200 and res.status < 400
+    Ok ()
+  else
+    Err "The list answered HTTP ${res.status}"
+
+pub def one_click url:String -> Result[(), String]
+  if not (url.to_lower.starts_with "https://")
+    return Err "The list's unsubscribe address isn't a secure (https) one"
+  _one_click_post url
+
+## A mailto: address taken apart: (to, subject, body).
+pub def parse_mailto mailto:String -> (String, String, String)
+  mut rest = _ben_trim_start_matches (_ben_trim_start_matches mailto "mailto:") "MAILTO:"
+  _so38 = rest
+  _dlm39 = "?"
+  _soi40 = str_index_of _so38 _dlm39
+  mut (to, query) = (if _soi40 >= 0 then Some (_so38[0:_soi40], _so38[(_soi40 + _dlm39.length):]) else None) ?? (rest, "")
+  mut subject = ""
+  mut body = ""
+  for kv in query.split "&"
+    _so41 = kv
+    _dlm42 = "="
+    _soi43 = str_index_of _so41 _dlm42
+    _ifl44 = if _soi43 >= 0 then Some (_so41[0:_soi43], _so41[(_soi43 + _dlm42.length):]) else None
+    if (_ifl44.is_some)
+      mut k = ((_ifl44.unwrap)).0
+      mut v = ((_ifl44.unwrap)).1
+      mut v = decode v
+      _m45 = k.to_lower
+      match _m45
+        "subject" ->
+          subject = v
+        "body" ->
+          body = v
+        _ ->
+          ()
+  if subject.is_empty
+    subject = "unsubscribe"
+  (decode to, subject, body)
+
+def decode s:String -> String
+  mut bytes = s.bytes
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < bytes.length
+    _m46 = bytes[i]
+    mut _mf47 = false
+    if not _mf47
+      if (_m46 == 37)
+        if ((i + 2) < bytes.length)
+          _mf47 = true
+          if let Ok(_ifb48) = _ben_from_str_radix_u8 s[i + 1:i + 3] (16 as i64)
+            mut b = _ifb48
+            out.push b
+            i += 3
+            continue
+          out.push 37
+    if not _mf47
+      if (_m46 == 43)
+        _mf47 = true
+        out.push 32
+    if not _mf47
+      mut b = _m46
+      _mf47 = true
+      out.push b
+    i += 1
+  libc.bytes_to_string out
+
+@test
+def test_headers_say_how_to_leave -> ()
+  mut raw = [70, 114, 111, 109, 58, 32, 71, 97, 114, 100, 101, 110, 32, 67, 108, 117, 98, 32, 60, 110, 101, 119, 115, 64, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 62, 13, 10, 76, 105, 115, 116, 45, 73, 100, 58, 32, 34, 71, 97, 114, 100, 101, 110, 32, 67, 108, 117, 98, 32, 78, 101, 119, 115, 34, 32, 60, 110, 101, 119, 115, 46, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 62, 13, 10, 76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 58, 32, 60, 109, 97, 105, 108, 116, 111, 58, 108, 101, 97, 118, 101, 64, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 63, 115, 117, 98, 106, 101, 99, 116, 61, 82, 101, 109, 111, 118, 101, 37, 50, 48, 109, 101, 62, 44, 13, 10, 32, 60, 104, 116, 116, 112, 115, 58, 47, 47, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 47, 117, 47, 97, 98, 99, 49, 50, 51, 62, 13, 10, 76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 45, 80, 111, 115, 116, 58, 32, 76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 61, 79, 110, 101, 45, 67, 108, 105, 99, 107, 13, 10, 83, 117, 98, 106, 101, 99, 116, 58, 32, 83, 112, 114, 105, 110, 103, 13, 10, 13, 10, 76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 58, 32, 60, 104, 116, 116, 112, 115, 58, 47, 47, 110, 111, 116, 46, 97, 46, 104, 101, 97, 100, 101, 114, 47, 62, 13, 10]
+  mut info = (parse raw "news@garden.example").expect "a list"
+  assert_eq info.list "Garden Club News"
+  assert_eq info.key "news.garden.example"
+  assert_eq info.one_click (Some "https://garden.example/u/abc123")
+  assert_eq info.mailto (Some "mailto:leave@garden.example?subject=Remove%20me")
+  pm = parse_mailto info.mailto.unwrap
+  assert_eq pm.0 "leave@garden.example"
+  assert_eq pm.1 "Remove me"
+  assert_eq pm.2 ""
+  mut raw = [76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 58, 32, 60, 104, 116, 116, 112, 115, 58, 47, 47, 115, 104, 111, 112, 46, 101, 120, 97, 109, 112, 108, 101, 47, 117, 110, 115, 117, 98, 63, 117, 61, 49, 62, 13, 10, 13, 10]
+  mut info = (parse raw "deals@shop.example").unwrap
+  assert info.one_click.is_none
+  assert_eq info.https (Some "https://shop.example/unsub?u=1")
+  assert_eq info.key "deals@shop.example"
+  assert (parse [70, 114, 111, 109, 58, 32, 97, 64, 98, 46, 101, 120, 97, 109, 112, 108, 101, 13, 10, 83, 117, 98, 106, 101, 99, 116, 58, 32, 104, 105, 13, 10, 13, 10] "a@b.example").is_none
+  assert_eq (list_headers [70, 114, 111, 109, 58, 32, 97, 64, 98, 46, 101, 120, 97, 109, 112, 108, 101, 13, 10, 83, 117, 98, 106, 101, 99, 116, 58, 32, 104, 105, 13, 10, 13, 10]) ""
+  mut raw = [70, 114, 111, 109, 58, 32, 71, 97, 114, 100, 101, 110, 32, 67, 108, 117, 98, 32, 60, 110, 101, 119, 115, 64, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 62, 13, 10, 76, 105, 115, 116, 45, 73, 100, 58, 32, 34, 71, 97, 114, 100, 101, 110, 32, 67, 108, 117, 98, 32, 78, 101, 119, 115, 34, 32, 60, 110, 101, 119, 115, 46, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 62, 13, 10, 76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 58, 32, 60, 109, 97, 105, 108, 116, 111, 58, 108, 101, 97, 118, 101, 64, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 63, 115, 117, 98, 106, 101, 99, 116, 61, 82, 101, 109, 111, 118, 101, 37, 50, 48, 109, 101, 62, 44, 13, 10, 32, 60, 104, 116, 116, 112, 115, 58, 47, 47, 103, 97, 114, 100, 101, 110, 46, 101, 120, 97, 109, 112, 108, 101, 47, 117, 47, 97, 98, 99, 49, 50, 51, 62, 13, 10, 76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 45, 80, 111, 115, 116, 58, 32, 76, 105, 115, 116, 45, 85, 110, 115, 117, 98, 115, 99, 114, 105, 98, 101, 61, 79, 110, 101, 45, 67, 108, 105, 99, 107, 13, 10, 83, 117, 98, 106, 101, 99, 116, 58, 32, 83, 112, 114, 105, 110, 103, 13, 10, 13, 10]
+  mut kept = list_headers raw
+  assert_eq (str_lines kept.trim_end).length 3
+  assert_eq (parse kept.bytes "news@garden.example") (parse raw "news@garden.example")
+
+test "headers_say_how_to_leave"
+  test_headers_say_how_to_leave
+
+@test
+def test_one_click_posts_the_form -> ()
+  listener = (TcpListener.bind "127.0.0.1:0").unwrap
+  addr_str = listener.local_addr.unwrap.to_string
+  mut url = "http://$addr_str/u/abc"
+  _sp53 = fn ()
+    mut stream = listener.accept.unwrap
+    mut line = ""
+    (stream.read_line line).unwrap
+    mut len = 0
+    mut cookie = false
+    while true
+      mut h = ""
+      (stream.read_line h).unwrap
+      if h.trim.is_empty
+        break
+      mut l = h.to_lower
+      if l.starts_with "content-length:"
+        len = (l[15:].trim.parse[i64]) ?? 0
+      if l.starts_with "cookie:"
+        cookie = true
+    mut body: Array[u8] = []
+    mut k: i64 = 0
+    while k < len
+      body.push (trunc_u8 0)
+      k += 1
+    (stream.read body).unwrap
+    (stream.write_all "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap
+    stream.close
+    (line, libc.bytes_to_string body, cookie)
+  mut got = spawn _sp53
+  (_one_click_post url).expect "unsubscribed"
+  mut (line, body, cookie) = got.join.unwrap
+  assert (line.starts_with "POST /u/abc ")
+  assert_eq body "List-Unsubscribe=One-Click"
+  assert (not cookie)
+
+test "one_click_posts_the_form"
+  test_one_click_posts_the_form
+
+@test
+def test_links_in_the_text -> ()
+  mut html = "<p>Hi</p><a href=\"https://store.example/app/1\">Game</a> <strong><a href=\"https://store.example/account/notificationsettings?token=ab&amp;snr=1_620\" class=\"link-u\"><span>Unsubscribe</span></a> | <a href=\"https://store.example/account/notificationsettings?token=ab\">Update My Preferences</a></strong>"
+  assert_eq (body_link html "") (Some "https://store.example/account/notificationsettings?token=ab&snr=1_620")
+  assert_eq (body_link r"<a href='https://x.example/unsubscribe/42'>Manage</a>" "") (Some "https://x.example/unsubscribe/42")
+  assert_eq (body_link "To unsubscribe from these emails, <a href=\"https://x.example/p?t=1\">click here</a>." "") (Some "https://x.example/p?t=1")
+  assert_eq (body_link "See the sale, <a href=\"https://x.example/sale\">click here</a>. <a href=\"mailto:a@x.example\">Unsubscribe</a>" "") None
+  assert_eq (body_link "" "Bye.\nUnsubscribe: https://x.example/u?id=9.\n") (Some "https://x.example/u?id=9")
+  assert_eq (body_link "" "Read more at https://x.example/news") None
+  mut info = (from_body html "" "Steam" "NoReply@steampowered.com").unwrap
+  assert_eq info.list "Steam"
+  assert_eq info.key "noreply@steampowered.com"
+  assert info.one_click.is_none
+  assert info.mailto.is_none
+  assert info.can_unsubscribe
+
+test "links_in_the_text"
+  test_links_in_the_text
+

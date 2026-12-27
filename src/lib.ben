@@ -1,0 +1,97 @@
+## Shared application helpers originally at the crate root (main.rs),
+## extracted to `lib.ben` so submodules can import `lib` without circularity.
+import fs
+import env
+import path
+import sync
+import process
+
+static mut SCREENSHOT: Option[Option[String]] = None
+static mut START_MS: Mutex[i64] = Mutex.new 0
+
+def _lib_data_dir -> Path
+  if let Some(p) = env.get "ALMANAC_TEST_DATA"
+    return Path p
+  if let Some(p) = env.get "ALMANAC_DATA_DIR"
+    return Path p
+  home = (env.get "HOME") ?? "."
+  base = (env.get "XDG_DATA_HOME") ?? "$home/.local/share"
+  (Path base).join "almanac"
+
+## Where an icon is on disk (written there by `install_icons`).
+pub def icon_path name:String -> Path
+  (_lib_data_dir.join "icons").join "$name.svg"
+
+pub def set_screenshot p:Option[String] -> ()
+  SCREENSHOT = Some p
+
+## File to save a picture of the window to, when started with `--screenshot <file.png>`.
+pub def screenshot_path -> Option[String]
+  args = os_args ()
+  mut i: i64 = 0
+  while i + 1 < args.length
+    if args[i] == "--screenshot"
+      return Some args[i + 1]
+    i += 1
+  if let Some(outer) = SCREENSHOT
+    return outer
+  if let Some(ep) = env.get "BENUI_SCREENSHOT"
+    if not ep.is_empty
+      return Some ep
+  None
+
+## Which app to open first: `--open mail|calendar|contacts`.
+pub def start_section -> i32
+  if let Some(v) = arg_value "--open"
+    match v
+      "calendar" -> return 1
+      "contacts" -> return 2
+      _ -> return 0
+  0
+
+## The word after a command-line option, e.g. `--show accounts`.
+pub def arg_value name:String -> Option[String]
+  args = os_args ()
+  mut i: i64 = 0
+  while i + 1 < args.length
+    if args[i] == name
+      return Some args[i + 1]
+    i += 1
+  None
+
+## `--theme light|dark|system` overrides the saved appearance for this run.
+pub def theme_arg -> Option[String]
+  if let Some(t) = arg_value "--theme"
+    if t == "light" or t == "dark" or t == "system"
+      return Some t
+  None
+
+## ALMANAC_OFFLINE set: no mail checks and nothing sent (for timing or
+## checking a copy of real data without touching the accounts).
+pub def offline -> bool
+  (env.get "ALMANAC_OFFLINE").is_some
+
+## How long starting took so far, written out when ALMANAC_TIMING is set.
+pub def startup_mark what:String -> ()
+  if (env.get "ALMANAC_TIMING").is_some
+    mut start = START_MS.get
+    now = os_monotonic_ms ()
+    if start == 0
+      START_MS.set now
+      start = now
+    eprint "almanac start: ${now - start} ms  $what"
+
+## Notes calls that take long (over 50 ms) when ALMANAC_TIMING is set.
+pub struct Timed
+  what: String
+  started_ms: i64
+
+impl Timed
+  pub def new what:String -> Timed
+    Timed { what: what, started_ms: os_monotonic_ms () }
+
+  pub def finish self -> ()
+    took = (os_monotonic_ms ()) - self.started_ms
+    limit = ((env.get "ALMANAC_TIMING").and_then (fn (v:String) = v.to_i64)) ?? 50
+    if (took > limit and (env.get "ALMANAC_TIMING").is_some) or took > 1000
+      eprint "almanac slow: $took ms  ${self.what}"

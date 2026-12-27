@@ -1,0 +1,1198 @@
+## Auto-ported from ics.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import fs
+import datetime
+import tz
+import data_types as data
+from datetime import Duration
+from datetime import NaiveDate
+from datetime import NaiveDateTime
+from datetime import Weekday
+import encoding
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def weekday s:String -> Option[Weekday]
+  _mv1 = do
+    _m0 = s.to_upper
+    match _m0
+      "MO" -> Weekday.Mon
+      "TU" -> Weekday.Tue
+      "WE" -> Weekday.Wed
+      "TH" -> Weekday.Thu
+      "FR" -> Weekday.Fri
+      "SA" -> Weekday.Sat
+      "SU" -> Weekday.Sun
+      _ -> return None
+  Some _mv1
+
+## "2TU" → (2, Tue); "-1FR" → (-1, Fri); "MO" → (0, Mon)
+def byday_item s_in:String -> Option[(i64, Weekday)]
+  s = s_in.trim
+  mut split: i64 = -1
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+      split = i
+      break
+    i += 1
+  if split < 0
+    return None
+  mut n: i64 = 0
+  if split > 0
+    n = s[:split].to_i64?
+  wd = (weekday s[split:])?
+  Some (n, wd)
+
+def _pad2 n:i64 -> String
+  if n < 10 then "0$n" else "$n"
+
+def _pad4 n:i64 -> String
+  mut s = "$n"
+  while s.length < 4
+    s = "0$s"
+  s
+
+def _fmt_ndt_compact t:NaiveDateTime -> String
+  d = t.date
+  tm = t.time
+  "${_pad4 d.year}${_pad2 d.month}${_pad2 d.day}T${_pad2 tm.hour}${_pad2 tm.minute}${_pad2 tm.second}"
+
+def _fmt_ndt_date t:NaiveDateTime -> String
+  d = t.date
+  "${_pad4 d.year}${_pad2 d.month}${_pad2 d.day}"
+
+def _fmt_now_utc_compact -> String
+  u = datetime.Utc.now
+  d = u.date
+  t = u.time
+  "${_pad4 d.year}${_pad2 d.month}${_pad2 d.day}T${_pad2 t.hour}${_pad2 t.minute}${_pad2 t.second}Z"
+
+def _split_once s:String sep:String -> (String, String)
+  if let Some(i) = s.find sep
+    return (s[:i], s[i + sep.length:])
+  (s, "")
+
+def _floor_div_i64 a:i64 b:i64 -> i64
+  q = a / b
+  r = a % b
+  if r != 0 and ((r < 0) != (b < 0))
+    return q - 1
+  q
+
+def days_in_month y:i64 m:i64 -> i64
+  mut next = if m == 12 then (datetime.NaiveDate.from_ymd_opt (y + 1) 1 1) else (datetime.NaiveDate.from_ymd_opt y (m + 1) 1)
+  (next.map (fn (d:NaiveDate) = (d.add_days -1).day)) ?? 28
+
+## Days of month (y, m) matching BYDAY items like "2TU", "-1FR", "MO".
+def month_bydays y:i64 m:i64 items:Array[(i64, Weekday)] -> Array[i64]
+  mut dim = days_in_month y m
+  mut out: Array[i64] = []
+  for item in items
+    n = item.0
+    wd = item.1
+    mut matching: Array[i64] = []
+    mut d: i64 = 1
+    while d <= dim
+      if let Some(dt) = datetime.NaiveDate.from_ymd_opt y m d
+        if dt.weekday == wd
+          matching.push d
+      d += 1
+    if n == 0
+      out.extend matching
+    elif n > 0
+      idx = n - 1
+      if idx >= 0 and idx < matching.length
+        out.push matching[idx]
+    else
+      idx = matching.length + n
+      if idx >= 0 and idx < matching.length
+        out.push matching[idx]
+  out
+
+def apply_setpos days_in:Array[i64] setpos:Array[i64] -> Array[i64]
+  mut days: Array[i64] = []
+  for d in days_in
+    days.push d
+  days.sort
+  days.dedup
+  if setpos.is_empty
+    return days
+  mut out: Array[i64] = []
+  for p in setpos
+    mut idx = if p > 0 then (p - 1) else (days.length + p)
+    if idx >= 0 and idx < days.length
+      out.push days[idx]
+  out.sort
+  out
+
+@derive(Default)
+struct Rule
+  freq: String
+  interval: i64
+  count: Option[i64]
+  until: Option[NaiveDateTime]
+  byday: Array[(i64, Weekday)]
+  bymonthday: Array[i64]
+  bymonth: Array[i64]
+  bysetpos: Array[i64]
+
+impl Rule
+  pub def default -> Rule
+    Rule
+      freq: ""
+      interval: 1
+      count: None
+      until: None
+      byday: []
+      bymonthday: []
+      bymonth: []
+      bysetpos: []
+  pub def default_val -> Rule = Rule.default
+
+def parse_rule rrule:String zone:String -> Rule
+  mut r = Rule.default
+  for part in rrule.split ";"
+    kv = _split_once part "="
+    k = kv.0.trim.to_upper
+    v = kv.1.trim
+    match k
+      "FREQ" ->
+        r.freq = v.to_upper
+      "INTERVAL" ->
+        iv = v.to_i64 ?? 1
+        r.interval = if iv > 1 then iv else 1
+      "COUNT" ->
+        r.count = v.to_i64
+      "UNTIL" ->
+        if let Some(t) = parse_ical_time v None
+          mut wall = if t.utc then (tz.utc_to_wall t.time zone) else t.time
+          r.until = Some (if t.date_only then ((wall.add_duration (datetime.Duration.days 1)).sub_duration (datetime.Duration.seconds 1)) else wall)
+      "BYDAY" ->
+        mut bd: Array[(i64, Weekday)] = []
+        for x in v.split ","
+          if let Some(item) = byday_item x
+            bd.push item
+        r.byday = bd
+      "BYMONTHDAY" ->
+        mut bmd: Array[i64] = []
+        for x in v.split ","
+          if let Some(n) = x.trim.to_i64
+            bmd.push n
+        r.bymonthday = bmd
+      "BYMONTH" ->
+        mut bm: Array[i64] = []
+        for x in v.split ","
+          if let Some(n) = x.trim.to_i64
+            bm.push n
+        r.bymonth = bm
+      "BYSETPOS" ->
+        mut bsp: Array[i64] = []
+        for x in v.split ","
+          if let Some(n) = x.trim.to_i64
+            bsp.push n
+        r.bysetpos = bsp
+      _ ->
+        ()
+  r
+
+def _month_days r:Rule start_day:i64 y:i64 m:i64 -> Array[i64]
+  dim = days_in_month y m
+  mut days: Array[i64] = []
+  if not r.byday.is_empty
+    days = month_bydays y m r.byday
+    if not r.bymonthday.is_empty
+      mut filtered: Array[i64] = []
+      for d in days
+        mut ok = false
+        for md in r.bymonthday
+          target = if md < 0 then ((dim + md) + 1) else md
+          if target == d
+            ok = true
+        if ok
+          filtered.push d
+      days = filtered
+  elif not r.bymonthday.is_empty
+    for md in r.bymonthday
+      d = if md < 0 then ((dim + md) + 1) else md
+      if d >= 1 and d <= dim
+        days.push d
+  elif start_day <= dim
+    days.push start_day
+  apply_setpos days r.bysetpos
+
+def _push_occ t:NaiveDateTime start:NaiveDateTime r:Rule r_from:NaiveDateTime to:NaiveDateTime exdates:Array[String] inout n:i64 inout out:Array[NaiveDateTime] -> bool
+  if (t.cmp start) < 0
+    return true
+  if let Some(u) = r.until
+    if (t.cmp u) > 0
+      return false
+  if let Some(c) = r.count
+    if n >= c
+      return false
+  if (t.cmp to) >= 0
+    return false
+  n += 1
+  if (t.cmp r_from) >= 0
+    key = data.fmt_dt t
+    mut skipped = false
+    for x in exdates
+      if x == key
+        skipped = true
+        break
+    if not skipped
+      out.push t
+  true
+
+## Start times (wall times in the event's zone) of an event that begins at
+## `start` and repeats by `rrule`, at or after `from` and before `to`.
+## `exdates` are skipped occurrences ("YYYY-MM-DDTHH:MM" wall times).
+pub def occurrences start:NaiveDateTime rrule:String r_from:NaiveDateTime to:NaiveDateTime exdates:Array[String] zone:String -> Array[NaiveDateTime]
+  if rrule.trim.is_empty
+    skey = data.fmt_dt start
+    for x in exdates
+      if x == skey
+        return []
+    return [start]
+  r = parse_rule rrule zone
+  time = start.time
+  mut out: Array[NaiveDateTime] = []
+  mut n: i64 = 0
+  mut guard: i64 = 0
+  match r.freq
+    "DAILY" ->
+      mut t = start
+      while guard < 40000
+        mut ok_day = r.byday.is_empty or (r.byday.any (fn (bp:(i64, Weekday)) = bp.1 == t.date.weekday))
+        mut ok_month = r.bymonth.is_empty or (r.bymonth.contains t.date.month)
+        if ok_day and ok_month
+          if not (_push_occ t start r r_from to exdates n out)
+            break
+        if (t.cmp to) >= 0
+          break
+        t = t.add_duration (datetime.Duration.days r.interval)
+        guard += 1
+    "WEEKLY" ->
+      mut days: Array[Weekday] = if r.byday.is_empty then [start.date.weekday] else (r.byday.map (fn (x:(i64, Weekday)) = x.1))
+      mut week0 = start.date.add_days (0 - start.date.weekday.num_days_from_monday)
+      mut w: i64 = 0
+      mut stop = false
+      while guard < 6000 and (not stop)
+        mut ws = week0.add_days ((w * r.interval) * 7)
+        if ((ws.and_time time).cmp (to.add_duration (datetime.Duration.days 7))) >= 0
+          break
+        mut ds: Array[NaiveDate] = []
+        for wd in days
+          cand = ws.add_days wd.num_days_from_monday
+          mut seen = false
+          for prev in ds
+            if (prev.cmp cand) == 0
+              seen = true
+              break
+          if not seen
+            ds.push cand
+        ## Sort chronologically by epoch days
+        mut i: i64 = 0
+        while i < ds.length
+          mut j = i + 1
+          while j < ds.length
+            if ds[j].to_epoch_days < ds[i].to_epoch_days
+              tmp = ds[i]
+              ds[i] = ds[j]
+              ds[j] = tmp
+            j += 1
+          i += 1
+        for d in ds
+          if (not r.bymonth.is_empty) and (not (r.bymonth.contains d.month))
+            continue
+          if not (_push_occ (d.and_time time) start r r_from to exdates n out)
+            stop = true
+            break
+        w += 1
+        guard += 1
+    "MONTHLY" ->
+      mut m: i64 = 0
+      mut stop = false
+      while guard < 3000 and (not stop)
+        total = (start.date.month - 1) + (m * r.interval)
+        y = start.date.year + (_floor_div_i64 total 12)
+        mo = (((total % 12) + 12) % 12) + 1
+        if let Some(first_d) = datetime.NaiveDate.from_ymd_opt y mo 1
+          if ((first_d.and_time time).cmp to) >= 0
+            break
+        else
+          break
+        if r.bymonth.is_empty or (r.bymonth.contains mo)
+          mdays = _month_days r start.date.day y mo
+          for d in mdays
+            if let Some(date) = datetime.NaiveDate.from_ymd_opt y mo d
+              if not (_push_occ (date.and_time time) start r r_from to exdates n out)
+                stop = true
+                break
+        m += 1
+        guard += 1
+    "YEARLY" ->
+      mut months: Array[i64] = []
+      if r.bymonth.is_empty
+        months.push start.date.month
+      else
+        for mo in r.bymonth
+          months.push mo
+        months.sort
+        months.dedup
+      mut k: i64 = 0
+      mut stop = false
+      while guard < 600 and (not stop)
+        y = start.date.year + (k * r.interval)
+        if let Some(first_d) = datetime.NaiveDate.from_ymd_opt y 1 1
+          if ((first_d.and_time time).cmp to) >= 0
+            break
+        else
+          break
+        for mo in months
+          if stop
+            break
+          mut days: Array[i64] = []
+          if r.byday.is_empty and r.bymonthday.is_empty
+            if start.date.day <= (days_in_month y mo)
+              days.push start.date.day
+          else
+            days = _month_days r start.date.day y mo
+          for d in days
+            if let Some(date) = datetime.NaiveDate.from_ymd_opt y mo d
+              if not (_push_occ (date.and_time time) start r r_from to exdates n out)
+                stop = true
+                break
+        k += 1
+        guard += 1
+    _ ->
+      skey = data.fmt_dt start
+      mut skipped = false
+      for x in exdates
+        if x == skey
+          skipped = true
+          break
+      if not skipped
+        out.push start
+  out
+
+pub struct IcalTime
+  ## Wall time as written (UTC when `utc`)
+  time: NaiveDateTime
+  date_only: bool
+  utc: bool
+
+def _parse_ics_ndt_str s:String -> Option[NaiveDateTime]
+  if s.length == 15 and (str_byte_at s 8) == 84
+    y = s[0:4].to_i64?
+    mo = s[4:6].to_i64?
+    d = s[6:8].to_i64?
+    hh = s[9:11].to_i64?
+    mm = s[11:13].to_i64?
+    ss = s[13:15].to_i64?
+    nd = (datetime.NaiveDate.from_ymd_opt y mo d)?
+    nt = (datetime.NaiveTime.from_hms_opt hh mm ss)?
+    return Some (datetime.NaiveDateTime.new nd nt)
+  if s.length == 13 and (str_byte_at s 8) == 84
+    y = s[0:4].to_i64?
+    mo = s[4:6].to_i64?
+    d = s[6:8].to_i64?
+    hh = s[9:11].to_i64?
+    mm = s[11:13].to_i64?
+    nd = (datetime.NaiveDate.from_ymd_opt y mo d)?
+    nt = (datetime.NaiveTime.from_hms_opt hh mm 0)?
+    return Some (datetime.NaiveDateTime.new nd nt)
+  None
+
+## Reads "20261103T090000Z", "20261103T090000" or "20261103".
+pub def parse_ical_time v_in:String _tzid:Option[String] -> Option[IcalTime]
+  v = v_in.trim
+  if v.length == 8
+    y = v[0:4].to_i64?
+    mo = v[4:6].to_i64?
+    d = v[6:8].to_i64?
+    nd = (datetime.NaiveDate.from_ymd_opt y mo d)?
+    dt = (nd.and_hms_opt 0 0 0)?
+    return Some (IcalTime { time: dt, date_only: true, utc: false })
+  if v.ends_with "Z"
+    z = v[0:(v.length - 1)]
+    t = (_parse_ics_ndt_str z)?
+    return Some (IcalTime { time: t, date_only: false, utc: true })
+  t = (_parse_ics_ndt_str v)?
+  Some (IcalTime { time: t, date_only: false, utc: false })
+
+## A date-time property → (wall time in `zone`, zone, all-day)
+def read_dt params:String value:String -> Option[(NaiveDateTime, String, bool)]
+  mut t = (parse_ical_time value None)?
+  if t.date_only
+    return Some (t.time, "", true)
+  if t.utc
+    return Some (t.time, "UTC", false)
+  mut zone = ((param params "TZID").map (fn (z:String) = tz.canonical z)) ?? ""
+  Some (t.time, zone, false)
+
+## Unfolded content lines: (NAME, params, value)
+pub def content_lines text:String -> Array[(String, String, String)]
+  mut out: Array[(String, String, String)] = []
+  for l in unfold text
+    if let Some(colon) = find_value_colon l
+      head = l[:colon]
+      value = l[colon + 1:]
+      hp = _split_once head ";"
+      raw_name = hp.0.to_upper
+      dot_parts = raw_name.split "."
+      name = if dot_parts.length > 0 then dot_parts[dot_parts.length - 1] else raw_name
+      out.push (name, hp.1, "$value")
+  out
+
+def unfold text:String -> Array[String]
+  mut lines: Array[String] = []
+  for raw in text.split "\n"
+    mut raw = _ben_trim_end_matches raw "\r"
+    if ((raw.starts_with " ") or (raw.starts_with "\t")) and (not lines.is_empty)
+      lines[lines.length - 1] = lines[lines.length - 1] + raw[1:]
+    else
+      lines.push raw
+  lines
+
+def find_value_colon l:String -> Option[i64]
+  mut in_quote = false
+  mut i: i64 = 0
+  while i < l.length
+    b = str_byte_at l i
+    if b == 34
+      in_quote = not in_quote
+    elif b == 58 and (not in_quote)
+      return Some i
+    i += 1
+  None
+
+pub def unescape v:String -> String
+  ((((v.replace "\\n" "\n").replace "\\N" "\n").replace "\\," ",").replace "\\;" ";").replace "\\\\" "\\"
+
+pub def escape v:String -> String
+  (((v.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
+
+## Folds a content line at 75 octets.
+def fold line:String -> String
+  mut out = ""
+  mut count = 0
+  for ch in _ben_utf8_chars line
+    mut len = ch.len_utf8
+    if (count + len) > 75
+      out += "\r\n "
+      count = 1
+    out += ch
+    count += len
+  out += "\r\n"
+  out
+
+pub def param params:String key:String -> Option[String]
+  for p in params.split ";"
+    kv = _split_once p "="
+    if kv.0.trim.eq_ignore_ascii_case key
+      mut val = kv.1
+      val = _ben_trim_start_matches val "\""
+      val = _ben_trim_end_matches val "\""
+      return Some val
+  None
+
+@derive(Default, Debug)
+pub struct IcsEvent
+  uid: String
+  title: String
+  ## Wall time in `zone`
+  start: Option[NaiveDateTime]
+  r_end: Option[NaiveDateTime]
+  zone: String
+  all_day: bool
+  location: String
+  notes: String
+  rrule: String
+  ## Skipped occurrences, as wall times in `zone`
+  exdates: Array[String]
+  ## For a changed single occurrence: which one it replaces (wall time in `zone`)
+  recurrence_id: Option[NaiveDateTime]
+  ## Alerts, minutes before the start
+  alarms: Array[i64]
+  attendees: Array[Attendee]
+  organizer: String
+  ## X-ALT-DESC in HTML (Outlook, Teams): the notes formatted
+  notes_html: String
+  ## URL, or a video call's (Google's and Teams' own properties)
+  url: String
+  sequence: u32
+  status: String
+
+impl IcsEvent
+  pub def default -> IcsEvent
+    IcsEvent
+      uid: ""
+      title: ""
+      start: None
+      r_end: None
+      zone: ""
+      all_day: false
+      location: ""
+      notes: ""
+      rrule: ""
+      exdates: []
+      recurrence_id: None
+      alarms: []
+      attendees: []
+      organizer: ""
+      notes_html: ""
+      url: ""
+      sequence: 0
+      status: ""
+  pub def default_val -> IcsEvent = IcsEvent.default
+
+def mail_addr v:String -> String
+  mut v = v.trim
+  _sp47 = v
+  _pfx48 = "mailto:"
+  _call51 = (if (_sp47.starts_with _pfx48) == true then Some _sp47[_pfx48.length:] else None).or_else fn ()
+    _sp49 = v
+    _pfx50 = "MAILTO:"
+    if (_sp49.starts_with _pfx50) == true then Some _sp49[_pfx50.length:] else None
+  _call51 ?? v
+
+## METHOD of a calendar object (REQUEST, REPLY, CANCEL…), "" for plain events.
+pub def calendar_method text:String -> String
+  (((content_lines text).find (fn (_cp0) = _cp0.0 == "METHOD")).map (fn (_cp0) = _cp0.2.trim.to_upper)) ?? ""
+
+pub def parse_vevents text:String -> Array[IcsEvent]
+  mut out: Array[IcsEvent] = []
+  mut cur: Option[IcsEvent] = None
+  mut duration: Option[Duration] = None
+  mut end_zone = ""
+  mut depth_other: i64 = 0
+  mut in_alarm = false
+  for item in content_lines text
+    name = item.0
+    params = item.1
+    value = item.2
+    if name == "BEGIN" and (value.eq_ignore_ascii_case "VEVENT")
+      cur = Some IcsEvent.default_val
+      duration = None
+      end_zone = ""
+    elif name == "BEGIN" and cur.is_some
+      depth_other += 1
+      in_alarm = (depth_other == 1) and (value.eq_ignore_ascii_case "VALARM")
+    elif name == "END" and (value.eq_ignore_ascii_case "VEVENT")
+      depth_other = 0
+      in_alarm = false
+      if let Some(mut e) = cur.take
+        if let Some(en) = e.r_end
+          if (not end_zone.is_empty) and end_zone != e.zone
+            e.r_end = Some (tz.utc_to_wall (tz.wall_to_utc en end_zone) e.zone)
+            if e.zone.is_empty
+              e.r_end = Some (tz.to_local en end_zone)
+        if e.r_end.is_none
+          if let Some(s) = e.start
+            dur = duration ?? (if e.all_day then (datetime.Duration.days 1) else Duration.zero)
+            e.r_end = Some (s.add_duration dur)
+        if e.start.is_some
+          out.push e
+    elif name == "END" and cur.is_some and depth_other > 0
+      depth_other -= 1
+      if depth_other == 0
+        in_alarm = false
+    else
+      if let Some(mut e) = cur
+        if in_alarm
+          if name == "TRIGGER" and (((param params "VALUE").map (fn (v:String) = not (v.eq_ignore_ascii_case "DATE-TIME"))) ?? true)
+            if let Some(d) = parse_duration value
+              mins = 0 - d.num_minutes
+              if not (e.alarms.contains mins)
+                e.alarms.push mins
+                cur = Some e
+          continue
+        if depth_other > 0
+          continue
+        match name
+          "UID" -> e.uid = value.trim
+          "SUMMARY" -> e.title = unescape value
+          "LOCATION" -> e.location = unescape value
+          "DESCRIPTION" -> e.notes = unescape value
+          "X-ALT-DESC" ->
+            if (param params "FMTTYPE").is_some_and (fn (t:String) = t.eq_ignore_ascii_case "text/html")
+              e.notes_html = unescape value
+          "URL" ->
+            if e.url.is_empty
+              e.url = value.trim
+          "X-GOOGLE-CONFERENCE" ->
+            if e.url.is_empty
+              e.url = value.trim
+          "X-MICROSOFT-SKYPETEAMSMEETINGURL" ->
+            if e.url.is_empty
+              e.url = value.trim
+          "X-MICROSOFT-ONLINEMEETINGCONFLINK" ->
+            if e.url.is_empty
+              e.url = value.trim
+          "RRULE" -> e.rrule = value.trim
+          "SEQUENCE" -> e.sequence = (value.trim.to_i64 ?? 0)
+          "STATUS" -> e.status = value.trim.to_upper
+          "ORGANIZER" -> e.organizer = mail_addr value
+          "ATTENDEE" ->
+            partstat = (param params "PARTSTAT") ?? "NEEDS-ACTION"
+            e.attendees.push (data.Attendee { email: mail_addr value, name: (param params "CN") ?? "", status: partstat.to_upper })
+          "DTSTART" ->
+            if let Some(rdt) = read_dt params value
+              e.start = Some rdt.0
+              e.zone = rdt.1
+              e.all_day = rdt.2
+          "DTEND" ->
+            if let Some(rdt) = read_dt params value
+              e.r_end = Some rdt.0
+              end_zone = rdt.1
+          "DURATION" -> duration = parse_duration value
+          "RECURRENCE-ID" ->
+            if let Some(rdt) = read_dt params value
+              e.recurrence_id = Some rdt.0
+              e.exdates.push "@${rdt.1}@${data.fmt_dt rdt.0}"
+          "EXDATE" ->
+            for v in value.split ","
+              if let Some(rdt) = read_dt params v
+                e.exdates.push "@${rdt.1}@${data.fmt_dt rdt.0}"
+          _ -> ()
+        cur = Some e
+  mut oi: i64 = 0
+  while oi < out.length
+    mut e = out[oi]
+    zone = e.zone
+    mut fixed_ex: Array[String] = []
+    for x in e.exdates
+      parts = x.split "@"
+      if parts.length >= 3
+        z = parts[1]
+        ts = parts[2]
+        if let Some(t) = data.parse_dt ts
+          wall = if (z == zone) or z.is_empty or zone.is_empty then t else (tz.utc_to_wall (tz.wall_to_utc t z) zone)
+          fixed_ex.push (data.fmt_dt wall)
+    e.exdates = fixed_ex
+    if e.recurrence_id.is_some
+      if not e.exdates.is_empty
+        e.recurrence_id = data.parse_dt e.exdates[e.exdates.length - 1]
+      else
+        e.recurrence_id = None
+      e.exdates = []
+    out[oi] = e
+    oi += 1
+  out
+
+def parse_duration v:String -> Option[Duration]
+  neg = v.trim.starts_with "-"
+  mut total_secs: i64 = 0
+  mut num = ""
+  for c in _ben_utf8_chars v
+    b = if c.is_empty then -1 else (str_byte_at c 0)
+    if b >= 48 and b <= 57
+      num += c
+    else
+      n = num.to_i64 ?? 0
+      num = ""
+      match c
+        "W" -> total_secs += n * 604800
+        "D" -> total_secs += n * 86400
+        "H" -> total_secs += n * 3600
+        "M" -> total_secs += n * 60
+        "S" -> total_secs += n
+        _ -> ()
+  if neg
+    total_secs = 0 - total_secs
+  Some (Duration.seconds total_secs)
+
+pub struct EventFields
+  uid: String
+  title: String
+  start: NaiveDateTime
+  r_end: NaiveDateTime
+  zone: String
+  all_day: bool
+  location: String
+  notes: String
+  ## The notes formatted (empty: plain only)
+  notes_html: String
+  rrule: String
+  exdates: Array[String]
+  alarms: Array[i64]
+  attendees: Array[Attendee]
+  organizer: String
+  ## Set for one changed occurrence of a series
+  recurrence_id: Option[NaiveDateTime]
+
+def dt_lines name:String t:NaiveDateTime zone:String all_day:bool -> String
+  if all_day
+    "$name;VALUE=DATE:${_fmt_ndt_date t}"
+  elif zone == "UTC"
+    "$name:${_fmt_ndt_compact t}Z"
+  elif zone.is_empty
+    "$name:${_fmt_ndt_compact t}"
+  else
+    "$name;TZID=$zone:${_fmt_ndt_compact t}"
+
+def event_lines f:EventFields -> Array[String]
+  mut l = ["UID:${f.uid}", "DTSTAMP:${_fmt_now_utc_compact}"]
+  if let Some(_ifb75) = f.recurrence_id
+    mut r = _ifb75
+    l.push (dt_lines "RECURRENCE-ID" r f.zone f.all_day)
+  l.push (dt_lines "DTSTART" f.start f.zone f.all_day)
+  l.push (dt_lines "DTEND" f.r_end f.zone f.all_day)
+  l.push "SUMMARY:${escape f.title}"
+  if not f.location.is_empty
+    l.push "LOCATION:${escape f.location}"
+  if not f.notes.is_empty
+    l.push "DESCRIPTION:${escape f.notes}"
+  if not f.notes_html.is_empty
+    l.push "X-ALT-DESC;FMTTYPE=text/html:${escape f.notes_html}"
+  if (not f.rrule.is_empty) and f.recurrence_id.is_none
+    l.push "RRULE:${f.rrule}"
+  if f.recurrence_id.is_none
+    for x in f.exdates
+      if let Some(_ifb76) = data.parse_dt x
+        mut t = _ifb76
+        l.push (dt_lines "EXDATE" t f.zone f.all_day)
+  if not f.organizer.is_empty
+    l.push "ORGANIZER:mailto:${f.organizer}"
+  for _a in f.attendees
+    mut a = _a
+    _ifv79 = do
+      if a.name.is_empty
+        ""
+      else
+        _fmt78 = a.name.replace "\"" ""
+        ";CN=\"$_fmt78\""
+    mut cn = _ifv79
+    mut st = if (a.status.is_empty) == true then "NEEDS-ACTION" else a.status
+    l.push "ATTENDEE$cn;ROLE=REQ-PARTICIPANT;PARTSTAT=$st;RSVP=TRUE:mailto:${a.email}"
+  for m in f.alarms
+    l.push "BEGIN:VALARM"
+    l.push "ACTION:DISPLAY"
+    l.push "DESCRIPTION:${escape f.title}"
+    _ifv80 = do
+      if m == 0
+        "TRIGGER:PT0S"
+      elif m < 0
+        "TRIGGER:PT${-m}M"
+      else
+        "TRIGGER:-PT${m}M"
+    l.push _ifv80
+    l.push "END:VALARM"
+  l
+
+def vevent_block f:EventFields extra:Array[String] -> String
+  mut out = "BEGIN:VEVENT\r\n"
+  for x in event_lines f
+    out += fold x
+  for x in extra
+    out += fold x
+  out += "END:VEVENT\r\n"
+  out
+
+## A whole new calendar object for an event (and its changed occurrences).
+pub def new_vcalendar f:EventFields overrides:Array[EventFields] -> String
+  mut out = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Almanac//EN\r\nCALSCALE:GREGORIAN\r\n"
+  out += vevent_block f []
+  for o in overrides
+    out += vevent_block o []
+  out += "END:VCALENDAR\r\n"
+  out
+
+## An invitation message (iMIP): METHOD REQUEST, REPLY or CANCEL.
+## For REPLY, `f.attendees` should hold just the person replying.
+pub def imip method:String f:EventFields -> String
+  mut out = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Almanac//EN\r\nMETHOD:$method\r\n"
+  mut extra = if (method == "CANCEL") == true then ["STATUS:CANCELLED"] else []
+  out += vevent_block f extra
+  out += "END:VCALENDAR\r\n"
+  out
+
+## Rewrites the series in an existing calendar object, keeping everything
+## this app doesn't edit (time zone data, unknown properties). Changed
+## occurrences are replaced by `overrides`.
+def _prop_name line:String -> String
+  u = line.to_upper
+  p0 = _split_once u ":"
+  p1 = _split_once p0.0 ";"
+  p1.0
+
+pub def update_vcalendar raw:String f:EventFields overrides:Array[EventFields] -> String
+  if raw.trim.is_empty
+    return new_vcalendar f overrides
+  OWNED = ["UID", "DTSTAMP", "DTSTART", "DTEND", "DURATION", "SUMMARY", "LOCATION", "DESCRIPTION", "RRULE", "EXDATE", "ATTENDEE", "ORGANIZER", "RECURRENCE-ID", "SEQUENCE", "METHOD"]
+  mut out = ""
+  mut event: Option[Array[(i64, String)]] = None
+  mut depth: i64 = 0
+  mut done = false
+  mut overrides_written = false
+  for l in unfold raw
+    if l.trim.is_empty
+      continue
+    name = _prop_name l
+    value_upper = l.to_upper
+    match event
+      None ->
+        if value_upper.starts_with "BEGIN:VEVENT"
+          event = Some []
+          depth = 0
+        elif value_upper.starts_with "END:VCALENDAR"
+          if not overrides_written
+            for o in overrides
+              out += vevent_block o []
+            overrides_written = true
+          out += fold l
+        elif name != "METHOD"
+          out += fold l
+      Some(mut lines) ->
+        if (value_upper.starts_with "END:VEVENT") and (depth == 0)
+          mut has_rec_id = false
+          for pair in lines
+            if pair.0 == 0 and (_prop_name pair.1) == "RECURRENCE-ID"
+              has_rec_id = true
+              break
+          if (not has_rec_id) and (not done)
+            done = true
+            mut keep: Array[String] = []
+            mut skip_depth: Option[i64] = None
+            for pair in lines
+              d = pair.0
+              x = pair.1
+              p = _prop_name x
+              if let Some(sd) = skip_depth
+                if (p == "END") and (d == sd)
+                  skip_depth = None
+                continue
+              if (p == "BEGIN") and (x.to_upper.contains "VALARM")
+                skip_depth = Some d
+                continue
+              if (d == 0) and (OWNED.contains p)
+                continue
+              keep.push x
+            out += vevent_block f keep
+          event = None
+          continue
+        if name == "BEGIN"
+          depth += 1
+          lines.push (depth, l)
+        elif name == "END"
+          lines.push (depth, l)
+          depth = if depth > 1 then (depth - 1) else 0
+        else
+          lines.push (depth, l)
+        event = Some lines
+  if not done
+    return new_vcalendar f overrides
+  out
+
+@derive(Default, Debug)
+pub struct VCard
+  uid: String
+  first: String
+  last: String
+  full: String
+  org: String
+  title: String
+  emails: Array[(String, String)]
+  phones: Array[(String, String)]
+  address: String
+  birthday: String
+  notes: String
+  nickname: String
+  urls: Array[(String, String)]
+  ## Picture bytes (JPEG/PNG) when the card has one inline
+  photo: Array[u8]
+
+impl VCard
+  pub def default -> VCard
+    VCard
+      uid: ""
+      first: ""
+      last: ""
+      full: ""
+      org: ""
+      title: ""
+      emails: []
+      phones: []
+      address: ""
+      birthday: ""
+      notes: ""
+      nickname: ""
+      urls: []
+      photo: []
+  pub def default_val -> VCard = VCard.default
+
+def b64 v:String -> Array[u8]
+  mut clean = ""
+  mut i: i64 = 0
+  while i < v.length
+    ci = str_byte_at v i
+    if (ci >= 48 and ci <= 57) or (ci >= 65 and ci <= 90) or (ci >= 97 and ci <= 122) or ci == 43 or ci == 47
+      clean += str_from_byte ci
+    i += 1
+  mut out: Array[u8] = []
+  if let Ok(dec) = encoding.base64_decode clean
+    mut j: i64 = 0
+    while j < dec.length
+      out.push (trunc_u8 (str_byte_at dec j))
+      j += 1
+  out
+
+pub def parse_vcard text:String -> VCard
+  mut c = VCard.default_val
+  for _for92 in content_lines text
+    mut name = _for92.0
+    mut params = _for92.1
+    mut value = _for92.2
+    mut label = "other"
+    if let Some(t) = param params "TYPE"
+      for x in t.split ","
+        xl = x.trim.to_lower
+        if (not xl.is_empty) and xl != "pref" and xl != "internet" and xl != "voice"
+          label = xl
+          break
+    match name
+      "UID" ->
+        c.uid = value.trim
+      "FN" ->
+        c.full = unescape value
+      "N" ->
+        mut parts: Array[String] = value.split ";"
+        c.last = unescape (if parts.length > 0 then parts[0] else "")
+        c.first = unescape (if parts.length > 1 then parts[1] else "")
+      "ORG" ->
+        org_parts = value.split ";"
+        c.org = unescape (if org_parts.length > 0 then org_parts[0] else "")
+      "TITLE" ->
+        c.title = unescape value
+      "NICKNAME" ->
+        c.nickname = unescape value
+      "URL" ->
+        c.urls.push (if label == "other" then "homepage" else label, unescape value)
+      "EMAIL" ->
+        c.emails.push (label, unescape value)
+      "TEL" ->
+        c.phones.push (if label == "cell" then "mobile" else label, unescape (_ben_trim_start_matches value "tel:"))
+      "ADR" ->
+        mut parts: Array[String] = []
+        for seg in value.split ";"
+          u = unescape seg
+          if not u.trim.is_empty
+            parts.push u
+        if c.address.is_empty
+          c.address = parts.join "\n"
+      "BDAY" ->
+        mut v = value.replace "-" ""
+        mut v = _ben_trim_start_matches v "--"
+        if v.length >= 8
+          c.birthday = "${v[0:4]}-${v[4:6]}-${v[6:8]}"
+      "NOTE" ->
+        c.notes = unescape value
+      "PHOTO" ->
+        mut enc = ((param params "ENCODING") ?? "").to_lower
+        if (enc == "b") or (enc == "base64")
+          c.photo = b64 value
+        else
+          if value.starts_with "data:"
+            rest = value[5:]
+            if let Some(i) = rest.find "base64,"
+              c.photo = b64 rest[i + 7:]
+      _ ->
+        ()
+  if (c.first.is_empty and c.last.is_empty) and (not c.full.is_empty)
+    if let Some(sp) = c.full.rfind " "
+      c.first = c.full[:sp]
+      c.last = c.full[sp + 1:]
+    else
+      c.first = c.full
+  c
+
+## Saves card picture bytes in the app's data folder; returns the file path.
+pub def store_photo bytes:Array[u8] -> String
+  if bytes.length < 16
+    return ""
+  mut ext = if (bytes.starts_with [0x89, 80, 78, 71]) == true then "png" else "jpg"
+  mut h: u64 = 1469598103934665603
+  for b in bytes
+    h = (h ^ (trunc_u64 b)) * 1099511628211
+  mut dir = data.data_dir.join "photos"
+  fs.mkdir_p dir
+  mut path = dir.join "${_ben_fmt_hex (h as i64) 16 false}.$ext"
+  if not path.exists
+    fs.write_bytes path bytes
+  "${path.display}"
+
+## Lines for the fields this app edits.
+def card_lines c:Contact uid:String -> Array[String]
+  mut l = ["UID:$uid", "N:${escape c.last};${escape c.first};;;", "FN:${escape (data.display_name c)}"]
+  if not c.nickname.is_empty
+    l.push "NICKNAME:${escape c.nickname}"
+  if not c.company.is_empty
+    l.push "ORG:${escape c.company}"
+  if not c.job_title.is_empty
+    l.push "TITLE:${escape c.job_title}"
+  for e in c.emails
+    l.push "EMAIL;TYPE=${e.label.to_upper}:${escape e.value}"
+  for p in c.phones
+    mut t = if (p.label == "mobile") == true then "CELL" else p.label.to_upper
+    l.push "TEL;TYPE=$t:${escape p.value}"
+  for u in c.urls
+    l.push "URL;TYPE=${u.label.to_upper}:${u.value}"
+  if not c.address.is_empty
+    l.push "ADR;TYPE=HOME:;;${escape c.address};;;;"
+  if not c.birthday.is_empty
+    l.push "BDAY:${c.birthday}"
+  if not c.notes.is_empty
+    l.push "NOTE:${escape c.notes}"
+  if not c.photo.is_empty
+    if let Ok(_ifb100) = fs.read_bytes c.photo
+      mut bytes = _ifb100
+      mut bs_s = ""
+      for bv in bytes
+        bs_s += str_from_byte (bv as i64)
+      mut kind = if (c.photo.ends_with ".png") == true then "PNG" else "JPEG"
+      l.push "PHOTO;ENCODING=b;TYPE=$kind:${encoding.base64_encode bs_s}"
+  l
+
+## A vCard 3.0 for a contact, keeping unknown lines from `raw` (extra
+## fields) when it came from a server.
+pub def write_vcard c:Contact uid:String raw:String -> String
+  mut OWNED: Array[String] = ["UID", "N", "FN", "ORG", "TITLE", "EMAIL", "TEL", "ADR", "BDAY", "NOTE", "REV", "NICKNAME", "URL", "PHOTO"]
+  mut out = "BEGIN:VCARD\r\nVERSION:3.0\r\n"
+  for l in card_lines c uid
+    out += fold l
+  for l in unfold raw
+    raw_name = _prop_name l
+    dot_parts = raw_name.split "."
+    name = if dot_parts.length > 0 then dot_parts[dot_parts.length - 1] else raw_name
+    if (l.trim.is_empty or (OWNED.contains name)) or (["BEGIN", "END", "VERSION", "PRODID"].contains name)
+      continue
+    out += fold l
+  out += fold "REV:${_fmt_now_utc_compact}"
+  out += "END:VCARD\r\n"
+  out
+
+def dt s:String -> NaiveDateTime
+  (data.parse_dt s).unwrap
+
+@test
+def test_second_tuesday_monthly -> ()
+  mut occ = occurrences (dt "2026-01-13T10:00") "FREQ=MONTHLY;BYDAY=2TU" (dt "2026-01-01T00:00") (dt "2026-05-01T00:00") [] ""
+  mut got: Array[String] = occ.map (fn (t:NaiveDateTime) = data.fmt_dt t)
+  assert_eq got ["2026-01-13T10:00", "2026-02-10T10:00", "2026-03-10T10:00", "2026-04-14T10:00"]
+
+test "second_tuesday_monthly"
+  test_second_tuesday_monthly
+
+@test
+def test_last_weekday_of_month -> ()
+  mut occ = occurrences (dt "2026-01-30T09:00") "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1" (dt "2026-01-01T00:00") (dt "2026-04-01T00:00") [] ""
+  mut got: Array[String] = occ.map (fn (t:NaiveDateTime) = data.fmt_dt t)
+  assert_eq got ["2026-01-30T09:00", "2026-02-27T09:00", "2026-03-31T09:00"]
+
+test "last_weekday_of_month"
+  test_last_weekday_of_month
+
+@test
+def test_weekly_with_exdate_and_count -> ()
+  mut ex = ["2026-01-12T09:00"]
+  mut occ = occurrences (dt "2026-01-05T09:00") "FREQ=WEEKLY;COUNT=3" (dt "2026-01-01T00:00") (dt "2026-03-01T00:00") ex ""
+  mut got: Array[String] = occ.map (fn (t:NaiveDateTime) = data.fmt_dt t)
+  assert_eq got ["2026-01-05T09:00", "2026-01-19T09:00"]
+
+test "weekly_with_exdate_and_count"
+  test_weekly_with_exdate_and_count
+
+@test
+def test_dst_stays_on_wall_time -> ()
+  mut w = dt "2026-03-02T09:00"
+  assert_eq (data.fmt_dt (tz.wall_to_utc w "America/New_York")) "2026-03-02T14:00"
+  mut s = dt "2026-03-16T09:00"
+  assert_eq (data.fmt_dt (tz.wall_to_utc s "America/New_York")) "2026-03-16T13:00"
+
+test "dst_stays_on_wall_time"
+  test_dst_stays_on_wall_time
+
+@test
+def test_reads_tzid_and_exdate -> ()
+  mut ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=Europe/Berlin:20260105T090000\r\nDTEND;TZID=Europe/Berlin:20260105T100000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE:20260112T080000Z\r\nSUMMARY:Stand-up\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  mut e = (parse_vevents ics)[0]
+  assert_eq e.zone "Europe/Berlin"
+  assert_eq e.exdates ["2026-01-12T09:00"]
+
+test "reads_tzid_and_exdate"
+  test_reads_tzid_and_exdate
+
+@test
+def test_reads_formatted_notes_and_call_links -> ()
+  mut ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20260105T090000Z\r\nSUMMARY:Sync\r\nDESCRIPTION:Join here\r\nX-ALT-DESC;FMTTYPE=text/html:<p>Join <a href=\"https://teams.microsoft.com/l/x\">here</a></p>\r\nX-MICROSOFT-SKYPETEAMSMEETINGURL:https://teams.microsoft.com/l/x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  mut e = (parse_vevents ics)[0]
+  assert_eq e.notes "Join here"
+  assert (e.notes_html.contains "<a href=")
+  assert_eq e.url "https://teams.microsoft.com/l/x"
+
+test "reads_formatted_notes_and_call_links"
+  test_reads_formatted_notes_and_call_links
+
+@test
+def test_update_keeps_alarm -> ()
+  mut raw = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20260105T090000Z\r\nSUMMARY:Old\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  mut f = EventFields { uid: "a", title: "New", start: dt "2026-01-05T10:00", r_end: dt "2026-01-05T11:00", zone: "UTC", all_day: false, location: "", notes: "", notes_html: "", rrule: "", exdates: [], alarms: [15], attendees: [], organizer: "", recurrence_id: None }
+  mut out = update_vcalendar raw f []
+  assert (out.contains "SUMMARY:New")
+  assert (not (out.contains "SUMMARY:Old"))
+  assert (out.contains "TRIGGER:-PT15M")
+
+test "update_keeps_alarm"
+  test_update_keeps_alarm
+

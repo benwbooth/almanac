@@ -1,0 +1,920 @@
+## Auto-ported from accounts.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import sync
+import process
+import ffi
+import libc
+import dbus
+import net
+import oauth
+import live_types as live
+from path import Path
+from sync import Mutex
+from live_types import LiveAccount
+from oauth import scopes, Resource, GOOGLE, MICROSOFT
+from net import TcpListener, TcpStream
+
+pub const BUS_NAME: String = "io.github.benwbooth.Accounts"
+pub const PATH: String = "/io/github/benwbooth/Accounts"
+pub const IFACE: String = "io.github.benwbooth.Accounts1"
+## Local ids of accounts added in Settings (not brought in by Almanac).
+pub const HS_PREFIX: String = "hs:"
+## Almanac's local ids for its cloud storage sign-ins (as in its keyring).
+pub const STORAGE_DROPBOX: String = "storage-dropbox"
+pub const STORAGE_BOX: String = "storage-box"
+pub const STORAGE_NEXTCLOUD: String = "storage-nextcloud"
+## Sign-in providers whose accounts are mail accounts in Almanac.
+const MAIL_OAUTH: Array[String] = ["google", "microsoft", "yahoo", "aol", "test"]
+## Kinds that aren't mail, calendar or contacts accounts.
+const NOT_MAIL: Array[String] = ["server", "dropbox", "box", "nextcloud"]
+
+## Whether the service is there: not looked for yet, being looked for, no, yes.
+@derive(Eq, Debug)
+pub enum State
+  NotChecked
+  Checking
+  Off
+  On
+
+static mut STATE_NUM: sync.AtomicUsize = sync.AtomicUsize.new 0
+
+def _state_to_i s:State -> i64
+  match s
+    State.NotChecked -> 0
+    State.Checking -> 1
+    State.Off -> 2
+    State.On -> 3
+
+def _i_to_state v:i64 -> State
+  if v == 1
+    State.Checking
+  elif v == 2
+    State.Off
+  elif v == 3
+    State.On
+  else
+    State.NotChecked
+
+pub def set_state s:State -> ()
+  STATE_NUM.store (_state_to_i s) 0
+
+## The service is there (never waits: for the window's thread).
+pub def is_on -> bool
+  (STATE_NUM.load 0) == 3
+
+## The service is there, waiting (up to 15 s) for the first look if it's
+## still going on. Background threads only.
+pub def wait_on -> bool
+  mut until = (os_monotonic_ms ()) + (15 * 1000)
+  while (STATE_NUM.load 0) == 1
+    if (os_monotonic_ms ()) >= until
+      return false
+    sync.sleep_ms 20
+  (STATE_NUM.load 0) == 3
+
+## Turned off by the environment (ALMANAC_ACCOUNTS_SERVICE=0): Almanac's own accounts only.
+pub def disabled -> bool
+  if let Ok(v) = env.var "ALMANAC_ACCOUNTS_SERVICE"
+    return v == "0" or v == "off" or v == "no"
+  false
+
+@derive(Debug, Eq)
+pub enum Error
+  ## The provider ended the sign-in: sign in again.
+  SignedOut(String)
+  ## The account wasn't allowed this (a permission left unticked).
+  NotAllowed(String)
+  Failed(String)
+
+impl Error
+  ## As shown to the person (a signed-out one starts "Signed out", which
+  ## `oauth::is_signed_out` knows, so Sign In Again shows).
+  pub def text self -> String
+    match self
+      Error.SignedOut(m) ->
+        if m.starts_with "Signed out" then m else "Signed out: $m"
+      Error.NotAllowed(m) -> m
+      Error.Failed(m) -> m
+
+pub struct Token
+  token: String
+  expires_in: u64
+
+pub struct Client
+  raw_conn: i64
+  address: String
+
+def map_err e:String -> Error
+  if let Some(pos) = e.find ": "
+    name = e[:pos]
+    msg = e[pos + 2:].trim
+    mut short = name
+    ri = str_rfind name "."
+    if ri >= 0
+      short = name[(ri + 1):]
+    if short == "SignedOut"
+      return Error.SignedOut (if msg.is_empty then name else msg)
+    elif short == "NotAllowed"
+      return Error.NotAllowed (if msg.is_empty then name else msg)
+    else
+      return Error.Failed (if msg.is_empty then name else msg)
+  Error.Failed "Settings › Accounts didn't answer: $e"
+
+def _dbus_open_addr address:String -> Result[i64, String]
+  if address.is_empty
+    c = dbus.connect dbus.BUS_SESSION
+    if c == 0
+      return Err "No session D-Bus connection"
+    return Ok c
+  mut h: i64 = 0
+  mut fn_open: i64 = 0
+  mut fn_reg: i64 = 0
+  mut fn_ei: i64 = 0
+  mut fn_ef: i64 = 0
+  mut fn_es: i64 = 0
+  unsafe
+    h = ffi.dlopen "libdbus-1.so.3"
+    if h == 0
+      h = ffi.dlopen "libdbus-1.so"
+    if h != 0
+      fn_open = ffi.dlsym h "dbus_connection_open"
+      fn_reg = ffi.dlsym h "dbus_bus_register"
+      fn_ei = ffi.dlsym h "dbus_error_init"
+      fn_ef = ffi.dlsym h "dbus_error_free"
+      fn_es = ffi.dlsym h "dbus_error_is_set"
+  if h == 0
+    return Err "libdbus-1.so not available"
+  if fn_open == 0 or fn_reg == 0
+    return Err "missing libdbus symbols"
+  mut conn: i64 = 0
+  mut err_txt = ""
+  unsafe
+    ep = ffi.alloc 64
+    ffi.memset ep 0 64
+    if fn_ei != 0
+      _ = ffi.call1 fn_ei ep
+    cs = ffi.cstr address
+    conn = ffi.call2 fn_open cs ep
+    ffi.free cs
+    if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
+      mp = ffi.read_i64 ep 8
+      if mp != 0
+        err_txt = ffi.read_cstr mp
+      else
+        err_txt = "dbus_connection_open failed"
+    elif conn != 0
+      _ = ffi.call2 fn_reg conn ep
+      if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
+        mp2 = ffi.read_i64 ep 8
+        if mp2 != 0
+          err_txt = ffi.read_cstr mp2
+        else
+          err_txt = "dbus_bus_register failed"
+        conn = 0
+    if fn_ef != 0
+      _ = ffi.call1 fn_ef ep
+    ffi.free ep
+  if conn == 0 or (not err_txt.is_empty)
+    return Err (if err_txt.is_empty then "connection failed" else err_txt)
+  Ok conn
+
+def _call_on conn:i64 dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
+  if conn == 0
+    return Err "D-Bus not connected"
+  mut msg = dbus.new_method_call dest path iface member
+  if msg.ptr == 0
+    return Err "dbus_message_new_method_call failed"
+  if not str_args.is_empty
+    mut it = dbus.iter_init_append msg
+    for a in str_args
+      _ = it.append_string a
+    it.free
+  rep_res = dbus.send_and_block conn msg timeout_ms
+  dbus.msg_unref msg
+  if let Err(e) = rep_res
+    return Err e
+  mut rep = rep_res.unwrap
+  vals = dbus.extract_reply_strings rep
+  dbus.msg_unref rep
+  Ok vals
+
+static mut SESS_LOCK: Mutex[i64] = Mutex.new 0
+static mut SESS_CONN: i64 = 0
+
+impl Client
+  ## On the session bus (one connection, shared).
+  pub def session -> Result[Client, Error]
+    _ = SESS_LOCK.raw_lock
+    mut c = SESS_CONN
+    if c == 0
+      c = dbus.connect dbus.BUS_SESSION
+      SESS_CONN = c
+    SESS_LOCK.unlock
+    if c == 0
+      return Err (Error.Failed "No session bus")
+    Ok (Client { raw_conn: c, address: "" })
+
+  ## On the bus at `address` (tests: a bus of their own).
+  pub def at address:String -> Result[Client, Error]
+    res = _dbus_open_addr address
+    match res
+      Ok(c) -> Ok (Client { raw_conn: c, address: address })
+      Err(e) -> Err (Error.Failed "No bus at $address: $e")
+
+  ## Whether the service is running or can be started.
+  pub def available self -> bool
+    if let Ok(has) = _call_on self.raw_conn "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" [BUS_NAME] 1500
+      if not has.is_empty and (has[0] == "true" or has[0] == "1")
+        return true
+    mut empty: Array[String] = []
+    if let Ok(names) = _call_on self.raw_conn "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "ListActivatableNames" empty 1500
+      for n in names
+        if n == BUS_NAME
+          return true
+    false
+
+  def call_s self method:String args:Array[String] -> Result[String, Error]
+    res = _call_on self.raw_conn BUS_NAME PATH IFACE method args (120 * 1000)
+    match res
+      Ok(vals) -> Ok (if vals.is_empty then "" else vals[0])
+      Err(e) -> Err (map_err e)
+
+  def call_unit self method:String args:Array[String] -> Result[(), Error]
+    res = _call_on self.raw_conn BUS_NAME PATH IFACE method args (120 * 1000)
+    match res
+      Ok(_) -> Ok ()
+      Err(e) -> Err (map_err e)
+
+  ## The accounts (no secrets).
+  pub def list self -> Result[Array[json.Json], Error]
+    mut s_res = (self.call_s "List" [])?
+    if let Ok(v) = json.try_parse s_res
+      if let Some(arr) = v.as_array
+        return Ok arr
+    Ok []
+
+  pub def password self id:String -> Result[String, Error]
+    self.call_s "Password" [id]
+
+  pub def access_token self id:String purpose_s:String -> Result[Token, Error]
+    mut s_res = (self.call_s "AccessToken" [id, purpose_s])?
+    mut v = (json.try_parse s_res) ?? json.null_val
+    opt_tok = ((v.get_opt "token").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (t:String) = not t.is_empty)
+    if opt_tok.is_none
+      return Err (Error.Failed "Settings › Accounts gave no token.")
+    exp = ((v.get_opt "expires_in").and_then (fn (_jv:json.Json) = _jv.as_u64)) ?? (trunc_u64 600)
+    Ok (Token { token: opt_tok.unwrap, expires_in: exp })
+
+  ## Adds or changes an account: its id in the service.
+  pub def save self rec:json.Json -> Result[String, Error]
+    self.call_s "Save" [json.stringify rec]
+
+  pub def remove self id:String -> Result[(), Error]
+    self.call_unit "Remove" [id]
+
+  pub def registrations self -> Result[json.Json, Error]
+    mut s_res = (self.call_s "Registrations" [])?
+    Ok ((json.try_parse s_res) ?? json.null_val)
+
+  pub def save_registration self provider:String rec:json.Json -> Result[(), Error]
+    self.call_unit "SaveRegistration" [provider, json.stringify rec]
+
+  ## Opens Settings › Accounts (at the account `id`, if given). False when
+  ## it can't (no hearth): show Almanac's own Accounts then.
+  pub def open_settings self id:String -> bool
+    if let Ok(r) = self.call_s "OpenSettings" [id]
+      return r == "true" or r == "1"
+    false
+
+  ## The browser sign-in, run by the service (for `id`: signing in again;
+  ## Nextcloud: `id` is its server). Waits for it to finish: {ok, id, email} or {ok: false, error}.
+  pub def sign_in self provider:String id:String -> Result[json.Json, Error]
+    rule = "type='signal',interface='$IFACE',member='SignInDone',path='$PATH'"
+    _ = dbus.add_match dbus.BUS_SESSION rule
+    mut session = (self.call_s "SignIn" [provider, id])?
+    deadline = (os_monotonic_ms ()) + ((11 * 60) * 1000)
+    mut out: Option[json.Json] = None
+    while (os_monotonic_ms ()) < deadline
+      if let Some(sig) = dbus.poll_signal dbus.BUS_SESSION 500
+        if sig.member == "SignInDone" and sig.path == PATH and sig.args.length >= 2 and sig.args[0] == session
+          out = Some ((json.try_parse sig.args[1]) ?? json.null_val)
+          break
+    _ = dbus.remove_match dbus.BUS_SESSION rule
+    if let Some(v) = out
+      return Ok v
+    Err (Error.Failed "Sign-in timed out.")
+
+  ## Calls `changed(running)` (on a thread of its own) when the accounts
+  ## change, or the service starts or stops.
+  pub def watch self changed:fn (bool) -> () -> ()
+    r1 = "type='signal',interface='$IFACE',member='Changed'"
+    r2 = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='$BUS_NAME'"
+    _ = dbus.add_match dbus.BUS_SESSION r1
+    _ = dbus.add_match dbus.BUS_SESSION r2
+    spawn fn ()
+      while true
+        if let Some(sig) = dbus.poll_signal dbus.BUS_SESSION 1000
+          if sig.iface == IFACE and sig.member == "Changed"
+            forget_tokens
+            changed true
+          elif sig.member == "NameOwnerChanged" and sig.args.length >= 3 and sig.args[0] == BUS_NAME
+            running = not sig.args[2].is_empty
+            forget_tokens
+            changed running
+
+## Whether the service is there (on the session bus). Blocks: background threads only.
+pub def detect -> bool
+  if disabled
+    return false
+  if let Ok(c) = Client.session
+    return c.available
+  false
+
+static mut TOKENS_LOCK: Mutex[i64] = Mutex.new 0
+static mut TOKENS_KEYS: Array[String] = []
+static mut TOKENS_VALS: Array[String] = []
+static mut TOKENS_EXP: Array[i64] = []
+
+## Forgets the access tokens kept (the accounts changed).
+pub def forget_tokens -> ()
+  _ = TOKENS_LOCK.raw_lock
+  TOKENS_KEYS = []
+  TOKENS_VALS = []
+  TOKENS_EXP = []
+  TOKENS_LOCK.unlock
+
+## What a token is asked for: mail, calendar, contacts or drive.
+pub def purpose r:Resource -> String
+  match r
+    Resource.Mail -> "mail"
+    Resource.Data -> "calendar"
+    Resource.Drive -> "drive"
+
+## An access token for the service's account `id` (kept until shortly before it runs out).
+pub def token_with c:Client id:String purpose_s:String -> Result[String, Error]
+  mut key = "$id\n$purpose_s"
+  now_ms = os_monotonic_ms ()
+  _ = TOKENS_LOCK.raw_lock
+  mut hit = ""
+  mut hi: i64 = 0
+  while hi < TOKENS_KEYS.length
+    if TOKENS_KEYS[hi] == key and now_ms < TOKENS_EXP[hi]
+      hit = TOKENS_VALS[hi]
+      break
+    hi += 1
+  TOKENS_LOCK.unlock
+  if not hit.is_empty
+    return Ok hit
+  mut res = c.access_token id purpose_s
+  if let Err(e) = res
+    match e
+      Error.NotAllowed(_) ->
+        if purpose_s == "calendar"
+          return token_with c id "contacts"
+      _ -> ()
+    return Err e
+  mut t = res.unwrap
+  exp_s = trunc_i64 t.expires_in
+  mut wait_s = if (exp_s - 120) > 30 then (exp_s - 120) else 30
+  mut until = (os_monotonic_ms ()) + (wait_s * 1000)
+  _ = TOKENS_LOCK.raw_lock
+  mut updated = false
+  mut wi: i64 = 0
+  while wi < TOKENS_KEYS.length
+    if TOKENS_KEYS[wi] == key
+      TOKENS_VALS[wi] = t.token
+      TOKENS_EXP[wi] = until
+      updated = true
+      break
+    wi += 1
+  if not updated
+    TOKENS_KEYS.push key
+    TOKENS_VALS.push t.token
+    TOKENS_EXP.push until
+  TOKENS_LOCK.unlock
+  Ok t.token
+
+## An access token for the service's account `id`. Background threads only.
+pub def token id:String r:Resource -> Result[String, String]
+  c_res = Client.session
+  if let Err(e) = c_res
+    return Err e.text
+  match token_with c_res.unwrap id (purpose r)
+    Ok(t) -> Ok t
+    Err(e) -> Err e.text
+
+## The password the service keeps for its account `id`. Background threads only.
+pub def password id:String -> Result[String, String]
+  c_res = Client.session
+  if let Err(e) = c_res
+    return Err e.text
+  match c_res.unwrap.password id
+    Ok(pw) -> Ok pw
+    Err(e) -> Err e.text
+
+## Said when an account comes from Settings › Accounts but the service isn't running.
+pub const NOT_RUNNING: String = "This account is set up in Settings › Accounts, which isn't running."
+
+def s v:json.Json k:String -> String
+  ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+
+def port v:json.Json k:String d:u16 -> u16
+  if let Some(jv) = v.get_opt k
+    if let Some(u) = jv.as_u64
+      p = trunc_i64 u
+      if p > 0 and p <= 65535
+        return trunc_u16 p
+    elif let Some(ts) = jv.as_str
+      if let Some(p) = ts.trim.to_i64
+        if p > 0 and p <= 65535
+          return trunc_u16 p
+  d
+
+## A service account Almanac shows as a mail / calendar / contacts account.
+pub def is_mail_account rec:json.Json -> bool
+  mut kind = s rec "kind"
+  if kind.is_empty or (NOT_MAIL.contains kind)
+    return false
+  usable rec
+
+## Whether the account can be used right now for mail, calendars or
+## contacts (a sign-in being redone has none for a moment).
+def usable rec:json.Json -> bool
+  if let Some(uses) = (rec.get_opt "uses").and_then (fn (_jv:json.Json) = _jv.as_array)
+    for u in uses
+      if let Some(us) = u.as_str
+        if us == "mail" or us == "calendar" or us == "contacts"
+          return true
+    return false
+  true
+
+## Almanac's id for a service account.
+pub def local_id rec:json.Json -> String
+  if let Some(id) = ((rec.pointer "/app_ids/almanac").and_then (fn (_jv:json.Json) = _jv.as_str))
+    if not id.is_empty
+      return id
+  "$HS_PREFIX${s rec "id"}"
+
+## The provider Almanac knows a service account kind by ("" for password accounts).
+def provider_of kind:String -> String
+  if MAIL_OAUTH.contains kind then kind else ""
+
+## A service account as Almanac's account (`was`: Almanac's copy, whose
+## sync state stays).
+pub def to_live rec:json.Json was:Option[LiveAccount] -> LiveAccount
+  mut kind = s rec "kind"
+  mut provider = provider_of kind
+  mut mail = (rec.get_opt "mail") ?? json.null_val
+  mut email = s rec "email"
+  mut grant = (rec.pointer "/grants/0") ?? json.null_val
+  mut imap_d = trunc_u16 993
+  mut smtp_d = if provider.is_empty then (trunc_u16 465) else (oauth.mail_servers provider).2
+  mut a = LiveAccount.default
+  if let Some(w) = was
+    a.id = w.id
+  else
+    a.id = local_id rec
+  rn = s rec "name"
+  a.name = if rn.is_empty then email else rn
+  a.email = email
+  a.full_name = s rec "full_name"
+  ru = s rec "username"
+  a.username = if ru.is_empty then email else ru
+  a.imap_host = s mail "imap_host"
+  a.imap_port = port mail "imap_port" imap_d
+  a.smtp_host = s mail "smtp_host"
+  a.smtp_port = port mail "smtp_port" smtp_d
+  a.caldav_url = s rec "caldav_url"
+  a.carddav_url = s rec "carddav_url"
+  a.provider = provider
+  a.client_id = s grant "client_id"
+  a.client_secret = s grant "client_secret"
+  a.tenant = s grant "tenant"
+  inc = s mail "incoming"
+  if inc == "pop"
+    a.incoming = "pop"
+  elif inc == "ews"
+    a.incoming = "ews"
+  else
+    a.incoming = ""
+  a.hearth = s rec "id"
+  if let Some(w) = was
+    a.last_sync = w.last_sync
+    a.last_error = w.last_error
+    if a.full_name.is_empty
+      a.full_name = w.full_name
+  a
+
+## What to change in Almanac's accounts to match the service's.
+@derive(Default, Debug)
+pub struct SyncPlan
+  ## Every account from the service, as Almanac's (new and changed ones).
+  accounts: Array[LiveAccount]
+  ## Ids of accounts new to Almanac (to read for the first time).
+  added: Array[String]
+  ## Ids of accounts signed in again (to sync now).
+  retry: Array[String]
+  ## Ids of Almanac's accounts from the service that it no longer has.
+  gone: Array[String]
+  ## (service id, Almanac id): Almanac's own account found in the service
+  ## (added there too): told to the service so it stays matched.
+  link: Array[(String, String)]
+
+impl SyncPlan
+  pub def default -> SyncPlan
+    SyncPlan
+      accounts: []
+      added: []
+      retry: []
+      gone: []
+      link: []
+  pub def default_val -> SyncPlan = SyncPlan.default
+
+def same_address a:LiveAccount rec:json.Json -> bool
+  (not a.email.is_empty) and (a.email.to_lower == (s rec "email").to_lower) and (a.provider == (provider_of (s rec "kind")))
+
+## Matches Almanac's accounts (`local`) with the service's list.
+pub def plan_sync local:Array[LiveAccount] list:Array[json.Json] -> SyncPlan
+  mut plan = SyncPlan.default_val
+  mut taken: Array[String] = []
+  for rec in list
+    if not (is_mail_account rec)
+      continue
+    mut sid = s rec "id"
+    if sid.is_empty
+      continue
+    mut lid = local_id rec
+    mut was: Option[LiveAccount] = None
+    for a in local
+      if a.hearth == sid
+        was = Some a
+        break
+    if was.is_none
+      for a in local
+        if a.id == lid
+          was = Some a
+          break
+    if was.is_none
+      for a in local
+        if a.hearth.is_empty and (not (taken.contains a.id)) and (same_address a rec)
+          was = Some a
+          break
+    mut a = to_live rec was
+    if taken.contains a.id
+      continue
+    taken.push a.id
+    if was.is_none
+      plan.added.push a.id
+    else
+      w = was.unwrap
+      if w.hearth.is_empty and (lid != w.id)
+        plan.link.push (sid, w.id)
+    mut signed_out = ((rec.get_opt "signed_out").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+    mut was_out = false
+    if let Some(w) = was
+      was_out = oauth.is_signed_out w.last_error
+    if signed_out
+      if not was_out
+        mut e = s rec "error"
+        a.last_error = if e.starts_with "Signed out" then e else ("Signed out: $e Sign in again.".replace "  " " ")
+    elif was_out and (usable rec)
+      a.last_error = ""
+      plan.retry.push a.id
+    plan.accounts.push a
+  for a in local
+    if a.hearth.is_empty
+      continue
+    mut still_here = false
+    for r in list
+      if (s r "id") == a.hearth
+        still_here = true
+        break
+    if (not still_here) and (not (taken.contains a.id))
+      plan.gone.push a.id
+  plan
+
+## Almanac's cloud storage set-up, for the copy.
+@derive(Default)
+pub struct CloudLocal
+  ## App registrations (client id, secret) for Dropbox and Box
+  dropbox_client: Option[(String, String)]
+  box_client: Option[(String, String)]
+  nextcloud_server: String
+  nextcloud_user: String
+
+impl CloudLocal
+  pub def default -> CloudLocal
+    CloudLocal
+      dropbox_client: None
+      box_client: None
+      nextcloud_server: ""
+      nextcloud_user: ""
+  pub def default_val -> CloudLocal = CloudLocal.default
+
+## The scope a grant from Almanac's own sign-in has (the service works out
+## what each grant may be used for from it).
+def grant_scope a:LiveAccount drive_note:String -> String
+  if a.provider == GOOGLE and drive_note == "no"
+    return scopes GOOGLE Resource.Data
+  elif a.provider == GOOGLE
+    return "${scopes GOOGLE Resource.Data} ${scopes GOOGLE Resource.Drive}"
+  elif a.provider == MICROSOFT
+    return "${scopes MICROSOFT Resource.Data} https://graph.microsoft.com/Files.ReadWrite https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send"
+  scopes a.provider Resource.Data
+
+## One of Almanac's accounts as a service record, with its secrets
+## (`secret(key)`: Almanac's keyring entry; `drive_note`: "no" when Google
+## Drive wasn't allowed).
+pub def account_record a:LiveAccount secret:fn (String) -> Option[String] drive_note:String -> json.Json
+  mut mail = json.empty_obj
+  mail.set "incoming" (json.from_str a.incoming)
+  mail.set "imap_host" (json.from_str a.imap_host)
+  mail.set "imap_port" (json.from_i64 (a.imap_port as i64))
+  mail.set "smtp_host" (json.from_str a.smtp_host)
+  mail.set "smtp_port" (json.from_i64 (a.smtp_port as i64))
+  mut app_ids = json.empty_obj
+  app_ids.set "almanac" (json.from_str a.id)
+  mut rec = json.empty_obj
+  rec.set "name" (json.from_str a.name)
+  rec.set "email" (json.from_str a.email)
+  rec.set "app_ids" app_ids
+  rec.set "mail" mail
+  if not a.full_name.is_empty
+    rec.set "full_name" (json.from_str a.full_name)
+  rec.set "id" (json.from_str (if a.hearth.is_empty then "almanac-${a.id}" else a.hearth))
+  if MAIL_OAUTH.contains a.provider
+    rec.set "kind" (json.from_str a.provider)
+    mut cid = a.client_id
+    mut csec = a.client_secret
+    if cid.is_empty
+      if let Some(bc) = oauth.builtin_client a.provider
+        cid = bc.0
+        csec = bc.1
+    mut grant = json.empty_obj
+    grant.set "client_id" (json.from_str cid)
+    grant.set "client_secret" (json.from_str csec)
+    grant.set "tenant" (json.from_str a.tenant)
+    grant.set "scope" (json.from_str (grant_scope a drive_note))
+    if let Some(t) = secret "${a.id}:refresh"
+      if not t.is_empty
+        grant.set "refresh_token" (json.from_str t)
+    rec.set "grants" (json.from_array [grant])
+  else
+    rec.set "kind" (json.from_str "mail")
+    rec.set "username" (json.from_str a.username)
+    rec.set "caldav_url" (json.from_str a.caldav_url)
+    rec.set "carddav_url" (json.from_str a.carddav_url)
+    if let Some(p) = secret a.id
+      if not p.is_empty
+        rec.set "password" (json.from_str p)
+  rec
+
+## Almanac's cloud storage sign-ins as service records: (Almanac's id, record).
+pub def storage_records cloud:CloudLocal secret:fn (String) -> Option[String] -> Array[(String, json.Json)]
+  mut out: Array[(String, json.Json)] = []
+  mut specs: Array[(String, String, String, Option[(String, String)], String)] = [
+    ("dropbox", "Dropbox", STORAGE_DROPBOX, cloud.dropbox_client, "files.content.write files.content.read sharing.write sharing.read"),
+    ("box", "Box", STORAGE_BOX, cloud.box_client, "")
+  ]
+  for sp in specs
+    kind = sp.0
+    name = sp.1
+    local = sp.2
+    client = sp.3
+    scope = sp.4
+    if let Some(token) = secret "$local:refresh"
+      if token.is_empty
+        continue
+      mut cid = ""
+      mut csec = ""
+      if let Some(c) = client
+        cid = c.0
+        csec = c.1
+      mut app_ids = json.empty_obj
+      app_ids.set "almanac" (json.from_str local)
+      mut g = json.empty_obj
+      g.set "client_id" (json.from_str cid)
+      g.set "client_secret" (json.from_str csec)
+      g.set "scope" (json.from_str scope)
+      g.set "refresh_token" (json.from_str token)
+      mut rec = json.empty_obj
+      rec.set "id" (json.from_str "almanac-$local")
+      rec.set "kind" (json.from_str kind)
+      rec.set "name" (json.from_str name)
+      rec.set "app_ids" app_ids
+      rec.set "grants" (json.from_array [g])
+      out.push (local, rec)
+  if let Some(pass) = secret "$STORAGE_NEXTCLOUD:password"
+    if (not pass.is_empty) and (not cloud.nextcloud_server.is_empty)
+      mut app_ids = json.empty_obj
+      app_ids.set "almanac" (json.from_str STORAGE_NEXTCLOUD)
+      mut rec = json.empty_obj
+      rec.set "id" (json.from_str "almanac-$STORAGE_NEXTCLOUD")
+      rec.set "kind" (json.from_str "nextcloud")
+      rec.set "server" (json.from_str cloud.nextcloud_server)
+      rec.set "user" (json.from_str cloud.nextcloud_user)
+      rec.set "name" (json.from_str "Nextcloud (${cloud.nextcloud_user})")
+      rec.set "password" (json.from_str pass)
+      rec.set "app_ids" app_ids
+      out.push (STORAGE_NEXTCLOUD, rec)
+  out
+
+## Almanac's app registrations the service lacks: (provider, record).
+pub def registration_records have:json.Json client:fn (String) -> Option[(String, String)] google_project:String -> Array[(String, json.Json)]
+  mut out: Array[(String, json.Json)] = []
+  for p in ["google", "microsoft", "yahoo", "aol", "dropbox", "box"]
+    if ((have.pointer "/$p/ready").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+      continue
+    if let Some(pair) = client p
+      if pair.0.is_empty
+        continue
+      mut rec = json.empty_obj
+      rec.set "client_id" (json.from_str pair.0)
+      rec.set "client_secret" (json.from_str pair.1)
+      if p == "google" and (not google_project.is_empty)
+        rec.set "project" (json.from_str google_project)
+      out.push (p, rec)
+  out
+
+## What the copy did.
+@derive(Default, Debug)
+pub struct Migrated
+  ## (Almanac's id, the service's id) for each account copied
+  linked: Array[(String, String)]
+  ## What couldn't be copied (it's tried again next time)
+  failed: Array[String]
+
+impl Migrated
+  pub def default -> Migrated
+    Migrated { linked: [], failed: [] }
+  pub def default_val -> Migrated = Migrated.default
+
+## Copies Almanac's accounts, cloud storage and registrations into the
+## service. Nothing of Almanac's own is changed or deleted. Saving the same
+## account again merges into it, so running it twice is harmless.
+pub def migrate c:Client live_list:Array[LiveAccount] secret:fn (String) -> Option[String] drive_note:fn (String) -> String cloud:CloudLocal client:fn (String) -> Option[(String, String)] google_project:String -> Migrated
+  mut done = Migrated.default_val
+  match c.registrations
+    Ok(have) ->
+      for pair in registration_records have client google_project
+        if let Err(e) = c.save_registration pair.0 pair.1
+          done.failed.push "${pair.0} registration: ${e.text}"
+    Err(e) ->
+      done.failed.push "registrations: ${e.text}"
+  for a in live_list
+    if a.id.starts_with HS_PREFIX
+      continue
+    mut reg_rec = account_record a secret (drive_note a.id)
+    match c.save reg_rec
+      Ok(sid) -> done.linked.push (a.id, sid)
+      Err(e) -> done.failed.push "${a.name}: ${e.text}"
+  for pair in storage_records cloud secret
+    match c.save pair.1
+      Ok(sid) -> done.linked.push (pair.0, sid)
+      Err(e) -> done.failed.push "${pair.0}: ${e.text}"
+  done
+
+## The service's cloud storage account of `kind` (dropbox, box, nextcloud).
+pub def storage_account list:Array[json.Json] kind:String -> Option[json.Json]
+  for r in list
+    if (s r "kind") == kind
+      so = ((r.get_opt "signed_out").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+      if not so
+        return Some r
+  for r in list
+    if (s r "kind") == kind
+      return Some r
+  None
+
+def acct id:String provider:String email:String -> LiveAccount
+  mut a = LiveAccount.default
+  a.id = id
+  a.name = "$email ($id)"
+  a.email = email
+  a.full_name = "Sam Sample"
+  a.username = email
+  a.provider = provider
+  a.last_sync = "yesterday"
+  a
+
+def password_account -> LiveAccount
+  mut a = acct "acct1" "" "sam@example.org"
+  a.imap_host = "imap.example.org"
+  a.imap_port = trunc_u16 993
+  a.smtp_host = "smtp.example.org"
+  a.smtp_port = trunc_u16 587
+  a.caldav_url = "https://dav.example.org/cal/"
+  a.carddav_url = "https://dav.example.org/card/"
+  a.username = "sam"
+  a
+
+def google_account -> LiveAccount
+  mut a = acct "acct2" "google" "sam@gmail.com"
+  a.imap_host = "imap.gmail.com"
+  a.imap_port = trunc_u16 993
+  a.smtp_host = "smtp.gmail.com"
+  a.smtp_port = trunc_u16 465
+  a.client_id = "gid"
+  a.client_secret = "gsecret"
+  a
+
+def pop_account -> LiveAccount
+  mut a = acct "acct3" "" "sam@example.net"
+  a.imap_host = "pop.example.net"
+  a.imap_port = trunc_u16 995
+  a.smtp_host = "smtp.example.net"
+  a.smtp_port = trunc_u16 465
+  a.incoming = "pop"
+  a
+
+def secrets -> Dict[String, String]
+  Dict { "acct1": "pw1", "acct2:refresh": "rt-google", "acct3": "pw3", "storage-dropbox:refresh": "rt-dropbox", "storage-nextcloud:password": "nc-app-pw" }
+
+@test
+def test_records_from_almanac_accounts -> ()
+  mut sec = secrets
+  mut get = fn (k:String) = sec.get k
+  mut r = account_record password_account get ""
+  assert_eq ((r.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "mail")
+  assert_eq ((r.get_opt "password").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "pw1")
+  assert_eq ((r.get_opt "username").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "sam")
+  assert_eq ((r.pointer "/mail/smtp_port").and_then (fn (_jv:json.Json) = _jv.as_i64)) (Some 587)
+  assert_eq ((r.pointer "/app_ids/almanac").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "acct1")
+  mut g = account_record google_account get ""
+  assert_eq ((g.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "google")
+  assert_eq ((g.pointer "/grants/0/refresh_token").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "rt-google")
+  assert_eq ((g.pointer "/grants/0/client_id").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "gid")
+  sc = ((g.pointer "/grants/0/scope").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  assert (sc.contains "https://mail.google.com/")
+  assert (sc.contains "drive.file")
+  g_no = account_record google_account get "no"
+  sc_no = ((g_no.pointer "/grants/0/scope").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  assert (not (sc_no.contains "drive"))
+  mut none_fn = fn (_k:String) -> Option[String]
+    None
+  assert (((account_record google_account none_fn "").pointer "/grants/0/refresh_token")).is_none
+  mut cloud = CloudLocal { dropbox_client: Some ("dbid", ""), box_client: None, nextcloud_server: "https://nc.example", nextcloud_user: "sam" }
+  mut st = storage_records cloud get
+  assert_eq st.length 2
+  assert_eq ((st[0].1.pointer "/grants/0/refresh_token").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "rt-dropbox")
+  assert_eq ((st[1].1.get_opt "password").and_then (fn (_jv:json.Json) = _jv.as_str)) (Some "nc-app-pw")
+  mut g_ready = json.empty_obj
+  g_ready.set "ready" (json.from_bool true)
+  mut m_ready = json.empty_obj
+  m_ready.set "ready" (json.from_bool false)
+  mut have = json.empty_obj
+  have.set "google" g_ready
+  have.set "microsoft" m_ready
+  mut cl_fn = fn (p:String) -> Option[(String, String)]
+    if p != "box"
+      return Some ("$p-id", "s")
+    None
+  mut regs = registration_records have cl_fn "proj"
+  mut names: Array[String] = []
+  for rg in regs
+    names.push rg.0
+  assert_eq names ["microsoft", "yahoo", "aol", "dropbox"]
+
+test "records_from_almanac_accounts"
+  test_records_from_almanac_accounts
+
+@test
+def test_plan_matches_and_drops -> ()
+  mut linked = google_account
+  linked.hearth = "a1"
+  linked.last_error = "Signed out: Token has been expired or revoked."
+  mut gone = password_account
+  gone.hearth = "a9"
+  mut own = pop_account
+  j_raw = "[{\"id\":\"a1\",\"kind\":\"google\",\"email\":\"sam@gmail.com\",\"name\":\"Gmail\",\"uses\":[\"mail\",\"calendar\"],\"app_ids\":{\"almanac\":\"acct2\"},\"mail\":{\"imap_host\":\"imap.gmail.com\",\"imap_port\":993,\"smtp_host\":\"smtp.gmail.com\",\"smtp_port\":465},\"grants\":[{\"id\":\"g1\",\"client_id\":\"gid\"}]},{\"id\":\"a2\",\"kind\":\"mail\",\"email\":\"sam@example.net\",\"uses\":[\"mail\"],\"mail\":{\"incoming\":\"pop\",\"imap_host\":\"pop.example.net\",\"imap_port\":995}},{\"id\":\"a3\",\"kind\":\"microsoft\",\"email\":\"sam@outlook.com\",\"uses\":[\"mail\",\"calendar\",\"contacts\",\"drive\",\"files\"]},{\"id\":\"a4\",\"kind\":\"dropbox\",\"uses\":[\"drive\",\"files\"]},{\"id\":\"a5\",\"kind\":\"google\",\"email\":\"docs@gmail.com\",\"uses\":[\"drive\",\"files\"]}]"
+  list = (json.try_parse j_raw).unwrap.as_array.unwrap
+  mut p = plan_sync [linked, gone, own] list
+  mut ids: Array[String] = []
+  for a in p.accounts
+    ids.push a.id
+  assert_eq ids ["acct2", "acct3", "hs:a3"]
+  assert_eq p.added ["hs:a3"]
+  assert_eq p.retry ["acct2"]
+  assert_eq p.gone ["acct1"]
+  assert_eq p.link.length 1
+  assert_eq p.link[0].0 "a2"
+  assert_eq p.link[0].1 "acct3"
+  mut g = p.accounts[0]
+  assert_eq g.name "Gmail"
+  assert_eq g.last_sync "yesterday"
+  assert_eq g.last_error ""
+  assert_eq g.hearth "a1"
+  assert_eq (p.accounts[2].smtp_port as i64) 587
+  j_out = "[{\"id\":\"a1\",\"kind\":\"google\",\"email\":\"sam@gmail.com\",\"uses\":[\"mail\"],\"signed_out\":true,\"error\":\"Signed out: gone. Sign in again (Settings > Accounts).\"}]"
+  out = (json.try_parse j_out).unwrap.as_array.unwrap
+  mut l = google_account
+  l.hearth = "a1"
+  mut p2 = plan_sync [l] out
+  assert (oauth.is_signed_out p2.accounts[0].last_error)
+
+test "plan_matches_and_drops"
+  test_plan_matches_and_drops

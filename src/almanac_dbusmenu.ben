@@ -1,0 +1,546 @@
+## BenUI Pure-BenLang Hearth/KDE Global Menu Bar (`com.canonical.dbusmenu`) (`stdlib/dbusmenu.ben`)
+## Exports `/MenuBar` on the session D-Bus using cached `libdbus-1.so.3` in `ffi.global_get 36`
+## with non-blocking `dbus_connection_read_write(conn, 0)` + `dbus_connection_pop_message(conn)`,
+## zero C++ `.hpp`, zero C callbacks, zero unresolved `spawn`/`Channel`, and zero `ffi.cstr` leaks.
+import ffi
+import libc
+import string
+import wayland
+
+struct MenuItem
+  id: i64
+  parent_id: i64
+  is_menu: bool
+  is_sep: bool
+  enabled: bool
+  checkable: bool
+  checked: bool
+  action: String
+  label: String
+  icon: String
+
+struct DBusSyms
+  lib: i64
+  bus_get: i64
+  bus_get_unique_name: i64
+  conn_read_write: i64
+  conn_pop_message: i64
+  conn_send: i64
+  conn_flush: i64
+  msg_get_type: i64
+  msg_get_path: i64
+  msg_get_interface: i64
+  msg_get_member: i64
+  msg_new_return: i64
+  msg_new_signal: i64
+  msg_unref: i64
+  iter_init: i64
+  iter_get_arg_type: i64
+  iter_get_basic: i64
+  iter_next: i64
+  iter_init_append: i64
+  iter_append_basic: i64
+  iter_open_container: i64
+  iter_close_container: i64
+
+def _mget p:i64 idx:i64 -> i64
+  unsafe
+    ffi.read_i64 p (idx * 8)
+
+def _mset p:i64 idx:i64 v:i64 -> ()
+  unsafe
+    ffi.write_i64 p (idx * 8) v
+
+def load_dbus_syms -> DBusSyms
+  mut tbl: i64 = 0
+  unsafe
+    tbl = ffi.global_get 36
+    if tbl == 0
+      tbl = ffi.alloc (24 * 8)
+      ffi.memset tbl 0 (24 * 8)
+      mut h = ffi.dlopen "libdbus-1.so.3"
+      if h == 0
+        h = ffi.dlopen "libdbus-1.so"
+      _mset tbl 0 h
+      if h != 0
+        _mset tbl 1 (ffi.dlsym h "dbus_bus_get")
+        _mset tbl 2 (ffi.dlsym h "dbus_bus_get_unique_name")
+        _mset tbl 3 (ffi.dlsym h "dbus_connection_read_write")
+        _mset tbl 4 (ffi.dlsym h "dbus_connection_pop_message")
+        _mset tbl 5 (ffi.dlsym h "dbus_connection_send")
+        _mset tbl 6 (ffi.dlsym h "dbus_connection_flush")
+        _mset tbl 7 (ffi.dlsym h "dbus_message_get_type")
+        _mset tbl 8 (ffi.dlsym h "dbus_message_get_path")
+        _mset tbl 9 (ffi.dlsym h "dbus_message_get_interface")
+        _mset tbl 10 (ffi.dlsym h "dbus_message_get_member")
+        _mset tbl 11 (ffi.dlsym h "dbus_message_new_method_return")
+        _mset tbl 12 (ffi.dlsym h "dbus_message_new_signal")
+        _mset tbl 13 (ffi.dlsym h "dbus_message_unref")
+        _mset tbl 14 (ffi.dlsym h "dbus_message_iter_init")
+        _mset tbl 15 (ffi.dlsym h "dbus_message_iter_get_arg_type")
+        _mset tbl 16 (ffi.dlsym h "dbus_message_iter_get_basic")
+        _mset tbl 17 (ffi.dlsym h "dbus_message_iter_next")
+        _mset tbl 18 (ffi.dlsym h "dbus_message_iter_init_append")
+        _mset tbl 19 (ffi.dlsym h "dbus_message_iter_append_basic")
+        _mset tbl 20 (ffi.dlsym h "dbus_message_iter_open_container")
+        _mset tbl 21 (ffi.dlsym h "dbus_message_iter_close_container")
+      ffi.global_set 36 tbl
+  DBusSyms
+    lib: _mget tbl 0
+    bus_get: _mget tbl 1
+    bus_get_unique_name: _mget tbl 2
+    conn_read_write: _mget tbl 3
+    conn_pop_message: _mget tbl 4
+    conn_send: _mget tbl 5
+    conn_flush: _mget tbl 6
+    msg_get_type: _mget tbl 7
+    msg_get_path: _mget tbl 8
+    msg_get_interface: _mget tbl 9
+    msg_get_member: _mget tbl 10
+    msg_new_return: _mget tbl 11
+    msg_new_signal: _mget tbl 12
+    msg_unref: _mget tbl 13
+    iter_init: _mget tbl 14
+    iter_get_arg_type: _mget tbl 15
+    iter_get_basic: _mget tbl 16
+    iter_next: _mget tbl 17
+    iter_init_append: _mget tbl 18
+    iter_append_basic: _mget tbl 19
+    iter_open_container: _mget tbl 20
+    iter_close_container: _mget tbl 21
+
+def parse_spec spec:String -> Array[MenuItem]
+  mut out: Array[MenuItem] = []
+  mut cur_menu: i64 = 0
+  mut next_id: i64 = 1
+  for ln in str_lines spec
+    if ln.is_empty
+      continue
+    parts = ln.string.split "\t"
+    if parts.is_empty
+      continue
+    if parts[0] == "M" and parts.length >= 2
+      id = next_id
+      next_id += 1
+      cur_menu = id
+      out.push MenuItem
+        id
+        parent_id: 0
+        is_menu: true
+        is_sep: false
+        enabled: true
+        checkable: false
+        checked: false
+        action: ""
+        label: parts[1]
+        icon: ""
+    elif parts[0] == "S" and cur_menu > 0
+      id = next_id
+      next_id += 1
+      out.push MenuItem
+        id
+        parent_id: cur_menu
+        is_menu: false
+        is_sep: true
+        enabled: true
+        checkable: false
+        checked: false
+        action: ""
+        label: ""
+        icon: ""
+    elif parts[0] == "I" and parts.length >= 3 and cur_menu > 0
+      id = next_id
+      next_id += 1
+      mut en = true
+      if parts.length >= 4 and parts[3] == "0"
+        en = false
+      mut chkable = false
+      mut chked = false
+      if parts.length >= 6 and parts[4] == "1"
+        chkable = true
+        chked = parts[5] == "1"
+      mut ico = ""
+      if parts.length >= 7
+        ico = parts[6]
+      out.push MenuItem
+        id
+        parent_id: cur_menu
+        is_menu: false
+        is_sep: false
+        enabled: en
+        checkable: chkable
+        checked: chked
+        action: parts[1]
+        label: parts[2]
+        icon: ico
+  out
+
+## D-Bus type codes: 's'=115, 'b'=98, 'i'=105, 'u'=117, 'v'=118, 'a'=97, 'e'=101, 'r'=114
+def append_prop_str s:DBusSyms dict_it:i64 key:String val:String -> ()
+  unsafe
+    e_it = ffi.alloc 128
+    v_it = ffi.alloc 128
+    k_box = ffi.alloc 8
+    v_box = ffi.alloc 8
+    k_cs = ffi.cstr key
+    v_cs = ffi.cstr val
+    sig_s = ffi.cstr "s"
+    _ = ffi.call4 s.iter_open_container dict_it 101 0 e_it
+    ffi.write_ptr k_box 0 k_cs
+    _ = ffi.call3 s.iter_append_basic e_it 115 k_box
+    _ = ffi.call4 s.iter_open_container e_it 118 sig_s v_it
+    ffi.write_ptr v_box 0 v_cs
+    _ = ffi.call3 s.iter_append_basic v_it 115 v_box
+    _ = ffi.call2 s.iter_close_container e_it v_it
+    _ = ffi.call2 s.iter_close_container dict_it e_it
+    ffi.free sig_s
+    ffi.free v_cs
+    ffi.free k_cs
+    ffi.free v_box
+    ffi.free k_box
+    ffi.free v_it
+    ffi.free e_it
+
+def append_prop_bool s:DBusSyms dict_it:i64 key:String val:bool -> ()
+  unsafe
+    e_it = ffi.alloc 128
+    v_it = ffi.alloc 128
+    k_box = ffi.alloc 8
+    b_box = ffi.alloc 8
+    k_cs = ffi.cstr key
+    sig_b = ffi.cstr "b"
+    _ = ffi.call4 s.iter_open_container dict_it 101 0 e_it
+    ffi.write_ptr k_box 0 k_cs
+    _ = ffi.call3 s.iter_append_basic e_it 115 k_box
+    _ = ffi.call4 s.iter_open_container e_it 118 sig_b v_it
+    mut bv: i64 = 0
+    if val
+      bv = 1
+    ffi.write_i32 b_box 0 bv
+    _ = ffi.call3 s.iter_append_basic v_it 98 b_box
+    _ = ffi.call2 s.iter_close_container e_it v_it
+    _ = ffi.call2 s.iter_close_container dict_it e_it
+    ffi.free sig_b
+    ffi.free k_cs
+    ffi.free b_box
+    ffi.free k_box
+    ffi.free v_it
+    ffi.free e_it
+
+def append_prop_i32 s:DBusSyms dict_it:i64 key:String val:i64 -> ()
+  unsafe
+    e_it = ffi.alloc 128
+    v_it = ffi.alloc 128
+    k_box = ffi.alloc 8
+    i_box = ffi.alloc 8
+    k_cs = ffi.cstr key
+    sig_i = ffi.cstr "i"
+    _ = ffi.call4 s.iter_open_container dict_it 101 0 e_it
+    ffi.write_ptr k_box 0 k_cs
+    _ = ffi.call3 s.iter_append_basic e_it 115 k_box
+    _ = ffi.call4 s.iter_open_container e_it 118 sig_i v_it
+    ffi.write_i32 i_box 0 val
+    _ = ffi.call3 s.iter_append_basic v_it 105 i_box
+    _ = ffi.call2 s.iter_close_container e_it v_it
+    _ = ffi.call2 s.iter_close_container dict_it e_it
+    ffi.free sig_i
+    ffi.free k_cs
+    ffi.free i_box
+    ffi.free k_box
+    ffi.free v_it
+    ffi.free e_it
+
+def append_node s:DBusSyms parent_it:i64 items:Array[MenuItem] node_id:i64 depth:i64 -> ()
+  mut has_item = false
+  mut cur = MenuItem
+    id: 0
+    parent_id: 0
+    is_menu: false
+    is_sep: false
+    enabled: true
+    checkable: false
+    checked: false
+    action: ""
+    label: ""
+    icon: ""
+  for it in items
+    if it.id == node_id
+      cur = it
+      has_item = true
+      break
+  unsafe
+    st_it = ffi.alloc 128
+    pr_it = ffi.alloc 128
+    ch_it = ffi.alloc 128
+    id_box = ffi.alloc 8
+    sig_sv = ffi.cstr "{sv}"
+    sig_v = ffi.cstr "v"
+    sig_node = ffi.cstr "(ia{sv}av)"
+    _ = ffi.call4 s.iter_open_container parent_it 114 0 st_it
+    ffi.write_i32 id_box 0 node_id
+    _ = ffi.call3 s.iter_append_basic st_it 105 id_box
+    _ = ffi.call4 s.iter_open_container st_it 97 sig_sv pr_it
+    if node_id == 0
+      append_prop_str s pr_it "children-display" "submenu"
+    elif has_item
+      if cur.is_sep
+        append_prop_str s pr_it "type" "separator"
+      else
+        append_prop_str s pr_it "label" cur.label
+        if not cur.enabled
+          append_prop_bool s pr_it "enabled" false
+        if cur.is_menu
+          append_prop_str s pr_it "children-display" "submenu"
+        if cur.checkable
+          append_prop_str s pr_it "toggle-type" "checkmark"
+          mut ts: i64 = 0
+          if cur.checked
+            ts = 1
+          append_prop_i32 s pr_it "toggle-state" ts
+        if not cur.icon.is_empty
+          append_prop_str s pr_it "icon-name" cur.icon
+    _ = ffi.call2 s.iter_close_container st_it pr_it
+    _ = ffi.call4 s.iter_open_container st_it 97 sig_v ch_it
+    if depth != 0
+      mut next_d: i64 = -1
+      if depth > 0
+        next_d = depth - 1
+      for c in items
+        if c.parent_id == node_id
+          cv_it = ffi.alloc 128
+          _ = ffi.call4 s.iter_open_container ch_it 118 sig_node cv_it
+          append_node s cv_it items c.id next_d
+          _ = ffi.call2 s.iter_close_container ch_it cv_it
+          ffi.free cv_it
+    _ = ffi.call2 s.iter_close_container st_it ch_it
+    _ = ffi.call2 s.iter_close_container parent_it st_it
+    ffi.free sig_node
+    ffi.free sig_v
+    ffi.free sig_sv
+    ffi.free id_box
+    ffi.free ch_it
+    ffi.free pr_it
+    ffi.free st_it
+
+## Heap state layout (`state_ptr`, 32 bytes):
+## 0: `conn` (DBusConnection*)
+## 8: `rev` (u32 layout revision)
+## 16: `spec_cstr` (owned NUL-terminated spec string)
+## 24: `spec_len` (byte length of `spec_cstr`)
+
+struct GlobalMenuHandle
+  bus_name: String
+  state_ptr: i64
+  active: bool
+
+def start initial_spec:String -> GlobalMenuHandle
+  syms = load_dbus_syms
+  if syms.lib == 0 or syms.bus_get == 0
+    return GlobalMenuHandle
+      bus_name: ""
+      state_ptr: 0
+      active: false
+
+  mut conn: i64 = 0
+  mut bname = ""
+  unsafe
+    err_buf = ffi.alloc 64
+    if err_buf != 0
+      ffi.memset err_buf 0 64
+      conn = ffi.call2 syms.bus_get 0 err_buf
+      ffi.free err_buf
+    if conn != 0 and syms.bus_get_unique_name != 0
+      bn_ptr = ffi.call1 syms.bus_get_unique_name conn
+      if bn_ptr != 0
+        bname = ffi.read_cstr bn_ptr
+
+  if conn == 0 or bname.is_empty
+    return GlobalMenuHandle
+      bus_name: ""
+      state_ptr: 0
+      active: false
+
+  mut st_ptr: i64 = 0
+  unsafe
+    st_ptr = ffi.alloc 32
+    if st_ptr != 0
+      ffi.write_i64 st_ptr 0 conn
+      ffi.write_i64 st_ptr 8 1
+      ffi.write_i64 st_ptr 16 (ffi.cstr initial_spec)
+      ffi.write_i64 st_ptr 24 initial_spec.length
+
+  wayland.window_attach_global_menu bname "/MenuBar"
+  GlobalMenuHandle
+    bus_name: bname
+    state_ptr: st_ptr
+    active: st_ptr != 0
+
+impl GlobalMenuHandle
+  def update self spec:String -> ()
+    if (not self.active) or self.state_ptr == 0
+      return ()
+    syms = load_dbus_syms
+    unsafe
+      conn = ffi.read_i64 self.state_ptr 0
+      rev = (ffi.read_i64 self.state_ptr 8) + 1
+      old_cs = ffi.read_i64 self.state_ptr 16
+      if old_cs != 0
+        ffi.free old_cs
+      ffi.write_i64 self.state_ptr 8 rev
+      ffi.write_i64 self.state_ptr 16 (ffi.cstr spec)
+      ffi.write_i64 self.state_ptr 24 spec.length
+
+      if conn != 0 and syms.msg_new_signal != 0
+        p_cs = ffi.cstr "/MenuBar"
+        i_cs = ffi.cstr "com.canonical.dbusmenu"
+        m_cs = ffi.cstr "LayoutUpdated"
+        sig = ffi.call3 syms.msg_new_signal p_cs i_cs m_cs
+        ffi.free m_cs
+        ffi.free i_cs
+        ffi.free p_cs
+        if sig != 0
+          oit = ffi.alloc 128
+          ubox = ffi.alloc 8
+          ibox = ffi.alloc 8
+          _ = ffi.call2 syms.iter_init_append sig oit
+          ffi.write_i32 ubox 0 rev
+          ffi.write_i32 ibox 0 0
+          _ = ffi.call3 syms.iter_append_basic oit 117 ubox
+          _ = ffi.call3 syms.iter_append_basic oit 105 ibox
+          _ = ffi.call3 syms.conn_send conn sig 0
+          _ = ffi.call1 syms.conn_flush conn
+          _ = ffi.call1 syms.msg_unref sig
+          ffi.free ibox
+          ffi.free ubox
+          ffi.free oit
+
+  def poll_action self -> String
+    if (not self.active) or self.state_ptr == 0
+      return ""
+    syms = load_dbus_syms
+    mut conn: i64 = 0
+    mut rev: i64 = 1
+    mut spec_str = ""
+    unsafe
+      conn = ffi.read_i64 self.state_ptr 0
+      rev = ffi.read_i64 self.state_ptr 8
+    if conn == 0
+      return ""
+
+    mut triggered_action = ""
+    mut msg: i64 = 0
+    unsafe
+      _ = ffi.call2 syms.conn_read_write conn 0
+      msg = ffi.call1 syms.conn_pop_message conn
+    if msg == 0
+      return ""
+    unsafe
+      sp = ffi.read_i64 self.state_ptr 16
+      sl = ffi.read_i64 self.state_ptr 24
+      if sp != 0 and sl > 0
+        spec_str = libc.ptr_to_string sp sl
+    items = parse_spec spec_str
+
+    unsafe
+      while msg != 0
+        mtype = libc.c_i32 (ffi.call1 syms.msg_get_type msg)
+        if mtype == 1
+          path = ffi.read_cstr (ffi.call1 syms.msg_get_path msg)
+          iface = ffi.read_cstr (ffi.call1 syms.msg_get_interface msg)
+          memb = ffi.read_cstr (ffi.call1 syms.msg_get_member msg)
+          if path == "/MenuBar"
+            if iface == "com.canonical.dbusmenu" and memb == "GetLayout"
+              mut pid: i64 = 0
+              mut depth: i64 = -1
+              iit = ffi.alloc 128
+              if (libc.c_i32 (ffi.call2 syms.iter_init msg iit)) != 0
+                if (libc.c_i32 (ffi.call1 syms.iter_get_arg_type iit)) == 105
+                  pbox = ffi.alloc 8
+                  _ = ffi.call2 syms.iter_get_basic iit pbox
+                  pid = ffi.read_i32 pbox 0
+                  ffi.free pbox
+                if (libc.c_i32 (ffi.call1 syms.iter_next iit)) != 0
+                  if (libc.c_i32 (ffi.call1 syms.iter_get_arg_type iit)) == 105
+                    dbox = ffi.alloc 8
+                    _ = ffi.call2 syms.iter_get_basic iit dbox
+                    depth = ffi.read_i32 dbox 0
+                    ffi.free dbox
+              ffi.free iit
+              rep = ffi.call1 syms.msg_new_return msg
+              if rep != 0
+                oit = ffi.alloc 128
+                rbox = ffi.alloc 8
+                _ = ffi.call2 syms.iter_init_append rep oit
+                ffi.write_i32 rbox 0 rev
+                _ = ffi.call3 syms.iter_append_basic oit 117 rbox
+                append_node syms oit items pid depth
+                _ = ffi.call3 syms.conn_send conn rep 0
+                _ = ffi.call1 syms.conn_flush conn
+                _ = ffi.call1 syms.msg_unref rep
+                ffi.free rbox
+                ffi.free oit
+            elif iface == "com.canonical.dbusmenu" and memb == "AboutToShow"
+              rep = ffi.call1 syms.msg_new_return msg
+              if rep != 0
+                oit = ffi.alloc 128
+                bbox = ffi.alloc 8
+                _ = ffi.call2 syms.iter_init_append rep oit
+                ffi.write_i32 bbox 0 0
+                _ = ffi.call3 syms.iter_append_basic oit 98 bbox
+                _ = ffi.call3 syms.conn_send conn rep 0
+                _ = ffi.call1 syms.conn_flush conn
+                _ = ffi.call1 syms.msg_unref rep
+                ffi.free bbox
+                ffi.free oit
+            elif iface == "com.canonical.dbusmenu" and memb == "Event"
+              mut ev_id: i64 = 0
+              mut ev_type = ""
+              iit = ffi.alloc 128
+              if (libc.c_i32 (ffi.call2 syms.iter_init msg iit)) != 0
+                if (libc.c_i32 (ffi.call1 syms.iter_get_arg_type iit)) == 105
+                  ibox = ffi.alloc 8
+                  _ = ffi.call2 syms.iter_get_basic iit ibox
+                  ev_id = ffi.read_i32 ibox 0
+                  ffi.free ibox
+                if (libc.c_i32 (ffi.call1 syms.iter_next iit)) != 0
+                  if (libc.c_i32 (ffi.call1 syms.iter_get_arg_type iit)) == 115
+                    sbox = ffi.alloc 8
+                    _ = ffi.call2 syms.iter_get_basic iit sbox
+                    ev_type = ffi.read_cstr (ffi.read_ptr sbox 0)
+                    ffi.free sbox
+              ffi.free iit
+              if ev_type == "clicked"
+                for it in items
+                  if it.id == ev_id and (not it.action.is_empty)
+                    triggered_action = it.action
+                    wayland.wake_ui
+                    break
+              rep = ffi.call1 syms.msg_new_return msg
+              if rep != 0
+                _ = ffi.call3 syms.conn_send conn rep 0
+                _ = ffi.call1 syms.conn_flush conn
+                _ = ffi.call1 syms.msg_unref rep
+            elif iface == "org.freedesktop.DBus.Properties" and memb == "Get"
+              rep = ffi.call1 syms.msg_new_return msg
+              if rep != 0
+                oit = ffi.alloc 128
+                vit = ffi.alloc 128
+                vbox = ffi.alloc 8
+                sig_u = ffi.cstr "u"
+                _ = ffi.call2 syms.iter_init_append rep oit
+                _ = ffi.call4 syms.iter_open_container oit 118 sig_u vit
+                ffi.write_i32 vbox 0 3
+                _ = ffi.call3 syms.iter_append_basic vit 117 vbox
+                _ = ffi.call2 syms.iter_close_container oit vit
+                _ = ffi.call3 syms.conn_send conn rep 0
+                _ = ffi.call1 syms.conn_flush conn
+                _ = ffi.call1 syms.msg_unref rep
+                ffi.free sig_u
+                ffi.free vbox
+                ffi.free vit
+                ffi.free oit
+        _ = ffi.call1 syms.msg_unref msg
+        if not triggered_action.is_empty
+          break
+        msg = ffi.call1 syms.conn_pop_message conn
+    triggered_action

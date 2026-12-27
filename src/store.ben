@@ -1,0 +1,4120 @@
+## Pure-BenLang Store & State Management (merged 1:1 from store.rs, store_accounts.rs, store_more.rs).
+import string
+import json
+import fs
+import env
+import path
+from path import Path
+import sync
+from sync import AtomicBool, AtomicUsize, Mutex
+import datetime
+import libc
+import ffi
+import sources
+import store_more
+import store_accounts
+import lib
+from lib import Timed
+import mailstore
+import mime
+import oauth
+from oauth import Resource, SignIn
+import accounts
+from accounts import Client, State
+import cloudfiles
+from cloudfiles import BoxCom, Dropbox, CloudStore
+import instance
+import app_cli
+import live
+from live import MailOp, Lane, Wanted, OutMsg
+from live_types import LiveAccount, Text
+import data_types
+import data
+from data import Db, MailRead
+from data_types import Imported, Arg
+from data_types import Message, Folder, Calendar, Event, Attendee, Contact, FolderMark, MailRule, SmartMailbox, Outgoing, Subscription, Labeled
+import tz
+import ics
+import discover
+import spelling
+import kwin
+import darkcolours
+import richtext
+import codeblock
+import pgp
+import smime
+import junk
+import unsubscribe
+import autoreg
+import browser
+import query
+from query import Field
+
+type Known = Dict[String, Array[u32]]
+
+## Thread-safe UI callback queue (replaces CxxQtThread::queue).
+static mut UI_Q_LOCK: Mutex[i64] = Mutex.new 0
+static mut UI_Q: Array[fn (Store) -> ()] = []
+
+## Async flags & request generations (lifted to static mut so they persist across calls).
+static mut MAIL_READ_LOCK: Mutex[i64] = Mutex.new 0
+static mut MAIL_READ_DONE: bool = false
+static mut MAIL_READ_VAL: Option[MailRead] = None
+
+static mut SAVE_SOON: AtomicBool = AtomicBool.new false
+static mut PENDING_SOON: AtomicBool = AtomicBool.new false
+static mut FLUSH_RUNNING: AtomicBool = AtomicBool.new false
+static mut FLUSH_AGAIN: AtomicBool = AtomicBool.new false
+static mut DEEP_RUNNING: AtomicBool = AtomicBool.new false
+static mut JUNK_STARTED: AtomicBool = AtomicBool.new false
+static mut REQ_PAGE_LATEST: AtomicUsize = AtomicUsize.new 0
+static mut SEARCH_SRV_LATEST: AtomicUsize = AtomicUsize.new 0
+static mut MSG_ID_SEQ: AtomicUsize = AtomicUsize.new 1
+static mut MAX_ATOMIC_LOCK: Mutex[i64] = Mutex.new 0
+
+def _atomic_fetch_max a:AtomicUsize v:i64 -> ()
+  mut _g = MAX_ATOMIC_LOCK.lock
+  if v > (a.load)
+    a.store v
+
+## Platform/UI window action hooks (wired by main.ben / Main.ben when running GUI).
+pub static mut HOOK_SAVE_WINDOW: Option[fn (String) -> bool] = None
+pub static mut HOOK_PRINT_HTML: Option[fn (String, String) -> bool] = None
+pub static mut HOOK_EXPORT_PDF: Option[fn (String, String) -> bool] = None
+
+pub def craft_save_window path:String -> bool
+  if let Some(f) = HOOK_SAVE_WINDOW
+    return f path
+  false
+
+pub def craft_print_pdf html:String path:String -> bool
+  if let Some(f) = HOOK_EXPORT_PDF
+    return f html path
+  false
+
+pub def craft_print_dialog html:String title:String -> bool
+  if let Some(f) = HOOK_PRINT_HTML
+    return f html title
+  false
+
+pub def craft_print_pdf_file path_s:String title:String -> bool
+  false
+
+pub def craft_pdf_page path_s:String index:i32 out:String width:i32 -> i32
+  0
+
+pub def craft_pdf_warm path_s:String -> ()
+  store_more.PDF_READY.store true 0
+
+pub def craft_create_app plugins:String session:String -> ()
+  ()
+
+pub def craft_set_app_icon path_s:String -> ()
+  ()
+
+pub def craft_session_id -> String
+  ""
+
+pub def craft_show_windows -> ()
+  ()
+
+pub def webengine_initialize -> ()
+  ()
+
+pub def craft_exec -> i32
+  0
+
+pub struct MailUndo
+  what: String
+  items: Array[(i64, String, Option[(LiveAccount, String, String, String)])]
+
+pub struct StoreRust
+  mail_undo: Array[MailUndo]
+  mail_undo_text: String
+  window_json: String
+  page_json: String
+  server_searching: bool
+  mail_check_done: String
+  list_json: String
+  image_stats_json: String
+  junk_json: String
+  junk_suspects_json: String
+  revision: i32
+  screenshot_path: String
+  start_section: i32
+  theme: String
+  start_panel: String
+  open_url: String
+  undo_id: i64
+  onboarded: bool
+  signing_in: String
+  registering: String
+  google_project: String
+  attachments_ready: String
+  last_alert_check: i64
+  check_again: bool
+  check_waiting: Array[i32]
+  next_check: i32
+  open_alerts: Array[(String, String)]
+  snoozed_alerts: Array[(i64, String, String)]
+  busy: bool
+  loading: bool
+  status_text: String
+  alerts_json: String
+  signature_json: String
+  decrypted_json: String
+  pgp_status_json: String
+  cloud_uploads_json: String
+  accounts_service: bool
+  accounts_fallback: String
+  accounts_gone: String
+  service_list: Array[json.Json]
+  accounts_watching: bool
+  accounts_copying: bool
+  accounts_reading: bool
+  accounts_read_again: bool
+  accounts_asks: i32
+  accounts_asked: Array[String]
+  new_mail: i32
+  show_requests: i32
+  open_request: String
+  discovered: String
+  spelling: String
+  progress_done: i32
+  progress_total: i32
+  db: Db
+  persist: bool
+
+impl StoreRust
+  pub def default -> StoreRust
+    args = os_args ()
+    shot = lib.screenshot_path
+    wants_sample = args.contains "--sample"
+    mut db = Db.default_val
+    mut persist = true
+    is_probe = not (env.get "UIPROBE_SCRIPT" ?? "").is_empty
+    if (shot.is_some or is_probe) and (args.contains "--real-data")
+      db = (Db.load_without_mail.map (fn (p:(Db, Array[Message])) = p.0)) ?? Db.empty
+      db.backed = mailstore.db_path.exists
+      persist = false
+    elif shot.is_some or is_probe
+      if wants_sample
+        mut s = Db.sample
+        s.onboarded = true
+        db = s
+      else
+        db = Db.empty
+      persist = false
+    elif wants_sample
+      db = Db.load
+      persist = true
+    else
+      match Db.load_without_mail
+        Some(pair) ->
+          mut d = pair.0
+          legacy = pair.1
+          if legacy.is_empty and (d.html_version >= (trunc_u32 3)) and mailstore.db_path.exists
+            d.backed = true
+            lib.startup_mark "mail in the database: nothing to read first"
+          else
+            ver = d.html_version
+            MAIL_READ_LOCK.raw_lock
+            MAIL_READ_DONE = false
+            MAIL_READ_VAL = None
+            MAIL_READ_LOCK.unlock
+            spawn fn ()
+              lib.startup_mark "reading mail…"
+              mr = Db.read_mail legacy ver
+              lib.startup_mark "mail read"
+              MAIL_READ_LOCK.raw_lock
+              MAIL_READ_VAL = Some mr
+              MAIL_READ_DONE = true
+              MAIL_READ_LOCK.unlock
+          db = d
+          persist = true
+        None ->
+          db = Db.load
+          persist = true
+
+    if shot.is_some
+      if let Some(p) = lib.arg_value "--html-file"
+        if let Ok(html) = fs.read_text p
+          if let Some(pos) = db.messages.position (fn (m:Message) = m.subject.starts_with "Spring newsletter")
+            db.messages[pos].html = mime.block_remote html
+      if args.contains "--load-remote"
+        db.settings.load_remote = true
+
+    if wants_sample and shot.is_none and db.messages.is_empty
+      keep = db.live
+      mut s = Db.sample
+      s.live = keep
+      s.onboarded = true
+      db = s
+
+    mut start_sec: i32 = 0
+    if (lib.arg_value "--open").is_some
+      start_sec = lib.start_section
+    else
+      start_sec = match db.settings.start_section
+        "calendar" -> 1
+        "contacts" -> 2
+        _ -> 0
+
+    theme_s = lib.theme_arg ?? (if db.theme.is_empty then "system" else db.theme)
+    StoreRust {
+      revision: 0,
+      screenshot_path: shot ?? "",
+      start_section: start_sec,
+      theme: theme_s,
+      start_panel: (lib.arg_value "--show") ?? "",
+      open_url: "",
+      undo_id: 0,
+      mail_undo: [],
+      mail_undo_text: "",
+      window_json: "{}",
+      page_json: "{}",
+      server_searching: false,
+      mail_check_done: "{}",
+      list_json: "{}",
+      image_stats_json: "{}",
+      junk_json: "{}",
+      junk_suspects_json: "[]",
+      onboarded: db.onboarded,
+      signing_in: "",
+      registering: "",
+      google_project: oauth.load_extra "google_project",
+      attachments_ready: "",
+      last_alert_check: 0,
+      check_again: false,
+      check_waiting: [],
+      next_check: 0,
+      open_alerts: [],
+      snoozed_alerts: [],
+      alerts_json: "[]",
+      signature_json: "{}",
+      decrypted_json: "{}",
+      pgp_status_json: "{}",
+      cloud_uploads_json: "{}",
+      accounts_service: false,
+      accounts_fallback: "",
+      accounts_gone: "[]",
+      service_list: [],
+      accounts_watching: false,
+      accounts_copying: false,
+      accounts_reading: false,
+      accounts_read_again: false,
+      accounts_asks: 0,
+      accounts_asked: [],
+      new_mail: 0,
+      show_requests: 0,
+      open_request: "",
+      discovered: "",
+      spelling: "",
+      progress_done: 0,
+      progress_total: 0,
+      busy: false,
+      loading: false,
+      status_text: "",
+      db: db,
+      persist: persist
+    }
+
+  pub def default_val -> StoreRust = StoreRust.default
+
+struct StoreSlot
+  mut inner: StoreRust
+  mut dirty: bool
+
+static mut STORE_SLOTS: Array[StoreSlot] = []
+
+pub struct Store
+  idx: i64
+
+impl Store
+  pub def from_rust inner:StoreRust -> Store
+    UI_Q_LOCK.raw_lock
+    i = STORE_SLOTS.length
+    STORE_SLOTS.push (StoreSlot { inner, dirty: false })
+    UI_Q_LOCK.unlock
+    Store { idx: i }
+
+  pub def default -> Store
+    Store.from_rust StoreRust.default
+
+  pub def from_idx i:i64 -> Store
+    Store { idx: i }
+
+  pub def store_idx self -> i64 = self.idx
+
+  pub def inner self -> StoreRust = STORE_SLOTS[self.idx].inner
+  pub def rust self -> StoreRust = STORE_SLOTS[self.idx].inner
+  pub def is_dirty self -> bool = STORE_SLOTS[self.idx].dirty
+  pub def clear_dirty self -> ()
+    STORE_SLOTS[self.idx].dirty = false
+  pub def qt_thread self -> Store = self
+
+  pub def queue self cb:fn (Store) -> () -> ()
+    UI_Q_LOCK.raw_lock
+    UI_Q.push cb
+    UI_Q_LOCK.unlock
+
+  pub def drain_queue inout self -> ()
+    while true
+      UI_Q_LOCK.raw_lock
+      if UI_Q.is_empty
+        UI_Q_LOCK.unlock
+        break
+      batch = UI_Q
+      UI_Q = []
+      UI_Q_LOCK.unlock
+      for cb in batch
+        cb self
+
+  pub def mail_undo self -> Array[MailUndo] = STORE_SLOTS[self.idx].inner.mail_undo
+  pub def last_alert_check self -> i64 = STORE_SLOTS[self.idx].inner.last_alert_check
+  pub def check_again self -> bool = STORE_SLOTS[self.idx].inner.check_again
+  pub def check_waiting self -> Array[i32] = STORE_SLOTS[self.idx].inner.check_waiting
+  pub def next_check self -> i32 = STORE_SLOTS[self.idx].inner.next_check
+  pub def open_alerts self -> Array[(String, String)] = STORE_SLOTS[self.idx].inner.open_alerts
+  pub def snoozed_alerts self -> Array[(i64, String, String)] = STORE_SLOTS[self.idx].inner.snoozed_alerts
+  pub def service_list self -> Array[json.Json] = STORE_SLOTS[self.idx].inner.service_list
+  pub def accounts_watching self -> bool = STORE_SLOTS[self.idx].inner.accounts_watching
+  pub def accounts_copying self -> bool = STORE_SLOTS[self.idx].inner.accounts_copying
+  pub def accounts_reading self -> bool = STORE_SLOTS[self.idx].inner.accounts_reading
+  pub def accounts_read_again self -> bool = STORE_SLOTS[self.idx].inner.accounts_read_again
+  pub def accounts_asks self -> i32 = STORE_SLOTS[self.idx].inner.accounts_asks
+  pub def accounts_asked self -> Array[String] = STORE_SLOTS[self.idx].inner.accounts_asked
+  pub def db self -> Db = STORE_SLOTS[self.idx].inner.db
+  pub def persist self -> bool = STORE_SLOTS[self.idx].inner.persist
+
+  pub def revision self -> i32 = STORE_SLOTS[self.idx].inner.revision
+  pub def revision_changed inout self -> ()
+    STORE_SLOTS[self.idx].dirty = true
+  pub def set_revision inout self val:i32 -> ()
+    STORE_SLOTS[self.idx].inner.revision = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def screenshot_path self -> String = STORE_SLOTS[self.idx].inner.screenshot_path
+  pub def screenshotPath self -> String = STORE_SLOTS[self.idx].inner.screenshot_path
+  pub def set_screenshot_path inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.screenshot_path = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def start_section self -> i32 = STORE_SLOTS[self.idx].inner.start_section
+  pub def startSection self -> i32 = STORE_SLOTS[self.idx].inner.start_section
+  pub def set_start_section inout self val:i32 -> ()
+    STORE_SLOTS[self.idx].inner.start_section = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def theme self -> String = STORE_SLOTS[self.idx].inner.theme
+  pub def set_theme inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.theme = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def start_panel self -> String = STORE_SLOTS[self.idx].inner.start_panel
+  pub def startPanel self -> String = STORE_SLOTS[self.idx].inner.start_panel
+  pub def set_start_panel inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.start_panel = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def open_url self -> String = STORE_SLOTS[self.idx].inner.open_url
+  pub def openUrl self -> String = STORE_SLOTS[self.idx].inner.open_url
+  pub def set_open_url inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.open_url = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def undo_id self -> i64 = STORE_SLOTS[self.idx].inner.undo_id
+  pub def undoId self -> i64 = STORE_SLOTS[self.idx].inner.undo_id
+  pub def set_undo_id inout self val:i64 -> ()
+    STORE_SLOTS[self.idx].inner.undo_id = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def mail_undo_text self -> String = STORE_SLOTS[self.idx].inner.mail_undo_text
+  pub def mailUndoText self -> String = STORE_SLOTS[self.idx].inner.mail_undo_text
+  pub def set_mail_undo_text inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.mail_undo_text = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def window_json self -> String = STORE_SLOTS[self.idx].inner.window_json
+  pub def windowJson self -> String = STORE_SLOTS[self.idx].inner.window_json
+  pub def set_window_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.window_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def page_json self -> String = STORE_SLOTS[self.idx].inner.page_json
+  pub def pageJson self -> String = STORE_SLOTS[self.idx].inner.page_json
+  pub def set_page_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.page_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def server_searching self -> bool = STORE_SLOTS[self.idx].inner.server_searching
+  pub def serverSearching self -> bool = STORE_SLOTS[self.idx].inner.server_searching
+  pub def set_server_searching inout self val:bool -> ()
+    STORE_SLOTS[self.idx].inner.server_searching = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def mail_check_done self -> String = STORE_SLOTS[self.idx].inner.mail_check_done
+  pub def mailCheckDone self -> String = STORE_SLOTS[self.idx].inner.mail_check_done
+  pub def set_mail_check_done inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.mail_check_done = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def list_json self -> String = STORE_SLOTS[self.idx].inner.list_json
+  pub def listJson self -> String = STORE_SLOTS[self.idx].inner.list_json
+  pub def set_list_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.list_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def image_stats_json self -> String = STORE_SLOTS[self.idx].inner.image_stats_json
+  pub def imageStatsJson self -> String = STORE_SLOTS[self.idx].inner.image_stats_json
+  pub def set_image_stats_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.image_stats_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def junk_json self -> String = STORE_SLOTS[self.idx].inner.junk_json
+  pub def junkJson self -> String = STORE_SLOTS[self.idx].inner.junk_json
+  pub def set_junk_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.junk_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def junk_suspects_json self -> String = STORE_SLOTS[self.idx].inner.junk_suspects_json
+  pub def junkSuspectsJson self -> String = STORE_SLOTS[self.idx].inner.junk_suspects_json
+  pub def set_junk_suspects_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.junk_suspects_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def onboarded self -> bool = STORE_SLOTS[self.idx].inner.onboarded
+  pub def set_onboarded inout self val:bool -> ()
+    STORE_SLOTS[self.idx].inner.onboarded = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def signing_in self -> String = STORE_SLOTS[self.idx].inner.signing_in
+  pub def signingIn self -> String = STORE_SLOTS[self.idx].inner.signing_in
+  pub def set_signing_in inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.signing_in = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def registering self -> String = STORE_SLOTS[self.idx].inner.registering
+  pub def set_registering inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.registering = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def google_project self -> String = STORE_SLOTS[self.idx].inner.google_project
+  pub def googleProject self -> String = STORE_SLOTS[self.idx].inner.google_project
+  pub def set_google_project inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.google_project = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def attachments_ready self -> String = STORE_SLOTS[self.idx].inner.attachments_ready
+  pub def attachmentsReady self -> String = STORE_SLOTS[self.idx].inner.attachments_ready
+  pub def set_attachments_ready inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.attachments_ready = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def busy self -> bool = STORE_SLOTS[self.idx].inner.busy
+  pub def set_busy inout self val:bool -> ()
+    STORE_SLOTS[self.idx].inner.busy = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def loading self -> bool = STORE_SLOTS[self.idx].inner.loading
+  pub def set_loading inout self val:bool -> ()
+    STORE_SLOTS[self.idx].inner.loading = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def status_text self -> String = STORE_SLOTS[self.idx].inner.status_text
+  pub def statusText self -> String = STORE_SLOTS[self.idx].inner.status_text
+  pub def set_status_text inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.status_text = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def new_mail self -> i32 = STORE_SLOTS[self.idx].inner.new_mail
+  pub def newMail self -> i32 = STORE_SLOTS[self.idx].inner.new_mail
+  pub def set_new_mail inout self val:i32 -> ()
+    STORE_SLOTS[self.idx].inner.new_mail = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def show_requests self -> i32 = STORE_SLOTS[self.idx].inner.show_requests
+  pub def showRequests self -> i32 = STORE_SLOTS[self.idx].inner.show_requests
+  pub def set_show_requests inout self val:i32 -> ()
+    STORE_SLOTS[self.idx].inner.show_requests = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def open_request self -> String = STORE_SLOTS[self.idx].inner.open_request
+  pub def openRequest self -> String = STORE_SLOTS[self.idx].inner.open_request
+  pub def set_open_request inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.open_request = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def discovered self -> String = STORE_SLOTS[self.idx].inner.discovered
+  pub def set_discovered inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.discovered = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def spelling self -> String = STORE_SLOTS[self.idx].inner.spelling
+  pub def set_spelling inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.spelling = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def progress_done self -> i32 = STORE_SLOTS[self.idx].inner.progress_done
+  pub def progressDone self -> i32 = STORE_SLOTS[self.idx].inner.progress_done
+  pub def set_progress_done inout self val:i32 -> ()
+    STORE_SLOTS[self.idx].inner.progress_done = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def progress_total self -> i32 = STORE_SLOTS[self.idx].inner.progress_total
+  pub def progressTotal self -> i32 = STORE_SLOTS[self.idx].inner.progress_total
+  pub def set_progress_total inout self val:i32 -> ()
+    STORE_SLOTS[self.idx].inner.progress_total = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def alerts_json self -> String = STORE_SLOTS[self.idx].inner.alerts_json
+  pub def alertsJson self -> String = STORE_SLOTS[self.idx].inner.alerts_json
+  pub def set_alerts_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.alerts_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def signature_json self -> String = STORE_SLOTS[self.idx].inner.signature_json
+  pub def signatureJson self -> String = STORE_SLOTS[self.idx].inner.signature_json
+  pub def set_signature_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.signature_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def decrypted_json self -> String = STORE_SLOTS[self.idx].inner.decrypted_json
+  pub def decryptedJson self -> String = STORE_SLOTS[self.idx].inner.decrypted_json
+  pub def set_decrypted_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.decrypted_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def pgp_status_json self -> String = STORE_SLOTS[self.idx].inner.pgp_status_json
+  pub def pgpStatusJson self -> String = STORE_SLOTS[self.idx].inner.pgp_status_json
+  pub def set_pgp_status_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.pgp_status_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def cloud_uploads_json self -> String = STORE_SLOTS[self.idx].inner.cloud_uploads_json
+  pub def cloudUploadsJson self -> String = STORE_SLOTS[self.idx].inner.cloud_uploads_json
+  pub def set_cloud_uploads_json inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.cloud_uploads_json = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def accounts_service self -> bool = STORE_SLOTS[self.idx].inner.accounts_service
+  pub def accountsService self -> bool = STORE_SLOTS[self.idx].inner.accounts_service
+  pub def set_accounts_service inout self val:bool -> ()
+    STORE_SLOTS[self.idx].inner.accounts_service = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def accounts_fallback self -> String = STORE_SLOTS[self.idx].inner.accounts_fallback
+  pub def accountsFallback self -> String = STORE_SLOTS[self.idx].inner.accounts_fallback
+  pub def set_accounts_fallback inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.accounts_fallback = val
+    STORE_SLOTS[self.idx].dirty = true
+
+  pub def accounts_gone self -> String = STORE_SLOTS[self.idx].inner.accounts_gone
+  pub def accountsGone self -> String = STORE_SLOTS[self.idx].inner.accounts_gone
+  pub def set_accounts_gone inout self val:String -> ()
+    STORE_SLOTS[self.idx].inner.accounts_gone = val
+    STORE_SLOTS[self.idx].dirty = true
+
+def kind_name kind:String -> String
+  match kind
+    "trash" -> "Trash"
+    "archive" -> "Archive"
+    "junk" -> "Junk"
+    "inbox" -> "Inbox"
+    _ -> kind
+
+def q v:json.Json -> String
+  json.stringify v
+
+def parse s:String -> json.Json
+  (json.try_parse s) ?? json.null_val
+
+pub def url_to_path url:String -> Path
+  mut rest = if url.starts_with "file://" then url[7:] else url
+  if rest.length > 3 and (str_byte_at rest 0) == 47 and (str_byte_at rest 2) == 58
+    rest = rest[1:]
+  mut out: Array[u8] = []
+  mut i: i64 = 0
+  bs = rest.bytes
+  while i < bs.length
+    if (bs[i] as i64) == 37 and i + 2 < bs.length
+      if let Ok(b) = _hex_byte rest[(i + 1):(i + 3)]
+        out.push b
+        i += 3
+        continue
+    out.push bs[i]
+    i += 1
+  Path (libc.bytes_to_string out)
+
+def _hex_byte s:String -> Result[u8, String]
+  if s.length != 2
+    return Err "bad"
+  h0 = _hex_nibble (str_byte_at s 0)
+  h1 = _hex_nibble (str_byte_at s 1)
+  if h0 < 0 or h1 < 0
+    return Err "bad"
+  Ok (trunc_u8 ((h0 << 4) | h1))
+
+def _hex_nibble b:i64 -> i64
+  if b >= 48 and b <= 57
+    b - 48
+  elif b >= 97 and b <= 122
+    (b - 97) + 10
+  elif b >= 65 and b <= 90
+    (b - 65) + 10
+  else
+    -1
+
+def new_message_id -> String
+  seq = (MSG_ID_SEQ.fetch_add 1 0) + (1 as u64)
+  "<${datetime.Utc.now.timestamp_millis}.$seq@almanac.local>"
+
+def _fmt_float1 v:f64 -> String
+  tenths = trunc_i64 (math_round (v * 10.0))
+  whole = tenths / 10
+  rem = if tenths < 0 then ((0 - tenths) % 10) else (tenths % 10)
+  "$whole.$rem"
+
+def _clean_ascii_alnum s:String -> String
+  mut out = ""
+  for b in s.bytes
+    v = b as i64
+    if (v >= 48 and v <= 57) or (v >= 65 and v <= 90) or (v >= 97 and v <= 122)
+      out += str_from_byte v
+  out
+
+impl Store
+  pub def changed inout self -> ()
+    STORE_SLOTS[self.idx].inner.db.generation += 1
+    if self.persist and (not (SAVE_SOON.swap true 0))
+      t = self.qt_thread
+      spawn fn ()
+        sync.sleep_ms 600
+        t.queue fn (st)
+          mut store = st
+          SAVE_SOON.store false 0
+          store.flush_in_background
+    self.set_revision (self.revision + 1)
+
+  pub def changed_soon inout self -> ()
+    if PENDING_SOON.swap true 0
+      return ()
+    t = self.qt_thread
+    spawn fn ()
+      sync.sleep_ms 2000
+      t.queue fn (st)
+        mut store = st
+        PENDING_SOON.store false 0
+        store.changed
+
+  pub def background[T] inout self work:fn () -> Result[T, String] done:fn (Store, T) -> () -> ()
+    t = self.qt_thread
+    spawn fn ()
+      r = work ()
+      t.queue fn (st)
+        mut store = st
+        match r
+          Ok(v) -> done store v
+          Err(e) -> store.set_status_text e
+
+  pub def initialize inout self -> ()
+    mut _timed = Timed.new "initialize"
+    if not self.persist
+      self.find_accounts_service false
+      return ()
+    MAIL_READ_LOCK.raw_lock
+    pending = (not MAIL_READ_DONE) and MAIL_READ_VAL.is_none
+    ready_mr = MAIL_READ_VAL
+    if ready_mr.is_some
+      MAIL_READ_VAL = None
+    MAIL_READ_LOCK.unlock
+    if let Some(read) = ready_mr
+      save = STORE_SLOTS[self.idx].inner.db.take_mail read
+      self.set_loading false
+      if save
+        self.flush_in_background
+      self.changed
+      lib.startup_mark "mail shown"
+    elif not MAIL_READ_DONE
+      # Spawn waiter if Db.load_without_mail started background reader
+      t = self.qt_thread
+      self.set_loading true
+      spawn fn ()
+        mut tries = 0
+        while tries < 600
+          MAIL_READ_LOCK.raw_lock
+          d = MAIL_READ_DONE
+          MAIL_READ_LOCK.unlock
+          if d
+            break
+          sync.sleep_ms 50
+          tries += 1
+        t.queue fn (st)
+          mut store = st
+          store.initialize
+      return ()
+
+    self.find_accounts_service true
+    t1 = self.qt_thread
+    t2 = self.qt_thread
+    srv_raise = fn ()
+      t1.queue fn (st)
+        mut store = st
+        store.set_show_requests (store.show_requests + 1)
+    srv_open = fn (req:String)
+      t2.queue fn (st)
+        mut store = st
+        store.set_open_request req
+    instance.serve srv_raise srv_open
+    if let Some(req) = app_cli.launch_request
+      self.set_open_request req
+    mut auto: Array[String] = (self.db.sources.filter (fn (s) = s.auto_import)).map (fn (s) = s.id)
+    mut live_list = self.db.live
+    if not self.db.subscriptions.is_empty
+      self.sync_subscriptions
+    for a in live_list
+      if (not a.imap_host.is_empty) and (not a.is_pop) and (not a.is_ews)
+        tw = self.qt_thread
+        aid = a.id
+        live.watch_inbox a fn (arrived:bool)
+          tw.queue fn (st)
+            mut store = st
+            if arrived
+              store.refresh_all
+            else
+              store.inbox_changed aid
+    if (not auto.is_empty) or (not live_list.is_empty)
+      self.start_jobs auto live_list
+
+  def undo_item self id:i64 to_path:Option[String] -> (i64, String, Option[(LiveAccount, String, String, String)])
+    m_opt = self.db.get id
+    folder = (m_opt.map (fn (m:Message) = m.folder)) ?? ""
+    mut server: Option[(LiveAccount, String, String, String)] = None
+    if let Some(lt) = self.db.live_message id
+      if let Some(to) = to_path
+        if let Some(m) = m_opt
+          if (lt.1 != to) and (not m.message_id.is_empty)
+            server = Some (lt.0, lt.1, to, m.message_id)
+    (id, folder, server)
+
+  def remember_undo inout self what:String items:Array[(i64, String, Option[(LiveAccount, String, String, String)])] -> ()
+    if items.is_empty
+      return ()
+    n = items.length
+    STORE_SLOTS[self.idx].inner.mail_undo.push (MailUndo { what: what, items: items })
+    if STORE_SLOTS[self.idx].inner.mail_undo.length > 20
+      _ = STORE_SLOTS[self.idx].inner.mail_undo.remove 0
+    self.set_mail_undo_text "Undo $what"
+    note = if n == 1 then "$what: 1 message. Ctrl+Z puts it back." else "$what: $n messages. Ctrl+Z puts them back."
+    self.set_status_text note
+
+  pub def undo_mail inout self -> ()
+    mut _timed = Timed.new "undo_mail"
+    if STORE_SLOTS[self.idx].inner.mail_undo.is_empty
+      return ()
+    last_idx = STORE_SLOTS[self.idx].inner.mail_undo.length - 1
+    entry = STORE_SLOTS[self.idx].inner.mail_undo.remove last_idx
+    for it in entry.items
+      STORE_SLOTS[self.idx].inner.db.move_to_folder it.0 it.1
+    mut groups: Dict[String, (LiveAccount, String, String, Array[String])] = Dict {}
+    for it in entry.items
+      if let Some(sv) = it.2
+        k = "${sv.1.to_upper != "INBOX"}|${sv.0.id}|${sv.2}|${sv.1}"
+        if let Some(g) = groups.get k
+          mut mids = g.3
+          mids.push sv.3
+          groups.insert k (g.0, g.1, g.2, mids)
+        else
+          groups.insert k (sv.0, sv.2, sv.1, [sv.3])
+    mut jobs: Array[(LiveAccount, String, String, Array[String])] = []
+    for kv in groups
+      jobs.push kv.1
+    if not jobs.is_empty
+      undo_work = fn ()
+        mut n: i64 = 0
+        for j in jobs
+          n += (live.move_back j.0 j.1 j.3 j.2)?
+        Ok n
+      undo_done = fn (_s, _n) = ()
+      self.background undo_work undo_done
+    nxt = (self.mail_undo.last.map (fn (u:MailUndo) = "Undo ${u.what}")) ?? ""
+    self.set_mail_undo_text nxt
+    self.set_status_text "${entry.what} undone."
+    self.changed
+
+  def push_mail inout self target:Option[(LiveAccount, String, u32)] op:MailOp -> ()
+    mut _timed = Timed.new "push_mail"
+    if let Some(t) = target
+      if t.2 == (trunc_u32 0)
+        return ()
+      self.background (fn () = live.mail_op t.0 t.1 t.2 op) (fn (_s, _u) = ())
+
+  pub def push_flags inout self id:i64 target:Option[(LiveAccount, String, u32)] op:MailOp -> ()
+    mut _timed = Timed.new "push_flags"
+    if let Some(t) = target
+      if t.2 == (trunc_u32 0)
+        return ()
+      if let Some(gen_n) = STORE_SLOTS[self.idx].inner.db.guard_flags id
+        self.send_flags gen_n t op
+
+  def send_flags inout self generation:u64 target:(LiveAccount, String, u32) op:MailOp -> ()
+    acct = target.0
+    path_s = target.1
+    uid = target.2
+    flags_work = fn ()
+      mut r = live.mail_op acct path_s uid op
+      for wait_s in [5, 30, 120]
+        if r.is_ok
+          break
+        err_msg = match r
+          Err(e) -> e
+          Ok(_) -> ""
+        eprint "almanac: changing $path_s $uid on the server: $err_msg (again in $wait_s s)"
+        sync.sleep_ms (wait_s * 1000)
+        r = live.mail_op acct path_s uid op
+      Ok r
+    flags_done = fn (st_in:Store, r:Result[(), String])
+      mut store = st_in
+      STORE_SLOTS[store.idx].inner.db.flag_pushed generation
+      if let Err(e) = r
+        store.set_status_text e
+    self.background flags_work flags_done
+
+  pub def mail_sidebar self -> String
+    mut _timed = Timed.new "mail_sidebar"
+    q self.db.mail_sidebar
+
+  pub def messages self selection:String query_s:String threaded:bool -> String
+    mut _timed = Timed.new "messages"
+    q (self.db.messages selection query_s threaded)
+
+  pub def thread self selection:String id:i64 -> String
+    mut _timed = Timed.new "thread"
+    t = self.db.thread selection id
+    if let Some(list) = t.as_array
+      mut ids: Array[i64] = []
+      for m in list
+        if m["partial"].as_bool ?? false
+          if let Some(mid) = m["id"].as_i64
+            ids.push mid
+      self.fetch_texts_now ids
+    q t
+
+  pub def mail_folders self -> String
+    mut _timed = Timed.new "mail_folders"
+    q self.db.mail_folders
+
+  pub def move_to_folder inout self id:i64 folder:String -> ()
+    mut _timed = Timed.new "move_to_folder"
+    target = self.db.live_message id
+    to_path = self.db.folder_path folder
+    undo = self.undo_item id to_path
+    self.remember_undo "Move" [undo]
+    STORE_SLOTS[self.idx].inner.db.move_to_folder id folder
+    if let Some(p) = to_path
+      self.push_mail target (MailOp.Move p)
+    self.changed
+
+  pub def mark_all_read inout self selection:String -> ()
+    mut _timed = Timed.new "mark_all_read"
+    arr = self.db.messages selection "" false
+    if let Some(list) = arr.as_array
+      for m in list
+        if not (m["read"].as_bool ?? true)
+          if let Some(id) = m["id"].as_i64
+            target = self.db.live_message id
+            self.push_flags id target (MailOp.Seen true)
+    STORE_SLOTS[self.idx].inner.db.mark_all_read selection
+    self.changed
+
+  pub def refresh_all inout self -> ()
+    mut _timed = Timed.new "refresh_all"
+    ids: Array[String] = (self.db.sources.filter (fn (s) = s.auto_import)).map (fn (s) = s.id)
+    live_list = self.db.live
+    if not self.db.subscriptions.is_empty
+      self.sync_subscriptions
+    if ids.is_empty and live_list.is_empty and (not self.db.subscriptions.is_empty)
+      return ()
+    if ids.is_empty and live_list.is_empty
+      self.set_status_text "No mail accounts yet. Add one in Accounts (☰ menu › Almanac › Accounts…)."
+      return ()
+    self.start_jobs ids live_list
+
+  pub def check_mail inout self selection:String -> i32
+    STORE_SLOTS[self.idx].inner.next_check += 1
+    token = STORE_SLOTS[self.idx].inner.next_check
+    STORE_SLOTS[self.idx].inner.check_waiting.push token
+    if (not self.busy) and (not lib.offline) and (self.db.live.any (fn (a) = (not a.imap_host.is_empty) and (not a.is_pop) and (not a.is_ews)))
+      self.quick_pull selection
+      return token
+    self.refresh_all
+    if (not self.busy) and (not self.check_again)
+      err = if self.db.live.is_empty and (self.db.sources.all (fn (s) = not s.auto_import))
+        "No mail accounts yet"
+      elif lib.offline
+        "Offline"
+      else
+        ""
+      self.checks_done err
+    token
+
+  def quick_pull inout self selection:String -> ()
+    mut only: Array[String] = (self.db.folders.filter (fn (f) = f.kind == "inbox")).map (fn (f) = f.id)
+    for lf in self.db.live_folders_for selection
+      only.push lf.0
+    live_list: Array[LiveAccount] = self.db.live.filter (fn (a) = (not a.imap_host.is_empty) and (not a.is_pop) and (not a.is_ews))
+    backed = self.db.backed
+    if backed
+      self.flush_in_background
+    mut known_here: Dict[String, Known] = Dict {}
+    if not backed
+      for a in live_list
+        known_here.insert a.id (self.db.known_uids a.source)
+    marks = self.db.folder_marks
+    tokens = STORE_SLOTS[self.idx].inner.check_waiting
+    STORE_SLOTS[self.idx].inner.check_waiting = []
+    self.set_busy true
+    self.set_status_text "Checking for new mail…"
+    t = self.qt_thread
+    known_here_cap = known_here
+    only_cap = only
+    spawn fn ()
+      started = os_monotonic_ms ()
+      mut errors: Array[String] = []
+      mut fall_back = false
+      for a in live_list
+        t0 = os_monotonic_ms ()
+        known = (known_here_cap.get a.id) ?? (mailstore.known_uids a.source)
+        match live.check_now a known marks only_cap (fn (_) = ())
+          Ok(imp) ->
+            eprint "ALMANAC-CHECK ${a.name}: pulled check ${(os_monotonic_ms ()) - t0} ms"
+            t.queue fn (st)
+              mut store = st
+              new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
+              store.after_new_mail new_ids
+              if store.db.backed
+                store.flush_in_background
+              store.changed
+          Err(e) ->
+            if (e.contains "can't be checked quickly") or (e.contains "not an IMAP")
+              fall_back = true
+            else
+              eprint "ALMANAC-CHECK ${a.name}: pulled check failed after ${(os_monotonic_ms ()) - t0} ms: $e"
+              errors.push a.name
+      eprint "ALMANAC-CHECK pulled check done in ${(os_monotonic_ms ()) - started} ms"
+      t.queue fn (st)
+        mut store = st
+        store.set_busy false
+        if fall_back and errors.is_empty
+          STORE_SLOTS[store.idx].inner.check_waiting.extend tokens
+        else
+          err = if errors.is_empty then "" else "Couldn't check ${errors.join ", "}"
+          store.answer_checks tokens err
+          store.set_status_text (if err.is_empty then "Checked for new mail" else err)
+        store.refresh_all
+
+  pub def inbox_changed inout self account:String -> ()
+    if lib.offline
+      return ()
+    if self.busy
+      STORE_SLOTS[self.idx].inner.check_again = true
+      return ()
+    a = match self.db.live.find (fn (x) = x.id == account)
+      Some(x) -> x
+      None -> return ()
+    mail = "${a.source}:mail"
+    only: Array[String] = (self.db.folders.filter (fn (f) = (f.kind == "inbox") and (f.account == mail))).map (fn (f) = f.id)
+    if only.is_empty
+      return ()
+    backed = self.db.backed
+    if backed
+      self.flush_in_background
+    known_here = if backed then None else (Some (self.db.known_uids a.source))
+    marks = self.db.folder_marks
+    self.set_busy true
+    t = self.qt_thread
+    spawn fn ()
+      t0 = os_monotonic_ms ()
+      known = known_here ?? (mailstore.known_uids a.source)
+      res = live.check_now a known marks only (fn (_) = ())
+      match res
+        Ok(_) -> eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, checked in ${(os_monotonic_ms ()) - t0} ms"
+        Err(e) -> eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, check failed after ${(os_monotonic_ms ()) - t0} ms: $e"
+      t.queue fn (st)
+        mut store = st
+        if let Ok(imp) = res
+          new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
+          store.after_new_mail new_ids
+          if store.db.backed
+            store.flush_in_background
+          store.changed
+        store.set_busy false
+        if STORE_SLOTS[store.idx].inner.check_again
+          STORE_SLOTS[store.idx].inner.check_again = false
+          store.refresh_all
+
+  def checks_done inout self error:String -> ()
+    tokens = STORE_SLOTS[self.idx].inner.check_waiting
+    STORE_SLOTS[self.idx].inner.check_waiting = []
+    self.answer_checks tokens error
+
+  def answer_checks inout self tokens:Array[i32] error:String -> ()
+    for tok in tokens
+      v = Dict { "token": tok, "error": error }
+      self.set_mail_check_done (q v)
+
+  pub def message self id:i64 -> String
+    mut _timed = Timed.new "message"
+    if (self.db.get id).is_some_and (fn (m) = m.partial)
+      self.fetch_text_now id
+    mut m = self.db.message id
+    if let Some(html) = ((m.get "html").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (h:String) = not h.is_empty)
+      m.set "html" (json.from_str (mime.block_remote html))
+    q m
+
+  pub def set_read inout self id:i64 read:bool -> ()
+    mut _timed = Timed.new "set_read"
+    if STORE_SLOTS[self.idx].inner.db.set_read id read
+      target = self.db.live_message id
+      self.push_flags id target (MailOp.Seen read)
+      self.changed
+      return ()
+    if not self.db.backed
+      return ()
+    m = match (mailstore.by_id id).filter (fn (x) = x.read != read)
+      Some(x) -> x
+      None -> return ()
+    if m.uid > (trunc_u32 0)
+      mailstore.update_flags m.source [(m.folder, m.uid, read, m.flagged, data_types.NO_COLOR)]
+    else
+      mailstore.set_read_by_id id read
+    if let Some(target) = self.db.live_target m
+      if let Some(gen_n) = STORE_SLOTS[self.idx].inner.db.guard_message m
+        self.send_flags gen_n target (MailOp.Seen read)
+    self.changed
+
+  pub def toggle_flag inout self id:i64 -> ()
+    mut _timed = Timed.new "toggle_flag"
+    STORE_SLOTS[self.idx].inner.db.toggle_flag id
+    on = ((self.db.get id).map (fn (m) = m.flagged)) ?? false
+    target = self.db.live_message id
+    self.push_flags id target (MailOp.Flagged on)
+    self.changed
+
+  pub def set_flag_color inout self id:i64 color:i32 -> ()
+    col = if color < 0 then None else (Some (trunc_u8 (if color < 6 then color else 6)))
+    STORE_SLOTS[self.idx].inner.db.set_flag id col
+    target = self.db.live_message id
+    self.push_flags id target (MailOp.FlagColor col)
+    self.changed
+
+  pub def move_to inout self id:i64 kind:String -> ()
+    mut _timed = Timed.new "move_to"
+    target = self.db.live_message id
+    to_path = self.db.live_folder_of_kind id kind
+    undo = self.undo_item id to_path
+    self.remember_undo "Move to ${kind_name kind}" [undo]
+    if kind == "junk"
+      self.learn_junk [id] true
+    STORE_SLOTS[self.idx].inner.db.move_to id kind
+    if let Some(p) = to_path
+      self.push_mail target (MailOp.Move p)
+    self.changed
+
+  pub def move_many inout self ids_json:String kind:String -> ()
+    ids: Array[i64] = _parse_i64_arr ids_json
+    self.move_kind ids kind true
+
+  pub def move_guessed_junk inout self ids:Array[i64] -> ()
+    self.move_kind ids.to_vec "junk" false
+
+  def move_kind inout self ids:Array[i64] kind:String lesson:bool -> ()
+    mut _timed = Timed.new "move_many"
+    mut undo: Array[(i64, String, Option[(LiveAccount, String, String, String)])] = []
+    mut ops: Array[(Option[(LiveAccount, String, u32)], Option[String])] = []
+    for id in ids
+      target = self.db.live_message id
+      to_path = self.db.live_folder_of_kind id kind
+      undo.push (self.undo_item id to_path)
+      ops.push (target, to_path)
+    self.remember_undo "Move to ${kind_name kind}" undo
+    if kind == "junk" and lesson
+      self.learn_junk (undo.map (fn (u) = u.0)) true
+    mut i: i64 = 0
+    while i < undo.length
+      id = undo[i].0
+      STORE_SLOTS[self.idx].inner.db.move_to id kind
+      if let Some(p) = ops[i].1
+        self.push_mail ops[i].0 (MailOp.Move p)
+      i += 1
+    self.changed
+
+  pub def delete_message inout self id:i64 -> ()
+    mut _timed = Timed.new "delete_message"
+    target = self.db.live_message id
+    trash = self.db.live_folder_of_kind id "trash"
+    in_trash = (target.map (fn (t) = (Some t.1) == trash)) ?? false
+    if not in_trash
+      undo = self.undo_item id trash
+      self.remember_undo "Move to Trash" [undo]
+    STORE_SLOTS[self.idx].inner.db.delete_message id
+    if (not in_trash) and trash.is_some
+      self.push_mail target (MailOp.Move trash.unwrap)
+    else
+      self.push_mail target MailOp.Expunge
+    self.changed
+
+  pub def delete_messages inout self ids_json:String -> ()
+    mut _timed = Timed.new "delete_messages"
+    ids: Array[i64] = _parse_i64_arr ids_json
+    mut groups: Dict[String, (LiveAccount, String, String, Array[u32])] = Dict {}
+    mut undo: Array[(i64, String, Option[(LiveAccount, String, String, String)])] = []
+    for id in ids
+      in_trash = ((self.db.get id).map (fn (m) = (self.db.folder_kind m.folder) == "trash")) ?? false
+      if not in_trash
+        undo.push (self.undo_item id (self.db.live_folder_of_kind id "trash"))
+      if let Some(lt) = self.db.live_message id
+        if lt.2 == (trunc_u32 0)
+          continue
+        trash = self.db.live_folder_of_kind id "trash"
+        to_trash = if let Some(tp) = trash
+          if tp != lt.1 then tp else ""
+        else
+          ""
+        gk = "${lt.0.id}|${lt.1}|$to_trash"
+        if let Some(g) = groups.get gk
+          mut us = g.3
+          us.push lt.2
+          groups.insert gk (g.0, g.1, g.2, us)
+        else
+          groups.insert gk (lt.0, lt.1, to_trash, [lt.2])
+    if not undo.is_empty
+      self.remember_undo "Move to Trash" undo
+    for id in ids
+      STORE_SLOTS[self.idx].inner.db.delete_message id
+    for kv in groups
+      g = kv.1
+      op = if g.2.is_empty then MailOp.Expunge else (MailOp.Move g.2)
+      self.background (fn () = live.mail_op_many g.0 g.1 g.3 op) (fn (_s, _u) = ())
+    self.changed
+
+  pub def send_message inout self json_s:String -> i64
+    mut _timed = Timed.new "send_message"
+    mut v = parse json_s
+    later = (((v.get_opt "sendAt").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0) / 1000
+    now = datetime.Local.now.timestamp
+    (at, scheduled) = if later > now
+      (later, true)
+    else
+      u = self.db.settings.undo_seconds
+      (now + (if u > 0 then u else 0), false)
+    if let Some(d) = (v.get_opt "draftId").and_then (fn (_jv:json.Json) = _jv.as_i64)
+      if let Some(m) = self.db.get d
+        if m.source.starts_with "live:"
+          account = m.source[5:]
+          if let Some(acct) = self.db.live_account account
+            if let Some(dp) = self.db.live_kind_path account "drafts"
+              key = m.message_id
+              self.background (fn () = live.delete_draft acct dp.1 key) (fn (_s, _u) = ())
+      STORE_SLOTS[self.idx].inner.db.remove_message d
+    id = STORE_SLOTS[self.idx].inner.db.queue_outgoing v at scheduled
+    if scheduled
+      when = match datetime.from_timestamp_utc at 0
+        dt -> "${dt.format "%a %e %b %H:%M"}"
+      self.set_status_text "Will be sent $when (see Outbox)."
+    elif self.db.settings.undo_seconds > 0
+      self.set_undo_id id
+      self.set_status_text "Sending…"
+    else
+      self.tick
+    self.changed
+    id
+
+  pub def save_draft inout self json_s:String -> i64
+    mut _timed = Timed.new "save_draft"
+    v = parse json_s
+    account = ((v.get_opt "account").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    existing_mid = ((((v.get_opt "draftId").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (d) = self.db.get d)).map (fn (m) = m.message_id)).filter (fn (k:String) = not k.is_empty)
+    key = existing_mid ?? (new_message_id ())
+    id = STORE_SLOTS[self.idx].inner.db.store_outgoing v "drafts"
+    drafts = self.db.live_kind_path account "drafts"
+    mut attachments: Array[String] = []
+    if let Some(arr) = (v.get_opt "attachments").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for x in arr
+        if let Some(s) = x.as_str
+          attachments.push s
+    mut names: Array[String] = []
+    for p in attachments
+      fname = (Path p).file_name ?? ""
+      if let Ok(bs) = fs.read_bytes p
+        if (mailstore.store_attachment id fname bs).is_ok
+          names.push fname
+    html = ((v.get_opt "html").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    folder_opt = drafts.map (fn (d:(String, String)) = d.0)
+    STORE_SLOTS[self.idx].inner.db.update_msg_draft id html key names folder_opt "live:$account"
+    if (self.db.live_account account).is_some and drafts.is_some
+      acct = (self.db.live_account account).unwrap
+      path_s = drafts.unwrap.1
+      mut m = OutMsg.from_json v
+      m.message_id = key
+      self.background (fn () = live.save_draft_msg acct path_s m) fn (st_in:Store, _u:())
+        mut store = st_in
+        store.set_status_text "Draft saved."
+    else
+      self.set_status_text "Draft saved."
+    self.changed
+    id
+
+  pub def email_suggestions self prefix:String -> String
+    mut _timed = Timed.new "email_suggestions"
+    q (self.db.email_suggestions prefix)
+
+  pub def calendars self -> String
+    mut _timed = Timed.new "calendars"
+    q self.db.calendars_json
+
+  pub def set_calendar_visible inout self id:String visible:bool -> ()
+    mut _timed = Timed.new "set_calendar_visible"
+    STORE_SLOTS[self.idx].inner.db.set_calendar_visible id visible
+    self.changed
+
+  pub def events self r_from:String to:String -> String
+    mut _timed = Timed.new "events"
+    q (self.db.events r_from to)
+
+  pub def save_event inout self json_s:String -> i64
+    mut _timed = Timed.new "save_event"
+    v = parse json_s
+    old = ((v.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (id) = self.db.event_by_id id)
+    scope = ((v.get_opt "scope").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "all"
+    occurrence = ((v.get_opt "occurrence").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    ids = STORE_SLOTS[self.idx].inner.db.save_event_scoped v occurrence scope
+    id = ids.last ?? 0
+    if ids.length > 1
+      mut i: i64 = 0
+      while i < ids.length - 1
+        self.push_event ids[i]
+        i += 1
+    needs_org = ((self.db.event_by_id id).map (fn (e) = (not e.attendees.is_empty) and e.organizer.is_empty)) ?? false
+    if needs_org
+      email = (((((self.db.event_by_id id).and_then (fn (e) = self.db.calendar e.calendar)).and_then (fn (c) = self.db.live_account c.account)).or_else (fn () = self.db.live.first)).map (fn (a) = a.email)) ?? ""
+      STORE_SLOTS[self.idx].inner.db.set_event_organizer id email
+    worth_telling = match (old, self.db.event_by_id id)
+      (None, Some(_)) -> true
+      (Some(o), Some(e)) -> (o.start != e.start) or (o.r_end != e.r_end) or (o.all_day != e.all_day) or (o.location != e.location) or (o.title != e.title) or (o.rrule != e.rrule) or (o.tz != e.tz) or ((o.attendees.map (fn (a:Attendee) = a.email.to_lower)) != (e.attendees.map (fn (a:Attendee) = a.email.to_lower)))
+      _ -> false
+    if worth_telling
+      self.send_invitations id "REQUEST"
+    if let Some(o) = old
+      if (not o.href.is_empty) and (((self.db.event_by_id id).map (fn (e) = e.calendar != o.calendar)) ?? false)
+        if let Some(acct) = (self.db.calendar o.calendar).and_then (fn (c) = self.db.live_account c.account)
+          self.background (fn () = live.delete_remote acct o.href o.etag) (fn (_s, _u) = ())
+    self.push_event id
+    self.changed
+    id
+
+  def push_event inout self id:i64 -> ()
+    mut _timed = Timed.new "push_event"
+    (master, overrides) = match self.db.series id
+      Some(s) -> s
+      None -> return ()
+    cal = match self.db.calendar master.calendar
+      Some(c) -> c
+      None -> return ()
+    acct = match self.db.live_account cal.account
+      Some(a) -> a
+      None -> return ()
+    mut ids: Array[i64] = [master.id]
+    for o in overrides
+      ids.push o.id
+    self.background (fn () = live.push_event acct cal master overrides) fn (st_in:Store, res_tup:(String, String, String))
+      mut store = st_in
+      for eid in ids
+        STORE_SLOTS[store.idx].inner.db.set_event_remote eid res_tup.0 res_tup.1 res_tup.2
+      store.changed
+
+  pub def delete_event_occurrence inout self id:i64 occurrence:String mode:String -> ()
+    mut _timed = Timed.new "delete_event_occurrence"
+    match mode
+      "this" -> STORE_SLOTS[self.idx].inner.db.skip_occurrence id occurrence
+      "future" -> STORE_SLOTS[self.idx].inner.db.end_series_before id occurrence
+      _ ->
+        self.delete_event id
+        return ()
+    self.push_event id
+    self.changed
+
+  pub def save_window self path_s:String -> bool
+    mut _timed = Timed.new "save_window"
+    craft_save_window path_s
+
+  pub def time_zones self -> String
+    mut _timed = Timed.new "time_zones"
+    mut zs: Array[json.Json] = []
+    for z in tz.all_zones
+      zs.push (json.from_str z)
+    q (Dict { "system": json.from_str tz.system_zone, "zones": json.from_array zs })
+
+  pub def delete_event inout self id:i64 -> ()
+    mut _timed = Timed.new "delete_event"
+    self.send_invitations id "CANCEL"
+    if let Some(e) = STORE_SLOTS[self.idx].inner.db.delete_event id
+      if not e.recurrence_id.is_empty
+        if let Some(m_id) = (self.db.events.find (fn (m) = (m.uid == e.uid) and (m.calendar == e.calendar) and m.recurrence_id.is_empty)).map (fn (m) = m.id)
+          self.push_event m_id
+      else
+        if not e.uid.is_empty
+          mut kept: Array[Event] = []
+          for o in self.db.events
+            if not ((o.uid == e.uid) and (o.calendar == e.calendar))
+              kept.push o
+          STORE_SLOTS[self.idx].inner.db.events = kept
+        acct_opt = (self.db.calendar e.calendar).and_then (fn (c) = self.db.live_account c.account)
+        cal_opt = self.db.calendar e.calendar
+        if acct_opt.is_some and cal_opt.is_some and (not e.href.is_empty)
+          acct = acct_opt.unwrap
+          cal = cal_opt.unwrap
+          self.background (fn () = live.delete_event_remote acct cal e) (fn (_s, _u) = ())
+    self.changed
+
+  pub def move_event inout self id:i64 occurrence:String start:String r_end:String scope:String -> ()
+    mut _timed = Timed.new "move_event"
+    ids = STORE_SLOTS[self.idx].inner.db.move_event id occurrence start r_end scope
+    for i in ids
+      self.push_event i
+    self.changed
+
+  pub def send_invitations inout self id:i64 method:String -> ()
+    mut _timed = Timed.new "send_invitations"
+    e = match self.db.event_by_id id
+      Some(ev) -> ev
+      None -> return ()
+    if e.attendees.is_empty
+      return ()
+    org = if e.organizer.starts_with "mailto:" then e.organizer[7:].to_lower else e.organizer.to_lower
+    if (not org.is_empty) and (not (self.my_addresses.contains org))
+      return ()
+    cal = match self.db.calendar e.calendar
+      Some(c) -> c
+      None -> return ()
+    if not cal.account.is_empty
+      return ()
+    acct = match self.db.live.find (fn (a) = (not a.smtp_host.is_empty) or (a.provider != ""))
+      Some(a) -> a
+      None ->
+        self.set_status_text "Add a mail account to send invitations."
+        return ()
+    mut ev = e
+    if ev.organizer.is_empty
+      ev.organizer = acct.email
+      STORE_SLOTS[self.idx].inner.db.set_event_organizer id acct.email
+    self.background (fn () = live.send_invitation acct ev method) fn (st_in:Store, _u:())
+      mut store = st_in
+      store.set_status_text "Invitations sent."
+
+  pub def search_events self query_s:String -> String
+    mut _timed = Timed.new "search_events"
+    q (self.db.search_events query_s)
+
+  pub def add_calendar inout self name:String color:String -> String
+    mut _timed = Timed.new "add_calendar"
+    id = STORE_SLOTS[self.idx].inner.db.add_calendar name color
+    self.changed
+    id
+
+  pub def update_calendar inout self id:String name:String color:String -> ()
+    mut _timed = Timed.new "update_calendar"
+    STORE_SLOTS[self.idx].inner.db.update_calendar id name color
+    self.changed
+
+  pub def delete_calendar inout self id:String -> ()
+    mut _timed = Timed.new "delete_calendar"
+    STORE_SLOTS[self.idx].inner.db.delete_calendar id
+    self.changed
+
+  pub def export_vcards inout self group:String url:String -> ()
+    mut _timed = Timed.new "export_vcards"
+    p = url_to_path url
+    text = self.db.export_vcards group
+    n = (text.split "BEGIN:VCARD").length - 1
+    msg = match fs.write_text p text
+      Ok(_) -> "Exported $n cards to ${p.display}"
+      Err(e) -> "Could not save the file: $e"
+    self.set_status_text msg
+
+  pub def import_vcards inout self url:String group:String -> ()
+    mut _timed = Timed.new "import_vcards"
+    p = url_to_path url
+    msg = match fs.read_bytes p
+      Ok(bytes) ->
+        text = libc.bytes_to_string bytes
+        n = STORE_SLOTS[self.idx].inner.db.import_vcards text group
+        "Imported $n cards"
+      Err(e) -> "Could not read the file: $e"
+    self.set_status_text msg
+    self.changed
+
+  pub def choose_theme inout self theme:String -> ()
+    mut _timed = Timed.new "choose_theme"
+    STORE_SLOTS[self.idx].inner.db.theme = theme
+    self.set_theme theme
+    self.changed
+
+  pub def contact_groups self -> String
+    mut _timed = Timed.new "contact_groups"
+    q self.db.groups_json
+
+  pub def contacts self group:String query_s:String -> String
+    mut _timed = Timed.new "contacts"
+    q (self.db.contacts group query_s)
+
+  pub def contact self id:i64 -> String
+    mut _timed = Timed.new "contact"
+    q (self.db.contact id)
+
+  pub def save_contact inout self json_s:String -> i64
+    mut _timed = Timed.new "save_contact"
+    id = STORE_SLOTS[self.idx].inner.db.save_contact (parse json_s)
+    if let Some(c) = self.db.contacts.find (fn (x:Contact) = x.id == id)
+      mut book_opt = None
+      for g in c.groups
+        if let Some(grp) = self.db.groups.find (fn (x) = (x.id == g) and (not x.url.is_empty))
+          book_opt = Some grp
+          break
+      if let Some(book) = book_opt
+        if let Some(acct) = self.db.live_for_source book.source
+          c_work = fn ()
+            uid = if c.uid.is_empty then "${datetime.Utc.now.timestamp_millis}-${c.id}@craft-pim" else c.uid
+            mut c2 = c
+            c2.uid = uid
+            (href, etag) = (live.push_contact acct book.url c2)?
+            Ok (href, etag, uid, ics.write_vcard c2 c2.uid c2.raw, book.source)
+          c_done = fn (st_in:Store, res_tup:(String, String, String, String, String))
+            mut store = st_in
+            STORE_SLOTS[store.idx].inner.db.set_contact_remote id res_tup.0 res_tup.1 res_tup.2 res_tup.3 res_tup.4
+            store.changed
+          self.background c_work c_done
+    self.changed
+    id
+
+  pub def delete_contact inout self id:i64 -> ()
+    mut _timed = Timed.new "delete_contact"
+    card = self.db.contacts.find (fn (c:Contact) = c.id == id)
+    STORE_SLOTS[self.idx].inner.db.delete_contact id
+    if let Some(c) = card.filter (fn (x) = not x.href.is_empty)
+      if let Some(acct) = self.db.live_for_source c.source
+        self.background (fn () = live.delete_contact_remote acct c) (fn (_s, _u) = ())
+    self.changed
+
+  pub def live_accounts self -> String
+    mut _timed = Timed.new "live_accounts"
+    q self.db.live_json
+
+  pub def signed_out_accounts self -> String
+    mut list: Array[json.Json] = []
+    for a in self.db.live
+      if (not a.provider.is_empty) and (oauth.is_signed_out a.last_error)
+        list.push (Dict { "id": a.id, "email": a.email, "provider": a.provider, "hearth": a.hearth, "clientId": a.client_id, "clientSecret": a.client_secret, "tenant": a.tenant })
+    q (json.from_array list)
+
+  pub def discover_account self email:String -> ()
+    mut _timed = Timed.new "discover_account"
+    mut dom_raw = ""
+    if let Some(at) = email.rfind "@"
+      dom_raw = email[(at + 1):]
+    domain = dom_raw.to_lower
+    if (live.preset email).imap_host != "imap.$domain"
+      return ()
+    t = self.qt_thread
+    spawn fn ()
+      res = match discover.discover email
+        Some(r) -> r
+        None -> return ()
+      a = res.0
+      how = res.1
+      found = Dict { "email": json.from_str email, "incoming": json.from_str a.incoming, "imapHost": json.from_str a.imap_host, "imapPort": json.from_i64 (a.imap_port as i64), "smtpHost": json.from_str a.smtp_host, "smtpPort": json.from_i64 (a.smtp_port as i64), "caldavUrl": json.from_str a.caldav_url, "carddavUrl": json.from_str a.carddav_url, "username": json.from_str a.username, "how": json.from_str how }
+      t.queue fn (st)
+        mut store = st
+        store.set_discovered (q found)
+        store.set_status_text "Found the mail servers for $domain ($how)."
+
+  pub def check_spelling self generation:i64 text:String grammar:bool -> ()
+    mut _timed = Timed.new "check_spelling"
+    t = self.qt_thread
+    spelling.start self.db.settings.spelling_words fn (found:String)
+      t.queue fn (st)
+        mut store = st
+        store.set_spelling found
+    spelling.request generation text grammar
+
+  pub def learn_spelling inout self word:String -> ()
+    mut _timed = Timed.new "learn_spelling"
+    if word.trim.is_empty or (self.db.settings.spelling_words.contains word)
+      return ()
+    STORE_SLOTS[self.idx].inner.db.settings.spelling_words.push word
+    spelling.learn word
+    self.changed
+
+  pub def mail_providers self -> String
+    mut _timed = Timed.new "mail_providers"
+    q live.providers_json
+
+  pub def bridge_running self -> bool
+    mut _timed = Timed.new "bridge_running"
+    live.bridge_running
+
+  pub def account_preset self email:String -> String
+    mut _timed = Timed.new "account_preset"
+    p = live.preset email
+    q (Dict { "incoming": json.from_str p.incoming, "imapHost": json.from_str p.imap_host, "imapPort": json.from_i64 (p.imap_port as i64), "smtpHost": json.from_str p.smtp_host, "smtpPort": json.from_i64 (p.smtp_port as i64), "caldavUrl": json.from_str p.caldav_url, "carddavUrl": json.from_str p.carddav_url, "username": json.from_str p.username })
+
+  pub def save_live_account inout self json_s:String password:String -> ()
+    mut _timed = Timed.new "save_live_account"
+    v = parse json_s
+    id_raw = (((v.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    id = if id_raw.is_empty then "acct${datetime.Utc.now.timestamp_millis}" else id_raw
+    email = (((v.get_opt "email").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    hearth = ((self.db.live_account id).map (fn (a) = a.hearth)) ?? ""
+    name_raw = (((v.get_opt "name").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    user_raw = (((v.get_opt "username").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    mut acct = LiveAccount.default_val
+    acct.id = id
+    acct.name = if name_raw.is_empty then email else name_raw
+    acct.email = email
+    acct.full_name = (((v.get_opt "fullName").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    acct.username = if user_raw.is_empty then email else user_raw
+    acct.imap_host = (((v.get_opt "imapHost").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    acct.imap_port = _json_port v "imapPort" (trunc_u16 993)
+    acct.smtp_host = (((v.get_opt "smtpHost").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    acct.smtp_port = _json_port v "smtpPort" (trunc_u16 465)
+    acct.caldav_url = (((v.get_opt "caldavUrl").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    acct.carddav_url = (((v.get_opt "carddavUrl").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    inc_raw = (((v.get_opt "incoming").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "").trim
+    acct.incoming = if inc_raw == "pop" or inc_raw == "ews" then inc_raw else ""
+    acct.hearth = hearth
+    if not password.is_empty
+      if let Some(note) = live.save_password id password
+        self.set_status_text note
+    STORE_SLOTS[self.idx].inner.db.upsert_live acct
+    self.push_to_service acct (if password.is_empty then None else (Some password))
+    self.changed
+    self.set_status_text "Signing in to ${acct.email}…"
+    check = acct
+    self.background (fn () = live.test check) fn (st_in:Store, _u:())
+      mut store = st_in
+      store.set_status_text "Signed in. Reading mail, calendars and contacts…"
+      store.start_jobs [] [acct]
+
+  pub def remove_live_account inout self id:String -> ()
+    mut _timed = Timed.new "remove_live_account"
+    self.remove_from_service id
+    live.forget_password id
+    STORE_SLOTS[self.idx].inner.db.remove_live id
+    self.changed
+
+  pub def senders self -> String
+    mut _timed = Timed.new "senders"
+    q self.db.senders_json
+
+  pub def place_window self x:f64 y:f64 w:f64 h:f64 maximized:bool -> bool
+    mut _timed = Timed.new "place_window"
+    if (not kwin.wanted) or lib.screenshot_path.is_some
+      return false
+    kwin.remember_place (if (w > 0.0) and (h > 0.0) then (Some (x, y)) else None) maximized
+
+  pub def icon_url self name:String -> String
+    mut _timed = Timed.new "icon_url"
+    "file://${(lib.icon_path name).display}"
+
+  pub def startup_mark self what:String -> ()
+    lib.startup_mark what
+
+  pub def bring_forward self -> bool
+    kwin.wanted and kwin.bring_forward
+
+  pub def page_file self slot:String html:String -> String
+    mut _timed = Timed.new "page_file"
+    dir = data_types.data_dir.join "pages"
+    _ = fs.mkdir_p dir
+    name = _clean_ascii_alnum slot
+    path_p = dir.join "$name.html"
+    if (fs.write_text path_p html).is_err
+      return ""
+    _ = fs.set_permissions path_p (fs.from_mode 0o600)
+    "file://${path_p.display}"
+
+  pub def build_conversations self -> ()
+    if not self.db.backed
+      return ()
+    was_ready = mailstore.conversations_ready
+    t = self.qt_thread
+    spawn fn ()
+      mailstore.build_conversations
+      mailstore.index_thread_keys
+      mailstore.drop_hidden_text
+      unlinked = mailstore.unlink_previews
+      if (not was_ready) or (unlinked > 0)
+        t.queue fn (st)
+          mut store = st
+          store.changed
+
+  pub def can_window self selection:String query_s:String sort_by:String ascending:bool -> bool
+    (self.db.window_plan selection query_s true sort_by ascending false 0).is_some
+
+  pub def request_window inout self token:i32 selection:String query_s:String threaded:bool sort_by:String ascending:bool unread_only:bool keep:i64 offset:i32 count:i32 counted:bool -> ()
+    if self.db.backed and (not self.db.messages.is_empty)
+      self.flush_in_background
+    mut plan = match self.db.window_plan selection query_s threaded sort_by ascending unread_only keep
+      Some(p) -> p
+      None -> return ()
+    plan.token = trunc_i64 token
+    _atomic_fetch_max data.LIST_WANTED (trunc_i64 token)
+    t = self.qt_thread
+    off_i = if offset > 0 then (trunc_i64 offset) else 0
+    cnt_i = if count > 1 then (trunc_i64 count) else 1
+    plan_cap = plan
+    spawn fn ()
+      if plan_cap.overtaken
+        return ()
+      (groups, total, unread) = data.fetch_window plan_cap off_i cnt_i counted
+      if plan_cap.overtaken
+        return ()
+      t.queue fn (st)
+        mut store = st
+        rows = store.db.window_rows plan_cap groups
+        v = Dict { "token": json.from_i64 (trunc_i64 token), "offset": json.from_i64 off_i, "rows": json.from_array rows, "total": json.from_i64 total, "unread": json.from_i64 unread }
+        store.set_window_json (q v)
+
+  pub def request_position self token:i32 selection:String query_s:String threaded:bool sort_by:String ascending:bool unread_only:bool id:i64 -> ()
+    mut plan = self.db.window_plan selection query_s threaded sort_by ascending unread_only id
+    if let Some(p_in) = plan
+      mut p = p_in
+      p.token = trunc_i64 token
+      plan = Some p
+      _atomic_fetch_max data.LIST_WANTED (trunc_i64 token)
+    msg = (self.db.get id).map (fn (m) = (m.folder, m.date))
+    t = self.qt_thread
+    plan_cap = plan
+    spawn fn ()
+      if plan_cap.is_some_and (fn (p) = p.overtaken)
+        return ()
+      at = (plan_cap.map (fn (p) = data.position_in p id msg)) ?? -1
+      t.queue fn (st)
+        mut store = st
+        v = Dict { "token": json.from_i64 (trunc_i64 token), "locate": json.from_i64 at, "id": json.from_i64 id }
+        store.set_window_json (q v)
+
+  pub def list_position self selection:String query_s:String threaded:bool sort_by:String ascending:bool unread_only:bool id:i64 -> i64
+    mut _timed = Timed.new "list_position"
+    self.db.list_position selection query_s threaded sort_by ascending unread_only id
+
+  pub def rows_before self selection:String query_s:String sort_by:String ascending:bool unread_only:bool id:i64 -> i64
+    mut _timed = Timed.new "rows_before"
+    self.db.rows_before selection query_s sort_by ascending unread_only id
+
+  pub def request_page self token:i32 selection:String query_s:String threaded:bool sort_by:String ascending:bool unread_only:bool keep:i64 limit:i32 -> ()
+    mut _timed = Timed.new "request_page"
+    _atomic_fetch_max REQ_PAGE_LATEST (trunc_i64 token)
+    db = self.db
+    t = self.qt_thread
+    lim = if limit > 1 then (trunc_i64 limit) else 1
+    spawn fn ()
+      if (trunc_i64 (REQ_PAGE_LATEST.load 0)) > (trunc_i64 token)
+        return ()
+      page = db.message_page selection query_s threaded sort_by ascending unread_only keep lim
+      if (trunc_i64 (REQ_PAGE_LATEST.load 0)) > (trunc_i64 token)
+        return ()
+      v = q (Dict { "token": json.from_i64 (trunc_i64 token), "page": page })
+      t.queue fn (st)
+        mut store = st
+        store.set_page_json v
+
+  pub def message_page self selection:String query_s:String threaded:bool sort_by:String ascending:bool unread_only:bool keep:i64 limit:i32 -> String
+    mut _timed = Timed.new "message_page"
+    lim = if limit > 1 then (trunc_i64 limit) else 1
+    q (self.db.message_page selection query_s threaded sort_by ascending unread_only keep lim)
+
+  pub def desktop_name self -> String
+    (env.get "XDG_CURRENT_DESKTOP") ?? ""
+
+  pub def flush_in_background inout self -> ()
+    if self.loading or (not self.persist)
+      return ()
+    if FLUSH_RUNNING.swap true 0
+      if not (FLUSH_AGAIN.swap true 0)
+        mailstore.save_started
+      return ()
+    job = self.db.save_job
+    states = job.states
+    t = self.qt_thread
+    spawn fn ()
+      saved = job.run
+      t.queue fn (st)
+        mut store = st
+        STORE_SLOTS[store.idx].inner.db.after_save states saved
+        FLUSH_RUNNING.store false 0
+        if FLUSH_AGAIN.swap false 0
+          store.flush_in_background
+        mailstore.save_finished
+        store.set_revision (store.revision + 1)
+
+  pub def flush inout self -> ()
+    if self.loading
+      return ()
+    mut _timed = Timed.new "flush"
+    if self.persist
+      saved = self.db.save
+      STORE_SLOTS[self.idx].inner.db.forget_saved_text
+      if saved
+        STORE_SLOTS[self.idx].inner.db.release_saved
+
+  pub def adapt_colours self html:String page:String -> String
+    (h, back) = darkcolours.adapt html page
+    mut pairs: Array[(String, json.Json)] = []
+    for kv in back
+      pairs.push (kv.0, json.from_str kv.1)
+    q (Dict { "html": json.from_str h, "back": json.from_entries pairs })
+
+  pub def restore_colours self html:String back_s:String -> String
+    mut back: Dict[String, String] = Dict {}
+    if let Ok(v) = json.try_parse back_s
+      if let Some(obj) = v.as_object
+        for kv in obj
+          if let Some(s) = kv.1.as_str
+            back.insert kv.0 s
+    h2 = richtext.quotes_for_sending html
+    codeblock.for_sending (darkcolours.restore h2 back)
+
+  pub def code_block_html self lang:String code:String dark:bool -> String
+    codeblock.editor_block lang code dark
+
+  pub def refresh_code_blocks self html:String dark:bool -> String
+    (codeblock.refresh html dark) ?? ""
+
+  pub def code_languages self -> String
+    mut arr: Array[json.Json] = []
+    for l in codeblock.languages
+      arr.push (json.from_str l)
+    q (json.from_array arr)
+
+  pub def code_blocks_for_editing self html:String dark:bool -> String
+    codeblock.for_editing html dark
+
+  pub def markdown_html self text:String dark:bool -> String
+    if not (codeblock.looks_like_markdown text)
+      return ""
+    codeblock.markdown_html text dark
+
+  pub def change_quote self html:String step:i32 -> String
+    (richtext.change_quote html step) ?? ""
+
+  pub def split_quote self html:String -> String
+    (richtext.split_quote html) ?? ""
+
+  pub def nest_list_item self html:String deeper:bool -> String
+    (richtext.nest_list_item html deeper) ?? ""
+
+  pub def message_account self id:i64 -> String
+    self.db.message_account id
+
+  pub def add_group inout self name:String -> String
+    id = STORE_SLOTS[self.idx].inner.db.add_group name
+    self.changed
+    id
+
+  pub def sources self -> String
+    tb = sources.thunderbird_profile
+    ms = sources.mailspring_dir
+    out = [
+      _source_entry self.db "thunderbird" "Thunderbird" tb,
+      _source_entry self.db "mailspring" "Mailspring" ms
+    ]
+    q (json.from_array out)
+
+  pub def import_source inout self id:String -> ()
+    self.start_jobs [id] []
+
+  def start_jobs inout self imports:Array[String] live_list:Array[LiveAccount] -> ()
+    if lib.offline
+      return ()
+    if self.busy
+      if not live_list.is_empty
+        STORE_SLOTS[self.idx].inner.check_again = true
+      return ()
+    mut jobs: Array[(String, Path)] = []
+    for id in imports
+      p_opt = match id
+        "thunderbird" -> sources.thunderbird_profile
+        "mailspring" -> sources.mailspring_dir
+        _ -> None
+      if let Some(p) = p_opt
+        jobs.push (id, p)
+    if jobs.is_empty and live_list.is_empty
+      self.set_status_text "That app was not found on this computer"
+      return ()
+    all = self.db.settings.download_all_mail
+    backed = self.db.backed
+    if backed
+      self.flush_in_background
+    mut known_for: Dict[String, (Option[Known], bool)] = Dict {}
+    for a in live_list
+      ko = if backed then None else (Some (self.db.known_uids a.source))
+      known_for.insert a.id (ko, all)
+    marks = self.db.folder_marks
+    self.set_busy true
+    tokens = STORE_SLOTS[self.idx].inner.check_waiting
+    STORE_SLOTS[self.idx].inner.check_waiting = []
+    checked: Array[String] = live_list.map (fn (a:LiveAccount) = a.id)
+    names: Array[String] = live_list.map (fn (a:LiveAccount) = a.name)
+    what = if not names.is_empty then "${names.join ", "}: checking for new mail…" else "Importing…"
+    self.set_status_text what
+    t = self.qt_thread
+    jobs_cap = jobs
+    known_for_cap = known_for
+    spawn fn ()
+      for job_it in jobs_cap
+        id = job_it.0
+        p = job_it.1
+        prog = fn (msg:String)
+          t.queue fn (st)
+            mut store = st
+            (done, total) = (live.parse_counted msg) ?? (0, 0)
+            store.set_progress_done (trunc_i32 done)
+            store.set_progress_total (trunc_i32 total)
+            store.set_status_text msg
+        res = if id == "thunderbird" then (sources.import_thunderbird p prog) else (sources.import_mailspring p prog)
+        t.queue fn (st)
+          mut store = st
+          txt = match res
+            Ok(imp) ->
+              m = "Imported ${imp.messages.length} messages, ${imp.events.length} events and ${imp.contacts.length} contacts"
+              _ = STORE_SLOTS[store.idx].inner.db.apply_import imp
+              m
+            Err(e) -> e
+          store.set_status_text txt
+          store.changed
+      deep = all and (not (DEEP_RUNNING.swap true 0))
+      started = datetime.Utc.now.timestamp
+      mut after: Array[(LiveAccount, Array[Wanted], Known)] = []
+      for acct in live_list
+        ko = (known_for_cap.get acct.id) ?? (None, false)
+        known = ko.0 ?? (mailstore.known_uids acct.source)
+        if let Some(pair) = _sync_account_stage t acct known marks false true started
+          after.push (acct, pair.0, pair.1)
+      t.queue fn (st)
+        mut store = st
+        store.set_progress_total 0
+        store.set_busy false
+        failed: Array[String] = (store.db.live.filter (fn (a) = (checked.contains a.id) and (not a.last_error.is_empty))).map (fn (a) = a.name)
+        err = if failed.is_empty then "" else "Couldn't check ${failed.join ", "}"
+        store.answer_checks tokens err
+        if STORE_SLOTS[store.idx].inner.check_again
+          STORE_SLOTS[store.idx].inner.check_again = false
+          store.refresh_all
+      for item in after
+        acct = item.0
+        wanted = item.1
+        lim = if deep and wanted.length > 500 then 500 else wanted.length
+        _deliver_account_texts t acct wanted[0:lim] Lane.Recent backed
+      if deep
+        for item in after
+          acct = item.0
+          known = item.2
+          if let Some(pair) = _sync_account_stage t acct known marks true false started
+            _deliver_account_texts t acct pair.0 Lane.Whole backed
+        DEEP_RUNNING.store false 0
+      t.queue fn (st)
+        mut store = st
+        if store.progress_total > 0
+          store.set_progress_total 0
+          store.set_status_text "All messages downloaded."
+
+  pub def fetch_text_now self id:i64 -> ()
+    self.fetch_texts_now [id]
+
+  pub def fetch_texts_now self ids_in:Array[i64] -> ()
+    mut fresh: Array[i64] = []
+    for id in ids_in
+      if store_more.asked_try_add id
+        fresh.push id
+    if fresh.is_empty
+      return ()
+    mut by_account: Array[(LiveAccount, Array[Wanted])] = []
+    for id in fresh
+      if let Some(lt) = self.db.live_message id
+        if let Some(pos) = by_account.position (fn (x:(LiveAccount, Array[Wanted])) = x.0.id == lt.0.id)
+          by_account[pos].1.push (id, lt.1, lt.2)
+        else
+          by_account.push (lt.0, [(id, lt.1, lt.2)])
+    for item in by_account
+      acct = item.0
+      wanted = item.1
+      t = self.qt_thread
+      done: Array[i64] = wanted.map (fn (w:Wanted) = w.0)
+      spawn fn ()
+        deliver = fn (texts:Array[Text])
+          t.queue fn (st)
+            mut store = st
+            if STORE_SLOTS[store.idx].inner.db.fill_texts texts
+              store.changed
+        started = os_monotonic_ms ()
+        res = live.fetch_texts acct wanted Lane.Opened deliver (fn (_) = ())
+        took = (os_monotonic_ms ()) - started
+        if (took / 1000) >= 3
+          eprint "almanac: getting the text of ${wanted.length} message(s) from ${acct.name} took ${_fmt_float1 ((took as f64) / 1000.0)} s"
+        if let Err(e) = res
+          eprint "getting the text of ${wanted.length} opened message(s) from ${acct.name}: $e"
+          txt = "Couldn't download this message from ${acct.name}: $e"
+          t.queue fn (st)
+            mut store = st
+            store.set_status_text txt
+        store_more.asked_remove_all done
+
+  pub def set_auto_import inout self id:String on:bool -> ()
+    STORE_SLOTS[self.idx].inner.db.set_source_auto_import id on
+    self.changed
+
+  pub def reset_sample_data inout self -> ()
+    sources_k = self.db.sources
+    live_k = self.db.live
+    theme_k = self.db.theme
+    mut s = Db.sample
+    s.sources = sources_k
+    s.live = live_k
+    s.theme = theme_k
+    STORE_SLOTS[self.idx].inner.db = s
+    self.changed
+    if not live_k.is_empty
+      self.start_jobs [] live_k
+
+  ## ── Methods merged from store_accounts.rs ───────────────────────────────────
+  pub def find_accounts_service inout self full:bool -> ()
+    if accounts.disabled
+      accounts.set_state State.Off
+      return ()
+    accounts.set_state State.Checking
+    t = self.qt_thread
+    if full and (not self.accounts_watching)
+      STORE_SLOTS[self.idx].inner.accounts_watching = true
+      t2 = self.qt_thread
+      spawn fn ()
+        if let Ok(c) = Client.session
+          c.watch fn (_running:bool)
+            t2.queue fn (st)
+              mut store = st
+              store.accounts_service_event
+    spawn fn ()
+      on = accounts.detect
+      accounts.set_state (if on then State.On else State.Off)
+      note = if on then "found: accounts come from it" else "not found: Almanac's own accounts"
+      eprint "accounts: Settings › Accounts (hearth-accounts) $note"
+      t.queue fn (st)
+        mut store = st
+        store.set_accounts_service on
+        if on and full
+          store.accounts_service_found
+
+  def accounts_service_event inout self -> ()
+    was = accounts.is_on
+    t = self.qt_thread
+    spawn fn ()
+      on = accounts.detect
+      accounts.set_state (if on then State.On else State.Off)
+      t.queue fn (st)
+        mut store = st
+        store.set_accounts_service on
+        if on and (not was)
+          store.accounts_service_found
+        elif on
+          store.refresh_service_accounts
+        else
+          store.changed
+
+  def accounts_service_found inout self -> ()
+    if self.db.hearth_migrated
+      self.refresh_service_accounts
+    else
+      self.copy_accounts_to_service
+
+  def copy_accounts_to_service inout self -> ()
+    if self.accounts_copying
+      return ()
+    STORE_SLOTS[self.idx].inner.accounts_copying = true
+    live_arr: Array[LiveAccount] = self.db.live.filter (fn (a) = a.hearth.is_empty)
+    s = self.db.settings
+    cl = accounts.CloudLocal {
+      dropbox_client: oauth.builtin_client oauth.DROPBOX,
+      box_client: oauth.builtin_client oauth.BOX,
+      nextcloud_server: s.cloud_nextcloud_server,
+      nextcloud_user: s.cloud_nextcloud_user
+    }
+    t = self.qt_thread
+    spawn fn ()
+      result = Client.session.map (fn (c) = accounts.migrate c live_arr store_accounts.own_secret (fn (id:String) = oauth.load_extra "$id:drive") cl oauth.builtin_client (oauth.load_extra "google_project"))
+      t.queue fn (st)
+        mut store = st
+        STORE_SLOTS[store.idx].inner.accounts_copying = false
+        done = match result
+          Ok(d) -> d
+          Err(e) ->
+            eprint "accounts: copy not done: ${e.text}"
+            return ()
+        for lp in done.linked
+          if let Some(a_in) = store.db.live_account lp.0
+            mut a = a_in
+            a.hearth = lp.1
+            STORE_SLOTS[store.idx].inner.db.upsert_live a
+        tail = if done.failed.is_empty then "" else "; not copied (tried again next start): ${done.failed.join "; "}"
+        eprint "accounts: copied ${done.linked.length} to Settings › Accounts$tail"
+        if done.failed.is_empty
+          STORE_SLOTS[store.idx].inner.db.hearth_migrated = true
+        else
+          store.set_status_text "Some accounts couldn't be copied to Settings › Accounts (tried again next start): ${done.failed.join "; "}"
+        store.changed
+        store.refresh_service_accounts
+
+  pub def refresh_service_accounts inout self -> ()
+    if self.accounts_copying
+      return ()
+    if self.accounts_reading
+      STORE_SLOTS[self.idx].inner.accounts_read_again = true
+      return ()
+    STORE_SLOTS[self.idx].inner.accounts_reading = true
+    t = self.qt_thread
+    spawn fn ()
+      list = Client.session.and_then (fn (c) = c.list)
+      t.queue fn (st)
+        mut store = st
+        STORE_SLOTS[store.idx].inner.accounts_reading = false
+        match list
+          Ok(l) -> store.apply_service_accounts l
+          Err(e) -> eprint "accounts: couldn't read Settings › Accounts: ${e.text}"
+        if store.accounts_read_again
+          STORE_SLOTS[store.idx].inner.accounts_read_again = false
+          store.refresh_service_accounts
+
+  def apply_service_accounts inout self list:Array[json.Json] -> ()
+    plan = accounts.plan_sync self.db.live list
+    STORE_SLOTS[self.idx].inner.service_list = list
+    mut ch = false
+    mut start: Array[LiveAccount] = []
+    for a in plan.accounts
+      same = (self.db.live_account a.id).is_some_and (fn (w) = store_accounts.same_live_account w a)
+      if same
+        continue
+      if (plan.added.contains a.id) or (plan.retry.contains a.id)
+        start.push a
+      STORE_SLOTS[self.idx].inner.db.upsert_live a
+      ch = true
+    if not plan.retry.is_empty
+      accounts.forget_tokens
+    if not plan.link.is_empty
+      links = plan.link
+      spawn fn ()
+        if let Ok(c) = Client.session
+          for lk in links
+            _ = c.save (Dict { "id": json.from_str lk.0, "app_ids": Dict { "almanac": json.from_str lk.1 } })
+    asked = self.accounts_asked
+    mut gone: Array[json.Json] = []
+    for id in plan.gone
+      if not (asked.contains id)
+        if let Some(a) = self.db.live_account id
+          gone.push (Dict { "id": a.id, "name": a.name, "email": a.email })
+    gone_text = q (json.from_array gone)
+    if gone_text != self.accounts_gone
+      self.set_accounts_gone gone_text
+    if ch
+      self.changed
+    for a in start
+      if (not a.imap_host.is_empty) and (not a.is_pop) and (not a.is_ews)
+        tw = self.qt_thread
+        aid = a.id
+        live.watch_inbox a fn (arrived:bool)
+          tw.queue fn (st)
+            mut store = st
+            if arrived
+              store.refresh_all
+            else
+              store.inbox_changed aid
+    if (not start.is_empty) and self.persist
+      self.start_jobs [] start
+
+  pub def forget_gone_account inout self id:String remove:bool -> ()
+    STORE_SLOTS[self.idx].inner.accounts_asked.push id
+    if remove
+      live.forget_password id
+      STORE_SLOTS[self.idx].inner.db.remove_live id
+    else
+      if let Some(a_in) = self.db.live_account id
+        mut a = a_in
+        a.hearth = ""
+        a.last_error = "Removed in Settings › Accounts: kept here as Almanac's own account."
+        STORE_SLOTS[self.idx].inner.db.upsert_live a
+    mut left: Array[json.Json] = []
+    if let Ok(v) = json.try_parse self.accounts_gone
+      if let Some(arr) = v.as_array
+        for g in arr
+          if ((g.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) != (Some id)
+            left.push g
+    self.set_accounts_gone (q (json.from_array left))
+    self.changed
+
+  pub def open_accounts inout self mode:String -> ()
+    if not accounts.is_on
+      self.ask_accounts_dialog mode
+      return ()
+    mut hearth = ""
+    if mode.starts_with "account:"
+      aid = mode[8:]
+      hearth = ((self.db.live_account aid).map (fn (a) = a.hearth)) ?? ""
+    at = store_accounts.accounts_service_mode_target mode hearth
+    t = self.qt_thread
+    spawn fn ()
+      opened = (Client.session.map (fn (c) = c.open_settings at)) ?? false
+      if not opened
+        t.queue fn (st)
+          mut store = st
+          store.ask_accounts_dialog mode
+
+  def ask_accounts_dialog inout self mode:String -> ()
+    n = self.accounts_asks + 1
+    STORE_SLOTS[self.idx].inner.accounts_asks = n
+    self.set_accounts_fallback "$mode\n$n"
+
+  pub def sign_in_again inout self id:String -> bool
+    a = match self.db.live_account id
+      Some(x) -> x
+      None -> return false
+    if a.hearth.is_empty or (not accounts.is_on) or a.provider.is_empty
+      return false
+    self.set_signing_in a.provider
+    self.set_status_text "Opening the sign-in page in your browser…"
+    t = self.qt_thread
+    spawn fn ()
+      c_res = Client.session
+      r = c_res.and_then (fn (c) = c.sign_in a.provider a.hearth)
+      result = match r
+        Ok(v) ->
+          if ((v.get "ok").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+            Ok (((v.get "email").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? a.email)
+          elif ((v.get "cancelled").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+            Err ""
+          else
+            Err (((v.get "error").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "Sign-in failed.")
+        Err(e) -> Err e.text
+      if let Err(e) = result
+        if not e.is_empty
+          if let Ok(c) = c_res
+            _ = c.open_settings a.hearth
+      t.queue fn (st)
+        mut store = st
+        store.set_signing_in ""
+        match result
+          Ok(email) -> store.set_status_text "Signed in again as $email. Getting mail, calendars and contacts…"
+          Err(e) ->
+            if not e.is_empty
+              store.set_status_text e
+        store.refresh_service_accounts
+    true
+
+  pub def push_to_service inout self a:LiveAccount secret:Option[String] -> ()
+    if (not accounts.is_on) or (not self.persist)
+      return ()
+    get_sec = fn (k:String)
+      want = if a.provider.is_empty then a.id else "${a.id}:refresh"
+      if k == want then secret else None
+    mut rec = accounts.account_record a get_sec ""
+    if (not a.provider.is_empty) and secret.is_none
+      _ = rec.remove "grants"
+    t = self.qt_thread
+    id = a.id
+    rec_cap = rec
+    spawn fn ()
+      r = Client.session.and_then (fn (c) = c.save rec_cap)
+      t.queue fn (st)
+        mut store = st
+        match r
+          Ok(sid) ->
+            if let Some(a_in) = store.db.live_account id
+              mut a2 = a_in
+              if a2.hearth != sid
+                a2.hearth = sid
+                STORE_SLOTS[store.idx].inner.db.upsert_live a2
+                store.changed
+          Err(e) -> store.set_status_text "Not saved in Settings › Accounts: ${e.text}"
+
+  pub def remove_from_service self id:String -> ()
+    a = match self.db.live_account id
+      Some(x) -> x
+      None -> return ()
+    if a.hearth.is_empty or (not accounts.is_on)
+      return ()
+    sid = a.hearth
+    spawn fn ()
+      if let Ok(c) = Client.session
+        _ = c.remove sid
+
+  pub def service_storage self kind:String -> Option[json.Json]
+    if not accounts.is_on
+      return None
+    accounts.storage_account self.service_list kind
+
+  pub def cloud_connect_service self provider:String server:String -> ()
+    t = self.qt_thread
+    spawn fn ()
+      name = match provider
+        "dropbox" -> "Dropbox"
+        "box" -> "Box"
+        _ -> "Nextcloud"
+      id = if provider == "nextcloud" then server else ""
+      r = Client.session.and_then (fn (c) = c.sign_in provider id)
+      t.queue fn (st)
+        mut store = st
+        match r
+          Ok(v) ->
+            if ((v.get "ok").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+              STORE_SLOTS[store.idx].inner.db.settings.cloud_store = provider
+              store.set_status_text "Connected to $name: big attachments go there now."
+            elif ((v.get "cancelled").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+              ()
+            else
+              err = ((v.get "error").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "sign-in failed"
+              store.set_status_text "$name: $err"
+          Err(e) -> store.set_status_text "$name: ${e.text}"
+        store.changed
+        store.refresh_service_accounts
+
+  ## ── Methods merged from store_more.rs ───────────────────────────────────────
+  pub def tick inout self -> ()
+    mut _timed = Timed.new "tick"
+    self.drain_queue
+    due = if lib.offline then [] else STORE_SLOTS[self.idx].inner.db.take_due_outgoing
+    undo = self.undo_id
+    if (undo != 0) and (not (self.db.outbox.any (fn (o:Outgoing) = o.id == undo)))
+      self.set_undo_id 0
+    if not due.is_empty
+      for o in due
+        self.send_now o
+      self.changed
+    now = datetime.now_utc.timestamp
+    if STORE_SLOTS[self.idx].inner.db.reminders_to_look_for
+      t = self.qt_thread
+      spawn fn ()
+        (due_ids, next_at) = Db.reminders_in_database
+        t.queue fn (st)
+          mut store = st
+          if STORE_SLOTS[store.idx].inner.db.reminders_found due_ids next_at
+            STORE_SLOTS[store.idx].inner.last_alert_check = 0
+    if (now - self.last_alert_check) >= 20
+      STORE_SLOTS[self.idx].inner.last_alert_check = now
+      reminders = STORE_SLOTS[self.idx].inner.db.due_reminders
+      alerts = STORE_SLOTS[self.idx].inner.db.due_alerts
+      nm = self.db.settings.notify_mail
+      na = self.db.settings.notify_alerts
+      for rem in reminders
+        if nm
+          store_more.notify_desktop "Reminder: ${rem.1}" rem.2 false
+      mut kept_sn: Array[(i64, String, String)] = []
+      mut due_sn: Array[(String, String, i64, String)] = []
+      for s in self.snoozed_alerts
+        if s.0 <= now
+          due_sn.push (s.1, s.2, 0, "")
+        else
+          kept_sn.push s
+      STORE_SLOTS[self.idx].inner.snoozed_alerts = kept_sn
+      for a in alerts
+        self.show_alert a.0 a.1 a.2 a.3 na
+      for a in due_sn
+        self.show_alert a.0 a.1 a.2 a.3 na
+      if (not reminders.is_empty) or (not alerts.is_empty)
+        self.changed
+
+  def send_now inout self o:Outgoing -> ()
+    mut _timed = Timed.new "send_now"
+    account = ((o.payload.get "account").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    acct = match self.db.live_account account
+      Some(a) -> a
+      None ->
+        _ = STORE_SLOTS[self.idx].inner.db.store_outgoing o.payload "sent"
+        self.set_status_text "Saved in On My Computer › Sent (no account chosen, not sent)."
+        return ()
+    sent_path = (self.db.live_kind_path account "sent").map (fn (p:(String, String)) = p.1)
+    mut m = OutMsg.from_json o.payload
+    m.message_id = new_message_id ()
+    mut payload = o.payload
+    payload.set "messageId" (json.from_str m.message_id)
+    self.background (fn () = Ok (live.send_msg acct m sent_path)) fn (st_in:Store, r:Result[(), String])
+      mut store = st_in
+      match r
+        Ok(_) ->
+          STORE_SLOTS[store.idx].inner.db.store_sent_live account payload
+          store.set_status_text "Message sent."
+        Err(e) ->
+          at = datetime.Local.now.timestamp + 300
+          _ = STORE_SLOTS[store.idx].inner.db.queue_outgoing payload at true
+          store.set_status_text "$e — kept in the Outbox, will retry."
+      store.changed
+
+  pub def undo_send inout self -> String
+    mut _timed = Timed.new "undo_send"
+    id = self.undo_id
+    self.set_undo_id 0
+    match STORE_SLOTS[self.idx].inner.db.cancel_outgoing id
+      Some(o) ->
+        self.set_status_text "Sending undone."
+        self.changed
+        q o.payload
+      None -> ""
+
+  pub def outbox self -> String
+    q self.db.outbox_json
+
+  pub def cancel_outbox inout self id:i64 -> String
+    r = ((STORE_SLOTS[self.idx].inner.db.cancel_outgoing id).map (fn (o:Outgoing) = o.payload)) ?? json.null_val
+    self.changed
+    q r
+
+  pub def after_new_mail inout self new_ids:Array[i64] -> ()
+    mut _timed = Timed.new "after_new_mail"
+    if new_ids.is_empty
+      return ()
+    mut targets: Dict[i64, (LiveAccount, String, u32)] = Dict {}
+    for id in new_ids
+      if let Some(lt) = self.db.live_message id
+        targets.insert id lt
+    ops = STORE_SLOTS[self.idx].inner.db.apply_rules new_ids
+    self.push_rule_ops ops targets
+    self.screen_new_mail new_ids
+    mut fresh: Array[(String, String, i64)] = []
+    for id in new_ids
+      if let Some(m) = self.db.get id
+        if (not m.read) and (not (self.db.is_muted m)) and (self.db.folders.any (fn (f) = (f.id == m.folder) and (f.kind == "inbox")))
+          who = if m.from_name.is_empty then m.from_email else m.from_name
+          fresh.push (who, m.subject, m.id)
+    if not fresh.is_empty
+      self.set_new_mail (self.new_mail + (trunc_i32 fresh.length))
+    if self.db.settings.notify_mail
+      if fresh.length == 1
+        store_more.notify_desktop fresh[0].0 fresh[0].1 false
+      elif fresh.length > 1
+        mut top3: Array[String] = []
+        mut fi: i64 = 0
+        while fi < fresh.length and fi < 3
+          top3.push fresh[fi].0
+          fi += 1
+        store_more.notify_desktop "${fresh.length} new messages" (top3.join ", ") false
+
+  def push_rule_ops inout self ops:Array[(i64, String, String)] targets:Dict[i64, (LiveAccount, String, u32)] -> ()
+    for op_item in ops
+      id = op_item.0
+      kind = op_item.1
+      val = op_item.2
+      t = match targets.get id
+        Some(x) -> x
+        None -> continue
+      op_opt = match kind
+        "flag" -> Some (MailOp.Flagged true)
+        "read" -> Some (MailOp.Seen true)
+        "move" -> (self.db.folder_path val).map (fn (p:String) = MailOp.Move p)
+        "junk" -> (self.db.live_folder_of_kind id "junk").map (fn (p:String) = MailOp.Move p)
+        "delete" -> (self.db.live_folder_of_kind id "trash").map (fn (p:String) = MailOp.Move p)
+        _ -> None
+      if let Some(op) = op_opt
+        match op
+          MailOp.Flagged(_) -> self.push_flags id (Some t) op
+          MailOp.Seen(_) -> self.push_flags id (Some t) op
+          _ -> self.push_mail (Some t) op
+
+  pub def apply_rules_now inout self -> ()
+    ids: Array[i64] = if self.db.backed then ((self.db.messages_of "kind:inbox").map (fn (m) = m.id)) else (self.db.messages.map (fn (m) = m.id))
+    mut targets: Dict[i64, (LiveAccount, String, u32)] = Dict {}
+    for id in ids
+      if let Some(lt) = self.db.live_message id
+        targets.insert id lt
+    ops = STORE_SLOTS[self.idx].inner.db.apply_rules_to_inbox
+    n = ops.length
+    self.push_rule_ops ops targets
+    self.set_status_text "Rules made $n changes."
+    self.changed
+
+  pub def rules self -> String
+    q self.db.rules_json
+
+  pub def save_rule inout self json_s:String -> ()
+    STORE_SLOTS[self.idx].inner.db.save_rule (parse json_s)
+    self.changed
+
+  pub def delete_rule inout self id:String -> ()
+    STORE_SLOTS[self.idx].inner.db.delete_rule id
+    self.changed
+
+  pub def smart_mailbox self id_in:String -> String
+    id = if id_in.starts_with "smart:" then id_in[6:] else id_in
+    if let Some(s) = self.db.smart_mailboxes.find (fn (x:SmartMailbox) = x.id == id)
+      return data.smart_mailbox_to_json s
+    "null"
+
+  pub def save_smart_mailbox inout self json_s:String -> String
+    id = STORE_SLOTS[self.idx].inner.db.save_smart_mailbox (parse json_s)
+    self.changed
+    "smart:$id"
+
+  pub def delete_smart_mailbox inout self id_in:String -> ()
+    id = if id_in.starts_with "smart:" then id_in[6:] else id_in
+    STORE_SLOTS[self.idx].inner.db.delete_smart_mailbox id
+    self.changed
+
+  pub def toggle_vip inout self email:String -> ()
+    STORE_SLOTS[self.idx].inner.db.toggle_vip email
+    self.changed
+
+  pub def toggle_blocked inout self email:String -> ()
+    STORE_SLOTS[self.idx].inner.db.toggle_blocked email
+    self.changed
+
+  pub def toggle_mute inout self id:i64 -> ()
+    STORE_SLOTS[self.idx].inner.db.toggle_muted id
+    self.changed
+
+  pub def remind_me inout self id:i64 at_ms:i64 -> ()
+    STORE_SLOTS[self.idx].inner.db.remind_me id (at_ms / 1000)
+    self.set_status_text (if at_ms > 0 then "You'll be reminded about this message." else "Reminder removed.")
+    self.changed
+
+  pub def signature self account:String -> String
+    self.db.signature account
+
+  pub def set_signature inout self account:String text:String -> ()
+    STORE_SLOTS[self.idx].inner.db.set_signature account text
+    self.changed
+
+  pub def save_attachment_as inout self id:i64 name:String dest_s:String -> ()
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ()
+    lv = self.db.live_message id
+    dest = url_to_path dest_s
+    self.set_status_text "Saving $name…"
+    save_work = fn () -> Result[Path, String]
+      stored = (store_more.attachment_path m lv name)?
+      p = if dest.is_dir then (store_more.unique dest name) else dest
+      _ = (fs.copy stored p).map_err (fn (e) = "Couldn't save $name: $e")?
+      Ok p
+    save_done = fn (st_in:Store, p:Path)
+      mut store = st_in
+      store.set_status_text "Saved to ${p.display}"
+    self.background save_work save_done
+
+  pub def print_attachment inout self id:i64 name:String -> ()
+    p = match mailstore.attachment_file id name
+      Some(x) -> x
+      None ->
+        self.set_status_text "That attachment hasn't been downloaded yet."
+        return ()
+    self.set_status_text "Opening the print dialog…"
+    file = "${p.display}"
+    t = self.qt_thread
+    spawn fn ()
+      sync.sleep_ms 60
+      t.queue fn (st)
+        mut store = st
+        store.set_status_text (if craft_print_pdf_file file name then "Sent to the printer." else "")
+
+  pub def attachment_url self id:i64 name:String -> String
+    match mailstore.attachment_file id name
+      Some(p) -> store_more.file_url p
+      None -> ""
+
+  pub def downloads_folder self -> String
+    store_more.file_url store_more.downloads_dir
+
+  pub def open_attachment inout self id:i64 name:String save:bool -> ()
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ()
+    lv = self.db.live_message id
+    self.set_status_text "Getting $name…"
+    open_work = fn () -> Result[Path, String]
+      stored = (store_more.attachment_path m lv name)?
+      if not save
+        return Ok stored
+      dir = store_more.downloads_dir
+      _ = (fs.mkdir_p dir).map_err (fn (e) = e)?
+      p = store_more.unique dir name
+      _ = (fs.copy stored p).map_err (fn (e) = e)?
+      Ok p
+    open_done = fn (st_in:Store, p:Path)
+      mut store = st_in
+      if save
+        store.set_status_text "Saved to ${p.display}"
+      else
+        store.set_status_text "Opening $name"
+        store.set_open_url (store_more.file_url p)
+    self.background open_work open_done
+
+  pub def my_addresses self -> Array[String]
+    mut v: Array[String] = self.db.live.map (fn (a) = a.email.to_lower)
+    v.extend (self.db.accounts.map (fn (a) = a.email.to_lower))
+    v
+
+  pub def invite_info self id:i64 -> String
+    mut m = match self.db.get id
+      Some(x) -> x
+      None -> return "null"
+    inv = (self.db.text_of id).2
+    if inv.is_empty
+      return "null"
+    method = ics.calendar_method inv
+    evs = ics.parse_vevents inv
+    e = match (evs.find (fn (x:ics.IcsEvent) = x.recurrence_id.is_none)).or_else (fn () = evs.first)
+      Some(x) -> x
+      None -> return "null"
+    zone = if e.all_day then "" else e.zone
+    ls = (e.start.map (fn (t) = data_types.fmt_dt (tz.to_local t zone))) ?? ""
+    le = (e.r_end.map (fn (t) = data_types.fmt_dt (tz.to_local t zone))) ?? ""
+    mine = self.my_addresses
+    existing = self.db.events.find (fn (x) = (x.uid == e.uid) and x.recurrence_id.is_empty)
+    my_status = (existing.and_then (fn (x) = (x.attendees.find (fn (a) = mine.contains a.email.to_lower)).map (fn (a) = a.status))) ?? ""
+    mut calendars: Array[json.Json] = []
+    for c in self.db.calendars
+      if c.id != data_types.BIRTHDAYS
+        calendars.push (Dict { "id": c.id, "name": c.name, "color": c.color })
+    q (Dict { "method": json.from_str method, "title": json.from_str e.title, "start": json.from_str ls, "end": json.from_str le, "allDay": json.from_bool e.all_day, "location": json.from_str e.location, "organizer": json.from_str e.organizer, "repeats": json.from_bool (not e.rrule.is_empty), "attendees": json.from_i64 e.attendees.length, "inCalendar": json.from_bool existing.is_some, "myStatus": json.from_str my_status, "calendar": json.from_str ((existing.map (fn (x) = x.calendar)) ?? ""), "calendars": json.from_array calendars })
+
+  pub def respond_invite inout self id:i64 status_in:String calendar:String -> ()
+    status = status_in.to_upper
+    if self.db.get id.is_none
+      return ()
+    inv = (self.db.text_of id).2
+    method = ics.calendar_method inv
+    mine = self.my_addresses
+    acct_id = self.db.message_account id
+    acct = (self.db.live_account acct_id).or_else (fn () = self.db.live.first)
+    my_email = (acct.map (fn (a) = a.email.to_lower)) ?? ""
+    source_uid = ((ics.parse_vevents inv).first.map (fn (e) = e.uid)) ?? ""
+    if method == "CANCEL"
+      ids: Array[i64] = (self.db.events.filter (fn (e) = (e.uid == source_uid) and e.recurrence_id.is_empty)).map (fn (e) = e.id)
+      for eid in ids
+        self.delete_event eid
+      self.set_status_text "Removed the cancelled event."
+      return ()
+    source = ((self.db.calendar calendar).map (fn (c) = c.source)) ?? data_types.SOURCE_LOCAL
+    mut evs = data.events_from_resource inv calendar source
+    mut ei: i64 = 0
+    while ei < evs.length
+      mut found = false
+      mut ai: i64 = 0
+      while ai < evs[ei].attendees.length
+        if mine.contains evs[ei].attendees[ai].email.to_lower
+          evs[ei].attendees[ai].status = status
+          found = true
+        ai += 1
+      if (not found) and (not my_email.is_empty)
+        evs[ei].attendees.push (Attendee { email: my_email, name: "", status: status })
+      ei += 1
+    keep_ref = (self.db.events.find (fn (e) = (e.uid == source_uid) and e.recurrence_id.is_empty)).map (fn (e) = (e.href, e.etag, e.raw, e.calendar))
+    mut kept_evs: Array[Event] = []
+    for e in self.db.events
+      if e.uid != source_uid
+        kept_evs.push e
+    STORE_SLOTS[self.idx].inner.db.events = kept_evs
+    mut first = 0
+    if status != "DECLINED"
+      for e_in in evs
+        mut e = e_in
+        if let Some(kr) = keep_ref
+          if kr.3 == calendar
+            e.href = kr.0
+            e.etag = kr.1
+            e.raw = kr.2
+        e.id = STORE_SLOTS[self.idx].inner.db.new_id
+        if first == 0
+          first = e.id
+        STORE_SLOTS[self.idx].inner.db.events.push e
+      if first != 0
+        self.push_event first
+    if let Some(a) = acct
+      res_evs = data.events_from_resource inv calendar source
+      if let Some(r_in) = res_evs.first
+        mut reply = r_in
+        reply.attendees = [Attendee { email: a.email, name: a.full_name, status: status }]
+        self.background (fn () = live.send_invitation a reply "REPLY") (fn (_s, _u) = ())
+    word = match status
+      "ACCEPTED" -> "Accepted"
+      "DECLINED" -> "Declined"
+      _ -> "Answered Maybe"
+    self.set_status_text word
+    self.changed
+
+  pub def save_smart_group inout self json_s:String -> String
+    id = STORE_SLOTS[self.idx].inner.db.save_smart_group (parse json_s)
+    self.changed
+    id
+
+  pub def delete_smart_group inout self id:String -> ()
+    STORE_SLOTS[self.idx].inner.db.delete_smart_group id
+    self.changed
+
+  pub def delete_group inout self id:String -> ()
+    STORE_SLOTS[self.idx].inner.db.delete_group id
+    self.changed
+
+  pub def rename_group inout self id:String name:String -> ()
+    STORE_SLOTS[self.idx].inner.db.rename_group id name
+    self.changed
+
+  pub def duplicates self -> String
+    q self.db.duplicates_json
+
+  pub def merge_contacts inout self ids_json:String -> ()
+    ids = _parse_i64_arr ids_json
+    removed = STORE_SLOTS[self.idx].inner.db.merge_contacts ids
+    for c in removed
+      if not c.href.is_empty
+        if let Some(acct) = self.db.live_for_source c.source
+          self.background (fn () = live.delete_contact_remote acct c) (fn (_s, _u) = ())
+    if let Some(keep) = ids.first.and_then (fn (id) = self.db.contacts.find (fn (c:Contact) = c.id == id))
+      _ = self.save_contact (data.contact_to_json keep)
+    self.set_status_text "Cards merged."
+    self.changed
+
+  pub def set_my_card inout self id:i64 -> ()
+    STORE_SLOTS[self.idx].inner.db.my_card = id
+    self.changed
+
+  pub def set_contact_photo inout self id:i64 url:String -> ()
+    path_s = if url.is_empty
+      ""
+    else
+      match fs.read_bytes (url_to_path url)
+        Ok(b) -> ics.store_photo b
+        Err(e) ->
+          self.set_status_text "Could not read the picture: $e"
+          return ()
+    if let Some(c_in) = self.db.contacts.find (fn (c:Contact) = c.id == id)
+      mut c = c_in
+      c.photo = path_s
+      _ = self.save_contact (data.contact_to_json c)
+
+  pub def print_html inout self title:String html:String -> ()
+    if craft_print_dialog html title
+      self.set_status_text "Sent to the printer."
+
+  pub def export_pdf inout self title:String html:String -> ()
+    mut clean = ""
+    for b in title.bytes
+      v = b as i64
+      if (v == 32) or (v >= 48 and v <= 57) or (v >= 65 and v <= 90) or (v >= 97 and v <= 122)
+        clean += str_from_byte v
+        if clean.length >= 40
+          break
+    dir = env.temp_dir.join "almanac-print"
+    _ = fs.mkdir_p dir
+    fname = if clean.trim.is_empty then "Print" else clean.trim
+    p = store_more.unique dir "$fname.pdf"
+    if craft_print_pdf html "${p.display}"
+      self.set_status_text "Opening the print-out…"
+      self.set_open_url (store_more.file_url p)
+    else
+      self.set_status_text "Could not make the print-out."
+
+  pub def sign_in_with inout self provider:String client_id:String client_secret:String tenant:String -> ()
+    mut (cid, secret, tn) = (client_id.trim, client_secret.trim, tenant.trim)
+    if cid.is_empty
+      if let Some(bi) = oauth.builtin_client provider
+        cid = bi.0
+        secret = bi.1
+    if cid.is_empty
+      self.set_status_text "Set up sign-in for this provider first (Sign-in Setup)."
+      return ()
+    self.set_signing_in provider
+    self.set_status_text "Opening the sign-in page in your browser…"
+    t = self.qt_thread
+    cid_cap = cid
+    secret_cap = secret
+    tn_cap = tn
+    spawn fn ()
+      open = fn (url:String)
+        t.queue fn (st)
+          mut store = st
+          store.set_open_url url
+      res = oauth.sign_in provider cid_cap secret_cap tn_cap open
+      t.queue fn (st)
+        mut store = st
+        match res
+          Err(e) ->
+            if e != oauth.SIGN_IN_STOPPED
+              store.set_signing_in ""
+              store.set_status_text e
+          Ok(si) ->
+            store.set_signing_in ""
+            store.add_signed_in provider cid_cap secret_cap tn_cap si
+
+  pub def add_signed_in inout self provider:String cid:String secret:String tenant:String si:SignIn -> ()
+    existing = self.db.live.find (fn (a) = (a.provider == provider) and (a.email.eq_ignore_ascii_case si.email))
+    no_drive = (provider == oauth.GOOGLE) and (not si.scope.is_empty) and (not (si.scope.contains (oauth.scopes oauth.GOOGLE Resource.Drive)))
+    if let Some(a_in) = existing
+      mut a = a_in
+      _ = live.save_password "${a.id}:refresh" si.refresh_token
+      if (provider == oauth.GOOGLE) and (not si.scope.is_empty)
+        ok_drv = si.scope.contains (oauth.scopes oauth.GOOGLE Resource.Drive)
+        _ = oauth.save_extra "${a.id}:drive" (if ok_drv then "yes" else "no")
+      oauth.forget_tokens a.id
+      a.client_id = cid
+      a.client_secret = secret
+      a.tenant = tenant
+      a.last_error = ""
+      STORE_SLOTS[self.idx].inner.db.upsert_live a
+      self.set_status_text (if no_drive then "Signed in again as ${si.email}, but Google Drive access wasn't allowed: sign in again and tick the Google Drive box on Google's page to send big attachments as links." else "Signed in again as ${si.email}. Getting mail, calendars and contacts…")
+      self.changed
+      self.start_jobs [] [a]
+      return ()
+    id = "acct${datetime.Utc.now.timestamp_millis}"
+    _ = live.save_password "$id:refresh" si.refresh_token
+    if (provider == oauth.GOOGLE) and (not si.scope.is_empty)
+      ok_drv = si.scope.contains (oauth.scopes oauth.GOOGLE Resource.Drive)
+      _ = oauth.save_extra "$id:drive" (if ok_drv then "yes" else "no")
+    (imap_h, smtp_h, smtp_p) = oauth.mail_servers provider
+    mut acct = LiveAccount.default_val
+    acct.id = id
+    acct.name = si.email
+    acct.email = si.email
+    acct.username = si.email
+    acct.imap_host = imap_h
+    acct.imap_port = (trunc_u16 993)
+    acct.smtp_host = smtp_h
+    acct.smtp_port = smtp_p
+    acct.provider = provider
+    acct.client_id = cid
+    acct.client_secret = secret
+    acct.tenant = tenant
+    STORE_SLOTS[self.idx].inner.db.upsert_live acct
+    self.push_to_service acct (Some si.refresh_token)
+    self.set_status_text "Signed in as ${si.email}. Getting mail, calendars and contacts…"
+    self.changed
+    self.start_jobs [] [acct]
+
+  pub def finish_setup inout self -> ()
+    STORE_SLOTS[self.idx].inner.db.onboarded = true
+    self.set_onboarded true
+    self.changed
+
+  def show_alert inout self title:String when:String id:i64 start:String notify:bool -> ()
+    if notify
+      store_more.notify_desktop title when true
+    STORE_SLOTS[self.idx].inner.open_alerts.push (title, when)
+    mut arr: Array[json.Json] = []
+    for a in self.open_alerts
+      arr.push (Dict { "title": a.0, "when": a.1 })
+    self.set_alerts_json (q (json.from_array arr))
+
+  pub def check_signature self id:i64 -> ()
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ()
+    (body, html, _) = self.db.text_of id
+    if (not (pgp.looks_signed m.attachments body html)) and (not (smime.looks_signed m.attachments))
+      return ()
+    lv = self.db.live_message id
+    t = self.qt_thread
+    spawn fn ()
+      kept = (mailstore.attachment_dir id).join "original.eml"
+      raw_res = match fs.read_bytes kept
+        Ok(r) -> Ok r
+        Err(_) ->
+          got = store_more.original_message m lv
+          if let Ok(r) = got
+            _ = fs.mkdir_p (mailstore.attachment_dir id)
+            _ = fs.write_bytes kept r
+          got
+      mut result = match raw_res
+        Ok(raw) ->
+          match (pgp.verify raw).or_else (fn () = smime.verify raw)
+            Some(c) -> (json.try_parse (c.to_json)) ?? json.null_val
+            None -> return ()
+        Err(e) -> Dict { "state": "error", "detail": "Couldn't get the original message: $e", "trust": "unknown", "signer": "", "key": "" }
+      result.set "id" (json.from_i64 id)
+      txt = q result
+      t.queue fn (st)
+        mut store = st
+        store.set_signature_json txt
+
+  pub def decrypt_message self id:i64 passphrase:String -> ()
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ()
+    (body, html, _) = self.db.text_of id
+    if (not (pgp.looks_encrypted m.attachments body html)) and (not (smime.looks_encrypted m.attachments))
+      return ()
+    lv = self.db.live_message id
+    t = self.qt_thread
+    spawn fn ()
+      kept = (mailstore.attachment_dir id).join "original.eml"
+      raw_res = match fs.read_bytes kept
+        Ok(r) -> Ok r
+        Err(_) ->
+          got = store_more.original_message m lv
+          if let Ok(r) = got
+            _ = fs.mkdir_p (mailstore.attachment_dir id)
+            _ = fs.write_bytes kept r
+          got
+      pass_opt = if passphrase.is_empty then None else (Some passphrase)
+      mut result = match raw_res
+        Ok(raw) ->
+          match (pgp.decrypt raw pass_opt).or_else (fn () = smime.decrypt raw pass_opt)
+            Some(d) -> (json.try_parse (d.to_json)) ?? json.null_val
+            None -> return ()
+        Err(e) -> Dict { "state": "error", "detail": "Couldn't get the original message: $e" }
+      result.set "id" (json.from_i64 id)
+      txt = q result
+      t.queue fn (st)
+        mut store = st
+        store.set_decrypted_json txt
+
+  pub def pgp_ready self r_from:String recipients:String -> String
+    me = (pgp.addresses r_from).first ?? ""
+    to = pgp.addresses recipients
+    key = "pgp_ready|$me|${to.join ","}"
+    ans = self.slow_answer key (fn () = _pgp_ready_now me to)
+    q (ans ?? (Dict { "pending": true }))
+
+  def folder_kind_of self id:i64 -> String
+    (self.db.get id).and_then (fn (m) = (self.db.folders.find (fn (f:Folder) = f.id == m.folder)).map (fn (f) = f.kind)) ?? ""
+
+  pub def learn_junk self ids:Array[i64] spam:bool -> ()
+    if (not junk.ENABLED) or (self.db.settings.junk_filter == "off")
+      return ()
+    first = self.first_junk_lessons
+    spawn fn ()
+      if let Some(f) = first
+        f ()
+      junk.learn ids spam
+
+  def first_junk_lessons self -> Option[fn () -> ()]
+    if (not self.db.backed) or (JUNK_STARTED.swap true 0)
+      return None
+    junk_ids: Array[String] = (self.db.folders.filter (fn (f) = f.kind == "junk")).map (fn (f) = f.id)
+    inbox_ids: Array[String] = (self.db.folders.filter (fn (f) = f.kind == "inbox")).map (fn (f) = f.id)
+    Some fn ()
+      if not junk.trained
+        mut _t = Timed.new "junk filter's first lessons"
+        (s, h) = junk.first_lessons junk_ids inbox_ids
+        eprint "junk filter: learned $s junk and $h good messages"
+
+  pub def junk_check inout self id:i64 -> ()
+    in_junk = (self.folder_kind_of id) == "junk"
+    if (not junk.ENABLED) or (self.db.settings.junk_filter == "off") or (not self.db.backed)
+      v = Dict { "id": json.from_i64 id, "score": json.from_f64 0.5, "junk": json.from_bool false, "inJunk": json.from_bool in_junk, "taught": json.null_val }
+      self.set_junk_json (q v)
+      return ()
+    first = self.first_junk_lessons
+    t = self.qt_thread
+    spawn fn ()
+      if let Some(f) = first
+        f ()
+      score = junk.score id
+      taught = match junk.taught id
+        Some(b) -> json.from_bool b
+        None -> json.null_val
+      v = Dict { "id": json.from_i64 id, "score": json.from_f64 score, "junk": json.from_bool (score > junk.THRESHOLD), "inJunk": json.from_bool in_junk, "taught": taught }
+      s = q v
+      t.queue fn (st)
+        mut store = st
+        store.set_junk_json s
+
+  pub def not_junk inout self ids_json:String -> ()
+    ids = _parse_i64_arr ids_json
+    mut back: Array[i64] = []
+    for id in ids
+      if (self.folder_kind_of id) == "junk"
+        back.push id
+    if not back.is_empty
+      self.move_kind back "inbox" true
+    sus = _parse_i64_arr self.junk_suspects_json
+    mut next_sus: Array[json.Json] = []
+    for x in sus
+      if not (ids.contains x)
+        next_sus.push (json.from_i64 x)
+    self.set_junk_suspects_json (q (json.from_array next_sus))
+    if let Some(id) = ids.first
+      self.set_junk_json (q (Dict { "id": id, "score": 0.0, "junk": false, "inJunk": false, "taught": false }))
+    self.learn_junk ids false
+
+  pub def teach_junk self ids_json:String spam:bool -> ()
+    self.learn_junk (_parse_i64_arr ids_json) spam
+
+  pub def screen_new_mail self new_ids:Array[i64] -> ()
+    how = self.db.settings.junk_filter
+    if (not junk.ENABLED) or (how == "off") or (not self.db.backed)
+      return ()
+    mut ids: Array[i64] = []
+    for id in new_ids
+      if (self.folder_kind_of id) == "inbox"
+        ids.push id
+    if ids.is_empty
+      return ()
+    first = self.first_junk_lessons
+    t = self.qt_thread
+    ids_cap = ids
+    spawn fn ()
+      if let Some(f) = first
+        f ()
+      mut junk_ids: Array[i64] = []
+      for id in ids_cap
+        if (junk.taught id).is_none and ((junk.score id) > junk.THRESHOLD)
+          junk_ids.push id
+      if junk_ids.is_empty
+        return ()
+      t.queue fn (st)
+        mut store = st
+        if how == "move"
+          store.move_guessed_junk junk_ids
+        else
+          mut sus = _parse_i64_arr store.junk_suspects_json
+          for x in junk_ids
+            if not (sus.contains x)
+              sus.push x
+          mut jarr: Array[json.Json] = []
+          for x in sus
+            jarr.push (json.from_i64 x)
+          store.set_junk_suspects_json (q (json.from_array jarr))
+
+  pub def image_stats self src:String -> ()
+    t = self.qt_thread
+    spawn fn ()
+      mut v = match store_more.seen_image_get src
+        Some(c) -> c
+        None ->
+          res = ((store_more.picture_bytes src).and_then (fn (b:Array[u8]) = store_more.picture_stats b)) ?? (Dict { "ok": false })
+          store_more.seen_image_put src res
+          res
+      v.set "src" (json.from_str src)
+      s = q v
+      t.queue fn (st)
+        mut store = st
+        store.set_image_stats_json s
+
+  pub def list_info self id:i64 -> ()
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ()
+    lv = self.db.live_message id
+    (body, html, _) = self.db.text_of id
+    unsub = self.db.settings.unsubscribed
+    t = self.qt_thread
+    spawn fn ()
+      pending = body.is_empty and html.is_empty
+      v = match store_more.list_of m lv body html
+        Some(i) -> Dict { "id": id, "list": i.list, "key": i.key, "oneClick": i.one_click.is_some, "mailto": i.mailto.is_some, "https": i.https.is_some, "unsubscribed": unsub.contains i.key }
+        None -> Dict { "id": id, "list": "", "pending": pending }
+      s = q v
+      t.queue fn (st)
+        mut store = st
+        store.set_list_json s
+
+  pub def unsubscribe inout self id:i64 -> String
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ""
+    lv = self.db.live_message id
+    (body, html, _) = self.db.text_of id
+    info = match store_more.list_of m lv body html
+      Some(i) -> i
+      None -> return ""
+    if let Some(url) = info.one_click
+      t = self.qt_thread
+      key = info.key
+      list_n = info.list
+      self.set_status_text "Unsubscribing from $list_n…"
+      spawn fn ()
+        r = unsubscribe.one_click url
+        t.queue fn (st)
+          mut store = st
+          match r
+            Ok(_) ->
+              store.set_status_text "Unsubscribed from $list_n."
+              store.set_list_json (q (Dict { "id": id, "list": list_n, "key": key, "oneClick": true, "unsubscribed": true }))
+              if not (store.db.settings.unsubscribed.any (fn (k) = k == key))
+                STORE_SLOTS[store.idx].inner.db.settings.unsubscribed.push key
+              store.changed
+            Err(e) -> store.set_status_text "Couldn't unsubscribe from $list_n: $e"
+      return "posted"
+    if let Some(mailto) = info.mailto
+      (to, subject, bd) = unsubscribe.parse_mailto mailto
+      if not (self.db.settings.unsubscribed.any (fn (k) = k == info.key))
+        STORE_SLOTS[self.idx].inner.db.settings.unsubscribed.push info.key
+      self.set_list_json (q (Dict { "id": id, "list": info.list, "key": info.key, "unsubscribed": true }))
+      self.changed
+      return q (Dict { "mailto": to, "subject": subject, "body": bd, "list": info.list })
+    if let Some(url) = info.https
+      self.set_open_url url
+      if not (self.db.settings.unsubscribed.any (fn (k) = k == info.key))
+        STORE_SLOTS[self.idx].inner.db.settings.unsubscribed.push info.key
+      self.set_list_json (q (Dict { "id": id, "list": info.list, "key": info.key, "unsubscribed": true }))
+      self.changed
+      return "opened"
+    ""
+
+  pub def inbox_ids_from self email:String -> String
+    mut arr: Array[json.Json] = []
+    for m in self.db.messages_from "kind:inbox" email
+      arr.push (json.from_i64 m.id)
+    q (json.from_array arr)
+
+  pub def smime_certs self -> String
+    ans = self.slow_answer "smime_certs" fn ()
+      mine: Array[json.Json] = smime.own_certificates.map (fn (c:(String, String, String, String)) = Dict { "email": c.0, "name": c.1, "fingerprint": c.2, "ends": c.3 })
+      others: Array[json.Json] = smime.others_certificates.map (fn (c:(String, String, String, String)) = Dict { "email": c.0, "name": c.1, "fingerprint": c.2, "ends": c.3 })
+      Dict { "available": json.from_bool smime.available, "mine": json.from_array mine, "others": json.from_array others }
+    q (ans ?? (Dict { "available": json.from_bool true, "mine": json.from_array [], "others": json.from_array [], "pending": json.from_bool true }))
+
+  pub def smime_import self file_url:String password:String -> ()
+    p = url_to_path file_url
+    self.pgp_job "smime-import" "" "Importing the certificate…" fn ()
+      (smime.import_p12 p password).map (fn (emails:Array[String]) = "Imported the certificate for ${emails.join ", "}")
+
+  pub def smime_remove inout self mine:bool email:String -> ()
+    if mine
+      smime.remove_own email
+    else
+      smime.remove_other email
+    store_more.forget_slow_answers
+    self.changed
+
+  def slow_answer self key:String work:fn () -> json.Json -> Option[json.Json]
+    (cached, should_start) = store_more.slow_answer_poll key
+    if should_start
+      t = self.qt_thread
+      spawn fn ()
+        v = work ()
+        store_more.slow_answer_store key v
+        t.queue fn (st)
+          mut store = st
+          store.set_revision (store.revision + 1)
+    cached
+
+  pub def pgp_keys self -> String
+    mut accounts_arr: Array[(String, String)] = []
+    mut key_parts: Array[String] = []
+    for a in self.db.live
+      if (not a.smtp_host.is_empty) and (not a.email.is_empty)
+        disp = if a.full_name.is_empty then a.name else a.full_name
+        accounts_arr.push (a.email, disp)
+        key_parts.push "${a.email}:$disp"
+    key = "pgp_keys|${key_parts.join ","}"
+    ans = self.slow_answer key fn ()
+      keys: Array[json.Json] = accounts_arr.map (fn (a:(String, String)) = Dict { "email": a.0, "name": a.1, "fingerprint": (pgp.own_key a.0) ?? "" })
+      Dict { "gpg": json.from_bool pgp.available, "keys": json.from_array keys }
+    if let Some(a) = ans
+      return q a
+    pending_keys: Array[json.Json] = accounts_arr.map (fn (a:(String, String)) = Dict { "email": a.0, "name": a.1, "fingerprint": "" })
+    q (Dict { "gpg": json.from_bool true, "keys": json.from_array pending_keys, "pending": json.from_bool true })
+
+  def pgp_job self op:String email:String busy_text:String job:fn () -> Result[String, String] -> ()
+    t = self.qt_thread
+    busy = q (Dict { "op": op, "email": email, "busy": true, "ok": false, "text": busy_text })
+    self.queue fn (st)
+      mut store = st
+      store.set_pgp_status_json busy
+    spawn fn ()
+      (ok, text) = match job ()
+        Ok(txt) -> (true, txt)
+        Err(e) -> (false, e)
+      status = q (Dict { "op": op, "email": email, "busy": false, "ok": ok, "text": text })
+      line = if ok then text else "OpenPGP: $text"
+      store_more.forget_slow_answers
+      t.queue fn (st)
+        mut store = st
+        store.set_pgp_status_json status
+        store.set_status_text line
+        store.changed
+
+  pub def pgp_create_key self name:String email:String passphrase:String -> ()
+    self.pgp_job "create" email "Creating your key…" fn ()
+      (pgp.create_key name email passphrase).map fn (f:String)
+        tail = if f.length > 16 then f[(f.length - 16):] else f
+        mut grps: Array[String] = []
+        mut i: i64 = 0
+        while i < tail.length
+          end = if i + 4 < tail.length then (i + 4) else tail.length
+          grps.push tail[i:end]
+          i = end
+        "Made a key for $email: ${grps.join " "}"
+
+  pub def pgp_unlock self email:String passphrase:String -> ()
+    self.pgp_job "unlock" email "Unlocking your key…" (fn () = (pgp.unlock email passphrase).map (fn (_) = "Key unlocked"))
+
+  pub def file_size self path_s:String -> i64
+    ((fs.metadata path_s).map (fn (m) = trunc_i64 m.length)) ?? 0
+
+  pub def cloud_stores self -> String
+    s = self.db.settings
+    store_name = if s.cloud_store.is_empty then "account" else s.cloud_store
+    if accounts.is_on
+      nc = (self.service_storage "nextcloud") ?? json.null_val
+      return q (Dict {
+        "store": json.from_str store_name,
+        "dropbox": Dict { "connected": json.from_bool (self.service_storage "dropbox").is_some, "clientId": json.from_str "service" },
+        "box": Dict { "connected": json.from_bool (self.service_storage "box").is_some, "clientId": json.from_str "service" },
+        "nextcloud": Dict { "connected": json.from_bool (self.service_storage "nextcloud").is_some, "server": json.from_str (((nc.get_opt "server").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""), "user": json.from_str (((nc.get_opt "user").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "") },
+        "port": json.from_i64 (oauth.STORAGE_PORT as i64),
+        "service": json.from_bool true
+      })
+    has_dbx = (live.password "storage-dropbox:refresh").is_some_and (fn (p:String) = not p.is_empty)
+    has_box = (live.password "storage-box:refresh").is_some_and (fn (p:String) = not p.is_empty)
+    has_nc = (live.password "storage-nextcloud:password").is_some_and (fn (p:String) = not p.is_empty)
+    cid_dbx = ((oauth.builtin_client oauth.DROPBOX).map (fn (p:(String, String)) = p.0)) ?? ""
+    cid_box = ((oauth.builtin_client oauth.BOX).map (fn (p:(String, String)) = p.0)) ?? ""
+    q (Dict {
+      "store": json.from_str store_name,
+      "dropbox": Dict { "connected": json.from_bool has_dbx, "clientId": json.from_str cid_dbx },
+      "box": Dict { "connected": json.from_bool has_box, "clientId": json.from_str cid_box },
+      "nextcloud": Dict { "connected": json.from_bool has_nc, "server": json.from_str s.cloud_nextcloud_server, "user": json.from_str s.cloud_nextcloud_user },
+      "port": json.from_i64 (oauth.STORAGE_PORT as i64)
+    })
+
+  pub def cloud_connect self provider:String a_in:String b_in:String -> ()
+    a = a_in.trim
+    b = b_in.trim
+    if accounts.is_on
+      self.cloud_connect_service provider a
+      return ()
+    t = self.qt_thread
+    spawn fn ()
+      open = fn (url:String)
+        t.queue fn (st)
+          mut store = st
+          store.set_open_url url
+      name = match provider
+        "dropbox" -> "Dropbox"
+        "box" -> "Box"
+        _ -> "Nextcloud"
+      res: Result[Option[(String, String)], String] = if provider == "nextcloud"
+        (cloudfiles.nextcloud_login a open).map fn (tup:(String, String, String))
+          _ = live.save_password "storage-nextcloud:password" tup.2
+          Some (tup.0, tup.1)
+      else
+        _ = oauth.save_client provider a b
+        (oauth.sign_in provider a b "" open).map fn (si:SignIn)
+          _ = live.save_password "storage-$provider:refresh" si.refresh_token
+          oauth.forget_tokens "storage-$provider"
+          None
+      t.queue fn (st)
+        mut store = st
+        match res
+          Ok(nc) ->
+            if let Some(pair) = nc
+              STORE_SLOTS[store.idx].inner.db.settings.cloud_nextcloud_server = pair.0
+              STORE_SLOTS[store.idx].inner.db.settings.cloud_nextcloud_user = pair.1
+            STORE_SLOTS[store.idx].inner.db.settings.cloud_store = provider
+            store.set_status_text "Connected to $name: big attachments go there now."
+          Err(e) -> store.set_status_text "$name: $e"
+        store.changed
+
+  pub def cloud_disconnect inout self provider:String -> ()
+    if accounts.is_on
+      if self.db.settings.cloud_store == provider
+        STORE_SLOTS[self.idx].inner.db.settings.cloud_store = "account"
+      self.set_status_text "Not used for big attachments now (remove the account in Settings › Accounts to sign it out)."
+      self.changed
+      return ()
+    key = if provider == "nextcloud" then "storage-nextcloud:password" else "storage-$provider:refresh"
+    live.forget_password key
+    oauth.forget_tokens "storage-$provider"
+    if self.db.settings.cloud_store == provider
+      STORE_SLOTS[self.idx].inner.db.settings.cloud_store = "account"
+    self.changed
+
+  def cloud_store_name self provider:String -> String
+    match self.db.settings.cloud_store
+      "dropbox" -> "Dropbox"
+      "box" -> "Box"
+      "nextcloud" -> "Nextcloud"
+      _ -> cloudfiles.store_name provider
+
+  pub def cloud_offer self account:String bytes:i64 -> String
+    provider = ((self.db.live_account account).map (fn (a) = a.provider)) ?? ""
+    limit = cloudfiles.mail_limit provider
+    clamped = if bytes > 0 then (trunc_u64 bytes) else (0 as u64)
+    over = (cloudfiles.as_sent clamped) > limit
+    lim_mb = trunc_i64 ((limit / (1024 as u64)) / (1024 as u64))
+    q (Dict { "over": json.from_bool over, "limitMb": json.from_i64 lim_mb, "store": json.from_str (self.cloud_store_name provider), "mode": json.from_str self.db.settings.cloud_attachments })
+
+  pub def cloud_upload self account:String path_s:String -> ()
+    t = self.qt_thread
+    name = (Path path_s).file_name ?? ""
+    size = ((fs.metadata path_s).map (fn (m) = trunc_i64 m.length)) ?? 0
+    choice = self.db.settings.cloud_store
+    nc_server = self.db.settings.cloud_nextcloud_server
+    nc_user = self.db.settings.cloud_nextcloud_user
+    a_opt = self.db.live_account account
+    service = (self.service_storage choice).map fn (r:json.Json)
+      (
+        ((r.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+        ((r.get_opt "server").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+        ((r.get_opt "user").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      )
+    if a_opt.is_none and (not (["dropbox", "box", "nextcloud"].contains choice))
+      _report_upload t path_s (Dict { "state": "error", "name": name, "size": size, "error": "Big attachments can be sent as links from Google and Microsoft accounts, or through Dropbox, Box or Nextcloud (Settings › Mail)" })
+      return ()
+    _report_upload t path_s (Dict { "state": "uploading", "name": name, "size": size, "sent": 0, "total": size })
+    spawn fn ()
+      res = _do_cloud_upload choice service nc_server nc_user a_opt path_s name size t
+      match res
+        Ok(s) -> _report_upload t path_s (Dict { "state": json.from_str "done", "name": json.from_str s.name, "size": json.from_i64 (trunc_i64 s.size), "sent": json.from_i64 (trunc_i64 s.size), "total": json.from_i64 (trunc_i64 s.size), "url": json.from_str s.url, "provider": json.from_str s.provider })
+        Err(e) -> _report_upload t path_s (Dict { "state": "error", "name": name, "size": size, "error": e })
+
+  pub def pgp_sign_ready self email:String -> bool
+    pgp.ready_to_sign email
+
+  pub def pgp_import_keys self file_url:String -> ()
+    p = url_to_path file_url
+    self.pgp_job "import" "" "Importing…" (fn () = pgp.import_keys p)
+
+  pub def pgp_publish_key self fingerprint:String -> ()
+    self.pgp_job "publish" "" "Sending your key to keys.openpgp.org…" (fn () = (pgp.publish fingerprint).map (fn (_) = "Sent your key to keys.openpgp.org: they'll email you to confirm before anyone can find it"))
+
+  pub def pgp_look_up self email:String -> ()
+    e = email.trim
+    self.pgp_job "lookup" e "Looking up a key…" (fn () = pgp.look_up e)
+
+  pub def test_alert inout self -> ()
+    at = datetime.Local.now.add_duration (datetime.Duration.minutes 5)
+    when = "In 5 minutes, at ${at.format "%-I:%M %p"}"
+    self.show_alert "Test Event" when 0 "" true
+
+  pub def test_mail_notification inout self -> ()
+    store_more.notify_desktop "Test Sender" "This is how new mail is announced" false
+
+  pub def use_sample_data inout self -> ()
+    keep_live = self.db.live
+    keep_sources = self.db.sources
+    keep_settings = self.db.settings
+    theme = self.db.theme
+    other: Array[Message] = self.db.messages.filter (fn (m) = m.source != data_types.SOURCE_LOCAL)
+    mut s = Db.sample
+    s.live = keep_live
+    s.sources = keep_sources
+    s.settings = keep_settings
+    s.theme = theme
+    s.onboarded = true
+    s.backed = self.db.backed
+    s.messages.extend other
+    STORE_SLOTS[self.idx].inner.db = s
+    self.set_onboarded true
+    self.changed
+
+  pub def clear_sample_data inout self -> ()
+    limit = Db.sample.next_id
+    mut msgs: Array[Message] = []
+    for m in self.db.messages
+      is_smp = ((m.source == data_types.SOURCE_LOCAL) or m.source.is_empty) and (m.id <= limit)
+      if not is_smp
+        msgs.push m
+    STORE_SLOTS[self.idx].inner.db.messages = msgs
+    if self.db.backed
+      examples = mailstore.rows "(source = ?1 OR source = '') AND id <= ?2" [Arg.Text data_types.SOURCE_LOCAL, Arg.Integer limit] "date DESC" 10000 0
+      for m in examples
+        STORE_SLOTS[self.idx].inner.db.remove_message m.id
+    mut evs: Array[Event] = []
+    for e in self.db.events
+      is_smp = ((e.source == data_types.SOURCE_LOCAL) or e.source.is_empty) and (e.id <= limit)
+      if not is_smp
+        evs.push e
+    STORE_SLOTS[self.idx].inner.db.events = evs
+    mut cts: Array[Contact] = []
+    for c in self.db.contacts
+      is_smp = ((c.source == data_types.SOURCE_LOCAL) or c.source.is_empty) and (c.id <= limit)
+      if not is_smp
+        cts.push c
+    STORE_SLOTS[self.idx].inner.db.contacts = cts
+    mut grps: Array[data_types.Group] = []
+    for g in self.db.groups
+      is_smp = ((g.source == data_types.SOURCE_LOCAL) or g.source.is_empty) and (["friends", "coworkers", "family"].contains g.id)
+      if not is_smp
+        grps.push g
+    STORE_SLOTS[self.idx].inner.db.groups = grps
+    mut cals: Array[Calendar] = []
+    for c in self.db.calendars
+      if c.id != "family"
+        cals.push c
+    STORE_SLOTS[self.idx].inner.db.calendars = cals
+    STORE_SLOTS[self.idx].inner.db.is_sample = false
+    if self.db.next_id < 1000
+      STORE_SLOTS[self.idx].inner.db.next_id = 1000
+    self.set_status_text "Sample data removed."
+    self.changed
+
+  pub def settings self -> String
+    mut v = (json.try_parse (data.settings_to_json self.db.settings)) ?? json.null_val
+    v.set "vipCount" (json.from_i64 self.db.vips.length)
+    q v
+
+  pub def dismiss_alert inout self index:i32 snooze_minutes:i32 -> ()
+    i = trunc_i64 index
+    if i >= self.open_alerts.length
+      return ()
+    (title, when) = STORE_SLOTS[self.idx].inner.open_alerts.remove i
+    if snooze_minutes > 0
+      at = datetime.Local.now.timestamp + ((trunc_i64 snooze_minutes) * 60)
+      STORE_SLOTS[self.idx].inner.snoozed_alerts.push (at, title, when)
+    mut arr: Array[json.Json] = []
+    for a in self.open_alerts
+      arr.push (Dict { "title": a.0, "when": a.1 })
+    self.set_alerts_json (q (json.from_array arr))
+
+  pub def set_setting inout self key:String value_json:String -> ()
+    mut v = (json.try_parse (data.settings_to_json STORE_SLOTS[self.idx].inner.db.settings)) ?? json.null_val
+    val = (json.try_parse value_json) ?? json.null_val
+    v.set key val
+    STORE_SLOTS[self.idx].inner.db.settings = data.settings_from_json v
+    self.changed
+
+  pub def blocked_and_vips self -> String
+    vips: Array[json.Json] = self.db.vips.map (fn (s:String) = json.from_str s)
+    blocked: Array[json.Json] = self.db.blocked.map (fn (s:String) = json.from_str s)
+    q (Dict { "vips": json.from_array vips, "blocked": json.from_array blocked })
+
+  pub def add_subscription inout self name:String url_in:String color:String -> ()
+    u = if url_in.trim.starts_with "webcal://" then "https://${url_in.trim[9:]}" else url_in.trim
+    if u.is_empty
+      return ()
+    id = "sub-${STORE_SLOTS[self.idx].inner.db.new_id}"
+    mut c = Calendar.default_val
+    c.id = id
+    c.name = if name.trim.is_empty then "Subscription" else name.trim
+    c.color = if color.is_empty then "#7f8c8d" else color
+    c.visible = true
+    c.source = "sub:$id"
+    c.url = u
+    STORE_SLOTS[self.idx].inner.db.calendars.push c
+    STORE_SLOTS[self.idx].inner.db.subscriptions.push (Subscription { calendar: id, url: u, last_sync: "" })
+    self.changed
+    self.sync_subscriptions
+
+  pub def sync_subscriptions inout self -> ()
+    subs = self.db.subscriptions
+    mut cals: Array[Calendar] = []
+    for s in subs
+      if let Some(c) = self.db.calendar s.calendar
+        cals.push c
+    pairs: Array[(Subscription, Calendar)] = subs.zip cals
+    sub_work = fn ()
+      mut out: Array[Imported] = []
+      mut failed: Array[String] = []
+      for pair in pairs
+        s = pair.0
+        cal = pair.1
+        text = store_more.fetch_subscription_ics s.url
+        if not (text.contains "BEGIN:VCALENDAR")
+          failed.push cal.name
+          continue
+        mut imp = Imported.default_val
+        imp.source = cal.source
+        imp.calendars = [cal]
+        imp.events = data.events_from_resource text cal.id cal.source
+        out.push imp
+      Ok (out, failed)
+    sub_done = fn (st_in:Store, res_pair:(Array[Imported], Array[String]))
+      mut store = st_in
+      for imp in res_pair.0
+        _ = STORE_SLOTS[store.idx].inner.db.apply_import imp
+      if not res_pair.1.is_empty
+        store.set_status_text "Couldn't update the subscribed calendar ${res_pair.1.join ", "}: check its web address."
+      store.changed
+    self.background sub_work sub_done
+
+  pub def fetch_attachments inout self id:i64 -> ()
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ()
+    if m.attachments.is_empty
+      return ()
+    lv = self.db.live_message id
+    self.set_status_text "Adding the attachments…"
+    att_work = fn ()
+      mut files: Array[String] = []
+      for name in m.attachments
+        if let Ok(p) = store_more.attachment_path m lv name
+          files.push "${p.display}"
+      Ok files
+    att_done = fn (st_in:Store, files:Array[String])
+      mut store = st_in
+      if files.is_empty
+        store.set_status_text "The attachments aren't stored for this message."
+      jfiles: Array[json.Json] = files.map (fn (f:String) = json.from_str f)
+      store.set_attachments_ready (q (Dict { "id": json.from_i64 id, "files": json.from_array jfiles }))
+    self.background att_work att_done
+
+  pub def fetch_send_again inout self id:i64 -> ()
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return ()
+    lv = self.db.live_message id
+    if not m.attachments.is_empty
+      self.set_status_text "Adding the attachments…"
+    again_work = fn ()
+      raw_opt = (store_more.original_message m lv).ok
+      if let Some(raw) = raw_opt
+        if m.attachments.any (fn (n) = (mailstore.attachment_file m.id n).is_none)
+          mailstore.store_attachments_from m.id raw m.attachments
+      bcc = (raw_opt.map store_more.bcc_of) ?? ""
+      mut files: Array[String] = []
+      for n in m.attachments
+        if let Ok(p) = store_more.attachment_path m lv n
+          files.push "${p.display}"
+      Ok (files, bcc, m.attachments.length)
+    again_done = fn (st_in:Store, res:(Array[String], String, i64))
+      mut store = st_in
+      if res.0.length < res.2
+        store.set_status_text "Some of the attachments aren't stored for this message."
+      jfiles: Array[json.Json] = res.0.map (fn (f:String) = json.from_str f)
+      store.set_attachments_ready (q (Dict { "id": json.from_i64 id, "files": json.from_array jfiles, "bcc": json.from_str res.1 }))
+    self.background again_work again_done
+
+  pub def card_file self id:i64 -> String
+    c = match self.db.contacts.find (fn (x:Contact) = x.id == id)
+      Some(x) -> x
+      None -> return ""
+    name = data_types.display_name c
+    dir = env.temp_dir.join "almanac-cards"
+    _ = fs.mkdir_p dir
+    mut clean = ""
+    for b in name.bytes
+      v = b as i64
+      if (v == 32) or (v >= 48 and v <= 57) or (v >= 65 and v <= 90) or (v >= 97 and v <= 122)
+        clean += str_from_byte v
+    p = dir.join "${clean.trim}.vcf"
+    uid = if c.uid.is_empty then "card-$id" else c.uid
+    match fs.write_text p (ics.write_vcard c uid c.raw)
+      Ok(_) -> "${p.display}"
+      Err(_) -> ""
+
+  pub def sign_in_providers self -> String
+    q oauth.providers_json
+
+  pub def sign_in_setup self -> String
+    q oauth.setup_json
+
+  pub def save_oauth_client inout self provider:String client_id:String client_secret:String -> ()
+    match oauth.save_client provider client_id client_secret
+      Ok(_) -> self.set_status_text "Saved. Sign-in is now one click."
+      Err(e) -> self.set_status_text "Could not save: $e"
+    self.changed
+
+  pub def cancel_sign_in inout self -> ()
+    oauth.cancel_sign_in
+    browser.cancel
+    self.set_signing_in ""
+    self.set_status_text "Sign-in cancelled."
+
+  pub def submit_sign_in_code inout self code:String -> ()
+    oauth.paste_code code
+    self.set_status_text "Finishing sign-in…"
+
+  pub def setup_tools self -> String
+    q autoreg.tools_json
+
+  pub def auto_register inout self provider:String -> ()
+    if not self.registering.is_empty
+      return ()
+    self.set_registering provider
+    known_project = oauth.load_extra "google_project"
+    t = self.qt_thread
+    spawn fn ()
+      prog = fn (m:String)
+        t.queue fn (st)
+          mut store = st
+          store.set_status_text m
+      if provider == oauth.MICROSOFT
+        r = autoreg.register_microsoft prog
+        t.queue fn (st)
+          mut store = st
+          store.set_registering ""
+          match r
+            Ok(id) ->
+              _ = oauth.save_client oauth.MICROSOFT id ""
+              store.set_status_text "Almanac is registered with Microsoft. Opening the sign-in page…"
+              store.changed
+              store.sign_in_with oauth.MICROSOFT "" "" "common"
+            Err(e) -> store.set_status_text e
+      else
+        r = autoreg.prepare_google known_project prog
+        t.queue fn (st)
+          mut store = st
+          store.set_registering ""
+          match r
+            Ok(project) ->
+              (consent, _) = autoreg.google_pages project
+              _ = oauth.save_extra "google_project" project
+              store.set_google_project project
+              store.set_status_text "Project ready. Finish the two short pages Google opens, then load the downloaded file."
+              store.set_open_url consent
+            Err(e) -> store.set_status_text e
+
+  pub def arg self name:String -> String
+    (lib.arg_value name) ?? ""
+
+  pub def set_pdf_open self id:i64 name:String open:bool -> ()
+    store_more.set_pdf_open_flag id name open
+
+  pub def attachment_previews self id:i64 -> String
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return "[]"
+    mut out: Array[json.Json] = []
+    mut missing: Array[String] = []
+    for name in m.attachments
+      if not (store_more.previewable name)
+        continue
+      mut file = mailstore.attachment_file id name
+      if file.is_none and self.db.is_sample
+        if let Some(bs) = data.sample_attachment name
+          file = (mailstore.store_attachment id name bs).ok
+      match file
+        Some(p) ->
+          too_big = ((fs.metadata p).map (fn (x) = x.length > 25000000)) ?? true
+          if too_big
+            continue
+          if let Ok(bytes) = fs.read_bytes p
+            if let Some(mime_t) = store_more.sniff_type bytes
+              if mime_t == "application/pdf"
+                if not (store_more.pdf_open id name)
+                  total = store_more.pdf_page_count id name bytes
+                  out.push (Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "collapsed": json.from_bool true, "size": json.from_i64 bytes.length, "total": json.from_i64 total })
+                elif let Some(pd) = store_more.pdf_pages id name
+                  jpages: Array[json.Json] = pd.0.map (fn (ps:String) = json.from_str ps)
+                  out.push (Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "total": json.from_i64 pd.1, "size": json.from_i64 bytes.length })
+                else
+                  jpages: Array[json.Json] = (store_more.pdf_pages_so_far id name).map (fn (ps:String) = json.from_str ps)
+                  out.push (Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "making": json.from_bool true, "size": json.from_i64 bytes.length, "total": json.from_i64 (store_more.pdf_page_count id name bytes) })
+              else
+                out.push (Dict { "name": json.from_str name, "mime": json.from_str mime_t, "data": json.from_str (mime.b64_encode_bytes bytes) })
+        None ->
+          out.push (Dict { "name": json.from_str name, "pending": json.from_bool true })
+          missing.push name
+    if not missing.is_empty
+      if store_more.asked_try_add id
+        lv = self.db.live_message id
+        t = self.qt_thread
+        missing_cap = missing
+        spawn fn ()
+          mut got = false
+          for n in missing_cap
+            if (store_more.attachment_path m lv n).is_ok
+              got = true
+          if got
+            t.queue fn (st)
+              mut store = st
+              store.changed
+    q (json.from_array out)
+
+  pub def search_marks self query_s:String -> String
+    node = query.parse query_s
+    t_arr: Array[json.Json] = node.marks.map (fn (s:String) = json.from_str s)
+    s_arr: Array[json.Json] = (node.marks_in [Field.Any, Field.Subject]).map (fn (s:String) = json.from_str s)
+    f_arr: Array[json.Json] = (node.marks_in [Field.Any, Field.From]).map (fn (s:String) = json.from_str s)
+    q (Dict { "text": json.from_array t_arr, "subject": json.from_array s_arr, "from": json.from_array f_arr })
+
+  pub def can_archive self id:i64 -> bool
+    m = match self.db.get id
+      Some(x) -> x
+      None -> return false
+    acct = match (self.db.folders.find (fn (f:Folder) = f.id == m.folder)).map (fn (f) = f.account)
+      Some(x) -> x
+      None -> return false
+    self.db.folders.any (fn (f) = (f.account == acct) and (f.kind == "archive") and (f.id != m.folder))
+
+  pub def is_server_mailbox self selection:String -> bool
+    not (self.db.live_folders_for selection).is_empty
+
+  pub def load_older inout self selection:String -> ()
+    mut targets: Array[(String, String, LiveAccount, u32)] = []
+    for lf in self.db.live_folders_for selection
+      targets.push (lf.0, lf.1, lf.2, self.db.lowest_uid lf.0)
+    self.fetch_more_mail targets ""
+
+  pub def search_on_server inout self selection:String query_s:String -> ()
+    if query_s.trim.is_empty
+      return ()
+    mut targets: Array[(String, String, LiveAccount, u32)] = []
+    for lf in self.db.live_folders_for selection
+      targets.push (lf.0, lf.1, lf.2, trunc_u32 0)
+    self.fetch_more_mail targets query_s
+
+  pub def search_server_quietly inout self selection:String query_in:String -> ()
+    r_gen = (SEARCH_SRV_LATEST.fetch_add 1 0) + (1 as u64)
+    q_s = query_in.trim
+    expr = mailstore.search_expr q_s
+    key = if query.has_operators q_s then q_s else expr
+    if (q_s.length < 2) or expr.is_empty or (not self.db.backed)
+      data.set_server_hits "" []
+      self.set_server_searching false
+      return ()
+    mut by_account: Array[(LiveAccount, Array[(String, String)])] = []
+    for lf in self.db.live_folders_for selection
+      if not (live.searches_quickly lf.2)
+        continue
+      if let Some(pos) = by_account.position (fn (x:(LiveAccount, Array[(String, String)])) = x.0.source == lf.2.source)
+        by_account[pos].1.push (lf.0, lf.1)
+      else
+        by_account.push (lf.2, [(lf.0, lf.1)])
+    if by_account.is_empty
+      self.set_server_searching false
+      return ()
+    self.set_server_searching true
+    t = self.qt_thread
+    by_account_cap = by_account
+    spawn fn ()
+      stale = fn () -> bool = (SEARCH_SRV_LATEST.load 0) != r_gen
+      mut hits: Array[i64] = []
+      mut heads: Array[Message] = []
+      for item in by_account_cap
+        acct = item.0
+        folders = item.1
+        src = acct.source
+        missing = fn (fid:String, uids:Array[u32]) -> Array[u32]
+          here = mailstore.folder_uid_ids src fid
+          uids.filter (fn (u:u32) = not (here.contains_key u))
+        cap = if 200 > heads.length then (200 - heads.length) else 0
+        match live.search_server_quietly acct folders q_s cap missing stale
+          Ok(found) ->
+            for tup in found
+              here = mailstore.folder_uid_ids src tup.0
+              for u in tup.1
+                if let Some(mid) = here.get u
+                  hits.push mid
+              heads.extend tup.2
+          Err(e) -> eprint "almanac: searching ${acct.name} on the server: $e"
+        if (SEARCH_SRV_LATEST.load 0) != r_gen
+          return ()
+      node = query.parse q_s
+      mut unchecked: Array[i64] = []
+      if not hits.is_empty
+        whole = mailstore.whole_here hits
+        mut here_ids: Array[i64] = []
+        for id in hits
+          if whole.contains id
+            here_ids.push id
+          else
+            unchecked.push id
+        bodies = mailstore.bodies here_ids
+        mut next_hits: Array[i64] = []
+        for m in mailstore.by_ids here_ids
+          bd = (bodies.get m.id) ?? ("", "")
+          if node.matches m (store_more.shown_text bd.0 bd.1)
+            next_hits.push m.id
+        hits = next_hits
+      t.queue fn (st)
+        mut store = st
+        if (SEARCH_SRV_LATEST.load 0) != r_gen
+          return ()
+        ids = STORE_SLOTS[store.idx].inner.db.add_messages heads
+        unchecked.extend ids
+        mut fetch: Array[(i64, i64, String, String, u32)] = []
+        for id in unchecked
+          if let Some(m) = store.db.get id
+            has_text = (not m.body.is_empty) or (not m.html.is_empty)
+            if ((not node.needs_text) or has_text) and (node.matches m (store_more.shown_text m.body m.html))
+              hits.push id
+            elif (not has_text) and node.needs_text
+              if let Some(fp) = (store.db.folders.find (fn (f:Folder) = f.id == m.folder)).map (fn (f) = f.path)
+                if m.uid > (trunc_u32 0)
+                  fetch.push (m.date, id, m.source, fp, m.uid)
+        data.set_server_hits key hits
+        store.changed
+        if fetch.is_empty
+          store.set_server_searching false
+          return ()
+        fetch.sort_by (fn (a, b) = if b.0 < a.0 then -1 else (if b.0 > a.0 then 1 else 0))
+        if fetch.length > 200
+          fetch = fetch[0:200]
+        mut by_acc2: Array[(LiveAccount, Array[Wanted])] = []
+        for f in fetch
+          if let Some(acct) = store.db.live_for_source f.2
+            if let Some(pos) = by_acc2.position (fn (x:(LiveAccount, Array[Wanted])) = x.0.source == f.2)
+              by_acc2[pos].1.push (f.1, f.3, f.4)
+            else
+              by_acc2.push (acct, [(f.1, f.3, f.4)])
+        t2 = store.qt_thread
+        by_acc2_cap = by_acc2
+        spawn fn ()
+          for ba in by_acc2_cap
+            if (SEARCH_SRV_LATEST.load 0) != r_gen
+              return ()
+            deliver = fn (texts:Array[Text])
+              t2.queue fn (st2)
+                mut s2 = st2
+                ids_t: Array[i64] = texts.map (fn (x:Text) = x.id)
+                filled = STORE_SLOTS[s2.idx].inner.db.fill_texts texts
+                mut found: Array[i64] = []
+                for mid in ids_t
+                  if let Some(m) = s2.db.get mid
+                    if node.matches m (store_more.shown_text m.body m.html)
+                      found.push mid
+                if ((SEARCH_SRV_LATEST.load 0) == r_gen) and (not found.is_empty)
+                  mut now_h = data.server_hits key
+                  now_h.extend found
+                  data.set_server_hits key now_h
+                  s2.changed
+                elif filled
+                  s2.changed
+            if let Err(e) = live.fetch_texts ba.0 ba.1 Lane.Opened deliver (fn (_) = ())
+              eprint "almanac: checking ${ba.0.name}'s search finds: $e"
+          t2.queue fn (st2)
+            mut s2 = st2
+            if (SEARCH_SRV_LATEST.load 0) == r_gen
+              s2.set_server_searching false
+
+  def fetch_more_mail inout self targets:Array[(String, String, LiveAccount, u32)] query_s:String -> ()
+    if targets.is_empty
+      self.set_status_text "This mailbox isn't on a mail server, so everything is already here."
+      return ()
+    self.set_status_text (if query_s.is_empty then "Loading older messages…" else "Searching on the server…")
+    t = self.qt_thread
+    spawn fn ()
+      mut total: i64 = 0
+      mut more_left = false
+      for tgt in targets
+        fid = tgt.0
+        path_s = tgt.1
+        acct = tgt.2
+        low = tgt.3
+        got = if query_s.is_empty
+          below = if low == (trunc_u32 0) then (trunc_u32 4294967295) else low
+          live.fetch_older acct path_s fid below 200
+        else
+          (live.search_server acct path_s fid query_s).map (fn (m) = (m, false))
+        (msgs, more) = match got
+          Ok(x) -> x
+          Err(e) ->
+            t.queue fn (st)
+              mut s = st
+              s.set_status_text "${acct.name}: $e"
+            continue
+        if more
+          more_left = true
+        total += msgs.length
+        t.queue fn (st)
+          mut store = st
+          ids = STORE_SLOTS[store.idx].inner.db.add_messages msgs
+          mut wanted: Array[Wanted] = []
+          for id in ids
+            if let Some(m) = store.db.get id
+              wanted.push (m.id, path_s, m.uid)
+          store.changed
+          wanted_cap = wanted
+          spawn fn ()
+            deliver = fn (texts:Array[Text])
+              t.queue fn (st2)
+                mut s2 = st2
+                if STORE_SLOTS[s2.idx].inner.db.fill_texts texts
+                  s2.changed
+            _ = live.fetch_texts acct wanted_cap Lane.Opened deliver (fn (_) = ())
+      msg = if not query_s.is_empty
+        if total == 0 then "Nothing more found on the server." else "Found $total more on the server."
+      elif total == 0
+        "There's no older mail in this mailbox."
+      else
+        tail = if more_left then "." else " (that's all of them)."
+        "Loaded $total older messages$tail"
+      t.queue fn (st)
+        mut s = st
+        s.set_status_text msg
+
+  pub def browser_name self -> String
+    (browser.find_browser.map (fn (b) = b.0)) ?? ""
+
+  pub def set_up_in_browser inout self provider:String own_browser:bool -> ()
+    if (provider != oauth.GOOGLE) or (not self.registering.is_empty)
+      return ()
+    self.set_registering provider
+    known_project = oauth.load_extra "google_project"
+    t = self.qt_thread
+    spawn fn ()
+      prog = fn (m:String)
+        t.queue fn (st)
+          mut s = st
+          s.set_status_text m
+      setup = match browser.setup_google known_project own_browser prog
+        Ok(s) -> s
+        Err(e) ->
+          t.queue fn (st)
+            mut store = st
+            store.set_registering ""
+            store.set_status_text e
+            store.changed
+          return ()
+      _ = oauth.save_client oauth.GOOGLE setup.client_id setup.client_secret
+      proj = setup.project
+      t.queue fn (st)
+        mut store = st
+        store.set_google_project proj
+        store.set_signing_in oauth.GOOGLE
+        store.set_status_text "Almanac is registered with Google. Finish signing in in the browser window."
+        store.changed
+      done = AtomicBool.new false
+      browser.coach_sign_in setup.page setup.email done
+      page = setup.page
+      open = fn (url:String)
+        if (page.call "Page.navigate" (Dict { "url": url })).is_err
+          t.queue fn (st)
+            mut s = st
+            s.set_open_url url
+      r = oauth.sign_in oauth.GOOGLE setup.client_id setup.client_secret "common" open
+      done.store true 0
+      cid = setup.client_id
+      secret = setup.client_secret
+      t.queue fn (st)
+        mut store = st
+        store.set_registering ""
+        match r
+          Err(e) ->
+            if e != oauth.SIGN_IN_STOPPED
+              store.set_signing_in ""
+              store.set_status_text e
+          Ok(si) ->
+            store.set_signing_in ""
+            store.add_signed_in oauth.GOOGLE cid secret "common" si
+
+  pub def ai_prompt self provider:String -> String
+    autoreg.ai_prompt provider
+
+  pub def use_pasted_registration inout self provider:String text:String -> bool
+    match autoreg.extract_ids provider text
+      Some(pair) ->
+        _ = oauth.save_client provider pair.0 pair.1
+        self.set_status_text "Found the app ID and saved it."
+        self.changed
+        true
+      None ->
+        self.set_status_text "Couldn't find an app ID in that text."
+        false
+
+  pub def read_text_file self url:String -> String
+    (fs.read_text (url_to_path url)) ?? ""
+
+def _parse_i64_arr s:String -> Array[i64]
+  mut out: Array[i64] = []
+  if let Ok(v) = json.try_parse s
+    if let Some(arr) = v.as_array
+      for x in arr
+        if let Some(n) = x.as_i64
+          out.push n
+  out
+
+def _json_port v:json.Json k:String def_v:u16 -> u16
+  if let Some(jv) = v.get_opt k
+    if let Some(u) = jv.as_i64
+      if u > 0
+        return trunc_u16 u
+    if let Some(s) = jv.as_str
+      if let Some(u) = s.trim.parse[i64]
+        if u > 0
+          return trunc_u16 u
+  def_v
+
+def _pg_json t:Store msg:String -> ()
+  t.queue fn (st)
+    mut store = st
+    (done, total) = (live.parse_counted msg) ?? (0, 0)
+    store.set_progress_done (trunc_i32 done)
+    store.set_progress_total (trunc_i32 total)
+    store.set_status_text msg
+
+def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, FolderMark] everything:bool first:bool started:i64 -> Option[(Array[Wanted], Known)]
+  prog = fn (msg:String) = _pg_json t msg
+  (imp_in, errors) = if first
+    fresh = fn (msgs:Array[Message])
+      t.queue fn (st)
+        mut store = st
+        ids = STORE_SLOTS[store.idx].inner.db.add_messages msgs
+        if not ids.is_empty
+          if ids.length <= 50
+            store.fetch_texts_now ids
+          store.after_new_mail ids
+          store.changed
+    live.sync acct known marks false prog (Some fresh)
+  else
+    mut imp2 = Imported.default_val
+    imp2.source = acct.source
+    imp2.server_truth = true
+    imp2.failed = ["calendars", "contacts"]
+    batch = fn (msgs:Array[Message])
+      t.queue fn (st)
+        mut store = st
+        if not (STORE_SLOTS[store.idx].inner.db.add_messages msgs).is_empty
+          store.changed_soon
+    errs = match live.sync_mail acct imp2 known marks everything prog (Some batch) true
+      Ok(_) -> []
+      Err(e) -> ["Mail: $e"]
+    (imp2, errs)
+  mut imp = imp_in
+  for e in errors
+    mut part = "all"
+    if e.starts_with "Mail"
+      part = "mail"
+    elif e.starts_with "Calendars"
+      part = "calendars"
+    elif e.starts_with "Contacts"
+      part = "contacts"
+    if part == "all"
+      imp.failed = ["mail", "calendars", "contacts"]
+    else
+      imp.failed.push part
+  slot_lock = Mutex.new 0
+  mut done_flag = false
+  mut result_opt: Option[(Array[Wanted], Known)] = None
+  id = acct.id
+  name = acct.name
+  t.queue fn (st)
+    mut store = st
+    now = "${datetime.Local.now.format "%Y-%m-%d %H:%M"}"
+    raw_ids = if first then (STORE_SLOTS[store.idx].inner.db.apply_import imp) else (STORE_SLOTS[store.idx].inner.db.apply_late_mail imp.source imp)
+    new_ids: Array[i64] = if first
+      raw_ids
+    else
+      raw_ids.filter (fn (i) = (store.db.get i).is_some_and (fn (m) = m.date >= (started - 600)))
+    summary = match new_ids.length
+      0 -> "$name: up to date"
+      1 -> "$name: 1 new message"
+      _ -> "$name: ${new_ids.length} new messages"
+    store.after_new_mail new_ids
+    STORE_SLOTS[store.idx].inner.db.update_live_status id now (errors.join "; ")
+    if first or (not errors.is_empty)
+      txt = if errors.is_empty then summary else "$name: ${errors.join "; "}"
+      store.set_status_text txt
+    src = "live:$id"
+    pair = if store.db.backed
+      store.flush_in_background
+      (data.partial_wanted src store.db.folders, mailstore.known_uids src)
+    else
+      (store.db.partial_messages src, store.db.known_uids src)
+    store.changed
+    slot_lock.raw_lock
+    result_opt = Some pair
+    done_flag = true
+    slot_lock.unlock
+  # Note: if t.queue runs asynchronously, callers drain or poll slot
+  mut waited: i64 = 0
+  while waited < 300000
+    slot_lock.raw_lock
+    d = done_flag
+    slot_lock.unlock
+    if d
+      break
+    sync.sleep_ms 20
+    waited += 20
+  result_opt
+
+def _deliver_account_texts t:Store acct:LiveAccount wanted:Array[Wanted] lane:Lane backed:bool -> ()
+  if wanted.is_empty
+    return ()
+  prog = fn (msg:String) = _pg_json t msg
+  deliver = fn (texts_in:Array[Text])
+    if backed
+      if (mailstore.store_texts texts_in).is_empty
+        return ()
+    t.queue fn (st)
+      mut store = st
+      mut use_texts = texts_in
+      if store.db.backed
+        mut here: Dict[i64, bool] = Dict {}
+        for m in store.db.messages
+          here.insert m.id true
+        use_texts = texts_in.filter (fn (x:Text) = here.contains_key x.id)
+      _ = STORE_SLOTS[store.idx].inner.db.fill_texts use_texts
+      store.changed_soon
+  if let Err(e) = live.fetch_texts acct wanted lane deliver prog
+    prog "${acct.name}: $e"
+
+def _source_entry db:Db id:String name:String path_opt:Option[Path] -> json.Json
+  settings = db.sources.find (fn (s) = s.id == id)
+  Dict {
+    "id": json.from_str id,
+    "name": json.from_str name,
+    "found": json.from_bool path_opt.is_some,
+    "path": json.from_str ((path_opt.map (fn (p:Path) = "${p.display}")) ?? ""),
+    "autoImport": json.from_bool ((settings.map (fn (s) = s.auto_import)) ?? false),
+    "lastImport": json.from_str ((settings.map (fn (s) = s.last_import)) ?? ""),
+    "counts": db.counts_for id
+  }
+
+def _pgp_ready_now me:String to:Array[String] -> json.Json
+  to_arr: Array[json.Json] = to.map (fn (s:String) = json.from_str s)
+  sm = if smime.available
+    sm_miss: Array[String] = smime.missing_certificates to
+    sm_miss_j: Array[json.Json] = sm_miss.map (fn (s:String) = json.from_str s)
+    Dict { "available": json.from_bool true, "canSign": json.from_bool ((not me.is_empty) and (smime.can_sign me)), "missing": json.from_array sm_miss_j }
+  else
+    Dict { "available": json.from_bool false, "canSign": json.from_bool false, "missing": json.from_array to_arr }
+  if not pgp.available
+    return Dict { "gpg": json.from_bool false, "canSign": json.from_bool false, "missing": json.from_array to_arr, "smime": sm }
+  pgp_miss: Array[String] = pgp.missing_keys to
+  pgp_miss_j: Array[json.Json] = pgp_miss.map (fn (s:String) = json.from_str s)
+  Dict { "gpg": json.from_bool true, "canSign": json.from_bool ((not me.is_empty) and (pgp.can_sign me)), "missing": json.from_array pgp_miss_j, "smime": sm }
+
+def _report_upload t:Store p:String entry:json.Json -> ()
+  t.queue fn (st)
+    mut store = st
+    mut all = (json.try_parse store.cloud_uploads_json) ?? (Dict {})
+    all.set p entry
+    store.set_cloud_uploads_json (q all)
+
+def _do_cloud_upload choice:String service:Option[(String, String, String)] nc_server:String nc_user:String a_opt:Option[LiveAccount] path_s:String name:String size:i64 t:Store -> Result[cloudfiles.Shared, String]
+  mut cstore: CloudStore = if (choice == "dropbox" or choice == "box") and service.is_some
+    sv = service.unwrap
+    tok = (accounts.token sv.0 Resource.Drive)?
+    if choice == "box" then (CloudStore.Box (BoxCom.new tok)) else (CloudStore.Dropbox (Dropbox.new tok))
+  elif choice == "nextcloud" and service.is_some
+    sv = service.unwrap
+    pw = (accounts.password sv.0)?
+    CloudStore.Nextcloud (cloudfiles.Nextcloud { server: sv.1, user: sv.2, app_password: pw })
+  elif choice == "dropbox" or choice == "box"
+    bi = match oauth.builtin_client choice
+      Some(b) -> b
+      None -> return Err "Connect it again in Settings › Mail"
+    tok = (oauth.access_token "storage-$choice" choice bi.0 bi.1 "" Resource.Data).map_err (fn (_) = "Almanac isn't signed in to ${if choice == "box" then "Box" else "Dropbox"} any more: Connect it again in Settings › Mail")?
+    if choice == "box" then (CloudStore.Box (BoxCom.new tok)) else (CloudStore.Dropbox (Dropbox.new tok))
+  elif choice == "nextcloud"
+    pw = match (live.password "storage-nextcloud:password").filter (fn (p:String) = not p.is_empty)
+      Some(p) -> p
+      None -> return Err "Connect Nextcloud again in Settings › Mail"
+    CloudStore.Nextcloud (cloudfiles.Nextcloud { server: nc_server, user: nc_user, app_password: pw })
+  else
+    acct = match a_opt
+      Some(a) -> a
+      None -> return Err "No mail account to send from"
+    tok = if (env.get "ALMANAC_DRIVE_TEST_BASE").is_some or (env.get "ALMANAC_ONEDRIVE_TEST_BASE").is_some then "test" else ((live.token acct Resource.Drive)?)
+    match cloudfiles.store_for acct.provider tok
+      Some(cs) -> cs
+      None -> return Err "Big attachments can be sent as links from Google and Microsoft accounts, or through Dropbox, Box or Nextcloud (Settings › Mail)"
+  mut last = os_monotonic_ms ()
+  cstore.upload (Path path_s) fn (sent:u64, total:u64)
+    if (sent < total) and (((os_monotonic_ms ()) - last) < 250)
+      return ()
+    last = os_monotonic_ms ()
+    _report_upload t path_s (Dict { "state": json.from_str "uploading", "name": json.from_str name, "size": json.from_i64 size, "sent": json.from_i64 (trunc_i64 sent), "total": json.from_i64 (trunc_i64 total) })
+
+## ── Store Unit Tests ──────────────────────────────────────────────────────────
+
+@test
+def test_store_sample_sidebar_and_settings -> ()
+  mut r = StoreRust.default_val
+  r.persist = false
+  r.db = Db.sample
+  r.db.onboarded = true
+  mut st = Store.from_rust r
+  sb = (json.try_parse st.mail_sidebar).unwrap
+  assert (sb["accounts"].as_array.unwrap.length >= 1)
+  st.set_setting "undo_seconds" "15"
+  sv = (json.try_parse st.settings).unwrap
+  assert_eq sv["undo_seconds"].as_i64.unwrap 15
+  st.queue fn (s)
+    mut ms = s
+    ms.set_status_text "queued ok"
+  st.drain_queue
+  assert_eq st.status_text "queued ok"
+
+test "store_sample_sidebar_and_settings"
+  test_store_sample_sidebar_and_settings

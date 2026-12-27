@@ -1,0 +1,2862 @@
+## Live IMAP, SMTP, POP3, EWS, CalDAV/CardDAV, Cloud & Password Sync (ported 1:1 from live.rs).
+import json
+import fs
+import env
+import path
+from path import Path
+import sync
+from sync import AtomicUsize, Mutex
+import datetime
+import sqlite
+import string
+import libc
+import encoding
+import tls
+import imap_pipe
+from imap_pipe import Auth, Pipe, quote
+import data_types
+import data
+from data_types import Account, Folder, FolderMark, Imported, MailDelta, Message, Calendar, Event, Attendee, Contact, Group, parse_dt
+from data import Db
+import live_types
+import ics
+import mime
+import tz
+import lib
+import accounts
+import oauth
+from oauth import Resource
+import pop
+import ews
+import unsubscribe
+import query
+import mailstore
+from mailstore import Arg
+import smime
+import pgp
+import cloud
+import dav
+from dav import Dav
+
+## Re-export core live types cleanly so callers importing `live` or `live_types` share identical structs.
+pub type LiveAccount = live_types.LiveAccount
+pub type Text = live_types.Text
+pub type MailOp = live_types.MailOp
+pub type OutMsg = live_types.OutMsg
+
+pub def preset email:String -> LiveAccount
+  live_types.preset email
+
+pub def providers_json -> json.Json
+  live_types.providers_json
+
+pub def save_password id:String pw:String -> Option[String]
+  live_types.save_password id pw
+
+pub def password id:String -> Option[String]
+  live_types.password id
+
+pub def forget_password id:String -> ()
+  live_types.forget_password id
+
+pub def need_password a:LiveAccount -> Result[String, String]
+  live_types.need_password a
+
+pub def is_local host:String -> bool
+  live_types.is_local host
+
+pub def counted label:String done:i64 total:i64 -> String
+  live_types.counted label done total
+
+pub def parse_counted s:String -> Option[(i64, i64)]
+  live_types.parse_counted s
+
+def _trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+
+def _trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+
+def _fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = (trunc_i32 (math_floor v)) as i64
+  iscale = (trunc_i32 scale) as i64
+  mut frac = (trunc_i32 ((v - (whole as f64)) * scale + 0.5)) as i64
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+
+def _fmt_pad s:String width:i64 -> String
+  mut out = s
+  while out.length < width
+    out += " "
+  out
+
+## Internal keychain name (kept from before the app was named Almanac, so saved passwords keep working).
+const KEYCHAIN_SERVICE: String = "craft-pim"
+## How many of the newest messages to keep per folder.
+const MAIL_PER_FOLDER: u32 = 400
+## Only the first part of very large messages is downloaded for reading.
+const BODY_BYTES: u32 = 400000
+## Messages up to this size are downloaded whole, so their attachments can be kept as files straight away.
+const WHOLE_BYTES: u32 = 8000000
+## Background download of a whole account takes less: up to this size whole, bigger ones just their start.
+const BG_WHOLE_BYTES: u32 = 150000
+## Messages whose text is downloaded per server round trip.
+const TEXT_BATCH: i64 = 20
+## The longest a new-mail or background download waits, in all, for messages someone opened to come first.
+const WAIT_FOR_OPENED: i64 = 10 * 1000
+## How many of each mailbox's newest messages a regular check refreshes the read / flagged state of.
+const RECENT_FLAGS: i64 = 2000
+
+## An access token for a Google / Microsoft account.
+pub def token a:LiveAccount r:Resource -> Result[String, String]
+  if lib.offline
+    return Err "offline (ALMANAC_OFFLINE)"
+  if not a.hearth.is_empty
+    if accounts.wait_on
+      return accounts.token a.hearth r
+    if a.id.starts_with accounts.HS_PREFIX
+      return Err accounts.NOT_RUNNING
+  oauth.access_token a.id a.provider a.client_id a.client_secret a.tenant r
+
+## Proton Mail Bridge running on this computer (listens on 127.0.0.1:1143).
+pub def bridge_running -> bool
+  match tls.tcp_connect "127.0.0.1" 1143 250
+    Ok(fd) ->
+      unsafe
+        h = ffi.dlopen ""
+        fn_close = ffi.dlsym h "close"
+        if fn_close != 0
+          _ = ffi.call1 fn_close fd
+      true
+    Err(_) -> false
+
+## Plain connections upgraded to encrypted ones (STARTTLS): standard port and Proton Mail Bridge.
+def imap_starttls port:u16 -> bool
+  (port == (trunc_u16 143)) or (port == (trunc_u16 1143))
+
+## Connections Almanac has open to one mail server at most.
+const MAX_CONNECTIONS: i64 = 8
+static mut OPEN_LOCK: Mutex[i64] = Mutex.new 0
+static mut OPEN_MAP: Dict[String, i64] = Dict {}
+
+pub struct Place
+  server: String
+  held: bool
+
+impl Place
+  def take server:String -> Place
+    while true
+      OPEN_LOCK.raw_lock
+      cur = (OPEN_MAP.get server) ?? 0
+      if cur < MAX_CONNECTIONS
+        OPEN_MAP.insert server (cur + 1)
+        OPEN_LOCK.unlock
+        return Place { server: server, held: true }
+      OPEN_LOCK.unlock
+      sync.sleep_ms 50
+    Place { server: server, held: true }
+
+  def release inout self -> ()
+    if not self.held
+      return ()
+    self.held = false
+    OPEN_LOCK.raw_lock
+    cur = (OPEN_MAP.get self.server) ?? 0
+    nxt = if cur > 1 then (cur - 1) else 0
+    OPEN_MAP.insert self.server nxt
+    OPEN_LOCK.unlock
+
+## The encrypted connection holding its place in MAX_CONNECTIONS.
+def tls_stream host:String port:u16 -> Result[(tls.Stream, Place), String]
+  if lib.offline
+    return Err "offline (ALMANAC_OFFLINE)"
+  mut place = Place.take host.to_lower
+  verify = not (is_local host)
+  match tls.Stream.connect_tls host (port as i64) verify
+    Ok(s) ->
+      _ = s.set_read_timeout (Some 120000)
+      Ok (s, place)
+    Err(e) ->
+      place.release
+      Err "Could not reach $host: $e"
+
+## ── Pure-BenLang IMAP4rev1 Session over tls.Stream ─────────────────────────────────
+
+struct MailboxInfo
+  exists: u32
+  uid_validity: Option[u32]
+  uid_next: Option[u32]
+  highest_mod_seq: Option[u64]
+
+impl MailboxInfo
+  def default -> MailboxInfo
+    MailboxInfo { exists: (trunc_u32 0), uid_validity: None, uid_next: None, highest_mod_seq: None }
+
+struct ImapFetch
+  uid: Option[u32]
+  flags: Array[String]
+  internal_date: Option[i64]
+  r_header: Option[Array[u8]]
+  body: Option[Array[u8]]
+  size: Option[u32]
+
+impl ImapFetch
+  def default -> ImapFetch
+    ImapFetch { uid: None, flags: [], internal_date: None, r_header: None, body: None, size: None }
+
+struct ImapReply
+  ok: bool
+  info: String
+  lines: Array[String]
+  caps: Array[String]
+  mailbox: MailboxInfo
+  fetches: Array[ImapFetch]
+  search: Array[u32]
+  lists: Array[(String, String, Array[String])]
+  statuses: Array[(String, FolderMark)]
+
+impl ImapReply
+  def default -> ImapReply
+    ImapReply {
+      ok: false,
+      info: "",
+      lines: [],
+      caps: [],
+      mailbox: MailboxInfo.default,
+      fetches: [],
+      search: [],
+      lists: [],
+      statuses: []
+    }
+
+def _parse_u32 s:String -> u32
+  match s.trim.parse[i64]
+    Some(v) -> if v < 0 then (trunc_u32 0) else (trunc_u32 v)
+    None -> (trunc_u32 0)
+
+def _parse_u64 s:String -> u64
+  match s.trim.parse[i64]
+    Some(v) -> if v < 0 then (0 as u64) else (v as u64)
+    None -> (0 as u64)
+
+def _find_lit_size line:String -> Option[i64]
+  t = line.trim_end
+  if not (t.ends_with "}")
+    return None
+  if let Some(lb) = t.rfind "{"
+    mut inner = t[(lb + 1):(t.length - 1)]
+    if inner.ends_with "+"
+      inner = inner[0:(inner.length - 1)]
+    return inner.parse[i64]
+  None
+
+def _imap_read_quoted_or_atom s:String start:i64 -> (String, i64)
+  mut i = start
+  n = s.length
+  while i < n and ((str_byte_at s i) == 32 or (str_byte_at s i) == 9)
+    i += 1
+  if i >= n
+    return ("", n)
+  if (str_byte_at s i) == 34
+    i += 1
+    mut out = ""
+    while i < n
+      b = str_byte_at s i
+      if b == 92 and i + 1 < n
+        out += s[(i + 1):(i + 2)]
+        i += 2
+        continue
+      if b == 34
+        i += 1
+        break
+      out += s[i:(i + 1)]
+      i += 1
+    return (out, i)
+  mut j = i
+  while j < n and (str_byte_at s j) != 32 and (str_byte_at s j) != 40 and (str_byte_at s j) != 41
+    j += 1
+  (s[i:j], j)
+
+def _imap_paren_tokens s:String -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if b == 32 or b == 40 or b == 41 or b == 9
+      i += 1
+      continue
+    if b == 34
+      r = _imap_read_quoted_or_atom s i
+      out.push r.0
+      i = r.1
+      continue
+    mut j = i
+    while j < n
+      cb = str_byte_at s j
+      if cb == 32 or cb == 40 or cb == 41 or cb == 9
+        break
+      j += 1
+    out.push s[i:j]
+    i = j
+  out
+
+def _imap_flag_name f:String -> String
+  match f
+    "\\Seen" -> "Seen"
+    "\\Answered" -> "Answered"
+    "\\Flagged" -> "Flagged"
+    "\\Deleted" -> "Deleted"
+    "\\Draft" -> "Draft"
+    "\\Recent" -> "Recent"
+    _ -> "Custom($f)"
+
+def _imap_internal_date s:String -> Option[i64]
+  parts = s.trim.split " "
+  if parts.length < 3
+    return None
+  dparts = parts[0].split "-"
+  if dparts.length != 3
+    return None
+  day = (dparts[0].parse[i64])?
+  mon = match dparts[1].to_lower
+    "jan" -> 1
+    "feb" -> 2
+    "mar" -> 3
+    "apr" -> 4
+    "may" -> 5
+    "jun" -> 6
+    "jul" -> 7
+    "aug" -> 8
+    "sep" -> 9
+    "oct" -> 10
+    "nov" -> 11
+    "dec" -> 12
+    _ -> return None
+  yr = (dparts[2].parse[i64])?
+  tparts = parts[1].split ":"
+  if tparts.length != 3
+    return None
+  hh = (tparts[0].parse[i64])?
+  mm = (tparts[1].parse[i64])?
+  ss = (tparts[2].parse[i64])?
+  tz_s = parts[2].trim
+  mut tz_off_secs: i64 = 0
+  if tz_s.length == 5 and ((tz_s.starts_with "+") or (tz_s.starts_with "-"))
+    th = (tz_s[1:3].parse[i64])?
+    tm = (tz_s[3:5].parse[i64])?
+    sgn = if tz_s.starts_with "-" then -1 else 1
+    tz_off_secs = sgn * ((th * 3600) + (tm * 60))
+  days = datetime.days_from_civil yr mon day
+  utc_secs = ((days * 86400) + (hh * 3600) + (mm * 60) + ss) - tz_off_secs
+  Some utc_secs
+
+def _imap_read_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
+  first = libc.bytes_to_string ((s.read_until_lf)?)
+  if first.is_empty
+    return Ok ("", [])
+  mut trimmed = first
+  if trimmed.ends_with "\n"
+    trimmed = trimmed[0:(trimmed.length - 1)]
+  if trimmed.ends_with "\r"
+    trimmed = trimmed[0:(trimmed.length - 1)]
+  mut lit: Array[u8] = []
+  if let Some(sz) = _find_lit_size trimmed
+    if sz > 0
+      lit = (s.read_exact sz)?
+    mut tail = libc.bytes_to_string ((s.read_until_lf)?)
+    if tail.ends_with "\n"
+      tail = tail[0:(tail.length - 1)]
+    if tail.ends_with "\r"
+      tail = tail[0:(tail.length - 1)]
+    trimmed += " $tail"
+  Ok (trimmed, lit)
+
+def _imap_apply_fetch rest:String lit:Array[u8] inout reply:ImapReply -> ()
+  mut f = ImapFetch.default
+  if not lit.is_empty
+    upper = rest.to_upper
+    if upper.contains "BODY[HEADER"
+      f.r_header = Some lit
+    else
+      f.r_header = Some lit
+      f.body = Some lit
+  if let Some(lp) = rest.find "("
+    inner = rest[(lp + 1):]
+    toks = _imap_paren_tokens inner
+    mut idx: i64 = 0
+    while idx < toks.length
+      k = toks[idx].to_upper
+      if k == "UID" and idx + 1 < toks.length
+        f.uid = Some (_parse_u32 toks[idx + 1])
+        idx += 2
+        continue
+      if k == "RFC822.SIZE" and idx + 1 < toks.length
+        f.size = Some (_parse_u32 toks[idx + 1])
+        idx += 2
+        continue
+      if k == "INTERNALDATE" and idx + 1 < toks.length
+        f.internal_date = _imap_internal_date toks[idx + 1]
+        idx += 2
+        continue
+      if k == "FLAGS"
+        idx += 1
+        while idx < toks.length
+          fk = toks[idx]
+          fu = fk.to_upper
+          if fu == "UID" or fu == "RFC822.SIZE" or fu == "INTERNALDATE" or fu.starts_with "BODY" or fu.starts_with "RFC822." or fu == "MODSEQ"
+            break
+          f.flags.push (_imap_flag_name fk)
+          idx += 1
+        continue
+      idx += 1
+  reply.fetches.push f
+
+def _imap_extract_bracket rest:String -> Option[String]
+  if let Some(lb) = rest.find "["
+    if let Some(rb) = rest[lb:].find "]"
+      return Some rest[(lb + 1):(lb + rb)]
+  None
+
+def _imap_apply_untagged line:String lit:Array[u8] inout reply:ImapReply -> ()
+  reply.lines.push line
+  rest = _trim_start_matches line "* "
+  upper = rest.to_upper
+  if upper.starts_with "CAPABILITY "
+    for c in rest[11:].split " "
+      ct = c.trim
+      if not ct.is_empty
+        reply.caps.push ct.to_upper
+    return ()
+  if upper.starts_with "OK "
+    if let Some(brk) = _imap_extract_bracket rest
+      toks = brk.split " "
+      if toks.length >= 2
+        kw = toks[0].to_upper
+        if kw == "UIDVALIDITY"
+          reply.mailbox.uid_validity = Some (_parse_u32 toks[1])
+        elif kw == "UIDNEXT"
+          reply.mailbox.uid_next = Some (_parse_u32 toks[1])
+        elif kw == "HIGHESTMODSEQ"
+          reply.mailbox.highest_mod_seq = Some (_parse_u64 toks[1])
+    return ()
+  if upper.ends_with " EXISTS"
+    sp = rest.split " "
+    if not sp.is_empty
+      reply.mailbox.exists = _parse_u32 sp[0]
+    return ()
+  if upper.starts_with "SEARCH"
+    for w in rest[6:].split " "
+      t = w.trim
+      if not t.is_empty
+        if let Some(v) = t.parse[i64]
+          if v > 0
+            reply.search.push (trunc_u32 v)
+    return ()
+  if upper.starts_with "LIST "
+    if let Some(rp) = rest.find ")"
+      if let Some(lp) = rest.find "("
+        attrs_raw = _imap_paren_tokens rest[(lp + 1):rp]
+        mut attrs: Array[String] = []
+        for a in attrs_raw
+          attrs.push (_trim_start_matches a "\\")
+        after = rest[(rp + 1):]
+        d = _imap_read_quoted_or_atom after 0
+        m = _imap_read_quoted_or_atom after d.1
+        delim = if d.0 == "NIL" then "/" else d.0
+        reply.lists.push (m.0, delim, attrs)
+    return ()
+  if upper.starts_with "STATUS "
+    after_kw = rest[7:]
+    mbox = _imap_read_quoted_or_atom after_kw 0
+    if let Some(lp) = after_kw[mbox.1:].find "("
+      toks = _imap_paren_tokens after_kw[(mbox.1 + lp + 1):]
+      mut m: u32 = (trunc_u32 0)
+      mut next: u32 = (trunc_u32 0)
+      mut valid: u32 = (trunc_u32 0)
+      mut modseq: u64 = (0 as u64)
+      mut idx: i64 = 0
+      while idx + 1 < toks.length
+        k = toks[idx].to_upper
+        v = toks[idx + 1]
+        if k == "MESSAGES"
+          m = _parse_u32 v
+        elif k == "UIDNEXT"
+          next = _parse_u32 v
+        elif k == "UIDVALIDITY"
+          valid = _parse_u32 v
+        elif k == "HIGHESTMODSEQ"
+          modseq = _parse_u64 v
+        idx += 2
+      reply.statuses.push (mbox.0, FolderMark { validity: valid, uid_next: next, exists: m, modseq: modseq })
+    return ()
+  if upper.contains " FETCH "
+    _imap_apply_fetch rest lit reply
+
+pub struct ImapSession
+  tls: tls.Stream
+  place: Place
+  next: i64
+
+impl ImapSession
+  def new tls:tls.Stream place:Place -> ImapSession
+    ImapSession { tls: tls, place: place, next: 1 }
+
+  def read_greeting inout self -> Result[(), String]
+    while true
+      blk = (_imap_read_block self.tls)?
+      if blk.0.is_empty
+        return Err "the mail server closed the connection"
+      if blk.0.starts_with "*"
+        return Ok ()
+    Ok ()
+
+  def cmd_reply inout self command:String -> Result[ImapReply, String]
+    tag = "a${self.next}"
+    self.next += 1
+    (self.tls.write_str "$tag $command\r\n")?
+    mut reply = ImapReply.default
+    while true
+      blk = (_imap_read_block self.tls)?
+      line = blk.0
+      lit = blk.1
+      if line.is_empty
+        return Err "the mail server closed the connection"
+      if line.starts_with "* "
+        _imap_apply_untagged line lit reply
+        continue
+      if line.starts_with "+ " or line == "+"
+        (self.tls.write_str "\r\n")?
+        continue
+      if line.starts_with "$tag "
+        rest = line[(tag.length + 1):].trim
+        up = rest.to_upper
+        if up.starts_with "OK"
+          reply.ok = true
+          reply.info = if rest.length > 2 then rest[2:].trim else ""
+        else
+          reply.ok = false
+          if up.starts_with "NO " or up.starts_with "BAD "
+            reply.info = rest[3:].trim
+          else
+            reply.info = rest
+        return Ok reply
+    Ok reply
+
+  def cmd_ok inout self command:String -> Result[ImapReply, String]
+    r = (self.cmd_reply command)?
+    if not r.ok
+      return Err r.info
+    Ok r
+
+  def capabilities inout self -> Result[Array[String], String]
+    r = (self.cmd_ok "CAPABILITY")?
+    Ok r.caps
+
+  def examine inout self path:String -> Result[MailboxInfo, String]
+    r = (self.cmd_ok "EXAMINE ${quote path}")?
+    Ok r.mailbox
+
+  def select inout self path:String -> Result[MailboxInfo, String]
+    r = (self.cmd_ok "SELECT ${quote path}")?
+    Ok r.mailbox
+
+  def list inout self ref_name:String pattern:String -> Result[Array[(String, String, Array[String])], String]
+    r = (self.cmd_ok "LIST ${quote ref_name} ${quote pattern}")?
+    Ok r.lists
+
+  def list_status inout self ref_name:String pattern:String items:String -> Result[Array[(String, String, Array[String], Option[FolderMark])], String]
+    r = (self.cmd_ok "LIST ${quote ref_name} ${quote pattern} RETURN (STATUS $items)")?
+    mut status_map: Dict[String, FolderMark] = Dict {}
+    for st in r.statuses
+      status_map.insert st.0 st.1
+    mut out: Array[(String, String, Array[String], Option[FolderMark])] = []
+    for l in r.lists
+      out.push (l.0, l.1, l.2, status_map.get l.0)
+    Ok out
+
+  def uid_search inout self query:String -> Result[Array[u32], String]
+    r = (self.cmd_ok "UID SEARCH $query")?
+    Ok r.search
+
+  def uid_fetch inout self set:String query:String -> Result[Array[ImapFetch], String]
+    r = (self.cmd_ok "UID FETCH $set $query")?
+    Ok r.fetches
+
+  def uid_store inout self set:String mods:String -> Result[(), String]
+    _ = (self.cmd_ok "UID STORE $set $mods")?
+    Ok ()
+
+  def uid_mv inout self set:String to:String -> Result[(), String]
+    _ = (self.cmd_ok "UID MOVE $set ${quote to}")?
+    Ok ()
+
+  def uid_copy inout self set:String to:String -> Result[(), String]
+    _ = (self.cmd_ok "UID COPY $set ${quote to}")?
+    Ok ()
+
+  def uid_expunge inout self set:String -> Result[(), String]
+    _ = (self.cmd_ok "UID EXPUNGE $set")?
+    Ok ()
+
+  def expunge inout self -> Result[(), String]
+    _ = (self.cmd_ok "EXPUNGE")?
+    Ok ()
+
+  def append_bytes inout self path:String raw:Array[u8] flags:Array[String] -> Result[(), String]
+    tag = "a${self.next}"
+    self.next += 1
+    fstr = if flags.is_empty then "" else "(${flags.join " "}) "
+    (self.tls.write_str "$tag APPEND ${quote path} $fstr{${raw.length}}\r\n")?
+    mut ready = false
+    while not ready
+      blk = (_imap_read_block self.tls)?
+      if blk.0.is_empty
+        return Err "the mail server closed the connection"
+      if blk.0.starts_with "+"
+        ready = true
+      elif blk.0.starts_with "$tag "
+        return Err blk.0
+    (self.tls.write_bytes raw)?
+    (self.tls.write_str "\r\n")?
+    while true
+      blk = (_imap_read_block self.tls)?
+      if blk.0.is_empty
+        return Err "the mail server closed the connection"
+      if blk.0.starts_with "$tag "
+        rest = blk.0[(tag.length + 1):].trim
+        if rest.to_upper.starts_with "OK"
+          return Ok ()
+        return Err rest
+    Ok ()
+
+  ## Runs IMAP IDLE until the mailbox changes (`Ok(Some arrived)`) or timeout/clean cycle (`Ok(None)`).
+  def idle_wait inout self timeout_ms:i64 -> Result[Option[bool], String]
+    tag = "a${self.next}"
+    self.next += 1
+    _ = self.tls.set_read_timeout (Some timeout_ms)
+    (self.tls.write_str "$tag IDLE\r\n")?
+    mut changed = false
+    mut arrived = false
+    while true
+      blk = _imap_read_block self.tls
+      match blk
+        Err(_) ->
+          _ = self.tls.set_read_timeout (Some 120000)
+          break
+        Ok(pair) ->
+          line = pair.0
+          if line.is_empty
+            _ = self.tls.set_read_timeout (Some 120000)
+            return Err "the mail server closed the connection"
+          if line.starts_with "+"
+            continue
+          if line.starts_with "* "
+            rest = _trim_start_matches line "* "
+            up = rest.to_upper
+            if up.ends_with " EXISTS" or up.ends_with " RECENT"
+              changed = true
+              arrived = true
+              break
+            elif up.ends_with " EXPUNGE" or up.contains " FETCH "
+              changed = true
+              break
+          elif line.starts_with "$tag "
+            _ = self.tls.set_read_timeout (Some 120000)
+            return Ok None
+    _ = self.tls.set_read_timeout (Some 120000)
+    (self.tls.write_str "DONE\r\n")?
+    while true
+      blk = (_imap_read_block self.tls)?
+      if blk.0.is_empty
+        return Err "the mail server closed the connection"
+      if blk.0.starts_with "$tag "
+        break
+    if changed then (Ok (Some arrived)) else (Ok None)
+
+  def logout inout self -> ()
+    _ = self.tls.write_str "a${self.next} LOGOUT\r\n"
+    self.tls.close
+    self.place.release
+
+def _imap_open_stream host:String port:u16 -> Result[(ImapSession, bool), String]
+  if lib.offline
+    return Err "offline (ALMANAC_OFFLINE)"
+  mut place = Place.take host.to_lower
+  verify = not (is_local host)
+  if imap_starttls port
+    match tls.Stream.connect_plain host (port as i64)
+      Ok(s) ->
+        _ = s.set_read_timeout (Some 120000)
+        mut sess = ImapSession.new s place
+        if let Err(e) = sess.read_greeting
+          sess.logout
+          return Err "$host didn't answer: $e"
+        if let Err(e) = sess.cmd_ok "STARTTLS"
+          sess.logout
+          return Err "$host STARTTLS failed: $e"
+        if let Err(e) = sess.tls.upgrade_tls host verify
+          sess.logout
+          return Err "$host TLS failed: $e"
+        return Ok (sess, true)
+      Err(e) ->
+        place.release
+        return Err "Could not reach $host: $e"
+  match tls.Stream.connect_tls host (port as i64) verify
+    Ok(s) ->
+      _ = s.set_read_timeout (Some 120000)
+      mut sess = ImapSession.new s place
+      if let Err(e) = sess.read_greeting
+        sess.logout
+        return Err "$host didn't answer: $e"
+      Ok (sess, false)
+    Err(e) ->
+      place.release
+      if is_local host
+        return Err "Could not reach the mail app on this computer ($host:$port). If this is Proton Mail, is Proton Mail Bridge running? ($e)"
+      Err "Could not reach $host: $e"
+
+def imap_connect a:LiveAccount -> Result[ImapSession, String]
+  if lib.offline
+    return Err "offline (ALMANAC_OFFLINE)"
+  if not a.provider.is_empty
+    tok = (token a Resource.Mail)?
+    pair = (_imap_open_stream a.imap_host a.imap_port)?
+    mut sess = pair.0
+    raw = "user=${a.email}\x01auth=Bearer $tok\x01\x01"
+    b64 = encoding.base64_encode raw
+    if let Err(e) = sess.cmd_ok "AUTHENTICATE XOAUTH2 $b64"
+      sess.logout
+      return Err "${a.imap_host} did not accept the sign-in: $e"
+    return Ok sess
+  pass = (need_password a)?
+  pair = (_imap_open_stream a.imap_host a.imap_port)?
+  mut sess = pair.0
+  if let Err(e) = sess.cmd_ok "LOGIN ${quote a.username} ${quote pass}"
+    sess.logout
+    return Err "${a.imap_host} did not accept the sign-in: $e"
+  Ok sess
+
+def folder_kind name:String attrs:Array[String] -> String
+  for at in attrs
+    _m15 = (_trim_start_matches at "\\").to_lower
+    match _m15
+      "sent" -> return "sent"
+      "drafts" -> return "drafts"
+      "trash" -> return "trash"
+      "junk" -> return "junk"
+      "archive" -> return "archive"
+      "all" -> return "archive"
+      _ -> ()
+  if name.eq_ignore_ascii_case "INBOX"
+    return "inbox"
+  data.guess_kind name
+
+def _push_utf8_codepoint cp:i64 inout out:Array[u8] -> ()
+  if cp < 0x80
+    out.push (trunc_u8 cp)
+  elif cp < 0x800
+    out.push (trunc_u8 (0xC0 | (cp >> 6)))
+    out.push (trunc_u8 (0x80 | (cp & 0x3F)))
+  elif cp < 0x10000
+    out.push (trunc_u8 (0xE0 | (cp >> 12)))
+    out.push (trunc_u8 (0x80 | ((cp >> 6) & 0x3F)))
+    out.push (trunc_u8 (0x80 | (cp & 0x3F)))
+  else
+    out.push (trunc_u8 (0xF0 | (cp >> 18)))
+    out.push (trunc_u8 (0x80 | ((cp >> 12) & 0x3F)))
+    out.push (trunc_u8 (0x80 | ((cp >> 6) & 0x3F)))
+    out.push (trunc_u8 (0x80 | (cp & 0x3F)))
+
+def _utf16be_to_string bytes:Array[u8] -> String
+  mut out: Array[u8] = []
+  mut i: i64 = 0
+  while i + 1 < bytes.length
+    u = ((bytes[i] as i64) << 8) | (bytes[i + 1] as i64)
+    if u >= 0xD800 and u <= 0xDBFF and i + 3 < bytes.length
+      lo = ((bytes[i + 2] as i64) << 8) | (bytes[i + 3] as i64)
+      if lo >= 0xDC00 and lo <= 0xDFFF
+        cp = 0x10000 + (((u - 0xD800) << 10) | (lo - 0xDC00))
+        _push_utf8_codepoint cp out
+        i += 4
+        continue
+    _push_utf8_codepoint u out
+    i += 2
+  libc.bytes_to_string out
+
+## IMAP folder names use "modified UTF-7"; turn "&AOQ-" style parts into text.
+def decode_mutf7 s:String -> String
+  mut out = ""
+  mut rest = s
+  while let Some(i) = rest.find "&"
+    out += rest[0:i]
+    mut after = rest[(i + 1):]
+    if let Some(r_end) = after.find "-"
+      mut chunk = after[0:r_end]
+      if chunk.is_empty
+        out += "&"
+      else
+        mut b64 = chunk.replace "," "/"
+        b64 = _trim_end_matches b64 "="
+        if let Ok(dec_s) = encoding.base64_decode b64
+          out += _utf16be_to_string dec_s.bytes
+      rest = after[(r_end + 1):]
+    else
+      out += rest[i:]
+      return out
+  out += rest
+  out
+
+## Reads folders and the headers of the newest messages of each.
+pub def sync_mail a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] marks:Dict[String, FolderMark] all:bool progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] deep:bool -> Result[(), String]
+  if a.is_pop
+    return pop.sync a imp known all progress
+  if a.is_ews
+    return ews.sync a imp known all progress
+  if (not deep) and ((quick_check a imp known marks progress batch None)?)
+    return Ok ()
+  mut delta = MailDelta.default_val
+  progress "${a.name}: signing in to the mail server…"
+  mut s = (imap_connect a)?
+  progress "${a.name}: looking for mailboxes that changed…"
+  mut caps = (s.capabilities) ?? []
+  has_condstore = (caps.contains "CONDSTORE") and (caps.contains "ENABLE")
+  mut condstore = false
+  if has_condstore
+    if (s.cmd_ok "ENABLE CONDSTORE").is_ok
+      condstore = true
+  has_list_status = condstore and (caps.contains "LIST-STATUS")
+  mut names: Array[(String, String, Array[String])] = []
+  mut status: Dict[String, FolderMark] = Dict {}
+  mut used_list_status = false
+  if has_list_status
+    if let Ok(l) = s.list_status "" "*" "(MESSAGES UIDNEXT UIDVALIDITY HIGHESTMODSEQ)"
+      used_list_status = true
+      for item in l
+        if let Some(m) = item.3
+          status.insert item.0 m
+        names.push (item.0, item.1, item.2)
+  if not used_list_status
+    match s.list "" "*"
+      Ok(l) ->
+        for item in l
+          names.push item
+      Err(e) ->
+        s.logout
+        return Err e
+  mut account = "${a.source}:mail"
+  imp.accounts.push (Account { id: account, name: a.name, email: a.email, source: a.source })
+  mut folders = mailbox_list names
+  if deep
+    mut i: i64 = 1
+    while i < folders.length
+      key = folders[i]
+      kp = _folder_priority key.2
+      mut j = i - 1
+      while j >= 0 and (_folder_priority folders[j].2) > kp
+        folders[j + 1] = folders[j]
+        j -= 1
+      folders[j + 1] = key
+      i += 1
+  mut folder_count = folders.length
+  for _for29 in folders.enumerate
+    mut folder_no = _for29.0
+    mut path = (_for29.1).0
+    mut pretty = (_for29.1).1
+    mut kind = (_for29.1).2
+    mut folder_id = "$account/$path"
+    imp.folders.push (Folder { id: folder_id, account: account, name: pretty, kind: kind, path: path })
+    progress (counted "${a.name}: reading $pretty" folder_no folder_count)
+    mut began = os_monotonic_ms ()
+    mut here: Array[u32] = (known.get folder_id) ?? []
+    if let Some(now) = status.get path
+      if unchanged (marks.get folder_id) now here.length deep
+        delta.marks.push (folder_id, now)
+        continue
+    mut mb = MailboxInfo.default
+    match s.examine path
+      Ok(m) -> mb = m
+      Err(_) -> continue
+    mut mark = FolderMark {
+      validity: mb.uid_validity ?? (trunc_u32 0),
+      uid_next: mb.uid_next ?? (trunc_u32 0),
+      exists: mb.exists,
+      modseq: if condstore then (mb.highest_mod_seq ?? (0 as u64)) else (0 as u64)
+    }
+    mut before: Option[FolderMark] = None
+    if let Some(b) = marks.get folder_id
+      if (mark.validity > (trunc_u32 0)) and (mark.modseq > (0 as u64)) and (b.validity == mark.validity) and (b.modseq > (0 as u64))
+        before = Some b
+    mut same_list = false
+    if let Some(b) = before
+      same_list = same_messages b mark here.length deep
+    if unchanged before mark here.length deep
+      delta.marks.push (folder_id, mark)
+      continue
+    mut whole = true
+    mut on_server: Array[u32] = []
+    if mb.exists == (trunc_u32 0)
+      on_server = []
+    elif same_list
+      on_server = here.to_vec
+    else
+      match s.uid_search "ALL"
+        Ok(u) -> on_server = u
+        Err(e) ->
+          progress "${a.name}: $pretty: $e"
+          continue
+    on_server.sort_unstable
+    mut server_set: Dict[u32, bool] = Dict {}
+    for u in on_server
+      server_set.insert u true
+    mut here_set: Dict[u32, bool] = Dict {}
+    for u in here
+      here_set.insert u true
+    for uid in here
+      if not (server_set.contains_key uid)
+        delta.gone.push (folder_id, uid)
+    mut window_set: Dict[u32, bool] = Dict {}
+    if all
+      for u in on_server
+        window_set.insert u true
+    else
+      start_idx = if on_server.length > (trunc_i64 MAIL_PER_FOLDER) then (on_server.length - (trunc_i64 MAIL_PER_FOLDER)) else 0
+      mut wi = start_idx
+      while wi < on_server.length
+        window_set.insert on_server[wi] true
+        wi += 1
+    mut new: Array[u32] = []
+    for u in on_server
+      if (not (here_set.contains_key u)) and (window_set.contains_key u)
+        new.push u
+    mut got = 0
+    for chunk in _u32_rchunks new 500
+      if new.length > 200
+        progress (counted "${a.name}: $pretty: getting the message list" got new.length)
+      match fetch_headers s chunk folder_id a.source
+        Ok(m) ->
+          if let Some(hand_over) = batch
+            hand_over m
+          else
+            delta.new.extend m
+        Err(e) ->
+          whole = false
+          progress "${a.name}: $pretty: $e"
+      got += chunk.length
+    if let Some(b) = before
+      if (mb.exists > (trunc_u32 0)) and (b.modseq != mark.modseq)
+        match s.uid_fetch "1:*" "(UID FLAGS) (CHANGEDSINCE ${b.modseq})"
+          Ok(f) -> _push_flag_deltas f here_set folder_id delta
+          Err(e) ->
+            whole = false
+            progress "${a.name}: $pretty: $e"
+    elif not here.is_empty
+      mut still: Array[u32] = []
+      for u in here
+        if server_set.contains_key u
+          still.push u
+      still.sort_unstable
+      mut r_from: u32 = (trunc_u32 1)
+      if not ((mark.modseq > (0 as u64)) or deep)
+        if still.length > RECENT_FLAGS
+          r_from = still[still.length - RECENT_FLAGS]
+      match s.uid_fetch "$r_from:*" "(UID FLAGS)"
+        Ok(f) -> _push_flag_deltas f here_set folder_id delta
+        Err(e) ->
+          whole = false
+          progress "${a.name}: $pretty: $e"
+    if whole and (mark.modseq > (0 as u64))
+      delta.marks.push (folder_id, mark)
+    mut took_ms = (os_monotonic_ms ()) - began
+    if took_ms > 2000
+      eprint "almanac: checking $pretty (${mb.exists} messages) took ${_fmt_float ((took_ms as f64) / 1000.0) 1}s"
+  imp.mail_delta = Some delta
+  s.logout
+  Ok ()
+
+def _folder_priority k:String -> i64
+  match k
+    "inbox" -> 0
+    "sent" -> 1
+    "archive" -> 4
+    "junk" -> 5
+    "trash" -> 5
+    _ -> 2
+
+def _push_flag_deltas fetched:Array[ImapFetch] here_set:Dict[u32, bool] folder_id:String inout delta:MailDelta -> ()
+  for x in fetched
+    if let Some(uid) = x.uid
+      if here_set.contains_key uid
+        delta.flags.push (
+          folder_id,
+          uid,
+          x.flags.any (fn (f:String) = f == "Seen"),
+          x.flags.any (fn (f:String) = f == "Flagged"),
+          flag_color x.flags
+        )
+
+## The mailboxes that hold mail, (path, name shown, kind): the Inbox first, then special ones, then by name.
+def mailbox_list names:Array[(String, String, Array[String])] -> Array[(String, String, String)]
+  mut folders: Array[(String, String, String)] = []
+  for item in names
+    path = item.0
+    delim = item.1
+    attrs = item.2
+    mut skip = false
+    for at in attrs
+      al = at.to_lower
+      if (al.contains "noselect") or (al.contains "nonexistent")
+        skip = true
+        break
+    if skip
+      continue
+    display = (decode_mutf7 path).replace delim "/"
+    kind = folder_kind display attrs
+    pretty = if kind == "inbox" then "Inbox" else (_trim_start_matches (_trim_start_matches display "[Gmail]/") "[Google Mail]/")
+    folders.push (path, pretty, kind)
+  mut i: i64 = 1
+  while i < folders.length
+    key = folders[i]
+    kp = _mailbox_order key.2
+    kl = key.1.to_lower
+    mut j = i - 1
+    while j >= 0
+      jp = _mailbox_order folders[j].2
+      jl = folders[j].1.to_lower
+      if jp > kp or (jp == kp and jl > kl)
+        folders[j + 1] = folders[j]
+        j -= 1
+      else
+        break
+    folders[j + 1] = key
+    i += 1
+  folders
+
+def _mailbox_order k:String -> i64
+  order = ["inbox", "drafts", "sent", "archive", "junk", "trash"]
+  mut i: i64 = 0
+  while i < order.length
+    if order[i] == k
+      return i
+    i += 1
+  9
+
+static mut WATCH_LOCK: Mutex[i64] = Mutex.new 0
+static mut WATCHING: Dict[String, bool] = Dict {}
+
+## Watches an account's Inbox over a connection of its own (IMAP IDLE).
+pub def watch_inbox a:LiveAccount on_change:fn (bool) -> () -> ()
+  if lib.offline
+    return ()
+  WATCH_LOCK.raw_lock
+  already = WATCHING.contains_key a.id
+  if not already
+    WATCHING.insert a.id true
+  WATCH_LOCK.unlock
+  if already
+    return ()
+  spawn fn ()
+    mut pause: i64 = 30
+    while true
+      mut err = ""
+      match imap_connect a
+        Err(e) -> err = e
+        Ok(sess_in) ->
+          mut s = sess_in
+          match s.examine "INBOX"
+            Err(e) ->
+              err = e
+              s.logout
+            Ok(_) ->
+              pause = 30
+              while true
+                match s.idle_wait ((20 * 60) * 1000)
+                  Ok(opt_a) ->
+                    if let Some(arrived) = opt_a
+                      sync.sleep_ms 2000
+                      on_change arrived
+                  Err(e) ->
+                    err = e
+                    break
+              s.logout
+      if not err.is_empty
+        eprint "almanac: watching ${a.name}'s Inbox: $err (again in $pause s)"
+      sync.sleep_ms (pause * 1000)
+      n = pause * 2
+      pause = if n < 600 then n else 600
+
+struct Plan
+  path: String
+  id: String
+  pretty: String
+  before: Option[FolderMark]
+  now: FolderMark
+  first: i64
+  new_at: Option[i64]
+  flags_at: Option[i64]
+  search_at: Option[i64]
+  recheck_at: Option[i64]
+
+def _u32_chunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
+  mut out: Array[Array[u32]] = []
+  mut i: i64 = 0
+  while i < xs.length
+    end = if i + sz < xs.length then (i + sz) else xs.length
+    out.push xs[i:end]
+    i = end
+  out
+
+def _u32_rchunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
+  mut out: Array[Array[u32]] = []
+  mut end = xs.length
+  while end > 0
+    start = if end - sz > 0 then (end - sz) else 0
+    out.push xs[start:end]
+    end = start
+  out
+
+def _item_chunks xs:Array[(i64, u32)] sz:i64 -> Array[Array[(i64, u32)]]
+  mut out: Array[Array[(i64, u32)]] = []
+  mut i: i64 = 0
+  while i < xs.length
+    end = if i + sz < xs.length then (i + sz) else xs.length
+    out.push xs[i:end]
+    i = end
+  out
+
+## Quick check via IMAP pipelining (LIST-STATUS + CONDSTORE).
+def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] marks:Dict[String, FolderMark] progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] only:Option[Array[String]] -> Result[bool, String]
+  if (imap_starttls a.imap_port) or (is_local a.imap_host)
+    return Ok false
+  auth = if a.provider.is_empty
+    Auth.Password { _0: a.username, _1: (need_password a)? }
+  else
+    Auth.OAuth { _0: a.email, _1: (token a Resource.Mail)? }
+  progress "${a.name}: signing in to the mail server…"
+  mut sp = match tls_stream a.imap_host a.imap_port
+    Ok(p) -> p
+    Err(e) ->
+      eprint "almanac: quick check: $e"
+      return Ok false
+  mut stream = sp.0
+  mut place = sp.1
+  mut pipe = match Pipe.sign_in stream auth
+    Ok(p) -> p
+    Err(e) ->
+      place.release
+      eprint "almanac: quick check: $e"
+      return Ok false
+  progress "${a.name}: looking for mailboxes that changed…"
+  mut listed_res = pipe.batch ["ENABLE CONDSTORE", "LIST \"\" \"*\" RETURN (STATUS (MESSAGES UIDNEXT UIDVALIDITY HIGHESTMODSEQ))"]
+  if let Err(e) = listed_res
+    pipe.logout
+    place.release
+    return Err e
+  mut listed = listed_res.unwrap
+  if ((not listed[0].ok) or (not listed[1].ok)) or listed[1].statuses.is_empty
+    eprint "almanac: quick check: no mailbox counters (${listed[0].info} / ${listed[1].info}, ${listed[1].statuses.length} counters)"
+    pipe.logout
+    place.release
+    return Ok false
+  mut status: Dict[String, FolderMark] = Dict {}
+  for st in listed[1].statuses
+    status.insert st.0 (FolderMark { validity: st.3, uid_next: st.2, exists: st.1, modseq: st.4 })
+  mut account = "${a.source}:mail"
+  mut folders: Array[(String, String, String)] = (mailbox_list listed[1].lists).filter (fn (f:(String, String, String)) = status.contains_key f.0)
+  mut recheck = recheck_due a.id
+  mut delta = MailDelta.default_val
+  mut plans: Array[Plan] = []
+  mut cmds: Array[String] = []
+  for item in folders
+    path = item.0
+    pretty = item.1
+    kind = item.2
+    id = "$account/$path"
+    if let Some(o) = only
+      if not (o.contains id)
+        continue
+    here_list = (known.get id) ?? []
+    here = here_list.length
+    now = status[path]
+    mut before: Option[FolderMark] = None
+    if let Some(b) = marks.get id
+      if (now.validity > (trunc_u32 0)) and (now.modseq > (0 as u64)) and (b.validity == now.validity) and (b.modseq > (0 as u64))
+        before = Some b
+    mut recheck_from: Option[u32] = None
+    if recheck and (kind == "inbox") and (now.exists > (trunc_u32 0)) and before.is_some
+      recheck_from = recent_from here_list
+    if recheck_from.is_none and (unchanged before now here false)
+      delta.marks.push (id, now)
+      continue
+    mut usable_before: Option[FolderMark] = None
+    if let Some(b) = before
+      if (now.uid_next >= b.uid_next) and ((now.uid_next - b.uid_next) <= (trunc_u32 2000))
+        usable_before = Some b
+    first = cmds.length
+    cmds.push "EXAMINE ${quote path}"
+    mut new_at: Option[i64] = None
+    mut flags_at: Option[i64] = None
+    mut search_at: Option[i64] = None
+    if let Some(b) = usable_before
+      if now.uid_next > b.uid_next
+        cmds.push "UID FETCH ${b.uid_next}:* (UID FLAGS INTERNALDATE BODY.PEEK[HEADER])"
+        new_at = Some (cmds.length - 1)
+      if (now.modseq != b.modseq) and (now.exists > (trunc_u32 0))
+        cmds.push "UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE ${b.modseq})"
+        flags_at = Some (cmds.length - 1)
+    elif now.exists > (trunc_u32 0)
+      cmds.push "UID SEARCH ALL"
+      search_at = Some (cmds.length - 1)
+      if here > 0
+        cmds.push "UID FETCH 1:* (UID FLAGS)"
+        flags_at = Some (cmds.length - 1)
+    mut recheck_at: Option[i64] = None
+    if (recheck_from.is_some) and (usable_before.is_some)
+      r_from = recheck_from.unwrap
+      cmds.push "UID FETCH $r_from:* (UID FLAGS)"
+      recheck_at = Some (cmds.length - 1)
+    plans.push (Plan { path: path, id: id, pretty: pretty, before: usable_before, now: now, first: first, new_at: new_at, flags_at: flags_at, search_at: search_at, recheck_at: recheck_at })
+  if not plans.is_empty
+    mut names: Array[String] = plans.map (fn (p:Plan) = p.pretty)
+    what = if names.length <= 3 then (names.join ", ") else "${names.length} mailboxes"
+    progress "${a.name}: reading $what…"
+  mut replies: Array[imap_pipe.Reply] = []
+  if not cmds.is_empty
+    match pipe.batch cmds
+      Ok(rs) -> replies = rs
+      Err(e) ->
+        pipe.logout
+        place.release
+        return Err e
+  mut recount: Array[i64] = []
+  mut to_fetch: Array[(i64, Array[u32])] = []
+  mut fresh: Array[Array[Message]] = []
+  mut whole: Array[bool] = [true; plans.length]
+  mut rechecked = false
+  for _for72 in plans.enumerate
+    k = _for72.0
+    p = _for72.1
+    fresh.push []
+    mut here_set: Dict[u32, bool] = Dict {}
+    if let Some(hlist) = known.get p.id
+      for u in hlist
+        here_set.insert u true
+    mut check_idxs: Array[i64] = []
+    if let Some(idx) = p.new_at
+      check_idxs.push idx
+    if let Some(idx) = p.flags_at
+      check_idxs.push idx
+    if let Some(idx) = p.search_at
+      check_idxs.push idx
+    if let Some(idx) = p.recheck_at
+      check_idxs.push idx
+    if (not replies[p.first].ok) or (check_idxs.any (fn (i:i64) = not replies[i].ok))
+      whole[k] = false
+      progress "${a.name}: ${p.pretty}: ${replies[p.first].info}"
+      continue
+    if let Some(idx) = p.flags_at
+      for f in replies[idx].fetches
+        if here_set.contains_key f.uid
+          delta.flags.push (p.id, f.uid, f.flags.any (fn (x:String) = x == "Seen"), f.flags.any (fn (x:String) = x == "Flagged"), flag_color f.flags)
+    if let Some(idx) = p.recheck_at
+      for f in replies[idx].fetches
+        if here_set.contains_key f.uid
+          delta.flags.push (p.id, f.uid, f.flags.any (fn (x:String) = x == "Seen"), f.flags.any (fn (x:String) = x == "Flagged"), flag_color f.flags)
+    if p.recheck_at.is_some
+      rechecked = true
+    if let Some(b) = p.before
+      mut added = 0
+      if let Some(idx) = p.new_at
+        for f in replies[idx].fetches
+          if f.uid >= b.uid_next
+            added += 1
+            if here_set.contains_key f.uid
+              continue
+            if let Some(h) = f.r_header
+              if let Some(m) = header_parts f.uid f.flags f.internal_date h p.id a.source
+                fresh[k].push m
+      if (p.now.exists as i64) != ((b.exists as i64) + added)
+        recount.push k
+    else
+      mut on_server_set: Dict[u32, bool] = Dict {}
+      mut on_server_arr: Array[u32] = []
+      if let Some(si) = p.search_at
+        for u in replies[si].search
+          on_server_set.insert u true
+          on_server_arr.push u
+      if let Some(hlist) = known.get p.id
+        for uid in hlist
+          if not (on_server_set.contains_key uid)
+            delta.gone.push (p.id, uid)
+      mut new: Array[u32] = []
+      for u in on_server_arr
+        if not (here_set.contains_key u)
+          new.push u
+      new.sort_unstable
+      cap_u = trunc_i64 MAIL_PER_FOLDER
+      if new.length > cap_u
+        new = new[(new.length - cap_u):]
+      if not new.is_empty
+        to_fetch.push (k, new)
+  if (not recount.is_empty) or (not to_fetch.is_empty)
+    mut more: Array[String] = []
+    mut at: Array[(i64, i64, i64, bool)] = []
+    for k in recount
+      at.push (k, more.length, 2, true)
+      more.push "EXAMINE ${quote plans[k].path}"
+      more.push "UID SEARCH ALL"
+    for tf in to_fetch
+      k = tf.0
+      uids = tf.1
+      first = more.length
+      more.push "EXAMINE ${quote plans[k].path}"
+      for chunk in _u32_chunks uids 200
+        set = (chunk.map (fn (u:u32) = "$u")).join ","
+        more.push "UID FETCH $set (UID FLAGS INTERNALDATE BODY.PEEK[HEADER])"
+      at.push (k, first, more.length - first, false)
+    mut r_res = pipe.batch more
+    if let Err(e) = r_res
+      pipe.logout
+      place.release
+      return Err e
+    r = r_res.unwrap
+    for item in at
+      k = item.0
+      first = item.1
+      count = item.2
+      is_recount = item.3
+      answers = r[first:(first + count)]
+      if answers.any (fn (x) = not x.ok)
+        whole[k] = false
+        continue
+      p = plans[k]
+      if is_recount
+        mut srv: Dict[u32, bool] = Dict {}
+        for u in answers[1].search
+          srv.insert u true
+        if let Some(hlist) = known.get p.id
+          for uid in hlist
+            if not (srv.contains_key uid)
+              delta.gone.push (p.id, uid)
+      else
+        mut ai: i64 = 1
+        while ai < answers.length
+          for f in answers[ai].fetches
+            if let Some(h) = f.r_header
+              if let Some(m) = header_parts f.uid f.flags f.internal_date h p.id a.source
+                fresh[k].push m
+          ai += 1
+  pipe.logout
+  place.release
+  if rechecked
+    recheck_done a.id
+  imp.accounts.push (Account { id: account, name: a.name, email: a.email, source: a.source })
+  for item in folders
+    imp.folders.push (Folder { id: "$account/${item.0}", account: account, name: item.1, kind: item.2, path: item.0 })
+  for _for84 in fresh.enumerate
+    k = _for84.0
+    msgs = _for84.1
+    if whole[k]
+      delta.marks.push (plans[k].id, plans[k].now)
+    if let Some(hand_over) = batch
+      if not msgs.is_empty
+        hand_over msgs
+    else
+      delta.new.extend msgs
+  imp.mail_delta = Some delta
+  Ok true
+
+const RECHECK_EVERY: i64 = (60 * 60) * 1000
+static mut RECHECK_LOCK: Mutex[i64] = Mutex.new 0
+static mut RECHECKED: Dict[String, i64] = Dict {}
+
+def recheck_due account:String -> bool
+  RECHECK_LOCK.raw_lock
+  val = RECHECKED.get account
+  RECHECK_LOCK.unlock
+  match val
+    Some(t) -> ((os_monotonic_ms ()) - t) >= RECHECK_EVERY
+    None -> true
+
+def recheck_done account:String -> ()
+  RECHECK_LOCK.raw_lock
+  RECHECKED.insert account (os_monotonic_ms ())
+  RECHECK_LOCK.unlock
+
+## The first UID of the newest RECENT_FLAGS messages here.
+def recent_from here:Array[u32] -> Option[u32]
+  if here.is_empty
+    return None
+  mut uids = here.to_vec
+  uids.sort_unstable
+  i = if uids.length > RECENT_FLAGS then (uids.length - RECENT_FLAGS) else 0
+  Some uids[i]
+
+def same_messages before:FolderMark now:FolderMark here:i64 deep:bool -> bool
+  ((((now.uid_next > (trunc_u32 0)) and (before.validity == now.validity)) and (before.uid_next == now.uid_next)) and (before.exists == now.exists)) and ((not deep) or (here >= (trunc_i64 now.exists)))
+
+def unchanged before:Option[FolderMark] now:FolderMark here:i64 deep:bool -> bool
+  before.is_some_and (fn (b:FolderMark) = ((b.modseq > (0 as u64)) and (b.modseq == now.modseq)) and (same_messages b now here deep))
+
+const FLAG_BITS: Array[String] = ["\$MailFlagBit0", "\$MailFlagBit1", "\$MailFlagBit2"]
+
+def flag_color flags:Array[String] -> u8
+  mut c = 0
+  mut any = false
+  for _for87 in FLAG_BITS.enumerate
+    i = _for87.0
+    k = _for87.1
+    if flags.any (fn (f:String) = f.contains k)
+      c = c | (1 << i)
+      any = true
+  if any or (flags.any (fn (f:String) = f == "Flagged"))
+    if c < 6 then (trunc_u8 c) else (trunc_u8 6)
+  else
+    data_types.NO_COLOR
+
+def header_message f:ImapFetch folder_id:String source:String -> Option[Message]
+  if let Some(h) = f.r_header
+    return header_parts (f.uid ?? (trunc_u32 0)) f.flags f.internal_date h folder_id source
+  None
+
+def header_parts uid:u32 flags:Array[String] internal_date:Option[i64] head:Array[u8] folder_id:String source:String -> Option[Message]
+  mut raw = head.to_vec
+  raw.push (trunc_u8 13)
+  raw.push (trunc_u8 10)
+  mut p = mime.parse raw
+  if flags.any (fn (x:String) = x == "Deleted")
+    return None
+  mut date = if p.date != 0 then p.date else (internal_date ?? 0)
+  mut m = Message.default_val
+  m.folder = folder_id
+  m.from_name = p.from_name
+  m.from_email = p.from_email
+  m.to = p.to
+  m.cc = p.cc
+  m.subject = p.subject
+  m.date = date
+  m.read = flags.any (fn (x:String) = x == "Seen")
+  m.flagged = flags.any (fn (x:String) = x == "Flagged")
+  fc = flag_color flags
+  m.flag_color = if fc == data_types.NO_COLOR then (trunc_u8 0) else fc
+  m.source = source
+  m.message_id = p.message_id
+  m.in_reply_to = p.in_reply_to
+  m.references = p.references
+  m.reply_to = p.reply_to
+  m.list_heads = unsubscribe.list_headers head
+  m.uid = uid
+  m.partial = true
+  Some m
+
+def fetch_headers inout s:ImapSession uids:Array[u32] folder_id:String source:String -> Result[Array[Message], String]
+  mut out: Array[Message] = []
+  for chunk in _u32_chunks uids 200
+    set = (chunk.map (fn (u:u32) = "$u")).join ","
+    fetched = (s.uid_fetch set "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")?
+    for f in fetched
+      if let Some(m) = header_message f folder_id source
+        out.push m
+  Ok out
+
+## The next `count` older messages of a folder (UIDs below `below`), as headers.
+pub def fetch_older a:LiveAccount path:String folder_id:String below:u32 count:i64 -> Result[(Array[Message], bool), String]
+  if a.is_pop or a.is_ews
+    return Ok ([], false)
+  mut s = (imap_connect a)?
+  if let Err(e) = s.examine path
+    s.logout
+    return Err e
+  mut uids: Array[u32] = []
+  if below > (trunc_u32 1)
+    match s.uid_search "UID 1:${below - (trunc_u32 1)}"
+      Ok(us) ->
+        for u in us
+          if u < below
+            uids.push u
+      Err(e) ->
+        s.logout
+        return Err e
+  uids.sort_unstable
+  more = uids.length > count
+  start_i = if uids.length > count then (uids.length - count) else 0
+  take = uids[start_i:]
+  mut r = fetch_headers s take folder_id a.source
+  s.logout
+  r.map (fn (m:Array[Message]) = (m, more))
+
+## Messages in a folder that contain the words, searched on the server. Newest 200.
+pub def search_server a:LiveAccount path:String folder_id:String query:String -> Result[Array[Message], String]
+  if a.is_pop or a.is_ews
+    return Ok []
+  mut s = (imap_connect a)?
+  if let Err(e) = s.examine path
+    s.logout
+    return Err e
+  cmd = server_search_cmd a query
+  mut uids: Array[u32] = match s.uid_search cmd
+    Ok(us) -> us
+    Err(e) ->
+      s.logout
+      return Err e
+  uids.sort_unstable
+  start_i = if uids.length > 200 then (uids.length - 200) else 0
+  take = uids[start_i:]
+  mut r = fetch_headers s take folder_id a.source
+  s.logout
+  r
+
+def _imap_escape_str s:String -> String
+  fmt = (s.replace "\\" "\\\\").replace "\"" "\\\""
+  "\"$fmt\""
+
+def server_search_cmd a:LiveAccount q_in:String -> String
+  q = q_in.trim
+  charset = if q.is_ascii then "" else "CHARSET UTF-8 "
+  if is_gmail a
+    return "${charset}X-GM-RAW ${_imap_escape_str q}"
+  if query.has_operators q
+    return "$charset${(query.parse q).imap}"
+  words = (q.replace "\"" " ").replace "\\" " "
+  "${charset}TEXT ${_imap_escape_str words.trim}"
+
+pub def searches_quickly a:LiveAccount -> bool
+  (not a.is_pop) and (not a.is_ews)
+
+pub def search_server_quietly a:LiveAccount folders:Array[(String, String)] q_in:String cap:i64 missing:fn (String, Array[u32]) -> Array[u32] stale:fn () -> bool -> Result[Array[(String, Array[u32], Array[Message])], String]
+  if a.is_pop or a.is_ews
+    return Ok []
+  mut s = (imap_connect a)?
+  mut out: Array[(String, Array[u32], Array[Message])] = []
+  mut left = cap
+  for item in folders
+    folder_id = item.0
+    path = item.1
+    if stale ()
+      break
+    if let Err(e) = s.examine path
+      s.logout
+      return Err e
+    mut uids: Array[u32] = match s.uid_search (server_search_cmd a q_in)
+      Ok(us) -> us
+      Err(e) ->
+        s.logout
+        return Err e
+    uids.sort_unstable
+    if stale ()
+      break
+    mut new = missing folder_id uids
+    new.sort_unstable
+    start_i = if new.length > left then (new.length - left) else 0
+    take = new[start_i:]
+    left -= take.length
+    mut heads: Array[Message] = if take.is_empty
+      []
+    else
+      match fetch_headers s take folder_id a.source
+        Ok(hs) -> hs
+        Err(e) ->
+          s.logout
+          return Err e
+    out.push (folder_id, uids, heads)
+  s.logout
+  Ok out
+
+pub type Wanted = (i64, String, u32)
+
+@derive(Eq, Debug)
+pub enum Lane
+  Opened
+  Recent
+  Whole
+
+static mut RECENT_ROUND: AtomicUsize = AtomicUsize.new 0
+static mut WHOLE_ROUND: AtomicUsize = AtomicUsize.new 0
+static mut OPENING: AtomicUsize = AtomicUsize.new 0
+
+const PIECE_BYTES: u64 = 12000000
+const WHOLE_CONNECTIONS: i64 = 2
+const GMAIL_DAILY_BYTES: u64 = 2200000000
+
+def is_gmail a:LiveAccount -> bool
+  h = a.imap_host.to_lower
+  (h.ends_with "gmail.com") or (h.ends_with "googlemail.com")
+
+static mut DL_LOCK: Mutex[i64] = Mutex.new 0
+static mut DL_DAY: String = ""
+static mut DL_MAP: Dict[String, u64] = Dict {}
+
+def downloaded_today account:String add:u64 -> u64
+  today = "${datetime.Local.now.format "%Y-%m-%d"}"
+  dl_path = data_types.data_dir.join "downloaded-today.json"
+  DL_LOCK.raw_lock
+  if DL_DAY != today
+    DL_MAP = Dict {}
+    DL_DAY = today
+    if let Ok(s) = fs.read_text dl_path
+      if let Ok(v) = json.try_parse s
+        if let Some(arr) = v.as_array
+          if arr.length >= 2 and (arr[0].as_str ?? "") == today
+            if let Some(obj) = arr[1].as_object
+              for kv in obj
+                if let Some(uv) = kv.1.as_u64
+                  DL_MAP.insert kv.0 uv
+  prev = (DL_MAP.get account) ?? (0 as u64)
+  total = prev + add
+  DL_MAP.insert account total
+  if add > (0 as u64)
+    mut counts_j: Array[(String, json.Json)] = []
+    for kv in DL_MAP
+      counts_j.push (kv.0, json.from_i64 (trunc_i64 kv.1))
+    doc = json.from_array [json.from_str DL_DAY, json.from_entries counts_j]
+    _ = fs.write_text dl_path (json.stringify doc)
+  DL_LOCK.unlock
+  total
+
+## Downloads the text of the given messages, a batch at a time, handing each batch to `deliver`.
+pub def fetch_texts a:LiveAccount wanted:Array[Wanted] lane:Lane deliver:fn (Array[Text]) -> () progress:fn (String) -> () -> Result[(), String]
+  if a.is_pop or a.is_ews
+    return Ok ()
+  round = match lane
+    Lane.Opened -> (0 as u64)
+    Lane.Recent -> (RECENT_ROUND.fetch_add 1 0) + (1 as u64)
+    Lane.Whole -> (WHOLE_ROUND.fetch_add 1 0) + (1 as u64)
+  mut opened_guard = false
+  if lane == Lane.Opened
+    OPENING.fetch_add 1 0
+    opened_guard = true
+    match opened_quick a wanted deliver
+      Ok(_) ->
+        OPENING.fetch_sub 1 0
+        return Ok ()
+      Err(e) ->
+        eprint "almanac: opening a message the quick way: $e"
+  if (lane == Lane.Whole) and (is_gmail a) and ((downloaded_today a.id (0 as u64)) >= GMAIL_DAILY_BYTES)
+    if opened_guard
+      OPENING.fetch_sub 1 0
+    progress "${a.name}: older mail continues tomorrow (Gmail allows only so much downloading a day)"
+    return Ok ()
+  label = match lane
+    Lane.Whole -> "${a.name}: downloading older mail in the background"
+    _ -> "${a.name}: downloading new mail"
+  left = wanted.length
+  mut base: i64 = 0
+  mut total: i64 = left
+  if lane == Lane.Whole
+    all_n = mailstore.count "source = ?1 AND uid > 0" [Arg.Text a.source]
+    all_c = if all_n > 0 then all_n else 0
+    base = if all_c > left then (all_c - left) else 0
+    total = if all_c > left then all_c else left
+  done = AtomicUsize.new (trunc_u64 base)
+  if (lane != Lane.Opened) and (left > TEXT_BATCH)
+    progress (counted label base total)
+  job = Job { a: a, lane: lane, round: round, deliver: deliver, progress: progress, done: done, total: total, label: label, waited_ms: AtomicUsize.new 0 }
+  if (lane == Lane.Whole) and (left > 200)
+    mut tasks: Array[Task[()]] = []
+    for k in 0..WHOLE_CONNECTIONS
+      mut part: Array[Wanted] = []
+      mut wi = k
+      while wi < wanted.length
+        part.push wanted[wi]
+        wi += WHOLE_CONNECTIONS
+      part_cap = part
+      task_fn = fn ()
+        _ = job.run part_cap
+        ()
+      tasks.push (spawn task_fn)
+    for th in tasks
+      _ = th.join
+    if opened_guard
+      OPENING.fetch_sub 1 0
+    return Ok ()
+  res = job.run wanted
+  if opened_guard
+    OPENING.fetch_sub 1 0
+  res
+
+def _build_fetched_text raw:Array[u8] id:i64 whole:bool -> Text
+  mut p = mime.parse raw
+  if whole and (not p.attachments.is_empty)
+    mailstore.store_attachments_from id raw p.attachments
+  Text { id: id, body: p.body, html: p.html, invite: p.invite, attachments: p.attachments, complete: whole }
+
+def opened_quick a:LiveAccount wanted:Array[Wanted] deliver:fn (Array[Text]) -> () -> Result[(), String]
+  if (imap_starttls a.imap_port) or (is_local a.imap_host) or wanted.is_empty
+    return Err "not for this server"
+  auth = if a.provider.is_empty
+    Auth.Password { _0: a.username, _1: (need_password a)? }
+  else
+    Auth.OAuth { _0: a.email, _1: (token a Resource.Mail)? }
+  sp = (tls_stream a.imap_host a.imap_port)?
+  mut stream = sp.0
+  mut place = sp.1
+  mut pipe = match Pipe.sign_in stream auth
+    Ok(p) -> p
+    Err(e) ->
+      place.release
+      return Err e
+  mut order: Array[String] = []
+  mut by_folder: Dict[String, Array[(i64, u32)]] = Dict {}
+  for w in wanted
+    if not (by_folder.contains_key w.1)
+      order.push w.1
+    mut arr = (by_folder.get w.1) ?? []
+    arr.push (w.0, w.2)
+    by_folder.insert w.1 arr
+  for path in order
+    items = by_folder[path]
+    mut ids: Dict[u32, i64] = Dict {}
+    for it in items
+      ids.insert it.1 it.0
+    set = (items.map (fn (it:(i64, u32)) = "${it.1}")).join ","
+    r_res = pipe.batch ["EXAMINE ${quote path}", "UID FETCH $set (UID RFC822.SIZE BODY.PEEK[]<0.$BODY_BYTES>)"]
+    if let Err(e) = r_res
+      pipe.logout
+      place.release
+      return Err e
+    r = r_res.unwrap
+    if (not r[0].ok) or (not r[1].ok)
+      pipe.logout
+      place.release
+      return Err "$path: ${r[0].info} ${r[1].info}"
+    mut texts: Array[Text] = []
+    mut rest: Array[u32] = []
+    for f in r[1].fetches
+      if let Some(id) = ids.get f.uid
+        if let Some(raw) = f.r_header
+          size = f.size ?? (trunc_u32 raw.length)
+          whole = (trunc_i64 size) <= raw.length
+          texts.push (_build_fetched_text raw id whole)
+          if (not whole) and (size <= WHOLE_BYTES)
+            rest.push f.uid
+    deliver texts
+    if not rest.is_empty
+      rset = (rest.map (fn (u:u32) = "$u")).join ","
+      rr_res = pipe.batch ["UID FETCH $rset (UID BODY.PEEK[])"]
+      if let Err(e) = rr_res
+        pipe.logout
+        place.release
+        return Err e
+      rr = rr_res.unwrap
+      mut more_texts: Array[Text] = []
+      for f in rr[0].fetches
+        if let Some(id) = ids.get f.uid
+          if let Some(raw) = f.r_header
+            more_texts.push (_build_fetched_text raw id true)
+      deliver more_texts
+  pipe.logout
+  place.release
+  Ok ()
+
+struct Job
+  a: LiveAccount
+  lane: Lane
+  round: u64
+  deliver: fn (Array[Text]) -> ()
+  progress: fn (String) -> ()
+  done: AtomicUsize
+  total: i64
+  label: String
+  waited_ms: AtomicUsize
+
+impl Job
+  def current self -> bool
+    match self.lane
+      Lane.Opened -> true
+      Lane.Recent -> (RECENT_ROUND.load 0) == self.round
+      Lane.Whole -> (WHOLE_ROUND.load 0) == self.round
+
+  def wait_turn self -> ()
+    if self.lane == Lane.Opened
+      return ()
+    budget = trunc_u64 WAIT_FOR_OPENED
+    started = os_monotonic_ms ()
+    while ((OPENING.load 0) > (0 as u64)) and (((self.waited_ms.load 0) + (trunc_u64 ((os_monotonic_ms ()) - started))) < budget)
+      sync.sleep_ms 100
+    waited = trunc_u64 ((os_monotonic_ms ()) - started)
+    if waited >= (500 as u64)
+      total_w = (self.waited_ms.fetch_add waited 0) + waited
+      eprint "almanac: ${self.label}: waited ${_fmt_float (((trunc_i64 waited) as f64) / 1000.0) 1} s for opened messages (${_fmt_float (((trunc_i64 total_w) as f64) / 1000.0) 1} s in all)"
+
+  def run self wanted:Array[Wanted] -> Result[(), String]
+    mut left = wanted.to_vec
+    mut tries = 0
+    while true
+      match self.run_once left
+        Ok(_) -> return Ok ()
+        Err(pair) ->
+          e = pair.0
+          rest = pair.1
+          tries += 1
+          if (self.lane != Lane.Whole) or (tries > 5) or (not self.current) or rest.is_empty
+            return Err e
+          left = rest
+          sync.sleep_ms ((5 * tries) * 1000)
+    Ok ()
+
+  def remaining_wanted self wanted:Array[Wanted] finished:Dict[i64, bool] -> Array[Wanted]
+    mut out: Array[Wanted] = []
+    for w in wanted
+      if not (finished.contains_key w.0)
+        out.push w
+    out
+
+  def run_once self wanted:Array[Wanted] -> Result[(), (String, Array[Wanted])]
+    mut s = match imap_connect self.a
+      Ok(sess) -> sess
+      Err(e) -> return Err (e, wanted.to_vec)
+    mut order: Array[String] = []
+    mut by_folder: Dict[String, Array[(i64, u32)]] = Dict {}
+    for w in wanted
+      if not (by_folder.contains_key w.1)
+        order.push w.1
+      mut arr = (by_folder.get w.1) ?? []
+      arr.push (w.0, w.2)
+      by_folder.insert w.1 arr
+    (whole_limit, start_bytes) = if self.lane == Lane.Whole then (BG_WHOLE_BYTES, BG_WHOLE_BYTES) else (WHOLE_BYTES, BODY_BYTES)
+    batch = match self.lane
+      Lane.Whole -> 400
+      Lane.Recent -> 100
+      Lane.Opened -> TEXT_BATCH
+    mut finished: Dict[i64, bool] = Dict {}
+    for path in order
+      if not self.current
+        break
+      if (s.examine path).is_err
+        continue
+      items = by_folder[path]
+      for chunk in _item_chunks items batch
+        if not self.current
+          break
+        mut ids: Dict[u32, i64] = Dict {}
+        for it in chunk
+          ids.insert it.1 it.0
+        set = (chunk.map (fn (it:(i64, u32)) = "${it.1}")).join ","
+        mut sizes: Dict[u32, u32] = Dict {}
+        match s.uid_fetch set "(UID RFC822.SIZE)"
+          Ok(fetches) ->
+            for x in fetches
+              if let Some(u) = x.uid
+                sizes.insert u (x.size ?? (trunc_u32 0))
+          Err(e) ->
+            s.logout
+            return Err (e, self.remaining_wanted wanted finished)
+        mut small: Array[u32] = []
+        mut big: Array[u32] = []
+        for it in chunk
+          u = it.1
+          sz = (sizes.get u) ?? (trunc_u32 0)
+          if sz <= whole_limit
+            small.push u
+          else
+            big.push u
+        mut pieces: Array[(Array[u32], String, bool)] = []
+        for spec in [(small, "(UID BODY.PEEK[])", true), (big, "(UID BODY.PEEK[]<0.$start_bytes>)", false)]
+          mut piece: Array[u32] = []
+          mut bytes: u64 = (0 as u64)
+          for u in spec.0
+            cost = if spec.2 then (trunc_u64 (trunc_i64 ((sizes.get u) ?? (trunc_u32 0)))) else (trunc_u64 (trunc_i64 start_bytes))
+            if (not piece.is_empty) and ((bytes + cost) > PIECE_BYTES)
+              pieces.push (piece, spec.1, spec.2)
+              piece = []
+              bytes = (0 as u64)
+            piece.push u
+            bytes += cost
+          if not piece.is_empty
+            pieces.push (piece, spec.1, spec.2)
+        mut counted_so_far: i64 = 0
+        for pc in pieces
+          uids = pc.0
+          qstr = pc.1
+          whole = pc.2
+          self.wait_turn
+          if not self.current
+            break
+          if (self.lane == Lane.Whole) and (is_gmail self.a) and ((downloaded_today self.a.id (0 as u64)) >= GMAIL_DAILY_BYTES)
+            self.progress "${self.a.name}: older mail continues tomorrow (Gmail allows only so much downloading a day)"
+            s.logout
+            return Ok ()
+          pset = (uids.map (fn (u:u32) = "$u")).join ","
+          piece_started = os_monotonic_ms ()
+          mut fetched: Array[ImapFetch] = []
+          match s.uid_fetch pset qstr
+            Ok(fs_list) -> fetched = fs_list
+            Err(e) ->
+              s.logout
+              return Err (e, self.remaining_wanted wanted finished)
+          mut texts: Array[Text] = []
+          mut total_bytes: i64 = 0
+          for f in fetched
+            if let Some(u) = f.uid
+              if let Some(raw) = f.body.or_else (fn () = f.r_header)
+                total_bytes += raw.length
+                if let Some(id) = ids.get u
+                  texts.push (_build_fetched_text raw id whole)
+          if self.lane != Lane.Opened and total_bytes > 0
+            _ = downloaded_today self.a.id (trunc_u64 total_bytes)
+          took = (os_monotonic_ms ()) - piece_started
+          if (took / 1000) >= 10
+            eprint "almanac: ${self.label}: ${uids.length} message(s), ${total_bytes / 1024} KB, took ${_fmt_float ((took as f64) / 1000.0) 1} s"
+          done_n = trunc_i64 ((self.done.fetch_add (trunc_u64 uids.length) 0) + (trunc_u64 uids.length))
+          counted_so_far += uids.length
+          if (self.lane != Lane.Opened) and (self.total > TEXT_BATCH)
+            d = if done_n < self.total then done_n else self.total
+            self.progress (counted self.label d self.total)
+          if not texts.is_empty
+            self.deliver texts
+        for it in chunk
+          finished.insert it.0 true
+        if chunk.length > counted_so_far
+          extra = chunk.length - counted_so_far
+          done_n = trunc_i64 ((self.done.fetch_add (trunc_u64 extra) 0) + (trunc_u64 extra))
+          if (self.lane != Lane.Opened) and (self.total > TEXT_BATCH)
+            d = if done_n < self.total then done_n else self.total
+            self.progress (counted self.label d self.total)
+    s.logout
+    Ok ()
+
+pub def mail_op a:LiveAccount folder_path:String uid:u32 op:MailOp -> Result[(), String]
+  if a.is_ews
+    return ews.op a folder_path [uid] op
+  if a.is_pop
+    return Ok ()
+  if uid == (trunc_u32 0)
+    return Err "This message has not been synced yet"
+  mail_op_many a folder_path [uid] op
+
+pub def mail_op_many a:LiveAccount folder_path:String uids_in:Array[u32] op:MailOp -> Result[(), String]
+  if a.is_ews
+    return ews.op a folder_path uids_in op
+  if a.is_pop
+    return Ok ()
+  mut uids: Array[String] = (uids_in.filter (fn (u:u32) = u > (trunc_u32 0))).map (fn (u:u32) = "$u")
+  if uids.is_empty
+    return Ok ()
+  mut s = (imap_connect a)?
+  if let Err(e) = s.select folder_path
+    s.logout
+    return Err e
+  set = uids.join ","
+  mut res: Result[(), String] = match op
+    MailOp.Seen(on) -> s.uid_store set (if on then "+FLAGS (\\Seen)" else "-FLAGS (\\Seen)")
+    MailOp.Flagged(on) -> s.uid_store set (if on then "+FLAGS (\\Flagged)" else "-FLAGS (\\Flagged)")
+    MailOp.FlagColor(color) ->
+      on = color.is_some
+      if let Err(e) = s.uid_store set (if on then "+FLAGS (\\Flagged)" else "-FLAGS (\\Flagged)")
+        s.logout
+        return Err e
+      bits = trunc_i64 (color ?? (trunc_u8 0))
+      mut set_on: Array[String] = []
+      mut set_off: Array[String] = []
+      for _cp1 in FLAG_BITS.enumerate
+        if on and ((bits & (1 << _cp1.0)) != 0)
+          set_on.push _cp1.1
+        else
+          set_off.push _cp1.1
+      if not set_off.is_empty
+        _ = s.uid_store set "-FLAGS (${set_off.join " "})"
+      if not set_on.is_empty
+        _ = s.uid_store set "+FLAGS (${set_on.join " "})"
+      Ok ()
+    MailOp.Move(to) ->
+      match s.uid_mv set to
+        Ok(_) -> Ok ()
+        Err(_) ->
+          if let Err(e) = s.uid_copy set to
+            s.logout
+            return Err e
+          if let Err(e) = s.uid_store set "+FLAGS (\\Deleted)"
+            s.logout
+            return Err e
+          s.expunge
+    MailOp.Expunge ->
+      match s.uid_store set "+FLAGS (\\Deleted)"
+        Ok(_) -> s.expunge
+        Err(e) -> Err e
+  s.logout
+  res
+
+## ── Pure RFC 5322 / MIME Builder + SMTP over tls.Stream ─────────────────────────
+
+pub struct BuiltMsg
+  raw: Array[u8]
+  from_addr: String
+  rcpts: Array[String]
+
+impl BuiltMsg
+  pub def formatted self -> Array[u8]
+    self.raw
+
+def content_type_for path:String -> String
+  p = path.to_lower
+  for pair in [(".pdf", "application/pdf"), (".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".gif", "image/gif"), (".txt", "text/plain"), (".ics", "text/calendar"), (".vcf", "text/vcard"), (".zip", "application/zip"), (".doc", "application/msword"), (".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), (".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), (".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")]
+    if p.ends_with pair.0
+      return pair.1
+  "application/octet-stream"
+
+def _wrap_b64 b64:String -> String
+  if b64.is_empty
+    return ""
+  mut out = ""
+  mut i: i64 = 0
+  while i < b64.length
+    end = if i + 76 < b64.length then (i + 76) else b64.length
+    if not out.is_empty
+      out += "\r\n"
+    out += b64[i:end]
+    i = end
+  out
+
+def _rfc2047_if_needed s:String -> String
+  if s.is_ascii
+    return s
+  "=?UTF-8?B?${encoding.base64_encode s}?="
+
+def _rfc2822_now -> String
+  utc = datetime.Utc.now
+  "${utc.format "%a, %d %b %Y %H:%M:%S"} +0000"
+
+def _extract_email s:String -> Option[String]
+  t = s.trim
+  if t.is_empty
+    return None
+  mut candidate = t
+  if let Some(lt) = t.rfind "<"
+    if let Some(gt) = t[lt:].find ">"
+      candidate = t[(lt + 1):(lt + gt)].trim
+  if (not candidate.contains "@") or (candidate.contains " ")
+    return None
+  parts = candidate.split "@"
+  if parts.length != 2 or parts[0].is_empty or parts[1].is_empty
+    return None
+  Some candidate
+
+def _parse_addr_list raw_list:String -> Result[Array[(String, String)], String]
+  mut out: Array[(String, String)] = []
+  t = _trim_end_matches raw_list.trim ","
+  if t.is_empty
+    return Ok out
+  # Split on top-level commas outside quotes
+  mut chunks: Array[String] = []
+  mut cur = ""
+  mut in_q = false
+  mut i: i64 = 0
+  while i < t.length
+    b = str_byte_at t i
+    if b == 34
+      in_q = not in_q
+      cur += t[i:(i + 1)]
+    elif b == 44 and (not in_q)
+      chunks.push cur.trim
+      cur = ""
+    else
+      cur += t[i:(i + 1)]
+    i += 1
+  if not cur.trim.is_empty
+    chunks.push cur.trim
+  for c in chunks
+    if c.is_empty
+      continue
+    if let Some(em) = _extract_email c
+      out.push (c, em)
+    else
+      return Err "Invalid email address: $c"
+  Ok out
+
+def _rand_boundary tag:String -> String
+  "----=_Almanac_${tag}_${os_monotonic_ms ()}"
+
+def _mime_text_part ct:String body:String -> Array[u8]
+  enc = _wrap_b64 (encoding.base64_encode body)
+  s = "Content-Type: $ct\r\nContent-Transfer-Encoding: base64\r\n\r\n$enc\r\n"
+  s.bytes
+
+def _mime_bytes_part ct_line:String disp:String raw_bytes:Array[u8] -> Array[u8]
+  enc = _wrap_b64 (mime.b64_encode_bytes raw_bytes)
+  mut hdr = "Content-Type: $ct_line\r\nContent-Transfer-Encoding: base64\r\n"
+  if not disp.is_empty
+    hdr += "Content-Disposition: $disp\r\n"
+  hdr += "\r\n$enc\r\n"
+  hdr.bytes
+
+def _mime_multipart subtype:String extra:String boundary:String parts:Array[Array[u8]] -> Array[u8]
+  mut out: Array[u8] = []
+  hdr = "Content-Type: multipart/$subtype; boundary=\"$boundary\"$extra\r\n\r\n"
+  out.extend hdr.bytes
+  for p in parts
+    out.extend "--$boundary\r\n".bytes
+    out.extend p
+    if (p.length < 2) or ((p[p.length - 1] as i64) != 10)
+      out.extend "\r\n".bytes
+  out.extend "--$boundary--\r\n".bytes
+  out
+
+## Builds the full RFC 5322 + MIME message (plain + formatted text, attachments, invitation, S/MIME / OpenPGP).
+pub def build_message a:LiveAccount m:OutMsg -> Result[BuiltMsg, String]
+  sender_addr = match _extract_email a.email
+    Some(e) -> e
+    None -> return Err "Bad sender address: ${a.email}"
+  disp_name = if a.full_name.is_empty then a.name else a.full_name
+  from_hdr = if disp_name.is_empty then "<$sender_addr>" else "\"${disp_name.replace "\"" "\\\""}\" <$sender_addr>"
+  mut to_addrs = (_parse_addr_list m.to).map_err (fn (e) = "Check the TO addresses: $e")?
+  mut cc_addrs = (_parse_addr_list m.cc).map_err (fn (e) = "Check the CC addresses: $e")?
+  mut bcc_addrs = (_parse_addr_list m.bcc).map_err (fn (e) = "Check the BCC addresses: $e")?
+  mut rcpts: Array[String] = []
+  for item in to_addrs
+    rcpts.push item.1
+  for item in cc_addrs
+    rcpts.push item.1
+  for item in bcc_addrs
+    rcpts.push item.1
+  if rcpts.is_empty
+    if not m.draft
+      return Err "Add someone to send it to."
+    rcpts.push sender_addr
+
+  mut body_part = _mime_text_part "text/plain; charset=utf-8" m.body
+  mut content = body_part
+  mut alt_parts: Array[Array[u8]] = []
+  if not m.html.is_empty
+    alt_parts.push body_part
+    alt_parts.push (_mime_text_part "text/html; charset=utf-8" m.html)
+  if let Some(cal) = m.calendar
+    if alt_parts.is_empty
+      alt_parts.push body_part
+    alt_parts.push (_mime_text_part "text/calendar; method=${cal.0}; charset=UTF-8" cal.1)
+  if not alt_parts.is_empty
+    content = _mime_multipart "alternative" "" (_rand_boundary "alt") alt_parts
+
+  if not m.attachments.is_empty
+    mut mixed_parts: Array[Array[u8]] = [content]
+    for apath in m.attachments
+      bytes = (fs.read_bytes apath).map_err (fn (e) = "Could not read $apath: $e")?
+      fname = ((Path apath).file_name) ?? "file"
+      qname = fname.replace "\"" ""
+      ct = content_type_for apath
+      mixed_parts.push (_mime_bytes_part "$ct; name=\"$qname\"" "attachment; filename=\"$qname\"" bytes)
+    content = _mime_multipart "mixed" "" (_rand_boundary "mix") mixed_parts
+
+  if (m.smime and (m.sign or m.encrypt)) and (not m.draft)
+    mut to_sign = content.to_vec
+    if to_sign.length >= 2 and (to_sign[to_sign.length - 2] as i64) == 13 and (to_sign[to_sign.length - 1] as i64) == 10
+      to_sign = to_sign[0:(to_sign.length - 2)]
+    mut signed_entity = content
+    if m.sign
+      sig = (smime.sign_detached to_sign a.email)?
+      sig_part = _mime_bytes_part "application/pkcs7-signature; name=\"smime.p7s\"" "attachment; filename=\"smime.p7s\"" sig
+      signed_entity = _mime_multipart "signed" "; protocol=\"application/pkcs7-signature\"; micalg=\"sha-256\"" (_rand_boundary "smime") [content, sig_part]
+    content = signed_entity
+    if m.encrypt
+      mut to_enc: Array[String] = []
+      for lst in [m.to, m.cc, m.bcc]
+        to_enc.extend (pgp.addresses lst)
+      missing = smime.missing_certificates to_enc
+      if not missing.is_empty
+        return Err "No certificate to encrypt to ${missing.join ", "} (one comes with a signed message from them)"
+      der = (smime.encrypt_to content to_enc a.email)?
+      content = _mime_bytes_part "application/pkcs7-mime; smime-type=enveloped-data; name=\"smime.p7m\"" "attachment; filename=\"smime.p7m\"" der
+  elif (m.sign or m.encrypt) and (not m.draft)
+    mut to_sign = content.to_vec
+    if to_sign.length >= 2 and (to_sign[to_sign.length - 2] as i64) == 13 and (to_sign[to_sign.length - 1] as i64) == 10
+      to_sign = to_sign[0:(to_sign.length - 2)]
+    if m.encrypt
+      mut to_enc: Array[String] = []
+      for lst in [m.to, m.cc, m.bcc]
+        to_enc.extend (pgp.addresses lst)
+      missing = pgp.missing_keys to_enc
+      if not missing.is_empty
+        return Err "No key to encrypt to ${missing.join ", "}"
+      signer_opt = if m.sign then (Some a.email) else None
+      armored = (pgp.encrypt_to to_sign to_enc a.email signer_opt)?
+      p1 = "Content-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n".bytes
+      p2 = "Content-Type: application/octet-stream; name=\"encrypted.asc\"\r\nContent-Disposition: inline; filename=\"encrypted.asc\"\r\n\r\n$armored\r\n".bytes
+      content = _mime_multipart "encrypted" "; protocol=\"application/pgp-encrypted\"" (_rand_boundary "pgp") [p1, p2]
+    else
+      sig = (pgp.sign_detached to_sign a.email)?
+      sig_part = "Content-Type: application/pgp-signature; name=\"signature.asc\"\r\nContent-Disposition: attachment; filename=\"signature.asc\"\r\n\r\n$sig\r\n".bytes
+      content = _mime_multipart "signed" "; protocol=\"application/pgp-signature\"; micalg=\"pgp-sha256\"" (_rand_boundary "pgpsig") [content, sig_part]
+
+  mut hdrs = "From: $from_hdr\r\n"
+  if not to_addrs.is_empty
+    hdrs += "To: ${(to_addrs.map (fn (x:(String, String)) = x.0)).join ", "}\r\n"
+  if not cc_addrs.is_empty
+    hdrs += "Cc: ${(cc_addrs.map (fn (x:(String, String)) = x.0)).join ", "}\r\n"
+  hdrs += "Subject: ${_rfc2047_if_needed m.subject}\r\n"
+  hdrs += "Date: ${_rfc2822_now}\r\n"
+  msg_id = if m.message_id.is_empty
+    dom = (sender_addr.split "@").last ?? "almanac.local"
+    "<almanac.${os_monotonic_ms ()}@$dom>"
+  else
+    m.message_id
+  hdrs += "Message-ID: $msg_id\r\n"
+  if not m.in_reply_to.is_empty
+    hdrs += "In-Reply-To: ${m.in_reply_to}\r\n"
+    hdrs += "References: ${m.in_reply_to}\r\n"
+  hdrs += "MIME-Version: 1.0\r\n"
+
+  mut raw = hdrs.bytes
+  raw.extend content
+  Ok (BuiltMsg { raw: raw, from_addr: sender_addr, rcpts: rcpts })
+
+def _smtp_read_reply inout s:tls.Stream -> Result[(i64, String), String]
+  mut full = ""
+  mut code: i64 = 0
+  while true
+    line = (s.read_line_str)?
+    if line.is_empty
+      return Err "SMTP server closed the connection"
+    t = _trim_end_matches (_trim_end_matches line "\n") "\r"
+    if t.length >= 3
+      code = (t[0:3].parse[i64]) ?? 0
+    if not full.is_empty
+      full += "\n"
+    full += t
+    if t.length < 4 or t[3:4] == " "
+      break
+  Ok (code, full)
+
+def _smtp_cmd inout s:tls.Stream cmd:String expect_prefix:i64 -> Result[String, String]
+  (s.write_str "$cmd\r\n")?
+  rep = (_smtp_read_reply s)?
+  if (rep.0 / 100) != expect_prefix
+    return Err rep.1
+  Ok rep.1
+
+def _smtp_dot_stuff raw:Array[u8] -> Array[u8]
+  mut out: Array[u8] = []
+  mut at_line_start = true
+  for b in raw
+    v = b as i64
+    if at_line_start and v == 46
+      out.push (trunc_u8 46)
+    out.push b
+    at_line_start = v == 10
+  out
+
+def _smtp_send a:LiveAccount msg:BuiltMsg -> Result[(), String]
+  if lib.offline
+    return Err "offline (ALMANAC_OFFLINE)"
+  verify = not (is_local a.smtp_host)
+  port = a.smtp_port as i64
+  mut s = if a.smtp_port == (trunc_u16 465)
+    ts = (tls.Stream.connect_tls a.smtp_host port verify).map_err (fn (e) = "Sending failed: $e")?
+    _ = ts.set_read_timeout (Some 90000)
+    ts
+  else
+    ps = (tls.Stream.connect_plain a.smtp_host port).map_err (fn (e) = "Sending failed: $e")?
+    _ = ps.set_read_timeout (Some 90000)
+    ps
+  greet = _smtp_read_reply s
+  if let Err(e) = greet
+    s.close
+    return Err "Sending failed: $e"
+  if greet.unwrap.0 != 220
+    s.close
+    return Err "Sending failed: ${greet.unwrap.1}"
+  if let Err(e) = _smtp_cmd s "EHLO localhost" 2
+    s.close
+    return Err "Sending failed: $e"
+  if a.smtp_port != (trunc_u16 465)
+    if let Err(e) = _smtp_cmd s "STARTTLS" 2
+      s.close
+      return Err "Sending failed: $e"
+    if let Err(e) = s.upgrade_tls a.smtp_host verify
+      s.close
+      return Err "Sending failed: $e"
+    if let Err(e) = _smtp_cmd s "EHLO localhost" 2
+      s.close
+      return Err "Sending failed: $e"
+  if a.provider.is_empty
+    pass = match need_password a
+      Ok(p) -> p
+      Err(e) ->
+        s.close
+        return Err e
+    plain_b64 = encoding.base64_encode "\x00${a.username}\x00$pass"
+    if let Err(e) = _smtp_cmd s "AUTH PLAIN $plain_b64" 2
+      s.close
+      return Err "Sending failed: $e"
+  else
+    tok = match token a Resource.Mail
+      Ok(t) -> t
+      Err(e) ->
+        s.close
+        return Err e
+    xo_b64 = encoding.base64_encode "user=${a.email}\x01auth=Bearer $tok\x01\x01"
+    if let Err(e) = _smtp_cmd s "AUTH XOAUTH2 $xo_b64" 2
+      s.close
+      return Err "Sending failed: $e"
+  if let Err(e) = _smtp_cmd s "MAIL FROM:<${msg.from_addr}>" 2
+    s.close
+    return Err "Sending failed: $e"
+  for rcpt in msg.rcpts
+    if let Err(e) = _smtp_cmd s "RCPT TO:<$rcpt>" 2
+      s.close
+      return Err "Sending failed: $e"
+  if let Err(e) = _smtp_cmd s "DATA" 3
+    s.close
+    return Err "Sending failed: $e"
+  stuffed = _smtp_dot_stuff msg.raw
+  if let Err(e) = s.write_bytes stuffed
+    s.close
+    return Err "Sending failed: $e"
+  if let Err(e) = s.write_str "\r\n.\r\n"
+    s.close
+    return Err "Sending failed: $e"
+  rep = _smtp_read_reply s
+  if let Err(e) = rep
+    s.close
+    return Err "Sending failed: $e"
+  if (rep.unwrap.0 / 100) != 2
+    s.close
+    return Err "Sending failed: ${rep.unwrap.1}"
+  _ = _smtp_cmd s "QUIT" 2
+  s.close
+  Ok ()
+
+## Sends a message with SMTP and keeps a copy in the Sent folder.
+pub def send_msg a:LiveAccount m:OutMsg sent_path:Option[String] -> Result[(), String]
+  mut msg = (build_message a m)?
+  if a.is_ews
+    return ews.send a msg.formatted
+  (_smtp_send a msg)?
+  if let Some(path) = sent_path
+    if a.provider.is_empty and (not (a.smtp_host.contains "gmail")) and (not (a.smtp_host.contains "office365"))
+      if let Ok(sess_in) = imap_connect a
+        mut s = sess_in
+        _ = s.append_bytes path msg.formatted ["\\Seen"]
+        s.logout
+  Ok ()
+
+## Saves a draft on the server, replacing the earlier copy of the same Message-ID.
+pub def save_draft_msg a:LiveAccount drafts_path:String m_in:OutMsg -> Result[(), String]
+  if a.is_pop or a.is_ews
+    return Ok ()
+  mut m = m_in
+  m.draft = true
+  mut msg = (build_message a m)?
+  mut s = (imap_connect a)?
+  if not m.message_id.is_empty
+    _ = remove_by_message_id s drafts_path m.message_id
+  mut r = s.append_bytes drafts_path msg.formatted ["\\Draft", "\\Seen"]
+  s.logout
+  r
+
+## Removes a draft from the server once it's been sent (or thrown away).
+pub def delete_draft a:LiveAccount drafts_path:String message_id:String -> Result[(), String]
+  if a.is_pop or a.is_ews or message_id.is_empty
+    return Ok ()
+  mut s = (imap_connect a)?
+  mut r = remove_by_message_id s drafts_path message_id
+  s.logout
+  r
+
+## Moves messages (found by Message-ID) from one folder back to another.
+pub def move_back a:LiveAccount from_path:String message_ids:Array[String] to_path:String -> Result[i64, String]
+  if a.is_pop or a.is_ews
+    return Ok 0
+  mut s = (imap_connect a)?
+  if let Err(e) = s.select from_path
+    s.logout
+    return Err e
+  mut uids: Array[u32] = []
+  for id_raw in message_ids
+    id = id_raw.trim.replace "\"" ""
+    if id.is_empty
+      continue
+    match s.uid_search "HEADER Message-ID \"$id\""
+      Ok(us) -> uids.extend us
+      Err(e) ->
+        s.logout
+        return Err e
+  if not uids.is_empty
+    set = (uids.map (fn (u:u32) = "$u")).join ","
+    if let Err(e) = s.uid_mv set to_path
+      s.logout
+      return Err e
+  s.logout
+  Ok uids.length
+
+def remove_by_message_id inout s:ImapSession folder:String message_id:String -> Result[(), String]
+  (s.select folder)?
+  id = message_id.replace "\"" ""
+  uids = (s.uid_search "HEADER Message-ID \"$id\"")?
+  if uids.is_empty
+    return Ok ()
+  set = (uids.map (fn (u:u32) = "$u")).join ","
+  (s.uid_store set "+FLAGS (\\Deleted)")?
+  if (s.uid_expunge set).is_err
+    (s.expunge)?
+  Ok ()
+
+## A message's headers from the server (its list's unsubscribe details).
+pub def fetch_header a:LiveAccount folder_path:String uid:u32 -> Result[Array[u8], String]
+  mut s = (imap_connect a)?
+  if let Err(e) = s.examine folder_path
+    s.logout
+    return Err e
+  fetched = match s.uid_fetch "$uid" "BODY.PEEK[HEADER]"
+    Ok(fs_list) -> fs_list
+    Err(e) ->
+      s.logout
+      return Err e
+  s.logout
+  if let Some(x) = fetched.first
+    if let Some(b) = x.r_header.or_else (fn () = x.body)
+      return Ok b.to_vec
+  Err "The message is no longer on the server"
+
+## The whole original message from the server (for attachments).
+pub def fetch_full a:LiveAccount folder_path:String uid:u32 -> Result[Array[u8], String]
+  mut s = (imap_connect a)?
+  if let Err(e) = s.examine folder_path
+    s.logout
+    return Err e
+  fetched = match s.uid_fetch "$uid" "BODY.PEEK[]"
+    Ok(fs_list) -> fs_list
+    Err(e) ->
+      s.logout
+      return Err e
+  s.logout
+  if let Some(x) = fetched.first
+    if let Some(b) = x.body.or_else (fn () = x.r_header)
+      return Ok b.to_vec
+  Err "The message is no longer on the server"
+
+## Emails an invitation, update, cancellation or reply for an event.
+pub def send_invitation a:LiveAccount ev_in:Event method:String -> Result[(), String]
+  mut ev = ev_in
+  mut to = ""
+  mut verb = "Invitation"
+  if method == "REPLY"
+    mut filtered_atts: Array[Attendee] = []
+    for x in ev.attendees
+      if x.email.eq_ignore_ascii_case a.email
+        filtered_atts.push x
+    ev.attendees = filtered_atts
+    st = (ev.attendees.first.map (fn (x:Attendee) = x.status)) ?? ""
+    verb = match st
+      "ACCEPTED" -> "Accepted"
+      "DECLINED" -> "Declined"
+      _ -> "Tentative"
+    to = ev.organizer
+  elif method == "CANCEL"
+    to = (ev.attendees.map (fn (x:Attendee) = x.email)).join ", "
+    verb = "Canceled"
+  else
+    to = (ev.attendees.map (fn (x:Attendee) = x.email)).join ", "
+    verb = "Invitation"
+  if to.trim.is_empty
+    return Ok ()
+  f = match event_fields ev
+    Some(ef) -> ef
+    None -> return Err "Bad event time"
+  ics_txt = ics.imip method f
+  mut when = ""
+  if let Some(t) = parse_dt ev.start
+    when = "${t.and_utc.format "%A %e %B %Y %H:%M"}"
+  tz_note = if ev.tz.is_empty then "" else " (${ev.tz})"
+  loc_note = if ev.location.is_empty then "" else "Where: ${ev.location}\n"
+  body = "$verb: ${ev.title}\n$when$tz_note\n$loc_note"
+  mut m = OutMsg.default
+  m.to = to
+  m.subject = "$verb: ${ev.title} @ $when"
+  m.body = body
+  m.calendar = Some (method, ics_txt)
+  send_msg a m None
+
+def sync_calendars a:LiveAccount d:Dav inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+  cals = (d.calendars a.caldav_url)?
+  r_from = "${(datetime.Utc.now.sub_duration (datetime.Duration.days 400)).format "%Y%m%dT000000Z"}"
+  to = "${(datetime.Utc.now.add_duration (datetime.Duration.days 800)).format "%Y%m%dT000000Z"}"
+  palette = ["#2f7cf6", "#e8453c", "#34a853", "#f5a623", "#9b59d0", "#1abc9c"]
+  for item_c in cals.enumerate
+    i = item_c.0
+    c = item_c.1
+    progress "${a.name}: reading calendar ${c.name}…"
+    cal_id = "${a.source}:${c.url}"
+    col = if c.color.is_empty then palette[i % 6] else c.color
+    imp.calendars.push (Calendar { id: cal_id, name: c.name, color: col, visible: true, source: a.source, url: c.url, account: a.id })
+    for item in (d.events c.url r_from to)?
+      mut evs = data.events_from_resource item.data cal_id a.source
+      for e_orig in evs
+        mut e = e_orig
+        e.href = item.href
+        e.etag = item.etag
+        e.raw = item.data
+        imp.events.push e
+  Ok ()
+
+def sync_contacts a:LiveAccount d:Dav inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+  for book in (d.address_books a.carddav_url)?
+    progress "${a.name}: reading contacts ${book.name}…"
+    group_id = "${a.source}:${book.url}"
+    imp.groups.push (Group { id: group_id, name: "${book.name} (${a.name})", source: a.source, url: book.url })
+    for item in (d.cards book.url)?
+      mut c = data.contact_from_vcard (ics.parse_vcard item.data) [group_id] a.source
+      c.href = item.href
+      c.etag = item.etag
+      c.raw = item.data
+      imp.contacts.push c
+  Ok ()
+
+pub def check_now a:LiveAccount known:Dict[String, Array[u32]] marks:Dict[String, FolderMark] only:Array[String] progress:fn (String) -> () -> Result[Imported, String]
+  mut imp = Imported.default_val
+  imp.source = a.source
+  imp.server_truth = true
+  imp.failed = ["calendars", "contacts"]
+  if a.imap_host.is_empty or a.is_pop or a.is_ews
+    return Err "not an IMAP account"
+  if not ((quick_check a imp known marks progress None (Some only))?)
+    return Err "the server can't be checked quickly"
+  Ok imp
+
+pub def sync a:LiveAccount known:Dict[String, Array[u32]] marks:Dict[String, FolderMark] all:bool progress:fn (String) -> () fresh:Option[fn (Array[Message]) -> ()] -> (Imported, Array[String])
+  mut imp = Imported.default_val
+  imp.source = a.source
+  imp.server_truth = true
+  mut errors: Array[String] = []
+  started = os_monotonic_ms ()
+  if not a.imap_host.is_empty
+    if let Err(e) = sync_mail a imp known marks all progress fresh false
+      errors.push "Mail: $e"
+  mail_ms = (os_monotonic_ms ()) - started
+  if (a.provider == oauth.GOOGLE) or (a.provider == oauth.MICROSOFT)
+    match token a Resource.Data
+      Err(e) -> errors.push "Calendars: $e"
+      Ok(tok) ->
+        (cal, cards) = if a.provider == oauth.GOOGLE
+          (cloud.google_sync_calendars a tok imp progress, cloud.google_sync_contacts a tok imp progress)
+        else
+          (cloud.graph_sync_calendars a tok imp progress, cloud.graph_sync_contacts a tok imp progress)
+        if let Err(e) = cal
+          errors.push "Calendars: $e"
+        if let Err(e) = cards
+          errors.push "Contacts: $e"
+  elif (not a.caldav_url.is_empty) or (not a.carddav_url.is_empty)
+    match need_password a
+      Err(e) -> errors.push e
+      Ok(pass) ->
+        d = Dav.new a.username pass
+        if not a.caldav_url.is_empty
+          if let Err(e) = sync_calendars a d imp progress
+            errors.push "Calendars: $e"
+        if not a.carddav_url.is_empty
+          if let Err(e) = sync_contacts a d imp progress
+            errors.push "Contacts: $e"
+  eprint "ALMANAC-CHECK ${a.name}: full check ${(os_monotonic_ms ()) - started} ms (mail $mail_ms ms, calendars and contacts ${((os_monotonic_ms ()) - started) - mail_ms} ms)"
+  (imp, errors)
+
+## Checks the sign-in quickly (mail first, then calendars).
+pub def test a:LiveAccount -> Result[(), String]
+  if not a.provider.is_empty
+    return (token a Resource.Data).map (fn (_) = ())
+  if a.is_pop
+    return pop.test a
+  if a.is_ews
+    return ews.test a
+  if not a.imap_host.is_empty
+    mut s = (imap_connect a)?
+    s.logout
+    return Ok ()
+  pass = (need_password a)?
+  d = Dav.new a.username pass
+  if not a.caldav_url.is_empty
+    (d.calendars a.caldav_url).map (fn (_) = ())
+  else
+    (d.address_books a.carddav_url).map (fn (_) = ())
+
+pub def event_fields e:Event -> Option[ics.EventFields]
+  Some (ics.EventFields {
+    uid: e.uid,
+    title: e.title,
+    start: (parse_dt e.start)?,
+    r_end: (parse_dt e.r_end)?,
+    zone: if e.all_day then "" else e.tz,
+    all_day: e.all_day,
+    location: e.location,
+    notes: e.notes,
+    notes_html: e.notes_html,
+    rrule: e.rrule,
+    exdates: e.exdates,
+    alarms: e.alarms,
+    attendees: e.attendees,
+    organizer: e.organizer,
+    recurrence_id: parse_dt e.recurrence_id
+  })
+
+## The calendar text for a series plus its changed occurrences.
+pub def resource_text master:Event overrides:Array[Event] -> Option[String]
+  f = (event_fields master)?
+  o: Array[ics.EventFields] = overrides.filter_map event_fields
+  Some (if master.raw.is_empty then (ics.new_vcalendar f o) else (ics.update_vcalendar master.raw f o))
+
+pub def put_event a:LiveAccount cal_url:String e:Event overrides:Array[Event] -> Result[(String, String), String]
+  pass = (need_password a)?
+  d = Dav.new a.username pass
+  data_s = match resource_text e overrides
+    Some(s) -> s
+    None -> return Err "Bad event time"
+  href = if e.href.is_empty
+    "${_trim_end_matches cal_url "/"}/${((e.uid.replace "/" "-").replace "@" "-").replace " " "-"}.ics"
+  else
+    e.href
+  etag = (d.put href e.etag data_s "text/calendar; charset=utf-8")?
+  Ok (href, etag)
+
+pub def push_event a:LiveAccount cal:Calendar master:Event overrides:Array[Event] -> Result[(String, String, String), String]
+  if cal.url.starts_with "google:"
+    cid = cal.url[7:]
+    tok = (token a Resource.Data)?
+    (h, e) = (cloud.google_push_event tok cid master overrides)?
+    return Ok (h, e, "")
+  if cal.url.starts_with "graph:"
+    cid = cal.url[6:]
+    tok = (token a Resource.Data)?
+    (h, e) = (cloud.graph_push_event tok cid master overrides)?
+    return Ok (h, e, "")
+  raw = match resource_text master overrides
+    Some(s) -> s
+    None -> return Err "Bad event time"
+  (href, etag) = (put_event a cal.url master overrides)?
+  Ok (href, etag, raw)
+
+pub def delete_event_remote a:LiveAccount cal:Calendar e:Event -> Result[(), String]
+  if cal.url.starts_with "google:"
+    cid = cal.url[7:]
+    return cloud.google_delete_event ((token a Resource.Data)?) cid e.href
+  if cal.url.starts_with "graph:"
+    return cloud.graph_delete ((token a Resource.Data)?) "events/${e.href}"
+  delete_remote a e.href e.etag
+
+pub def push_contact a:LiveAccount book_url:String c:Contact -> Result[(String, String), String]
+  if book_url.starts_with "google:"
+    return cloud.google_push_contact ((token a Resource.Data)?) c
+  if book_url.starts_with "graph:"
+    return cloud.graph_push_contact ((token a Resource.Data)?) c
+  put_contact a book_url c
+
+pub def delete_contact_remote a:LiveAccount c:Contact -> Result[(), String]
+  match a.provider
+    "google" -> cloud.google_delete_contact ((token a Resource.Data)?) c.href
+    "microsoft" -> cloud.graph_delete ((token a Resource.Data)?) "contacts/${c.href}"
+    _ -> delete_remote a c.href c.etag
+
+pub def delete_remote a:LiveAccount href:String etag:String -> Result[(), String]
+  pass = (need_password a)?
+  (Dav.new a.username pass).delete href etag
+
+pub def put_contact a:LiveAccount book_url:String c:Contact -> Result[(String, String), String]
+  pass = (need_password a)?
+  d = Dav.new a.username pass
+  uid = if c.uid.is_empty then "${datetime.Utc.now.timestamp_millis}-${c.id}@craft-pim" else c.uid
+  vdata = ics.write_vcard c uid c.raw
+  href = if c.href.is_empty
+    "${_trim_end_matches book_url "/"}/${((uid.replace "/" "-").replace "@" "-").replace " " "-"}.vcf"
+  else
+    c.href
+  etag = (d.put href c.etag vdata "text/vcard; charset=utf-8")?
+  Ok (href, etag)
+
+pub def zone_note -> String
+  tz.system_zone
+
+## ── Tests ──────────────────────────────────────────────────────────────────────
+
+@test
+def test_apple_flag_colours_from_server_keywords -> ()
+  assert_eq (flag_color ["Flagged"]) (trunc_u8 0)
+  assert_eq (flag_color ["Flagged", "Custom(\"\$MailFlagBit0\")"]) (trunc_u8 1)
+  assert_eq (flag_color ["Flagged", "Custom(\"\$MailFlagBit2\")"]) (trunc_u8 4)
+  assert_eq (flag_color ["Flagged", "Custom(\"\$MailFlagBit1\")", "Custom(\"\$MailFlagBit2\")"]) (trunc_u8 6)
+  assert_eq (flag_color ["Seen"]) data_types.NO_COLOR
+
+test "apple_flag_colours_from_server_keywords"
+  test_apple_flag_colours_from_server_keywords
+
+@test
+def test_the_daily_download_adds_up_and_is_kept -> ()
+  fs.mkdir_p data_types.data_dir
+  before = downloaded_today "budget-test" (0 as u64)
+  assert_eq (downloaded_today "budget-test" (500 as u64)) (before + (500 as u64))
+  assert_eq (downloaded_today "other" (0 as u64)) (0 as u64)
+  DL_LOCK.raw_lock
+  DL_DAY = ""
+  DL_MAP = Dict {}
+  DL_LOCK.unlock
+  assert_eq (downloaded_today "budget-test" (0 as u64)) (before + (500 as u64))
+
+test "the_daily_download_adds_up_and_is_kept"
+  test_the_daily_download_adds_up_and_is_kept
+
+@test
+def test_recheck_starts_at_the_newest_few_thousand -> ()
+  assert_eq (recent_from []) None
+  assert_eq (recent_from [trunc_u32 9, trunc_u32 3, trunc_u32 5]) (Some (trunc_u32 3))
+  mut many: Array[u32] = []
+  mut i = (trunc_i64 RECENT_FLAGS) + 10
+  while i >= 1
+    many.push (trunc_u32 i)
+    i -= 1
+  assert_eq (recent_from many) (Some (trunc_u32 11))
+
+test "recheck_starts_at_the_newest_few_thousand"
+  test_recheck_starts_at_the_newest_few_thousand
+
+@test
+def test_recheck_is_due_at_first_then_hourly -> ()
+  assert (recheck_due "test-recheck")
+  recheck_done "test-recheck"
+  assert (not (recheck_due "test-recheck"))
+
+test "recheck_is_due_at_first_then_hourly"
+  test_recheck_is_due_at_first_then_hourly
+
+@test
+def test_round_trip -> ()
+  s = counted "Work: downloading messages" 40 1200
+  assert_eq s "Work: downloading messages (40 of 1200)…"
+  assert_eq (parse_counted s) (Some (40, 1200))
+  assert_eq (parse_counted "Work: reading Inbox…") None
+  assert_eq (parse_counted "Work (old): up to date") None
+
+test "round_trip"
+  test_round_trip
+
+@test
+def test_every_offered_provider_has_what_it_needs -> ()
+  list = providers_json
+  for p in list.as_array.unwrap
+    how = p["how"].as_str.unwrap
+    assert (["oauth", "ews", "bridge", "form", "none"].contains how)
+    if how == "oauth"
+      target_o = p["oauth"].as_str.unwrap
+      assert (oauth.PROVIDERS.any (fn (pr) = pr.0 == target_o))
+    if how == "form"
+      dom = p["domain"].as_str.unwrap
+      a = preset "someone@$dom"
+      assert_ne a.caldav_url "https://$dom/"
+  assert_eq (preset "me@proton.me").imap_port (trunc_u16 1143)
+  assert_eq (preset "me@mail.com").imap_host "imap.mail.com"
+  assert_eq (preset "me@yandex.ru").smtp_host "smtp.yandex.com"
+
+test "every_offered_provider_has_what_it_needs"
+  test_every_offered_provider_has_what_it_needs
+
+@test
+def test_drafts_keep_their_message_id_and_need_no_recipient -> ()
+  mut a = LiveAccount.default_val
+  a.name = "Me"
+  a.email = "me@example.com"
+  mut m = OutMsg.default_val
+  m.subject = "Half written"
+  m.body = "Hello"
+  m.message_id = "<d1.abc@almanac.local>"
+  m.draft = true
+  text = libc.bytes_to_string ((build_message a m).expect "draft without To builds").formatted
+  assert (text.contains "Message-ID: <d1.abc@almanac.local>")
+  assert (not (text.contains "\nTo:"))
+  m.draft = false
+  assert (build_message a m).is_err
+
+test "drafts_keep_their_message_id_and_need_no_recipient"
+  test_drafts_keep_their_message_id_and_need_no_recipient
+
+@test
+def test_folder_names -> ()
+  assert_eq (decode_mutf7 "Entw&APw-rfe") "Entwürfe"
+  assert_eq (decode_mutf7 "A&-B") "A&B"
+
+test "folder_names"
+  test_folder_names
+
+@test
+def test_changed_occurrence_round_trip -> ()
+  ics_txt = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nDTSTART;TZID=Europe/Berlin:20260105T090000\r\nDTEND;TZID=Europe/Berlin:20260105T093000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Sync\r\nBEGIN:VALARM\r\nTRIGGER:-PT10M\r\nACTION:DISPLAY\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Berlin:20260112T090000\r\nDTSTART;TZID=Europe/Berlin:20260112T110000\r\nDTEND;TZID=Europe/Berlin:20260112T113000\r\nSUMMARY:Sync (moved)\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  evs = data.events_from_resource ics_txt "c" "local"
+  assert_eq evs.length 2
+  master = (evs.find (fn (e:Event) = e.recurrence_id.is_empty)).unwrap
+  assert_eq master.alarms [10]
+  assert_eq master.exdates ["2026-01-12T09:00"]
+  ov = (evs.find (fn (e:Event) = not e.recurrence_id.is_empty)).unwrap
+  assert_eq ov.recurrence_id "2026-01-12T09:00"
+  text = (resource_text master [ov]).unwrap
+  assert (text.contains "RECURRENCE-ID;TZID=Europe/Berlin:20260112T090000")
+  assert (text.contains "TRIGGER:-PT10M")
+  assert_eq ((text.split "BEGIN:VEVENT").length - 1) 2
+
+test "changed_occurrence_round_trip"
+  test_changed_occurrence_round_trip
+
+@test
+def test_imap_session_mock_and_mailbox_list -> ()
+  mock_rx = (
+    "* OK IMAP4rev1 Service Ready\r\n" +
+    "* CAPABILITY IMAP4rev1 CONDSTORE LIST-STATUS IDLE\r\n" +
+    "a1 OK CAPABILITY completed\r\n" +
+    "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n" +
+    "* LIST (\\HasNoChildren \\Sent) \"/\" \"[Gmail]/Sent Mail\"\r\n" +
+    "* LIST (\\Noselect) \"/\" \"[Gmail]\"\r\n" +
+    "a2 OK LIST completed\r\n" +
+    "* 42 EXISTS\r\n" +
+    "* OK [UIDVALIDITY 777] ok\r\n" +
+    "* OK [UIDNEXT 99] ok\r\n" +
+    "* OK [HIGHESTMODSEQ 12345] ok\r\n" +
+    "a3 OK [READ-ONLY] EXAMINE completed\r\n"
+  ).bytes
+  mut sess = ImapSession.new (tls.Stream.from_mock mock_rx) (Place { server: "mock", held: false })
+  sess.read_greeting.unwrap
+  caps = sess.capabilities.unwrap
+  assert (caps.contains "CONDSTORE")
+  listed = (sess.list "" "*").unwrap
+  folders = mailbox_list listed
+  assert_eq folders.length 2
+  assert_eq folders[0].1 "Inbox"
+  assert_eq folders[1].2 "sent"
+  mb = (sess.examine "INBOX").unwrap
+  assert_eq mb.exists (trunc_u32 42)
+  assert_eq mb.uid_validity (Some (trunc_u32 777))
+  assert_eq mb.uid_next (Some (trunc_u32 99))
+  assert_eq mb.highest_mod_seq (Some (12345 as u64))
+
+test "imap_session_mock_and_mailbox_list"
+  test_imap_session_mock_and_mailbox_list
+
+@test
+def test_reaches_a_server_with_time_limits -> ()
+  if (env.get "ALMANAC_NET_TEST").is_none
+    return ()
+  assert (_imap_open_stream "imap.gmail.com" (trunc_u16 993)).is_ok
+  assert (_imap_open_stream "imap.gmail.com.invalid" (trunc_u16 993)).is_err
+
+test "reaches_a_server_with_time_limits"
+  test_reaches_a_server_with_time_limits

@@ -1,14 +1,100 @@
-## Ported from almanac/src/mime.rs via ben-port v2 (Rust -> BenLang).
-## Minimal e-mail (RFC 5322 / MIME) reading: headers, encoded words,
-## multipart bodies, base64 and quoted-printable, HTML cleaning, attachments, and calendar invites.
-import data
+## Auto-ported from mime.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
 import string
+import datetime
+import regex
+import encoding
+import libc
+import searchhl
 
-struct MimeHeader
-  key: String
-  val: String
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
 
-struct Parsed
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+def walk h:Array[(String, String)] body:Array[u8] depth:i64 name:String -> Option[(Array[u8], String)]
+  mut (mime, params) = content_type h
+  if (mime.starts_with "multipart/") and (depth < 8)
+    mut boundary = param params "boundary"
+    for p in split_parts body boundary
+      mut (ph, pb) = split_head_body p
+      if let Some(_ifb55) = walk (headers ph) pb (depth + 1) name
+        mut x = _ifb55
+        return Some x
+    return None
+  mut names = []
+  attachment_names h body 99 names
+  if names.any (fn (n) = n == name)
+    return Some (decode_part h body, mime)
+  None
+
+
+pub struct Parsed
   from_name: String
   from_email: String
   to: String
@@ -17,306 +103,382 @@ struct Parsed
   date: i64
   body: String
   attachments: Array[String]
+  ## Formatted body, cleaned of scripts (empty when only plain text was sent)
   html: String
+  ## A calendar invitation (text/calendar part)
   invite: String
   message_id: String
+  ## Message-IDs this one answers (In-Reply-To, then References), for conversations
   in_reply_to: String
   references: String
+  ## Where replies should go, when not to the sender
   reply_to: String
+  mozilla_status: Option[u32]
 
-struct SplitPair
-  head: String
-  body: String
-
-struct AddrPair
-  name: String
-  email: String
-
-struct ExtractedAttachment
-  found: bool
-  mime_type: String
-  content: String
-
-def parsed_default -> Parsed
-  Parsed {
-    from_name: "",
-    from_email: "",
-    to: "",
-    cc: "",
-    subject: "",
-    date: 0,
-    body: "",
-    attachments: [],
-    html: "",
-    invite: "",
-    message_id: "",
-    in_reply_to: "",
-    references: "",
-    reply_to: ""
-  }
-
-def split_head_body raw:String -> SplitPair
+def split_head_body raw:Array[u8] -> (Array[u8], Array[u8])
   n = raw.length
   mut i: i64 = 0
   while i < n
-    b = str_byte_at raw i
-    if b == 10
-      if i + 1 < n and (str_byte_at raw (i + 1)) == 10
-        return SplitPair { head: raw[0:i], body: raw[(i + 2):] }
-      if i + 2 < n and (str_byte_at raw (i + 1)) == 13 and (str_byte_at raw (i + 2)) == 10
-        return SplitPair { head: raw[0:i], body: raw[(i + 3):] }
+    if (raw[i] as i64) == 10
+      if i + 1 < n and (raw[i + 1] as i64) == 10
+        return (raw[:i], raw[(i + 2):])
+      if i + 2 < n and (raw[i + 1] as i64) == 13 and (raw[i + 2] as i64) == 10
+        return (raw[:i], raw[(i + 3):])
     i += 1
-  SplitPair { head: raw, body: "" }
+  (raw, [])
 
-def parse_headers head:String -> Array[MimeHeader]
-  mut out: Array[MimeHeader] = []
-  for raw_line in head.split "\n"
-    mut line = raw_line
-    if line.ends_with "\r"
-      line = line[0:(line.length - 1)]
-    if (line.starts_with " " or line.starts_with "\t") and (not out.is_empty)
-      last = out[out.length - 1]
-      out[out.length - 1] = MimeHeader { key: last.key, val: "${last.val} ${line.trim}" }
-    else
-      col = line.find ":" ?? -1
-      if col > 0
-        k = line[0:col].trim.to_lower
-        v = line[(col + 1):].trim
-        out.push (MimeHeader { key: k, val: v })
+def _char_u32_str cp:i64 -> Option[String]
+  if cp <= 0 or cp > 1114111 or (cp >= 55296 and cp <= 57343)
+    return None
+  if cp < 128
+    return Some (libc.bytes_to_string [(trunc_u8 cp)])
+  if cp < 2048
+    return Some (libc.bytes_to_string [(trunc_u8 (192 | (cp >> 6))), (trunc_u8 (128 | (cp & 63)))])
+  if cp < 65536
+    return Some (libc.bytes_to_string [(trunc_u8 (224 | (cp >> 12))), (trunc_u8 (128 | ((cp >> 6) & 63))), (trunc_u8 (128 | (cp & 63)))])
+  Some (libc.bytes_to_string [(trunc_u8 (240 | (cp >> 18))), (trunc_u8 (128 | ((cp >> 12) & 63))), (trunc_u8 (128 | ((cp >> 6) & 63))), (trunc_u8 (128 | (cp & 63)))])
+
+def headers head:Array[u8] -> Array[(String, String)]
+  mut text = libc.bytes_to_string head
+  mut out: Array[(String, String)] = []
+  for line in text.split "\n"
+    mut line = _ben_trim_end_matches line "\r"
+    if ((line.starts_with " ") or (line.starts_with "\t")) and (not out.is_empty)
+      idx = out.length - 1
+      prev = out[idx]
+      out[idx] = (prev.0, "${prev.1} ${line.trim}")
+    elif let Some(_ifb0) = line.find ":"
+      mut c = _ifb0
+      out.push (line[:c].trim.to_lower, line[c + 1:].trim)
   out
 
-def header_get hs:Array[MimeHeader] name:String -> String
-  target = name.to_lower
-  for h in hs
-    if h.key == target
-      return h.val
-  ""
+def get h:Array[(String, String)] name:String -> String
+  ((h.find (fn (_cp0:(String, String)) = _cp0.0 == name)).map (fn (_cp0:(String, String)) = _cp0.1)) ?? ""
 
-def _hex_val b:i64 -> i64
-  if b >= 48 and b <= 57
-    return b - 48
-  if b >= 65 and b <= 70
-    return b - 55
-  if b >= 97 and b <= 102
-    return b - 87
-  return -1
+pub def decode_charset bytes:Array[u8] charset:String -> String
+  mut cs = charset.trim.to_lower
+  if cs.is_empty or cs == "utf-8" or cs == "utf8" or cs == "us-ascii" or cs == "ascii"
+    return libc.bytes_to_string bytes
+  if cs == "iso-8859-1" or cs == "latin1" or cs == "latin-1" or cs == "windows-1252" or cs == "cp1252"
+    mut out = ""
+    for b_u8 in bytes
+      b = b_u8 as i64
+      if b < 128
+        out += str_from_byte b
+      else
+        out += (_char_u32_str b) ?? "?"
+    return out
+  libc.bytes_to_string bytes
 
-def qp_decode input:String is_header:bool -> String
-  n = input.length
-  mut out = ""
-  mut i: i64 = 0
-  while i < n
-    c = str_byte_at input i
+def qp_decode input:Array[u8] r_header:bool -> Array[u8]
+  mut out: Array[u8] = []
+  mut i = 0
+  while i < input.length
+    mut c = input[i]
     if c == 61
-      ## '='
-      if i + 1 < n and (str_byte_at input (i + 1)) == 10
+      if (input.get (i + 1)) == (Some 10)
         i += 2
         continue
-      if i + 2 < n and (str_byte_at input (i + 1)) == 13 and (str_byte_at input (i + 2)) == 10
+      if ((input.get (i + 1)) == (Some 13)) and ((input.get (i + 2)) == (Some 10))
         i += 3
         continue
-      if i + 2 < n
-        hi = _hex_val (str_byte_at input (i + 1))
-        lo = _hex_val (str_byte_at input (i + 2))
-        if hi >= 0 and lo >= 0
-          out += str_from_byte ((hi << 4) | lo)
+      if (i + 2) < input.length
+        mut hex = (Ok input[i + 1:i + 3]) ?? ""
+        if let Ok(_ifb2) = _ben_from_str_radix_u8 hex (16 as i64)
+          mut b = _ifb2
+          out.push b
           i += 3
           continue
-      out += "="
-    elif is_header and c == 95
-      ## '_' -> ' ' in Q-encoded header words
-      out += " "
+      out.push c
+    elif r_header and (c == 95)
+      out.push 32
     else
-      out += str_from_byte c
+      out.push c
     i += 1
   out
 
-def _b64_val b:i64 -> i64
-  if b >= 65 and b <= 90
-    return b - 65
-  if b >= 97 and b <= 122
-    return b - 71
-  if b >= 48 and b <= 57
-    return b + 4
-  if b == 43
-    return 62
-  if b == 47
-    return 63
-  return -1
+def _bytes_to_str bs:Array[u8] -> String
+  mut out = ""
+  for b in bs
+    out += str_from_byte (b as i64)
+  out
 
-def b64_decode input:String -> String
-  mut vals: Array[i64] = []
+def _str_to_bytes s:String -> Array[u8]
+  mut out: Array[u8] = []
   mut i: i64 = 0
-  while i < input.length
-    v = _b64_val (str_byte_at input i)
+  while i < s.length
+    out.push (trunc_u8 (str_byte_at s i))
+    i += 1
+  out
+
+const B64_ALPHA: String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+pub def b64_encode_bytes data:Array[u8] -> String
+  mut out = ""
+  mut i: i64 = 0
+  n = data.length
+  while i < n
+    b0 = data[i] as i64
+    b1 = if i + 1 < n then (data[i + 1] as i64) else 0
+    b2 = if i + 2 < n then (data[i + 2] as i64) else 0
+    triple = (b0 << 16) | (b1 << 8) | b2
+    c0 = (triple >> 18) & 63
+    c1 = (triple >> 12) & 63
+    c2 = (triple >> 6) & 63
+    c3 = triple & 63
+    out += B64_ALPHA[c0:(c0 + 1)]
+    out += B64_ALPHA[c1:(c1 + 1)]
+    out += if i + 1 < n then B64_ALPHA[c2:(c2 + 1)] else "="
+    out += if i + 2 < n then B64_ALPHA[c3:(c3 + 1)] else "="
+    i += 3
+  out
+
+def _b64_val c:i64 -> i64
+  if c >= 65 and c <= 90
+    return c - 65
+  if c >= 97 and c <= 122
+    return (c - 97) + 26
+  if c >= 48 and c <= 57
+    return (c - 48) + 52
+  if c == 43
+    return 62
+  if c == 47
+    return 63
+  -1
+
+pub def b64_decode input:Array[u8] -> Array[u8]
+  mut vals: Array[i64] = []
+  for b in input
+    c = b as i64
+    if c == 61
+      break
+    v = _b64_val c
     if v >= 0
       vals.push v
-    i += 1
-  mut out = ""
-  mut j: i64 = 0
-  while j + 1 < vals.length
-    a = vals[j]
-    b = vals[j + 1]
-    out += str_from_byte (((a << 2) | (b >> 4)) & 255)
-    if j + 2 < vals.length
-      c = vals[j + 2]
-      out += str_from_byte ((((b & 15) << 4) | (c >> 2)) & 255)
-      if j + 3 < vals.length
-        d = vals[j + 3]
-        out += str_from_byte ((((c & 3) << 6) | d) & 255)
-    j += 4
+  mut out: Array[u8] = []
+  mut i: i64 = 0
+  while i + 1 < vals.length
+    v0 = vals[i]
+    v1 = vals[i + 1]
+    out.push (trunc_u8 (((v0 << 2) | (v1 >> 4)) & 255))
+    if i + 2 < vals.length
+      v2 = vals[i + 2]
+      out.push (trunc_u8 ((((v1 & 15) << 4) | (v2 >> 2)) & 255))
+      if i + 3 < vals.length
+        v3 = vals[i + 3]
+        out.push (trunc_u8 ((((v2 & 3) << 6) | v3) & 255))
+    i += 4
   out
 
-## Decodes =?charset?B?...?= and =?charset?Q?...?= RFC 2047 encoded words.
-def decode_words s:String -> String
+## Decodes =?charset?B?...?= and =?charset?Q?...?= words.
+pub def decode_words s:String -> String
   mut out = ""
   mut rest = s
   mut last_was_word = false
-  while true
-    start = rest.find "=?" ?? -1
-    if start < 0
-      break
-    before = rest[0:start]
-    after = rest[(start + 2):]
-    q1 = after.find "?" ?? -1
-    if q1 > 0 and q1 + 2 < after.length
-      enc_ch = after[(q1 + 1):(q1 + 2)].to_upper
-      q2_ok = (str_byte_at after (q1 + 2)) == 63
-      if q2_ok and (enc_ch == "B" or enc_ch == "Q")
-        payload_rest = after[(q1 + 3):]
-        r_end = payload_rest.find "?=" ?? -1
-        if r_end >= 0
-          text = payload_rest[0:r_end]
+  while let Some(start) = rest.find "=?"
+    mut before = rest[:start]
+    mut after = rest[start + 2:]
+    if let Some(q1) = after.find "?"
+      after1 = after[(q1 + 1):]
+      if let Some(q2) = after1.find "?"
+        cs = after[:q1]
+        enc = after1[:q2]
+        tail = after1[(q2 + 1):]
+        if let Some(r_end) = tail.find "?="
+          text = tail[:r_end]
           if not (last_was_word and before.trim.is_empty)
             out += before
-          if enc_ch == "B"
-            out += b64_decode text
-          else
-            out += qp_decode text true
-          rest = payload_rest[(r_end + 2):]
+          mut bytes = if (enc.eq_ignore_ascii_case "B") == true then (b64_decode text.bytes) else (qp_decode text.bytes true)
+          mut cs_clean = (cs.split "*")[0]
+          out += decode_charset bytes cs_clean
+          rest = tail[r_end + 2:]
           last_was_word = true
           continue
-    out += rest[0:(start + 2)]
-    rest = rest[(start + 2):]
+    out += rest[:start + 2]
+    rest = rest[start + 2:]
     last_was_word = false
   out += rest
   out
 
-def _strip_quotes s:String -> String
-  mut r = s.trim
-  if r.length >= 2 and r.starts_with "\"" and r.ends_with "\""
-    r = r[1:(r.length - 1)]
-  r.trim
+## "Name <a@b>" → (Name, a@b)
+pub def split_address s:String -> (String, String)
+  mut s = s.trim
+  _rfi4 = str_rfind s "<"
+  _rfi5 = str_rfind s ">"
+  _ifl6 = (if _rfi4 >= 0 then Some _rfi4 else None, if _rfi5 >= 0 then Some _rfi5 else None)
+  if ((_ifl6.0.is_some) and (_ifl6.1.is_some))
+    mut lt = (_ifl6.0.unwrap)
+    mut gt = (_ifl6.1.unwrap)
+    if lt < gt
+      mut name = (_ben_trim_end_matches (_ben_trim_start_matches s[:lt].trim "\"") "\"").trim
+      return (name, s[lt + 1:gt].trim)
+  mut cleaned = _ben_trim_end_matches (_ben_trim_start_matches s "<") ">"
+  cleaned = _ben_trim_end_matches (_ben_trim_start_matches cleaned ">") "<"
+  ("", cleaned)
 
-## "Name <a@b>" -> AddrPair { name: "Name", email: "a@b" }
-def split_address s:String -> AddrPair
-  t = s.trim
-  lt = t.find "<" ?? -1
-  gt = t.find ">" ?? -1
-  if lt >= 0 and gt > lt
-    nm = _strip_quotes t[0:lt]
-    em = t[(lt + 1):gt].trim
-    return AddrPair { name: nm, email: em }
-  mut clean = t
-  if clean.starts_with "<"
-    clean = clean[1:]
-  if clean.ends_with ">"
-    clean = clean[0:(clean.length - 1)]
-  AddrPair { name: "", email: clean.trim }
-
-def _content_type_mime hs:Array[MimeHeader] -> String
-  ct = header_get hs "content-type"
-  if ct.trim.is_empty
-    return "text/plain"
-  parts = ct.split ";"
-  m = parts[0].trim.to_lower
-  if m.is_empty
-    return "text/plain"
-  m
-
-def _content_type_param ct_val:String key:String -> String
-  want = key.to_lower
-  parts = ct_val.split ";"
+def content_type h:Array[(String, String)] -> (String, Array[(String, String)])
+  mut ct = get h "content-type"
+  mut parts = ct.split ";"
+  mut mime = if parts.length > 0 and (not parts[0].trim.is_empty) then parts[0].trim.to_lower else "text/plain"
+  mut params: Array[(String, String)] = []
   mut i: i64 = 1
   while i < parts.length
-    p = parts[i].trim
-    eq = p.find "=" ?? -1
-    if eq > 0
-      k = p[0:eq].trim.to_lower
-      if k == want or k == "${want}*"
-        mut v = _strip_quotes p[(eq + 1):]
-        qq = v.find "''" ?? -1
-        if qq >= 0
-          v = v[(qq + 2):]
-        v = string.replace v "%20" " "
-        return decode_words v
+    p = parts[i]
+    if let Some(eq) = p.find "="
+      k = p[:eq].trim.to_lower
+      v = _ben_trim_end_matches (_ben_trim_start_matches p[(eq + 1):].trim "\"") "\""
+      params.push (k, v)
     i += 1
-  ""
+  (mime, params)
 
-def looks_like_html s:String -> bool
-  t = s.trim
-  mut lim = t.length
-  if lim > 200
-    lim = 200
-  low = t[0:lim].to_lower
-  low.starts_with "<!doctype html" or low.starts_with "<html" or (low.starts_with "<" and low.contains "<body")
+def param p:Array[(String, String)] k:String -> String
+  ((p.find (fn (_cp0) = _cp0.0 == k)).map (fn (_cp0) = _cp0.1)) ?? ""
 
-def html_to_text html:String -> String
+## Text that's really a web page (some emails put their HTML, or an empty
+## HTML page, where the plain text belongs).
+pub def looks_like_html s:String -> bool
+  mut t = s.trim_start
+  mut start: String = (first_chars t 200).to_lower
+  ((start.starts_with "<!doctype html") or (start.starts_with "<html")) or ((start.starts_with "<") and (start.contains "<body"))
+
+## `&#128205;` / `&#x1F4CD;` → the character (📍); anything else left as it is.
+pub def decode_numeric s:String -> String
   mut out = ""
-  lower = html.to_lower
-  n = html.length
-  mut i: i64 = 0
-  while i < n
-    b = str_byte_at html i
-    if b == 60
-      ## '<'
-      rest = lower[i:]
-      if rest.starts_with "<!--"
-        ce = rest.find "-->" ?? -1
-        if ce >= 0
-          i += ce + 3
-        else
-          i = n
-        continue
-      mut skipped = false
-      for sk in ["<style", "<script", "<head"]
-        if rest.starts_with sk
-          cl = "</${sk[1:]}>"
-          ce = rest.find cl ?? -1
-          if ce >= 0
-            i += ce + cl.length
-          else
-            i = n
-          skipped = true
-          break
-      if skipped
-        continue
-      te = rest.find ">" ?? -1
-      if te < 0
-        break
-      tag = rest[0:(te + 1)]
-      if tag.starts_with "<br" or tag.starts_with "<p" or tag.starts_with "</p" or tag.starts_with "<div" or tag.starts_with "</div" or tag.starts_with "<tr" or tag.starts_with "<li" or tag.starts_with "</h"
-        out += "\n"
-      i += te + 1
+  mut rest = s
+  while let Some(i) = rest.find "&#"
+    out += rest[:i]
+    mut after = rest[i + 2:]
+    mut r_end_opt = (after.find ";").filter (fn (e:i64) = (e > 0) and (e <= 8))
+    if r_end_opt.is_none
+      out += "&#"
+      rest = after
+      continue
+    mut e = r_end_opt.unwrap
+    mut n = after[:e]
+    mut ch: Option[String] = if (n.starts_with "x") or (n.starts_with "X")
+      match _ben_from_str_radix_i64 n[1:] 16
+        Ok(v) -> _char_u32_str v
+        Err(_) -> None
     else
-      next_lt = html[i:].find "<" ?? -1
-      if next_lt < 0
-        out += html[i:]
-        i = n
-      else
-        out += html[i:(i + next_lt)]
-        i += next_lt
-  out = string.replace out "&nbsp;" " "
-  out = string.replace out "&amp;" "&"
-  out = string.replace out "&lt;" "<"
-  out = string.replace out "&gt;" ">"
-  out = string.replace out "&quot;" "\""
-  out = string.replace out "&#39;" "'"
-  out = string.replace out "&rsquo;" "'"
+      match n.parse[i64]
+        Some(v) -> _char_u32_str v
+        None -> None
+    match ch
+      Some(c) ->
+        out += c
+        rest = after[(e + 1):]
+      None ->
+        out += "&#"
+        rest = after
+  out += rest
+  out
+
+## Where an element that isn't shown (display: none, hidden, no size, see
+## through) ends, when the tag at `at` opens one (`lower`: the HTML in lower case).
+def hidden_element_end lower:String at:i64 -> Option[i64]
+  mut tag_end = ((lower[at:].find ">").map (fn (e:i64) = (at + e) + 1))?
+  mut tag = lower[at:tag_end]
+  if (tag.starts_with "</") or (tag.starts_with "<!")
+    return None
+  mut squeezed = ((tag.replace " " "").replace "\t" "").replace "\n" ""
+  mut has_hidden_attr = false
+  mut ti: i64 = 0
+  mut cur_tok = ""
+  while ti <= tag.length
+    tb = if ti < tag.length then str_byte_at tag ti else 32
+    is_sep = tb == 32 or tb == 9 or tb == 10 or tb == 13 or tb == 62 or tb == 47
+    if is_sep
+      if (cur_tok == "hidden") or (cur_tok.starts_with "hidden=")
+        has_hidden_attr = true
+        break
+      cur_tok = ""
+    else
+      cur_tok += tag[ti:(ti + 1)]
+    ti += 1
+  mut hidden = (squeezed.contains "display:none") or (squeezed.contains "visibility:hidden") or has_hidden_attr
+  if not hidden
+    return None
+  mut name = ""
+  mut ni: i64 = 1
+  while ni < tag.length
+    b = str_byte_at tag ni
+    if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+      name += tag[ni:(ni + 1)]
+      ni += 1
+    else
+      break
+  if (name.is_empty or (tag.ends_with "/>")) or (["img", "br", "hr", "input", "meta", "link"].contains name)
+    return Some tag_end
+  mut (open, close) = ("<$name", "</$name")
+  mut depth = 1
+  mut j = tag_end
+  while depth > 0
+    mut next_open = (lower[j:].find open).map (fn (e) = j + e)
+    mut next_close = ((lower[j:].find close).map (fn (e) = j + e))?
+    mut _mf22 = false
+    if not _mf22
+      if (next_open.is_some)
+        mut o = (next_open.unwrap)
+        mut _sc26 = (o < next_close)
+        if _sc26
+          _tmp24 = fn (c:String)
+            _asc23 = c
+            not ((((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 48) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 57)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 65) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 90)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 97) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 122)))
+          _call25 = lower[o + open.length:].starts_with fn (c:String)
+            _asc23 = c
+            not ((((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 48) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 57)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 65) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 90)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 97) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 122)))
+          _sc26 = _call25
+        if (_sc26)
+          _mf22 = true
+          depth += 1
+          j = o + open.length
+    if not _mf22
+      _mf22 = true
+      depth -= 1
+      j = next_close + close.length
+  Some (((lower[j:].find ">").map (fn (e) = (j + e) + 1)) ?? lower.length)
+
+pub def html_to_text html:String -> String
+  html_text html true
+
+## The text of HTML (`shown_only`: without comments and hidden parts; false:
+## as it was taken before, to tell which stored texts came from their HTML).
+pub def html_text html:String shown_only:bool -> String
+  mut out = ""
+  mut lower = html.to_lower
+  mut i = 0
+  mut bytes = html.bytes
+  while i < bytes.length
+    if bytes[i] == 60
+      mut rest = lower[i:]
+      if shown_only and (rest.starts_with "<!--")
+        i += ((rest.find "-->").map (fn (e) = e + 3)) ?? rest.length
+        continue
+      if let Some(_ifb32) = (if (shown_only) == true then Some (hidden_element_end lower i) else None).flatten
+        mut r_end = _ifb32
+        i = r_end
+        continue
+      for skip in ["<style", "<script", "<head"]
+        if rest.starts_with skip
+          mut close = "</${skip[1:]}"
+          if let Some(_ifb33) = rest.find close
+            mut e = _ifb33
+            i += e
+      mut tag_end = ((lower[i:].find ">").map (fn (e) = (i + e) + 1)) ?? bytes.length
+      mut tag = lower[i:tag_end]
+      if (((((((tag.starts_with "<br") or (tag.starts_with "<p")) or (tag.starts_with "</p")) or (tag.starts_with "<div")) or (tag.starts_with "</div")) or (tag.starts_with "<tr")) or (tag.starts_with "<li")) or (tag.starts_with "</h")
+        out += "\n"
+      i = tag_end
+    else
+      mut next = ((html[i:].find "<").map (fn (e) = i + e)) ?? bytes.length
+      out += html[i:next]
+      i = next
+  mut out = (((((((out.replace "&nbsp;" " ").replace "&amp;" "&").replace "&lt;" "<").replace "&gt;" ">").replace "&quot;" "\"").replace "&#39;" "'").replace "&rsquo;" "'").replace "&zwnj;" ""
+  mut out = decode_numeric out
   mut cleaned = ""
-  mut blank: i64 = 0
-  for line in out.lines
-    l = line.trim
+  mut blank = 0
+  for line in str_lines out
+    mut l = line.trim
     if l.is_empty
       blank += 1
       if blank > 1
@@ -327,237 +489,561 @@ def html_to_text html:String -> String
     cleaned += "\n"
   cleaned.trim
 
-def _strip_tag_block html:String tag:String -> String
-  mut s = html
-  open_t = "<$tag"
-  close_t = "</$tag>"
-  mut guard: i64 = 0
-  while guard < 64
-    guard += 1
-    low = s.to_lower
-    a = low.find open_t ?? -1
-    if a < 0
-      break
-    rest = low[a:]
-    cl = rest.find close_t ?? -1
-    mut b = s.length
-    if cl >= 0
-      b = a + cl + close_t.length
-    else
-      gt = rest.find ">" ?? -1
-      if gt >= 0
-        b = a + gt + 1
-    s = "${s[0:a]}${s[b:]}"
-  s
+def _find_bytes hay:Array[u8] needle:Array[u8] start:i64 -> Option[i64]
+  if needle.is_empty or start + needle.length > hay.length
+    return None
+  mut i = start
+  n = hay.length - needle.length
+  while i <= n
+    mut ok = true
+    mut j: i64 = 0
+    while j < needle.length
+      if hay[i + j] != needle[j]
+        ok = false
+        break
+      j += 1
+    if ok
+      return Some i
+    i += 1
+  None
 
-## Makes HTML safe to show: strips scripts/iframes/forms/embeds and turns remote image src into data-remote-src.
-def clean_html html:String -> String
-  mut s = html
-  for tag in ["script", "iframe", "object", "embed", "form", "link", "base", "meta", "title", "frameset", "frame", "applet"]
-    s = _strip_tag_block s tag
-  s = string.replace s " src=\"http" " data-remote-src=\"http"
-  s = string.replace s " src='http" " data-remote-src='http"
-  s = string.replace s " SRC=\"http" " data-remote-src=\"http"
-  s = string.replace s " SRC='http" " data-remote-src='http"
-  s = string.replace s " src=\"//" " data-remote-src=\"//"
-  s = string.replace s " background=\"http" " data-remote-background=\"http"
-  s
-
-def split_parts body:String boundary:String -> Array[String]
-  delim = "--$boundary"
-  mut parts: Array[String] = []
+def split_parts text:Array[u8] boundary:String -> Array[Array[u8]]
+  delim = "--$boundary".bytes
+  mut parts: Array[Array[u8]] = []
   mut pos: i64 = 0
-  while pos < body.length
-    rel = body[pos:].find delim ?? -1
-    if rel < 0
+  while true
+    mut s_opt = _find_bytes text delim pos
+    if s_opt.is_none
       break
-    s = pos + rel
-    after = s + delim.length
-    if after + 2 <= body.length and body[after:(after + 2)] == "--"
+    mut s = s_opt.unwrap
+    mut after = s + delim.length
+    if after + 1 < text.length and (text[after] as i64) == 45 and (text[after + 1] as i64) == 45
       break
-    nl = body[after:].find "\n" ?? -1
-    if nl < 0
-      break
-    content_start = after + nl + 1
-    next_rel = body[content_start:].find delim ?? -1
-    if next_rel < 0
-      parts.push body[content_start:]
-      break
-    r_end = content_start + next_rel
-    parts.push body[content_start:r_end]
+    mut cs = text.length
+    mut k = after
+    while k < text.length
+      if (text[k] as i64) == 10
+        cs = k + 1
+        break
+      k += 1
+    mut r_end = (_find_bytes text delim cs) ?? text.length
+    parts.push text[cs:r_end]
     pos = r_end
+    if r_end >= text.length
+      break
   parts
 
-def decode_part hs:Array[MimeHeader] body:String -> String
-  cte = (header_get hs "content-transfer-encoding").to_lower
-  if cte.contains "base64"
-    return b64_decode body
-  if cte.contains "quoted-printable"
-    return qp_decode body false
-  body
+## A file name from a header parameter (filename=, name=, or the encoded filename*=).
+def file_param s:String key:String -> Option[String]
+  for p in s.split ";"
+    if let Some(eq) = p.find "="
+      mut k = p[:eq].trim.to_lower
+      mut v = p[(eq + 1):]
+      if (k == key) or (k == "$key*")
+        v = _ben_trim_end_matches (_ben_trim_start_matches v.trim "\"") "\""
+        if let Some(qt) = v.rfind "''"
+          v = v[(qt + 2):]
+        return Some (decode_words (v.replace "%20" " "))
+  None
 
-def _collect_attachments hs:Array[MimeHeader] body:String depth:i64 inout out:Array[String] -> ()
-  mt = _content_type_mime hs
-  if mt.starts_with "multipart/" and depth < 8
-    b = _content_type_param (header_get hs "content-type") "boundary"
-    if b.is_empty
+## Pictures inside the message itself (logos, signatures) by Content-ID:
+## (id, type, bytes, file name). Only reasonably small ones.
+def inline_images h:Array[(String, String)] body:Array[u8] depth:i64 inout out:Array[(String, String, Array[u8], String)] -> ()
+  mut (mime, params) = content_type h
+  if (mime.starts_with "multipart/") and (depth < 8)
+    mut boundary = param params "boundary"
+    if boundary.is_empty
       return ()
-    for p in split_parts body b
-      sp = split_head_body p
-      _collect_attachments (parse_headers sp.head) sp.body (depth + 1) out
+    for part in split_parts body boundary
+      mut (ph, pb) = split_head_body part
+      inline_images (headers ph) pb (depth + 1) out
     return ()
-  disp = header_get hs "content-disposition"
-  mut fname = _content_type_param disp "filename"
-  if fname.is_empty
-    fname = _content_type_param (header_get hs "content-type") "name"
-  is_att = disp.to_lower.starts_with "attachment" or ((not fname.is_empty) and (not (mt.starts_with "text/")))
-  if is_att
-    if fname.is_empty
-      fname = "Attachment"
-    out.push fname
-  ()
+  mut cid = _ben_trim_end_matches (_ben_trim_start_matches (get h "content-id").trim "<") ">"
+  if (mime.starts_with "image/") and (not cid.is_empty)
+    mut bytes = decode_part h body
+    if bytes.length <= 3000000
+      mut n_opt = file_param (get h "content-disposition") "filename"
+      mut name = if let Some(n0) = n_opt
+        n0
+      else
+        (file_param (get h "content-type") "name") ?? ""
+      out.push (cid, mime, bytes, name)
 
-def _find_part_by_mime hs:Array[MimeHeader] body:String depth:i64 want:String -> String
-  mt = _content_type_mime hs
-  if mt.starts_with "multipart/" and depth < 8
-    b = _content_type_param (header_get hs "content-type") "boundary"
-    if b.is_empty
-      return ""
-    for p in split_parts body b
-      sp = split_head_body p
-      found = _find_part_by_mime (parse_headers sp.head) sp.body (depth + 1) want
-      if not found.is_empty
-        return found
-    return ""
-  is_ics = want == "text/calendar" and ((header_get hs "content-type").to_lower.contains ".ics" or mt == "application/ics")
-  if mt == want or is_ics
-    if want == "text/html" and (header_get hs "content-disposition").to_lower.starts_with "attachment"
-      return ""
-    return decode_part hs body
-  ""
+## Puts the message's own pictures in place of their "cid:" references.
+def embed_inline_images html:String images:Array[(String, String, Array[u8], String)] -> String
+  mut s = html
+  for _for41 in images
+    mut cid = _for41.0
+    mut mime = _for41.1
+    mut bytes = _for41.2
+    mut data = "data:$mime;base64,${b64_encode_bytes bytes}"
+    for quote in ["\"", "'"]
+      s = s.replace "${quote}cid:$cid$quote" "$quote$data$quote"
+  s
 
-def _extract_att_walk hs:Array[MimeHeader] body:String depth:i64 want_name:String -> ExtractedAttachment
-  mt = _content_type_mime hs
-  if mt.starts_with "multipart/" and depth < 8
-    b = _content_type_param (header_get hs "content-type") "boundary"
-    if b.is_empty
-      return ExtractedAttachment { found: false, mime_type: "", content: "" }
-    for p in split_parts body b
-      sp = split_head_body p
-      res = _extract_att_walk (parse_headers sp.head) sp.body (depth + 1) want_name
-      if res.found
-        return res
-    return ExtractedAttachment { found: false, mime_type: "", content: "" }
-  mut names: Array[String] = []
-  _collect_attachments hs body 99 names
-  for n in names
-    if n == want_name
-      return ExtractedAttachment { found: true, mime_type: mt, content: decode_part hs body }
-  ExtractedAttachment { found: false, mime_type: "", content: "" }
+## File names of attached files anywhere in the message.
+def attachment_names h:Array[(String, String)] body:Array[u8] depth:i64 inout out:Array[String] -> ()
+  mut (mime, params) = content_type h
+  if (mime.starts_with "multipart/") and (depth < 8)
+    mut boundary = param params "boundary"
+    if boundary.is_empty
+      return ()
+    for p in split_parts body boundary
+      mut (ph, pb) = split_head_body p
+      attachment_names (headers ph) pb (depth + 1) out
+    return ()
+  mut disp = get h "content-disposition"
+  mut name = file_param disp "filename"
+  if name.is_none
+    name = file_param (get h "content-type") "name"
+  mut is_attachment = (disp.to_lower.starts_with "attachment") or (name.is_some and (not (mime.starts_with "text/")))
+  if is_attachment
+    out.push (name ?? "Attachment")
 
-def extract_attachment raw:String name:String -> ExtractedAttachment
-  sp = split_head_body raw
-  _extract_att_walk (parse_headers sp.head) sp.body 0 name
+## Best readable text of a MIME part: (text, is_plain)
+def part_text h:Array[(String, String)] body:Array[u8] depth:i64 -> Option[(String, bool)]
+  mut (mime, params) = content_type h
+  if (mime.starts_with "multipart/") and (depth < 8)
+    mut boundary = param params "boundary"
+    if boundary.is_empty
+      return None
+    mut parts = split_parts body boundary
+    mut html: Option[String] = None
+    for p in parts
+      mut (ph, pb) = split_head_body p
+      mut ph = headers ph
+      if (get ph "content-disposition").to_lower.starts_with "attachment"
+        continue
+      _ifl42 = part_text ph pb (depth + 1)
+      if (_ifl42.is_some)
+        mut t = ((_ifl42.unwrap)).0
+        mut plain = ((_ifl42.unwrap)).1
+        if plain and (not t.trim.is_empty)
+          return Some (t, true)
+        if html.is_none
+          html = Some t
+    return html.map (fn (t:String) = (t, false))
+  if not (mime.starts_with "text/")
+    return None
+  mut cte = (get h "content-transfer-encoding").to_lower
+  _ifv43 = do
+    if cte.contains "base64"
+      b64_decode body
+    elif cte.contains "quoted-printable"
+      qp_decode body false
+    else
+      body.to_vec
+  mut raw = _ifv43
+  mut text = drop_stray_headers (decode_charset raw (param params "charset"))
+  if mime == "text/html"
+    Some (html_to_text text, false)
+  elif mime == "text/plain"
+    Some (text.replace "\r\n" "\n", true)
+  else
+    None
 
-def _month_num mon:String -> i64
-  m = mon.to_lower
-  if m.starts_with "jan"
-    return 1
-  if m.starts_with "feb"
-    return 2
-  if m.starts_with "mar"
-    return 3
-  if m.starts_with "apr"
-    return 4
-  if m.starts_with "may"
-    return 5
-  if m.starts_with "jun"
-    return 6
-  if m.starts_with "jul"
-    return 7
-  if m.starts_with "aug"
-    return 8
-  if m.starts_with "sep"
-    return 9
-  if m.starts_with "oct"
-    return 10
-  if m.starts_with "nov"
-    return 11
-  if m.starts_with "dec"
-    return 12
-  0
+## A part's text without a second set of part headers at its start: some
+## senders (USPS Informed Delivery) wrap a part's headers in the part again,
+## so its text begins "Content-Type: text/plain; ...", then a blank line.
+## Only a block made all of MIME headers (Content-*, MIME-Version) counts;
+## the text after it is decoded as those headers say when they name an
+## encoding.
+pub def drop_stray_headers text:String -> String
+  mut st: i64 = 0
+  while st < text.length and ((str_byte_at text st) == 13 or (str_byte_at text st) == 10)
+    st += 1
+  mut start = text[st:]
+  mut used: i64 = 0
+  mut heads: Array[String] = []
+  mut ended = false
+  while used < start.length
+    mut line = if let Some(nl) = start[used:].find "\n"
+      start[used:(used + nl + 1)]
+    else
+      start[used:]
+    used += line.length
+    mut l = _ben_trim_end_matches (_ben_trim_end_matches line "\n") "\r"
+    if l.is_empty
+      ended = true
+      break
+    if ((l.starts_with " ") or (l.starts_with "\t")) and (not heads.is_empty)
+      continue
+    if let Some(col) = l.find ":"
+      mut name = l[0:col].trim.to_lower
+      if (not ((name.starts_with "content-") or (name == "mime-version"))) or (name.contains " ")
+        return text
+      heads.push l
+    else
+      return text
+  if (not ended) or heads.is_empty
+    return text
+  mut rest = start[used:]
+  mut h = headers (heads.join "\n").bytes
+  mut cte = (get h "content-transfer-encoding").to_lower
+  if (cte.contains "base64") or (cte.contains "quoted-printable")
+    mut (_, params) = content_type h
+    mut charset = param params "charset"
+    return decode_charset (decode_part h rest.bytes) (if charset.is_empty then "utf-8" else charset)
+  "$rest"
 
-## Parses RFC 2822 Date header (e.g. "Mon, 14 Dec 2026 09:30:00 +0000") to Unix timestamp.
-def parse_rfc2822_date raw:String -> i64
-  mut s = raw.trim
-  cm = s.find "," ?? -1
-  if cm >= 0 and cm + 1 < s.length
-    s = s[(cm + 1):].trim
-  mut toks: Array[String] = []
-  for w in s.split " "
-    wt = w.trim
-    if not wt.is_empty
-      toks.push wt
-  if toks.length < 4
-    return 0
-  day = string.parse_i64 toks[0] 0
-  mon = _month_num toks[1]
-  yr = string.parse_i64 toks[2] 0
-  if day < 1 or day > 31 or mon < 1 or yr < 1970
-    return 0
-  mut hh: i64 = 0
-  mut mm: i64 = 0
-  mut ss: i64 = 0
-  tparts = toks[3].split ":"
-  if tparts.length >= 2
-    hh = string.parse_i64 tparts[0] 0
-    mm = string.parse_i64 tparts[1] 0
-  if tparts.length >= 3
-    ss = string.parse_i64 tparts[2] 0
-  days = data.days_from_civil yr mon day
-  days * 86400 + hh * 3600 + mm * 60 + ss
+def decode_part h:Array[(String, String)] body:Array[u8] -> Array[u8]
+  mut cte = (get h "content-transfer-encoding").to_lower
+  if cte.contains "base64"
+    b64_decode body
+  elif cte.contains "quoted-printable"
+    qp_decode body false
+  else
+    body.to_vec
 
-## Parses a complete RFC 5322 / MIME raw message into a structured Parsed record.
-def parse raw:String -> Parsed
-  sp = split_head_body raw
-  hs = parse_headers sp.head
-  from_addr = split_address (decode_words (header_get hs "from"))
-  mut from_name = from_addr.name
-  if from_name.is_empty
-    from_name = from_addr.email
-  mut atts: Array[String] = []
-  _collect_attachments hs sp.body 0 atts
-  raw_html = _find_part_by_mime hs sp.body 0 "text/html"
-  mut clean_h = ""
-  if not raw_html.is_empty and raw_html.length <= 2000000
-    clean_h = clean_html raw_html
-  raw_cal = _find_part_by_mime hs sp.body 0 "text/calendar"
-  mut invite = ""
-  if raw_cal.contains "BEGIN:VEVENT"
-    invite = raw_cal
-  mut body = _find_part_by_mime hs sp.body 0 "text/plain"
-  if body.trim.is_empty or looks_like_html body
-    if not raw_html.is_empty
-      body = html_to_text raw_html
-    elif looks_like_html body
-      body = html_to_text body
-  body = string.replace body "\r\n" "\n"
-  if body.length > 60000
-    body = "${body[0:60000]}\n…"
-  reply_addr = split_address (decode_words (header_get hs "reply-to"))
+## First part of the given type anywhere in the message, decoded to text.
+def find_text h:Array[(String, String)] body:Array[u8] depth:i64 want:String -> Option[String]
+  mut (mime, params) = content_type h
+  if (mime.starts_with "multipart/") and (depth < 8)
+    mut boundary = param params "boundary"
+    if boundary.is_empty
+      return None
+    for p in split_parts body boundary
+      mut (ph, pb) = split_head_body p
+      if let Some(_ifb48) = find_text (headers ph) pb (depth + 1) want
+        mut t = _ifb48
+        return Some t
+    return None
+  mut is_ics_file = (want == "text/calendar") and ((get h "content-type").to_lower.contains ".ics")
+  if ((mime == want) or is_ics_file) or ((want == "text/calendar") and (mime == "application/ics"))
+    if (want == "text/html") and ((get h "content-disposition").to_lower.starts_with "attachment")
+      return None
+    return Some (drop_stray_headers (decode_charset (decode_part h body) (param params "charset")))
+  None
+
+## Makes HTML safe to show: no scripts, styles, forms, frames or remote
+## pictures (which can track that mail was opened).
+pub def clean_html html:String -> String
+  mut s = html
+  for tag in ["script", "iframe", "object", "embed", "form", "link", "base", "meta", "title", "frameset", "frame", "applet"]
+    while true
+      mut lower = s.to_lower
+      _le49 = lower.find "<$tag"
+      if _le49.is_none
+        break
+      mut a = (_le49.unwrap)
+      mut close = "</$tag>"
+      _call50 = ((lower[a:].find close).map (fn (i:i64) = (a + i) + close.length)).or_else fn ()
+        (lower[a:].find ">").map (fn (i:i64) = (a + i) + 1)
+      mut b = _call50 ?? s.length
+      s = s[:a] + s[b:]
+  mut s = block_remote s
+  mut out = ""
+  mut rest = s
+  while let Some(i) = rest.find "<"
+    out += rest[:i]
+    mut r_end = ((rest[i:].find ">").map (fn (e:i64) = (i + e) + 1)) ?? rest.length
+    mut tag = rest[i:r_end]
+    mut low = tag.to_lower
+    if (low.contains " on") and (low.contains "=")
+      mut re = (regex.Regex.new "(?i)\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)").unwrap
+      out += re.replace_all tag ""
+    else
+      out += tag
+    rest = rest[r_end:]
+  out += rest
+  out
+
+## Turns remote picture addresses into inert ones (`data-remote-src`,
+## `data-remote-background`, `remote-url(...)`) that nothing loads.
+pub def block_remote html:String -> String
+  mut tidy = (regex.Regex.new "(?i)([\\s\"'/])(src|background)\\s*=\\s*").unwrap
+  mut s = ""
+  mut pos: i64 = 0
+  for c in tidy.captures_iter html
+    if let Some(m) = c.get 0
+      s += html[pos:m.start]
+      c1 = c.get_str 1
+      c2 = c.get_str 2
+      pfx = if c1.trim.is_empty then "" else c1
+      s += "$pfx $c2="
+      pos = m.end
+  s += html[pos:]
+  mut quotes = ["", "'", "\"", "&#39;", "&quot;", "&#34;"]
+  mut pairs: Array[(String, String)] = []
+  for scheme in ["http", "//"]
+    pairs.push (" src=\"$scheme", " data-remote-src=\"$scheme")
+    pairs.push (" src='$scheme", " data-remote-src='$scheme")
+    pairs.push (" src=$scheme", " data-remote-src=$scheme")
+    pairs.push (" background=\"$scheme", " data-remote-background=\"$scheme")
+    pairs.push (" background='$scheme", " data-remote-background='$scheme")
+    pairs.push (" background=$scheme", " data-remote-background=$scheme")
+    for q in quotes
+      for gap in ["", " "]
+        pairs.push ("url($gap$q$scheme", "remote-url($gap$q$scheme")
+  for _for53 in pairs
+    mut r_from = _for53.0
+    mut to = _for53.1
+    mut low = s.to_lower
+    if not (low.contains r_from)
+      continue
+    mut out = ""
+    mut at = 0
+    mut scan = 0
+    while let Some(off) = low[scan:].find r_from
+      mut i = scan + off
+      if (r_from.starts_with "url(") and (low[:i].ends_with "remote-")
+        scan = i + r_from.length
+        continue
+      out += s[at:i]
+      out += to
+      at = i + r_from.length
+      scan = at
+    out += s[at:]
+    s = out
+  s
+
+@test
+def test_many_inline_pictures_keep_the_formatting -> ()
+  mut pic = str_repeat "A" 300000
+  mut raw = "From: a@b.c\r\nContent-Type: multipart/related; boundary=\"XX\"\r\n\r\n--XX\r\nContent-Type: text/html\r\n\r\n<p>Today's mail</p>"
+  for i in 0..4
+    raw += "<img src=\"cid:scan$i@usps\">"
+  raw += "\r\n"
+  for i in 0..4
+    raw += "--XX\r\nContent-Type: image/jpeg; name=\"scan$i.jpg\"\r\nContent-Disposition: inline; filename=\"scan$i.jpg\"\r\nContent-ID: <scan$i@usps>\r\nContent-Transfer-Encoding: base64\r\n\r\n$pic\r\n"
+  raw += "--XX--\r\n"
+  mut p = parse raw.bytes
+  assert (p.html.contains "Today's mail")
+  assert_eq (p.html.matches "data:image/jpeg;base64,").length 4
+  assert p.attachments.is_empty
+
+test "many_inline_pictures_keep_the_formatting"
+  test_many_inline_pictures_keep_the_formatting
+
+@test
+def test_pictures_inside_the_message_are_shown -> ()
+  mut raw = [70, 114, 111, 109, 58, 32, 97, 64, 98, 46, 99, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101, 58, 32, 109, 117, 108, 116, 105, 112, 97, 114, 116, 47, 114, 101, 108, 97, 116, 101, 100, 59, 32, 98, 111, 117, 110, 100, 97, 114, 121, 61, 34, 88, 88, 34, 13, 10, 13, 10, 45, 45, 88, 88, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101, 58, 32, 116, 101, 120, 116, 47, 104, 116, 109, 108, 13, 10, 13, 10, 60, 112, 62, 72, 105, 32, 60, 105, 109, 103, 32, 115, 114, 99, 61, 34, 99, 105, 100, 58, 108, 111, 103, 111, 64, 120, 34, 62, 60, 47, 112, 62, 13, 10, 45, 45, 88, 88, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 84, 121, 112, 101, 58, 32, 105, 109, 97, 103, 101, 47, 112, 110, 103, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 73, 68, 58, 32, 60, 108, 111, 103, 111, 64, 120, 62, 13, 10, 67, 111, 110, 116, 101, 110, 116, 45, 84, 114, 97, 110, 115, 102, 101, 114, 45, 69, 110, 99, 111, 100, 105, 110, 103, 58, 32, 98, 97, 115, 101, 54, 52, 13, 10, 13, 10, 105, 86, 66, 79, 82, 119, 48, 75, 71, 103, 111, 61, 13, 10, 45, 45, 88, 88, 45, 45, 13, 10]
+  mut p = parse raw
+  assert (p.html.contains "src=\"data:image/png;base64,iVBORw0KGgo=\"")
+
+test "pictures_inside_the_message_are_shown"
+  test_pictures_inside_the_message_are_shown
+
+@test
+def test_remote_pictures_are_kept_but_inert -> ()
+  mut h = clean_html "<table background=\"http://x/bg.png\"><tr><td style=\"background-image: url(https://x/a.png)\"><IMG SRC=\"https://x/p.png\" onload=\"evil()\"><img src=\"cid:logo\"></td></tr></table>"
+  assert (not (h.contains " src=\"https"))
+  assert (not (h.to_lower.contains " src=\"https"))
+  assert (h.contains "data-remote-src=\"https://x/p.png\"")
+  assert (h.contains "data-remote-background=\"http://x/bg.png\"")
+  assert (h.contains "remote-url(https://x/a.png)")
+  assert (h.contains "src=\"cid:logo\"")
+  mut h = clean_html "<img height=\"128\"width=\"\"src=\"https://x/m.png\"><img\nsrc = 'http://x/n.png'><td background\n=\"https://x/bg.png\">"
+  assert (((not (h.contains " src=")) and (not (h.contains "\"src="))) and (not (h.contains "\nsrc")))
+  assert ((h.contains "data-remote-src=\"https://x/m.png\"") and (h.contains "data-remote-src='http://x/n.png'"))
+  assert (h.contains "data-remote-background=\"https://x/bg.png\"")
+  assert (not (h.contains "evil"))
+
+test "remote_pictures_are_kept_but_inert"
+  test_remote_pictures_are_kept_but_inert
+
+## The bytes and type of a named attachment in a full message.
+pub def extract_attachment raw:Array[u8] name:String -> Option[(Array[u8], String)]
+  mut (head, body) = split_head_body raw
+  walk (headers head) body 0 name
+
+## A message read (see `parse_whole`), never failing: a message this code
+## can't read (a mistake here, not in the mail) is noted in the log and kept
+## with what could be read of it, rather than stopping a mail check or the app.
+pub def parse raw:Array[u8] -> Parsed
+  parse_whole raw
+
+## The start of `s`, at most `n` characters (never cut inside one).
+pub def first_chars s:String n:i64 -> String
+  chars = _ben_utf8_chars s
+  if n >= chars.length
+    return s
+  chars[:n].join ""
+
+## `s` cut to at most `n` bytes, at a character's edge.
+pub def first_bytes s:String n:i64 -> String
+  if s.length <= n
+    return s
+  mut i = n
+  while i > 0 and ((str_byte_at s i) & 192) == 128
+    i -= 1
+  s[:i]
+
+def parse_whole raw:Array[u8] -> Parsed
+  mut (head, body) = split_head_body raw
+  mut h = headers head
+  mut (from_name, from_email) = split_address (decode_words (get h "from"))
+  mut date_s = get h "date"
+  mut date_parts = date_s.split " ("
+  mut date_clean = date_parts[0].trim
+  mut date = match datetime.DateTime.parse_from_rfc2822 date_clean
+    Ok(d) -> d.timestamp
+    Err(_) -> 0
+  mut attachments: Array[String] = []
+  attachment_names h body 0 attachments
+  mut images: Array[(String, String, Array[u8], String)] = []
+  inline_images h body 0 images
+  mut own_html = ((find_text h body 0 "text/html").map (fn (t:String) = clean_html t)) ?? ""
+  mut html = if own_html.length > 2000000 then "" else (embed_inline_images own_html images)
+  mut shown: Array[String] = []
+  for img in images
+    if (not img.3.is_empty) and (own_html.contains "cid:${img.0}")
+      shown.push img.3
+  mut kept_att: Array[String] = []
+  for n in attachments
+    mut is_shown = false
+    for s in shown
+      if s == n
+        is_shown = true
+        break
+    if not is_shown
+      kept_att.push n
+  attachments = kept_att
+  mut invite = ((find_text h body 0 "text/calendar").filter (fn (t:String) = t.contains "BEGIN:VEVENT")) ?? ""
+  mut ptext = part_text h body 0
+  mut body_str = match ptext
+    Some(pt) -> pt.0
+    None -> ""
+  if looks_like_html body_str
+    body_str = html_to_text (if own_html.is_empty then body_str else own_html)
+  if body_str.length > 60000
+    mut cut = 60000
+    while cut > 0 and ((str_byte_at body_str cut) & 192) == 128
+      cut -= 1
+    body_str = body_str[:cut] + "\n…"
+  in_rep = ((get h "in-reply-to").split " ").filter (fn (w:String) = not w.trim.is_empty)
+  refs = ((get h "references").split " ").filter (fn (w:String) = not w.trim.is_empty)
+  m_st = match _ben_from_str_radix_u32 (get h "x-mozilla-status").trim 16
+    Ok(v) -> Some v
+    Err(_) -> None
   Parsed {
     from_name: from_name,
-    from_email: from_addr.email,
-    to: decode_words (header_get hs "to"),
-    cc: decode_words (header_get hs "cc"),
-    subject: decode_words (header_get hs "subject"),
-    date: parse_rfc2822_date (header_get hs "date"),
-    body: body.trim,
-    attachments: atts,
-    html: clean_h,
+    from_email: from_email,
+    to: decode_words (get h "to"),
+    cc: decode_words (get h "cc"),
+    subject: decode_words (get h "subject"),
+    date: date,
+    body: body_str.trim,
+    attachments: attachments,
+    html: html,
     invite: invite,
-    message_id: (header_get hs "message-id").trim,
-    in_reply_to: (header_get hs "in-reply-to").trim,
-    references: (header_get hs "references").trim,
-    reply_to: reply_addr.email
+    message_id: (get h "message-id").trim,
+    in_reply_to: in_rep.join " ",
+    references: refs.join " ",
+    reply_to: (split_address (decode_words (get h "reply-to"))).1,
+    mozilla_status: m_st
   }
+
+@test
+def test_quoted_and_relative_addresses_are_held_back_once -> ()
+  mut html = "<div style=\"background: url(&#39;http://x.example/a.png&#39;)\"></div><img src=//cdn.example/b.png><td style=\"background:url( &quot;https://y/c.png&quot;)\">"
+  mut once = block_remote html
+  assert (once.contains "remote-url(&#39;http://x.example")
+  assert (once.contains "data-remote-src=//cdn.example")
+  assert (once.contains "remote-url( &quot;https://y")
+  assert_eq (block_remote once) once
+
+test "quoted_and_relative_addresses_are_held_back_once"
+  test_quoted_and_relative_addresses_are_held_back_once
+
+@test
+def test_a_plain_part_thats_really_html_gives_the_text_of_the_html -> ()
+  mut raw = "From: Envoy <hello@envoy.com>\r\nSubject: Today's visit\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n<!DOCTYPE html>\r\n<html><head><meta charset=\"UTF-8\"></head></html>\r\n--b\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body><h1>Welcome to ACES Brentwood</h1><p>Your host has been notified.</p></body></html>\r\n--b--\r\n"
+  mut p = parse raw.bytes
+  assert (not (p.body.contains "<"))
+  assert ((p.body.contains "Welcome to ACES Brentwood") and (p.body.contains "Your host has been notified."))
+  assert (not (looks_like_html "Plain words < and > in text"))
+
+test "a_plain_part_thats_really_html_gives_the_text_of_the_html"
+  test_a_plain_part_thats_really_html_gives_the_text_of_the_html
+
+@test
+def test_characters_written_by_number -> ()
+  assert_eq (decode_numeric "&#128205;: here &#x1F4CD; &#nope; & more") "📍: here 📍 &#nope; & more"
+  assert_eq (html_to_text "&amp;#128205;: <a href=\"https://x\">https://x</a>").trim "📍: https://x"
+  mut page = "<html><head><style>p { font-family: Arial }</style></head><body><!-- family note --><span style=\"display: none; max-height:0\">family preview <b>inside</b></span><div hidden>family too</div><p style=\"font-family: Helvetica\">Hello <a href=\"https://x.example/family\">there</a></p></body></html>"
+  mut text = html_to_text page
+  assert (not (text.to_lower.contains "family"))
+  mut layout = "<table><tr><td style=\"font-size:0;max-height:0\"><div style=\"font-size:14px\">Kept family text</div></td></tr></table>"
+  assert ((html_to_text layout).contains "Kept family text")
+  assert ((html_to_text "<p>İİİ <b>x</b> ẞ</p><div>ok</div>").contains "ok")
+  assert ((text.contains "Hello") and (text.contains "there"))
+
+test "characters_written_by_number"
+  test_characters_written_by_number
+
+## Mail in any language, and mail that isn't what it says it is: nothing
+## here may panic (cutting text inside a character did).
+## Random bytes (a fixed sequence, so a failure can be found again).
+def bytes seed_in:i64 n:i64 -> Array[u8]
+  mut seed = seed_in
+  mut out: Array[u8] = []
+  mut i: i64 = 0
+  while i < n
+    seed = (seed * 6364136223846793005) + 1442695040888963407
+    out.push (trunc_u8 ((seed >> 33) & 255))
+    i += 1
+  out
+
+const PIECES: Array[String] = ["<p>", "</p>", "<div style=\"display:none\">", "</div>", "<span hidden>", "</span>", "<!-- ", " -->", "<style>", "</style>", "<br>", "<a href=\"x\">", "</a>", "<", ">", "&amp;", "&#128205;", "&#x1F600;", "&", ";", "=?UTF-8?B?w6nDqA==?=", "=?iso-8859-1?Q?caf=E9?=", "=?bad?X?zz?=", "=E9", "=\r\n", "İİ", "ẞ", "K", "Ⅻ", "ǅ", "日本語のメール", "😀👍🏽", "e\u{301}", "\u{202e}مرحبا", "Ελληνικά", "ﬃ", "\u{0}", "\r\n", "\n\n", " ", "Re: ", "family"]
+def mixed inout seed:i64 n:i64 -> String
+  mut parts: Array[String] = []
+  for b in bytes seed n
+    parts.push PIECES[(trunc_i64 b) % PIECES.length]
+  parts.join ""
+
+@test
+def test_any_text_at_any_length -> ()
+  mut seed: i64 = 7
+  mut words = searchhl.words "family café 日本"
+  for round in 0..30
+    seed = seed + 1
+    mut text = mixed seed (40 + (round % 60))
+    mut cuts: Array[i64] = []
+    mut pos: i64 = 0
+    for ch in _ben_utf8_chars text
+      cuts.push pos
+      pos += ch.length
+    cuts.push text.length
+    mut ci: i64 = 0
+    while ci < cuts.length
+      mut t = text[:cuts[ci]]
+      _ = html_text t true
+      _ = html_text t false
+      _ = decode_words t
+      _ = decode_numeric t
+      _ = clean_html t
+      _ = block_remote t
+      _ = looks_like_html t
+      _ = searchhl.snippet t words
+      _ = searchhl.matches t words
+      _ = first_chars t (cuts[ci] / 2)
+      _ = first_bytes t (cuts[ci] / 2)
+      ci += 3
+    _fmt79 = ["utf-8", "iso-8859-1", "windows-1252", "shift_jis", "nonsense", ""][round % 6]
+    _fmt80 = ["quoted-printable", "base64", "8bit", "x-unknown"][round % 4]
+    mut raw = "From: ${mixed seed 6}\r\nSubject: ${mixed seed 8}\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=\"$_fmt79\"\r\nContent-Transfer-Encoding: $_fmt80\r\n\r\n$text\r\n--b\r\nContent-Type: text/html\r\n\r\n${mixed seed 30}\r\n--b--\r\n"
+    _ = parse_whole raw.bytes
+    mut noise = bytes seed (200 + round)
+    _ = parse_whole noise
+    _ = decode_charset noise ["utf-8", "iso-2022-jp", "gb18030", "bogus"][round % 4]
+    mut cut: i64 = 0
+    while cut < raw.length
+      _ = parse_whole raw.bytes[:cut]
+      cut += 37
+
+test "any_text_at_any_length"
+  test_any_text_at_any_length
+
+@test
+def test_part_headers_repeated_inside_the_part_are_not_text -> ()
+  mut raw = "From: USPS <u@usps.example>\r\nSubject: Daily Digest\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Transfer-Encoding: 7bit\r\nContent-Type: text/plain; charset=ascii\r\n\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nInformed Delivery(TM)\r\n\r\nToday's Deliveries\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>Hi</p></body></html>\r\n--b--\r\n"
+  mut p = parse raw.bytes
+  assert (p.body.starts_with "Informed Delivery(TM)")
+  assert_eq (drop_stray_headers "Content-Transfer-Encoding: base64\n\nSGVsbG8=") "Hello"
+  for t in ["Content: what we'll cover\n\nAgenda", "Content-Type: text/plain is the default", "Subject: hi\n\nbody"]
+    assert_eq (drop_stray_headers t) t
+
+test "part_headers_repeated_inside_the_part_are_not_text"
+  test_part_headers_repeated_inside_the_part_are_not_text
+

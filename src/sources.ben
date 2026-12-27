@@ -1,0 +1,937 @@
+## Auto-ported from sources.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import fs
+import env
+import path
+import sqlite
+import process
+import data_types as data
+import ics
+import mime
+import datetime
+import tz
+from datetime import Utc
+from path import Path
+from sqlite import Connection, Row
+from data_types import Account, Calendar, Contact, Event, Folder, Group, Imported, Labeled, Message, fmt_dt, parse_dt, guess_kind
+
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+type ThunderbirdRow = (String, String, String, i64, i64, String, i64, Option[i64])
+
+const MAX_PER_FOLDER: i64 = 400
+const TAIL_BYTES: i64 = (12 * 1024) * 1024
+def home -> Path
+  h = (env.get "HOME") ?? ((env.get "USERPROFILE") ?? "")
+  Path { raw: h }
+
+def appdata -> Option[Path]
+  (env.get "APPDATA").map (fn (_p:String) = Path { raw: _p })
+
+## Copies an SQLite file (and its write-ahead log) somewhere private so it
+## can be read while the other app is running.
+def open_copy path:Path -> Option[(Connection, Path)]
+  if not path.exists
+    return None
+  mut dir = env.temp_dir.join "almanac-import-${process.id}"
+  if (fs.mkdir_p dir).is_err
+    return None
+  name = path.file_name ?? ""
+  if name.is_empty
+    return None
+  mut dest = dir.join name
+  if (fs.copy path.display dest.display).is_err
+    return None
+  for ext in ["-wal", "-shm"]
+    mut side = Path { raw: "${path.display}$ext" }
+    mut dside = Path { raw: "${dest.display}$ext" }
+    _ = fs.remove_file dside.display
+    if side.exists and (ext == "-wal")
+      _ = fs.copy side.display dside.display
+  if let Ok(conn) = sqlite.open_with_flags dest.display sqlite.SQLITE_OPEN_READONLY
+    return Some (conn, dest)
+  None
+
+def cleanup dest:Path -> ()
+  _ = fs.remove_file dest.display
+  _ = fs.remove_file "${dest.display}-wal"
+  _ = fs.remove_file "${dest.display}-shm"
+
+def color_for i:i64 -> String
+  mut COLORS: Array[String] = ["#2f7cf6", "#e8453c", "#34a853", "#f5a623", "#9b59d0", "#1abc9c", "#e67e22", "#7f8c8d"]
+  "${COLORS[i % COLORS.length]}"
+
+pub def thunderbird_profile -> Option[Path]
+  mut h = home
+  mut bases = [h.join ".thunderbird", h.join ".var/app/org.mozilla.Thunderbird/.thunderbird", h.join "snap/thunderbird/common/.thunderbird", h.join "Library/Thunderbird"]
+  if let Some(_ifb0) = appdata
+    mut a = _ifb0
+    bases.insert 0 (a.join "Thunderbird")
+  for base in bases
+    mut ini = base.join "profiles.ini"
+    _le1 = fs.read_text ini
+    if _le1.is_err
+      continue
+    mut text = (_le1.unwrap)
+    mut install_default: Option[String] = None
+    mut profiles: Array[(String, bool, bool)] = []
+    mut section = ""
+    mut path = ""
+    mut rel = true
+    mut r_def = false
+    for raw_line in str_lines text
+      line = raw_line.trim
+      if line.starts_with "["
+        if (section.starts_with "Profile") and (not path.is_empty)
+          profiles.push (path, rel, r_def)
+        mut trimmed = _ben_trim_start_matches (_ben_trim_end_matches line "]") "["
+        section = trimmed
+        path = ""
+        rel = true
+        r_def = false
+      elif let Some(eq_i) = line.find "="
+        k = line[:eq_i]
+        v = line[eq_i + 1:]
+        if k == "Path"
+          path = v
+        elif k == "IsRelative"
+          rel = (v == "1")
+        elif k == "Default"
+          if section.starts_with "Install"
+            install_default = Some v
+          else
+            r_def = (v == "1")
+    if (section.starts_with "Profile") and (not path.is_empty)
+      profiles.push (path, rel, r_def)
+    if let Some(d) = install_default
+      mut p = base.join d
+      if p.exists
+        return Some p
+    if let Some(pr) = profiles.find (fn (x:(String, bool, bool)) = x.2)
+      return Some (if pr.1 then (base.join pr.0) else (Path { raw: pr.0 }))
+    if not profiles.is_empty
+      pr0 = profiles[0]
+      return Some (if pr0.1 then (base.join pr0.0) else (Path { raw: pr0.0 }))
+  None
+
+## user_pref("key", value); lines of prefs.js
+def read_prefs profile:Path -> Dict[String, String]
+  mut out = Dict {}
+  _le16 = fs.read_text (profile.join "prefs.js")
+  if _le16.is_err
+    return out
+  mut text = (_le16.unwrap)
+  for line in str_lines text
+    _sp17 = line.trim
+    _pfx18 = "user_pref(\""
+    _le19 = if (_sp17.starts_with _pfx18) == true then Some _sp17[_pfx18.length:] else None
+    if _le19.is_none
+      continue
+    mut rest = (_le19.unwrap)
+    _le20 = rest.find "\","
+    if _le20.is_none
+      continue
+    mut kend = (_le20.unwrap)
+    mut key = "${rest[:kend]}"
+    mut val = (_ben_trim_end_matches (_ben_trim_end_matches rest[kend + 2:].trim ";").trim ")").trim
+    mut val = if (((val.starts_with "\"") and (val.ends_with "\"")) and (val.length >= 2)) == true then ((val[1:val.length - 1].replace "\\\"" "\"").replace "\\\\" "\\") else val
+    out.insert key val
+  out
+
+def read_tail path:Path -> Option[(Array[u8], bool, u64)]
+  if let Ok(all) = fs.read_bytes path.display
+    len = all.length
+    tb = TAIL_BYTES
+    start = if len > tb then (len - tb) else 0
+    return Some (all[start:], start > 0, trunc_u64 start)
+  None
+
+def _slice_eq_5 a:Array[u8] idx:i64 -> bool
+  if idx + 5 > a.length
+    return false
+  a[idx] == 70 and a[idx + 1] == 114 and a[idx + 2] == 111 and a[idx + 3] == 109 and a[idx + 4] == 32
+
+## Splits mbox text into messages (without the "From " separator line).
+def mbox_messages buf:Array[u8] partial:bool -> Array[(i64, Array[u8])]
+  mut starts: Array[i64] = []
+  if (not partial) and (_slice_eq_5 buf 0)
+    starts.push 0
+  mut i: i64 = 0
+  while (i + 6) < buf.length
+    if (buf[i] == 10) and (_slice_eq_5 buf (i + 1))
+      starts.push (i + 1)
+    i += 1
+  mut out: Array[(i64, Array[u8])] = []
+  mut si: i64 = 0
+  while si < starts.length
+    s = starts[si]
+    e = if si + 1 < starts.length then starts[si + 1] else buf.length
+    mut lf: i64 = e
+    mut bi = s
+    while bi < e
+      if buf[bi] == 10
+        lf = bi + 1
+        break
+      bi += 1
+    out.push (s, buf[lf:e])
+    si += 1
+  out
+
+def walk_mbox dir:Path rel:String inout out:Array[(Path, String)] -> ()
+  mut entries = match fs.read_dir dir.display
+    Ok(es) -> es
+    Err(_) -> return ()
+  mut names: Array[String] = []
+  for en in entries
+    names.push en
+  names.sort
+  for name in names
+    mut p = dir.join name
+    if p.is_dir
+      if name.ends_with ".sbd"
+        base = name[0:(name.length - 4)]
+        sub = if rel.is_empty then base else "$rel/$base"
+        walk_mbox p sub out
+    elif (not (name.contains ".")) or (Path { raw: "${p.display}.msf" }).exists
+      if ((name.ends_with ".msf") or (name.ends_with ".dat")) or (name.ends_with ".json")
+        continue
+      mut full = if rel.is_empty then name else "$rel/$name"
+      out.push (p, full)
+
+def pretty_folder rel:String -> String
+  parts = rel.split "/"
+  last = if parts.length > 0 then parts[parts.length - 1] else rel
+  if last.eq_ignore_ascii_case "inbox"
+    "Inbox"
+  else
+    _ben_trim_start_matches (_ben_trim_start_matches rel "[Gmail]/") "[Google Mail]/"
+
+pub def import_thunderbird profile:Path progress:fn (String) -> () -> Result[Imported, String]
+  mut src = "thunderbird"
+  mut _su26 = Imported.default
+  _su26.source = src
+  mut imp = _su26
+  mut prefs = read_prefs profile
+  mut servers: Array[(String, String, String)] = []
+  _dmap27 = prefs
+  for _dk28 in _dmap27.keys
+    mut k = _dk28
+    mut v = _dmap27[_dk28]
+    _sp29 = k
+    _pfx30 = "mail.server."
+    _call33 = (if (_sp29.starts_with _pfx30) == true then Some _sp29[_pfx30.length:] else None).and_then fn (r)
+      _ss31 = r
+      _sfx32 = ".directory-rel"
+      if (_ss31.ends_with _sfx32) == true then Some _ss31[0:(_ss31.length - _sfx32.length)] else None
+    _ifl34 = _call33
+    if (_ifl34.is_some)
+      mut key = (_ifl34.unwrap)
+      mut dir = v.replace "[ProfD]" ""
+      _opt35 = prefs.get "mail.server.$key.name"
+      mut name = _opt35 ?? dir
+      mut user = (prefs.get "mail.server.$key.userName") ?? ""
+      servers.push (dir, name, user)
+  if servers.is_empty
+    for top in ["ImapMail", "Mail"]
+      tdir = profile.join top
+      if let Ok(entries) = fs.read_dir tdir.display
+        for en in entries
+          if (tdir.join en).is_dir
+            servers.push ("$top/$en", en, "")
+  ## Sort by path
+  mut si: i64 = 0
+  while si < servers.length
+    mut sj = si + 1
+    while sj < servers.length
+      if servers[sj].0 < servers[si].0
+        tmp = servers[si]
+        servers[si] = servers[sj]
+        servers[sj] = tmp
+      sj += 1
+    si += 1
+  for srv in servers
+    dir = srv.0
+    name = srv.1
+    user = srv.2
+    mut path = profile.join dir
+    if not path.is_dir
+      continue
+    mut files: Array[(Path, String)] = []
+    walk_mbox path "" files
+    if files.is_empty
+      continue
+    mut account = "$src:$dir"
+    imp.accounts.push (Account { id: account, name: name, email: user, source: src })
+    for fl in files
+      file = fl.0
+      rel = fl.1
+      progress "Reading Thunderbird mail: $name / $rel"
+      mut folder_id = "$account/$rel"
+      mut kind = guess_kind rel
+      mut flr = Folder.default
+      flr.id = folder_id
+      flr.account = account
+      flr.name = pretty_folder rel
+      flr.kind = kind
+      imp.folders.push flr
+      tail_opt = read_tail file
+      if tail_opt.is_none
+        continue
+      tv = tail_opt.unwrap
+      buf = tv.0
+      partial = tv.1
+      file_start = trunc_i64 tv.2
+      mut msgs = mbox_messages buf partial
+      keep_max = MAX_PER_FOLDER * 2
+      skip = if msgs.length > keep_max then (msgs.length - keep_max) else 0
+      mut got: Array[Message] = []
+      mut mi = skip
+      while mi < msgs.length
+        raw_pair = msgs[mi]
+        offset = file_start + raw_pair.0
+        raw = raw_pair.1
+        mut raw_ref = "mbox:${file.display}:$offset:${raw.length}"
+        mut p = mime.parse raw
+        mut status = (p.mozilla_status ?? (trunc_u32 0)) as i64
+        if (status & 8) != 0
+          mi += 1
+          continue
+        mut nm = Message.default
+        nm.id = 0
+        nm.folder = folder_id
+        nm.from_name = p.from_name
+        nm.from_email = p.from_email
+        nm.to = p.to
+        nm.cc = p.cc
+        nm.subject = p.subject
+        nm.body = p.body
+        nm.date = p.date
+        nm.read = ((status & 1) != 0) or p.mozilla_status.is_none
+        nm.flagged = (status & 4) != 0
+        nm.source = src
+        nm.attachments = p.attachments
+        nm.html = p.html
+        nm.invite = p.invite
+        nm.message_id = p.message_id
+        nm.in_reply_to = p.in_reply_to
+        nm.references = p.references
+        nm.reply_to = p.reply_to
+        nm.raw_ref = raw_ref
+        got.push nm
+        mi += 1
+      skip2 = if got.length > MAX_PER_FOLDER then (got.length - MAX_PER_FOLDER) else 0
+      mut gi = skip2
+      while gi < got.length
+        imp.messages.push got[gi]
+        gi += 1
+  progress "Reading Thunderbird calendars…"
+  mut cal_names: Dict[String, (String, String, bool)] = Dict {}
+  for k in prefs.keys
+    v = prefs[k]
+    if k.starts_with "calendar.registry."
+      rest = k[18:]
+      if let Some(dot_i) = rest.find "."
+        id = rest[:dot_i]
+        field = rest[dot_i + 1:]
+        mut cur = (cal_names.get id) ?? ("", "", false)
+        match field
+          "name" -> cur = (v, cur.1, cur.2)
+          "color" -> cur = (cur.0, v, cur.2)
+          "disabled" -> cur = (cur.0, cur.1, v == "true")
+          _ -> ()
+        cal_names.insert id cur
+  mut seen_cals: Array[String] = []
+  for file in ["calendar-data/local.sqlite", "calendar-data/cache.sqlite"]
+    co = open_copy (profile.join file)
+    if co.is_none
+      continue
+    mut conn = co.unwrap.0
+    mut dest = co.unwrap.1
+    mut prop_fn = fn (item:String, cal:String, key:String) -> String
+      if let Ok(Some(rr)) = conn.query_row_opt "SELECT value FROM cal_properties WHERE item_id=?1 AND cal_id=?2 AND key=?3" [sqlite.val_text item, sqlite.val_text cal, sqlite.val_text key]
+        return rr.get_text 0
+      ""
+    _cal_wall = fn (us:i64, zone:String, all_day:bool) -> NaiveDateTime
+      mut secs = us / 1000000
+      if (us % 1000000) < 0
+        secs -= 1
+      mut utc = match Utc.timestamp_opt secs 0
+        datetime.LocalResult.Single(dt) -> dt.naive_utc
+        _ -> datetime.NaiveDateTime.new (datetime.NaiveDate.from_ymd_opt 2000 1 1).unwrap (datetime.NaiveTime.from_hms_opt 0 0 0).unwrap
+      if (all_day or (zone == "floating")) or zone.is_empty then utc else (tz.utc_to_wall utc zone)
+    mut rows: Array[ThunderbirdRow] = []
+    if let Ok(rs) = conn.query_params "SELECT cal_id, id, COALESCE(title,''), event_start, COALESCE(event_end, event_start), COALESCE(event_stzone,''), COALESCE(flags,0), recurrence_id FROM cal_events" []
+      for r in rs
+        rows.push (r.get_text 0, r.get_text 1, r.get_text 2, r.get_int 3, r.get_int 4, r.get_text 5, r.get_int 6, r.get_opt_int 7)
+    mut changed: Dict[String, Array[i64]] = Dict {}
+    for r in rows
+      if let Some(rid_v) = r.7
+        ckey = "${r.1}\t${r.0}"
+        mut arr = (changed.get ckey) ?? []
+        arr.push rid_v
+        changed.insert ckey arr
+    for r in rows
+      cal = r.0
+      id = r.1
+      title = r.2
+      s = r.3
+      e = r.4
+      stzone = r.5
+      flags = r.6
+      rid = r.7
+      mut all_day = (flags & 8) != 0
+      mut zone = if all_day or (stzone == "floating") then "" else (tz.canonical stzone)
+      mut zone_ref = if zone.is_empty and (not all_day) and (stzone != "floating") then "UTC" else zone
+      mut zone_store = if (zone_ref == "UTC") and zone.is_empty then "UTC" else zone
+      mut rule = ""
+      mut ex_lines: Array[String] = []
+      if rid.is_none
+        if let Ok(rrs) = conn.query_params "SELECT icalString FROM cal_recurrence WHERE item_id=?1 AND cal_id=?2" [sqlite.val_text id, sqlite.val_text cal]
+          for rr in rrs
+            rs_s = (rr.get_text 0).trim
+            if rs_s.starts_with "RRULE:"
+              if rule.is_empty
+                rule = rs_s[6:].trim
+            elif rs_s.starts_with "EXDATE"
+              ex_lines.push rs_s
+      mut exdates: Array[String] = []
+      for l in ex_lines
+        mut fake = "BEGIN:VEVENT\nDTSTART:20000101T000000Z\n$l\nEND:VEVENT\n"
+        evs = ics.parse_vevents fake
+        if not evs.is_empty
+          for x in evs[0].exdates
+            if let Some(t) = parse_dt x
+              exdates.push (fmt_dt (tz.utc_to_wall t zone_ref))
+      if rid.is_none
+        ckey = "$id\t$cal"
+        if let Some(times) = changed.get ckey
+          for us in times
+            exdates.push (fmt_dt (_cal_wall us zone_ref all_day))
+      mut start_wall = _cal_wall s zone_ref all_day
+      mut end_wall = _cal_wall e zone_ref all_day
+      mut cal_id = "$src:$cal"
+      if not (seen_cals.contains cal_id)
+        mut cinfo = (cal_names.get cal) ?? ("", "", false)
+        mut nc = Calendar.default
+        nc.id = cal_id
+        nc.name = if cinfo.0.is_empty then "Thunderbird" else cinfo.0
+        nc.color = if cinfo.1.is_empty then (color_for (seen_cals.length + 3)) else cinfo.1
+        nc.visible = not cinfo.2
+        nc.source = src
+        imp.calendars.push nc
+        seen_cals.push cal_id
+      mut ne = Event.default
+      ne.id = 0
+      ne.calendar = cal_id
+      ne.title = title
+      ne.start = fmt_dt start_wall
+      ne.r_end = fmt_dt end_wall
+      ne.all_day = all_day
+      ne.location = prop_fn id cal "LOCATION"
+      ne.notes = prop_fn id cal "DESCRIPTION"
+      ne.rrule = rule
+      ne.source = src
+      ne.tz = zone_store
+      ne.exdates = exdates
+      ne.uid = id
+      imp.events.push ne
+    conn.close
+    cleanup dest
+  progress "Reading Thunderbird address books…"
+  mut books: Array[(String, String)] = []
+  for k in prefs.keys
+    v = prefs[k]
+    if k.starts_with "ldap_2.servers." and k.ends_with ".filename" and v.ends_with ".sqlite"
+      key = k[15:(k.length - 9)]
+      mut name = (prefs.get "ldap_2.servers.$key.description") ?? v
+      books.push (v, name)
+  for bn in [("abook.sqlite", "Personal Address Book"), ("history.sqlite", "Collected Addresses")]
+    if not (books.any (fn (b:(String, String)) = b.0 == bn.0))
+      books.push bn
+  mut bi: i64 = 0
+  while bi < books.length
+    mut bj = bi + 1
+    while bj < books.length
+      if books[bj].0 < books[bi].0
+        tmp = books[bi]
+        books[bi] = books[bj]
+        books[bj] = tmp
+      bj += 1
+    bi += 1
+  for bk in books
+    file = bk.0
+    name = bk.1
+    co = open_copy (profile.join file)
+    if co.is_none
+      continue
+    mut conn = co.unwrap.0
+    mut dest = co.unwrap.1
+    mut group_id = "$src:$file"
+    mut cards: Dict[String, Dict[String, String]] = Dict {}
+    if let Ok(rs) = conn.query_params "SELECT card, name, value FROM properties" []
+      for r in rs
+        card = r.get_text 0
+        k = r.get_text 1
+        v = r.get_text 2
+        mut cm = (cards.get card) ?? Dict {}
+        cm.insert k v
+        cards.insert card cm
+    conn.close
+    cleanup dest
+    if cards.is_empty
+      continue
+    mut ng = Group.default
+    ng.id = group_id
+    ng.name = name
+    ng.source = src
+    imp.groups.push ng
+    mut keys = cards.keys
+    keys.sort
+    mut ki: i64 = 0
+    while ki < keys.length and ki < 3000
+      key = keys[ki]
+      ki += 1
+      mut p = cards[key]
+      mut c = Contact.default
+      c.groups = [group_id]
+      c.source = src
+      if let Some(_ifb106) = (p.get "_vCard").filter (fn (v) = v.contains "BEGIN:VCARD")
+        mut vc = _ifb106
+        mut v = ics.parse_vcard vc
+        c.first = v.first
+        c.last = v.last
+        c.company = v.org
+        c.job_title = v.title
+        c.emails = v.emails.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 })
+        c.phones = v.phones.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 })
+        c.address = v.address
+        c.birthday = v.birthday
+        c.notes = v.notes
+        if c.first.is_empty and c.last.is_empty
+          _ca107 = do
+            mut k: String = "DisplayName"
+            (p.get k) ?? ""
+          c.first = _ca107
+      else
+        _ca108 = do
+          mut k: String = "FirstName"
+          (p.get k) ?? ""
+        c.first = _ca108
+        _ca109 = do
+          mut k: String = "LastName"
+          (p.get k) ?? ""
+        c.last = _ca109
+        if c.first.is_empty and c.last.is_empty
+          _ca110 = do
+            mut k: String = "DisplayName"
+            (p.get k) ?? ""
+          c.first = _ca110
+        _ca111 = do
+          mut k: String = "Company"
+          (p.get k) ?? ""
+        c.company = _ca111
+        _ca112 = do
+          mut k: String = "JobTitle"
+          (p.get k) ?? ""
+        c.job_title = _ca112
+        for _for113 in [("PrimaryEmail", "home"), ("SecondEmail", "other")]
+          mut k = _for113.0
+          mut label = _for113.1
+          _ca114 = do
+            mut k: String = k
+            (p.get k) ?? ""
+          mut v = _ca114
+          if not v.is_empty
+            c.emails.push (Labeled { label: label, value: v })
+        for _for115 in [("CellularNumber", "mobile"), ("HomePhone", "home"), ("WorkPhone", "work")]
+          mut k = _for115.0
+          mut label = _for115.1
+          _ca116 = do
+            mut k: String = k
+            (p.get k) ?? ""
+          mut v = _ca116
+          if not v.is_empty
+            c.phones.push (Labeled { label: label, value: v })
+        _ca117 = do
+          mut k: String = "HomeAddress"
+          (p.get k) ?? ""
+        _ca118 = do
+          mut k: String = "HomeCity"
+          (p.get k) ?? ""
+        _ca119 = do
+          mut k: String = "HomeZipCode"
+          (p.get k) ?? ""
+        _ca120 = do
+          mut k: String = "HomeCountry"
+          (p.get k) ?? ""
+        c.address = ([_ca117, _ca118, _ca119, _ca120].filter (fn (s) = not s.is_empty)).join "\n"
+        _ca121 = do
+          mut k: String = "Notes"
+          (p.get k) ?? ""
+        c.notes = _ca121
+      if ((c.first.is_empty and c.last.is_empty) and c.emails.is_empty) and c.company.is_empty
+        continue
+      imp.contacts.push c
+  Ok imp
+
+pub def mailspring_dir -> Option[Path]
+  mut h = home
+  mut dirs = [h.join ".config/Mailspring", h.join ".var/app/com.getmailspring.Mailspring/config/Mailspring", h.join "snap/mailspring/common/.config/Mailspring", h.join "Library/Application Support/Mailspring"]
+  if let Some(a) = appdata
+    dirs.insert 0 (a.join "Mailspring")
+  for d in dirs
+    if (d.join "edgehill.db").exists
+      return Some d
+  None
+
+def find_accounts v:json.Json inout out:Array[(String, String, String)] -> ()
+  mut _mf123 = false
+  if not _mf123
+    if (v.as_object.is_some)
+      mut map = (v.as_object.unwrap)
+      _mf123 = true
+      _ifl124 = ((map.get "id").and_then (fn (_jv:json.Json) = _jv.as_str), (map.get "emailAddress").and_then (fn (_jv:json.Json) = _jv.as_str))
+      if ((_ifl124.0.is_some) and (_ifl124.1.is_some))
+        mut id = (_ifl124.0.unwrap)
+        mut email = (_ifl124.1.unwrap)
+        mut label = ((map.get "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? email
+        if not (out.any (fn (a:(String, String, String)) = a.0 == id))
+          out.push (id, label, email)
+      for x in map.values
+        find_accounts x out
+  if not _mf123
+    if (v.as_array.is_some)
+      mut a = (v.as_array.unwrap)
+      _mf123 = true
+      a.for_each (fn (x) = find_accounts x out)
+  if not _mf123
+    _mf123 = true
+    ()
+
+def role_kind role:String path:String -> String
+  match role
+    "inbox" ->
+      "inbox"
+    "sent" ->
+      "sent"
+    "drafts" ->
+      "drafts"
+    "trash" ->
+      "trash"
+    "spam" ->
+      "junk"
+    "all" ->
+      "archive"
+    "archive" ->
+      "archive"
+    _ ->
+      guess_kind path
+
+def s v:json.Json k:String -> String
+  ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+
+def people v:json.Json k:String -> String
+  _call126 = ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
+    _call125 = a.map fn (p:json.Json)
+      mut (n, e) = (s p "name", s p "email")
+      if n.is_empty
+        e
+      else
+        "$n <$e>"
+    _call125.join ", "
+  _call126 ?? ""
+
+def find_vcard v:json.Json -> Option[String]
+  _mv130 = do
+    _ms127 = v
+    mut _mf128 = false
+    mut _mres129: Option[Option[String]] = None
+    if not _mf128
+      if (_ms127.as_str.is_some)
+        mut s = (_ms127.as_str.unwrap)
+        if (s.contains "BEGIN:VCARD")
+          _mf128 = true
+          _mres129 = Some (Some s)
+    if not _mf128
+      if (_ms127.as_object.is_some)
+        mut m = (_ms127.as_object.unwrap)
+        _mf128 = true
+        _mres129 = Some (m.values.find_map find_vcard)
+    if not _mf128
+      if (_ms127.as_array.is_some)
+        mut a = (_ms127.as_array.unwrap)
+        _mf128 = true
+        _mres129 = Some (a.find_map find_vcard)
+    if not _mf128
+      _mf128 = true
+      _mres129 = Some (None)
+    _mres129.unwrap
+  _mv130
+
+pub def import_mailspring dir:Path progress:fn (String) -> () -> Result[Imported, String]
+  mut src = "mailspring"
+  mut _su131 = Imported.default
+  _su131.source = src
+  mut imp = _su131
+  _opt132 = open_copy (dir.join "edgehill.db")
+  mut (conn, dest) = (if (_opt132.is_some) == true then Ok (_opt132.unwrap) else Err "Could not open Mailspring's database")?
+  mut accts = []
+  if let Ok(_ifb133) = fs.read_text (dir.join "config.json")
+    mut text = _ifb133
+    if let Ok(_ifb134) = json.try_parse text
+      mut v = _ifb134
+      find_accounts v accts
+  mut known_accounts: Array[String] = []
+  progress "Reading Mailspring folders…"
+  mut folder_kind: Dict[String, (String, String)] = Dict {}
+  for table in ["Folder", "Label"]
+    mut rs: Array[sqlite.Row] = []
+    if let Ok(found_rs) = conn.query_params "SELECT id, accountId, data FROM $table" []
+      rs = found_rs
+    for r in rs
+      id = r.get_text 0
+      acct = r.get_text 1
+      raw_j = r.get_text 2
+      v = (json.try_parse raw_j) ?? json.null_val
+      path = s v "path"
+      role = s v "role"
+      kind = role_kind role path
+      folder_kind.insert id (kind, acct)
+      if (table == "Label") and (kind == "other")
+        continue
+      if not (known_accounts.contains acct)
+        known_accounts.push acct
+        pair = (accts.find (fn (x:(String, String, String)) = x.0 == acct)).map (fn (x:(String, String, String)) = (x.1, x.2)) ?? ("Mailspring", "")
+        imp.accounts.push (Account { id: "$src:$acct", name: pair.0, email: pair.1, source: src })
+      name = if kind == "inbox" then "Inbox" else (pretty_folder path)
+      mut flr = Folder.default
+      flr.id = "$src:$id"
+      flr.account = "$src:$acct"
+      flr.name = name
+      flr.kind = kind
+      imp.folders.push flr
+  progress "Reading Mailspring messages…"
+  mut mrows: Array[sqlite.Row] = []
+  if let Ok(mrs) = conn.query_params "SELECT id, data FROM Message ORDER BY date DESC LIMIT 4000" []
+    mrows = mrs
+  mut per_folder: Dict[String, i64] = Dict {}
+  for mr in mrows
+    id = mr.get_text 0
+    raw_j = mr.get_text 1
+    mut v = (json.try_parse raw_j) ?? json.null_val
+    mut folder = ((v.get_opt "folder").map (fn (f:json.Json) = s f "id")) ?? ""
+    mut fkind = ((folder_kind.get folder).map (fn (x:(String, String)) = x.0)) ?? ""
+    if ((fkind == "archive") or (fkind == "other")) or fkind.is_empty
+      if let Some(labels) = (v.get_opt "labels").and_then (fn (_jv:json.Json) = _jv.as_array)
+        for l in labels
+          lid = s l "id"
+          if let Some(fk) = folder_kind.get lid
+            if ["inbox", "sent", "drafts", "trash", "junk"].contains fk.0
+              folder = lid
+              break
+    if folder.is_empty or (not (folder_kind.contains_key folder))
+      continue
+    mut n = (per_folder.get folder) ?? 0
+    n += 1
+    per_folder.insert folder n
+    if n > (MAX_PER_FOLDER * 2)
+      continue
+    mut html = ""
+    if let Ok(Some(br)) = conn.query_row_opt "SELECT value FROM MessageBody WHERE id=?1" [sqlite.val_text id]
+      html = br.get_text 0
+    clean = if html.contains "<" then (mime.clean_html html) else ""
+    mut files: Array[(String, String)] = []
+    mut att_names: Array[String] = []
+    if let Some(farr) = (v.get_opt "files").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for f in farr
+        fname = s f "filename"
+        fid = s f "id"
+        if (not fname.is_empty) and (fid.length > 4)
+          files.push (fname, fid)
+        cid_is_null = match f.get_opt "contentId"
+          Some(cv) -> cv.is_null
+          None -> true
+        if cid_is_null and (not fname.is_empty)
+          att_names.push fname
+    mut raw_ref = ""
+    if not files.is_empty
+      raw_ref = "msfiles:${(dir.join "files").display}"
+      for pr in files
+        raw_ref += "\n${pr.0}\t${pr.1}"
+    mut body = if html.is_empty then (s v "snippet") else (if html.contains "<" then (mime.html_to_text html) else html)
+    mut (from_name, from_email) = ((((v.get_opt "from").and_then (fn (_jv:json.Json) = _jv.as_array)).and_then (fn (a:Array[json.Json]) = a.first)).map (fn (p:json.Json) = (s p "name", s p "email"))) ?? ("", "")
+    mut nm = Message.default
+    nm.id = 0
+    nm.folder = "$src:$folder"
+    nm.from_name = from_name
+    nm.from_email = from_email
+    nm.to = people v "to"
+    nm.cc = people v "cc"
+    nm.subject = s v "subject"
+    nm.body = (_ben_arr_take_str (_ben_utf8_chars body) 60000).join ""
+    nm.date = ((v.get_opt "date").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0
+    nm.read = not (((v.get_opt "unread").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false)
+    nm.flagged = ((v.get_opt "starred").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+    nm.source = src
+    nm.attachments = att_names
+    nm.html = if clean.length > 400000 then "" else clean
+    nm.raw_ref = raw_ref
+    imp.messages.push nm
+  progress "Reading Mailspring calendars…"
+  mut cals: Array[(String, String)] = []
+  if let Ok(crs) = conn.query_params "SELECT id, data FROM Calendar" []
+    for r in crs
+      cals.push (r.get_text 0, r.get_text 1)
+  mut ci: i64 = 0
+  while ci < cals.length
+    cal_id_s = cals[ci].0
+    raw_j = cals[ci].1
+    v = (json.try_parse raw_j) ?? json.null_val
+    name = s v "name"
+    mut nc = Calendar.default
+    nc.id = "$src:$cal_id_s"
+    nc.name = if name.is_empty then "Mailspring" else name
+    nc.color = color_for (ci + 1)
+    nc.visible = true
+    nc.source = src
+    imp.calendars.push nc
+    ci += 1
+  mut evs: Array[(String, String)] = []
+  if let Ok(ers) = conn.query_params "SELECT calendarId, data FROM Event" []
+    for r in ers
+      evs.push (r.get_text 0, r.get_text 1)
+  for evp in evs
+    cal = evp.0
+    raw_j = evp.1
+    v = (json.try_parse raw_j) ?? json.null_val
+    text = s v "ics"
+    cal_id = "$src:$cal"
+    if not (imp.calendars.any (fn (c:Calendar) = c.id == cal_id))
+      mut nc = Calendar.default
+      nc.id = cal_id
+      nc.name = "Mailspring"
+      nc.color = color_for (imp.calendars.length + 1)
+      nc.visible = true
+      nc.source = src
+      imp.calendars.push nc
+    mut vevents = ics.parse_vevents text
+    mut overrides: Array[String] = []
+    for ve in vevents
+      if let Some(ri) = ve.recurrence_id
+        overrides.push (fmt_dt ri)
+    for e in vevents
+      if e.start.is_none or e.r_end.is_none
+        continue
+      mut is_override = e.recurrence_id.is_some
+      mut exdates: Array[String] = []
+      for ex in e.exdates
+        exdates.push ex
+      if not is_override
+        exdates.extend overrides
+      mut ne = Event.default
+      ne.id = 0
+      ne.calendar = cal_id
+      ne.title = if e.title.is_empty then "(No title)" else e.title
+      ne.start = fmt_dt e.start.unwrap
+      ne.r_end = fmt_dt e.r_end.unwrap
+      ne.all_day = e.all_day
+      ne.location = e.location
+      ne.notes = e.notes
+      ne.rrule = if is_override then "" else e.rrule
+      ne.source = src
+      ne.tz = e.zone
+      ne.exdates = if is_override then [] else exdates
+      ne.uid = e.uid
+      imp.events.push ne
+  progress "Reading Mailspring contacts…"
+  mut contacts: Array[(String, String)] = []
+  mut c_rs: Option[Array[sqlite.Row]] = None
+  if let Ok(rs1) = conn.query_params "SELECT accountId, data FROM Contact ORDER BY refs DESC LIMIT 3000" []
+    c_rs = Some rs1
+  elif let Ok(rs2) = conn.query_params "SELECT accountId, data FROM Contact LIMIT 3000" []
+    c_rs = Some rs2
+  if let Some(rs_list) = c_rs
+    for r in rs_list
+      contacts.push (r.get_text 0, r.get_text 1)
+  for cp in contacts
+    acct = cp.0
+    raw_j = cp.1
+    v = (json.try_parse raw_j) ?? json.null_val
+    group_id = "$src:contacts:$acct"
+    if not (imp.groups.any (fn (g:Group) = g.id == group_id))
+      label = (accts.find (fn (a:(String, String, String)) = a.0 == acct)).map (fn (a:(String, String, String)) = a.2) ?? "Mailspring"
+      mut ng = Group.default
+      ng.id = group_id
+      ng.name = label
+      ng.source = src
+      imp.groups.push ng
+    mut c = Contact.default
+    c.groups = [group_id]
+    c.source = src
+    if let Some(vc) = find_vcard v
+      mut card = ics.parse_vcard vc
+      c.first = card.first
+      c.last = card.last
+      c.company = card.org
+      c.job_title = card.title
+      c.emails = card.emails.map (fn (x:(String, String)) = Labeled { label: x.0, value: x.1 })
+      c.phones = card.phones.map (fn (x:(String, String)) = Labeled { label: x.0, value: x.1 })
+      c.address = card.address
+      c.birthday = card.birthday
+      c.notes = card.notes
+    else
+      mut name = s v "name"
+      if let Some(sp) = name.rfind " "
+        c.first = name[:sp]
+        c.last = name[sp + 1:]
+      else
+        c.first = name
+    mut email = s v "email"
+    if (not email.is_empty) and (not (c.emails.any (fn (e:Labeled) = e.value == email)))
+      c.emails.insert 0 (Labeled { label: "email", value: email })
+    if (c.first.is_empty and c.last.is_empty) and c.emails.is_empty
+      continue
+    imp.contacts.push c
+  conn.close
+  cleanup dest
+  Ok imp
+

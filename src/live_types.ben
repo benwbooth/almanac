@@ -1,0 +1,281 @@
+## Core live account structs, presets, and password storage extracted to break DAG cycles.
+import json
+import sync
+import string
+import env
+import net
+import dbus
+
+pub const KEYCHAIN_SERVICE: String = "craft-pim"
+
+pub struct LiveAccount
+  id: String
+  name: String
+  email: String
+  full_name: String
+  username: String
+  imap_host: String
+  imap_port: u16
+  smtp_host: String
+  smtp_port: u16
+  caldav_url: String
+  carddav_url: String
+  last_sync: String
+  last_error: String
+  provider: String
+  client_id: String
+  client_secret: String
+  tenant: String
+  incoming: String
+  hearth: String
+
+impl LiveAccount
+  pub def default -> LiveAccount
+    LiveAccount {
+      id: "",
+      name: "",
+      email: "",
+      full_name: "",
+      username: "",
+      imap_host: "",
+      imap_port: (trunc_u16 0),
+      smtp_host: "",
+      smtp_port: (trunc_u16 0),
+      caldav_url: "",
+      carddav_url: "",
+      last_sync: "",
+      last_error: "",
+      provider: "",
+      client_id: "",
+      client_secret: "",
+      tenant: "",
+      incoming: "",
+      hearth: ""
+    }
+
+  pub def default_val -> LiveAccount = LiveAccount.default
+
+  pub def is_pop self -> bool
+    self.incoming == "pop"
+
+  pub def is_ews self -> bool
+    self.incoming == "ews"
+
+  pub def source self -> String
+    "live:${self.id}"
+
+pub struct Text
+  id: i64
+  body: String
+  html: String
+  invite: String
+  attachments: Array[String]
+  complete: bool
+
+impl Text
+  pub def default -> Text
+    Text { id: 0, body: "", html: "", invite: "", attachments: [], complete: false }
+
+  pub def default_val -> Text = Text.default
+
+pub enum MailOp
+  Seen(bool)
+  Flagged(bool)
+  FlagColor(Option[u8])
+  Move(String)
+  Expunge
+
+pub struct OutMsg
+  to: String
+  cc: String
+  bcc: String
+  subject: String
+  body: String
+  html: String
+  attachments: Array[String]
+  calendar: Option[(String, String)]
+  in_reply_to: String
+  message_id: String
+  draft: bool
+  sign: bool
+  encrypt: bool
+  smime: bool
+
+impl OutMsg
+  pub def default -> OutMsg
+    OutMsg {
+      to: "",
+      cc: "",
+      bcc: "",
+      subject: "",
+      body: "",
+      html: "",
+      attachments: [],
+      calendar: None,
+      in_reply_to: "",
+      message_id: "",
+      draft: false,
+      sign: false,
+      encrypt: false,
+      smime: false
+    }
+
+  pub def default_val -> OutMsg = OutMsg.default
+
+  pub def from_json v:json.Json -> OutMsg
+    mut atts: Array[String] = []
+    if let Some(arr) = (v.get_opt "attachments").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for x in arr
+        if let Some(s) = x.as_str
+          atts.push s
+    OutMsg {
+      to: ((v.get_opt "to").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+      cc: ((v.get_opt "cc").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+      bcc: ((v.get_opt "bcc").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+      subject: ((v.get_opt "subject").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+      body: ((v.get_opt "body").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+      html: ((v.get_opt "html").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+      attachments: atts,
+      calendar: None,
+      in_reply_to: ((v.get_opt "inReplyTo").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+      message_id: "",
+      draft: false,
+      sign: ((v.get_opt "sign").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false,
+      encrypt: ((v.get_opt "encrypt").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false,
+      smime: ((v.get_opt "secure").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "smime")
+    }
+
+pub def is_local host:String -> bool
+  h = host.trim
+  (h == "127.0.0.1") or (h == "::1") or (h.eq_ignore_ascii_case "localhost")
+
+pub def counted label:String done:i64 total:i64 -> String
+  "$label ($done of $total)…"
+
+pub def parse_counted s:String -> Option[(i64, i64)]
+  sfx = ")…"
+  if not (s.ends_with sfx)
+    return None
+  inner = s[0:(s.length - sfx.length)]
+  if let Some(lp) = inner.rfind " ("
+    nums = inner[(lp + 2):]
+    if let Some(mid) = nums.find " of "
+      done = (nums[0:mid].parse[i64])?
+      total = (nums[(mid + 4):].parse[i64])?
+      return Some (done, total)
+  None
+
+pub def preset email:String -> LiveAccount
+  parts = email.split "@"
+  mut domain = if parts.length >= 2 then parts[parts.length - 1].to_lower else ""
+  mut a = LiveAccount.default
+  a.email = email
+  a.username = email
+  a.imap_port = (trunc_u16 993)
+  a.smtp_port = (trunc_u16 465)
+  mut (imap, smtp, smtp_port, cal, card) = match domain
+    "gmail.com" | "googlemail.com" -> ("imap.gmail.com", "smtp.gmail.com", 465, "https://apidata.googleusercontent.com/caldav/v2/", "https://www.googleapis.com/carddav/v1/principals/")
+    "icloud.com" | "me.com" | "mac.com" -> ("imap.mail.me.com", "smtp.mail.me.com", 587, "https://caldav.icloud.com/", "https://contacts.icloud.com/")
+    "fastmail.com" | "fastmail.fm" | "fastmail.net" -> ("imap.fastmail.com", "smtp.fastmail.com", 465, "https://caldav.fastmail.com/dav/", "https://carddav.fastmail.com/dav/")
+    "outlook.com" | "hotmail.com" | "live.com" | "msn.com" -> ("outlook.office365.com", "smtp.office365.com", 587, "", "")
+    "yahoo.com" | "ymail.com" -> ("imap.mail.yahoo.com", "smtp.mail.yahoo.com", 465, "https://caldav.calendar.yahoo.com/", "https://carddav.address.yahoo.com/")
+    "aol.com" -> ("imap.aol.com", "smtp.aol.com", 465, "https://caldav.aol.com/", "")
+    "gmx.com" | "gmx.net" | "gmx.de" -> ("imap.gmx.net", "mail.gmx.net", 587, "", "")
+    "posteo.de" | "posteo.net" -> ("posteo.de", "posteo.de", 465, "https://posteo.de:8443/", "https://posteo.de:8843/")
+    "mailbox.org" -> ("imap.mailbox.org", "smtp.mailbox.org", 465, "https://dav.mailbox.org/", "https://dav.mailbox.org/")
+    "zoho.com" | "zohomail.com" -> ("imap.zoho.com", "smtp.zoho.com", 465, "https://calendar.zoho.com/", "https://contacts.zoho.com/")
+    "zoho.eu" | "zohomail.eu" -> ("imap.zoho.eu", "smtp.zoho.eu", 465, "https://calendar.zoho.eu/", "https://contacts.zoho.eu/")
+    "mail.com" | "email.com" | "usa.com" | "post.com" -> ("imap.mail.com", "smtp.mail.com", 587, "", "")
+    "web.de" -> ("imap.web.de", "smtp.web.de", 587, "", "")
+    "yandex.com" | "yandex.ru" | "ya.ru" -> ("imap.yandex.com", "smtp.yandex.com", 465, "https://caldav.yandex.ru/", "https://carddav.yandex.ru/")
+    "proton.me" | "protonmail.com" | "protonmail.ch" | "pm.me" -> ("127.0.0.1", "127.0.0.1", 1025, "", "")
+    _ -> ("", "", 465, "", "")
+  if imap.is_empty
+    a.imap_host = "imap.$domain"
+    a.smtp_host = "smtp.$domain"
+    a.caldav_url = "https://$domain/"
+    a.carddav_url = "https://$domain/"
+  else
+    a.imap_host = imap
+    a.smtp_host = smtp
+    a.smtp_port = (trunc_u16 smtp_port)
+    if is_local imap
+      a.imap_port = (trunc_u16 1143)
+    a.caldav_url = cal
+    a.carddav_url = card
+  a.name = email
+  a
+
+pub def providers_json -> json.Json
+  json.parse "[{\"id\":\"icloud\",\"name\":\"iCloud\",\"detail\":\"Mail, calendars and contacts\",\"glyph\":\"\",\"tint\":\"#3a8ef6\",\"how\":\"form\",\"domain\":\"icloud.com\",\"help\":\"iCloud wants an app-specific password: at account.apple.com › Sign-In and Security › App-Specific Passwords, make one and use it here.\",\"link\":\"https://account.apple.com/account/manage\"},{\"id\":\"google\",\"name\":\"Google\",\"detail\":\"Gmail, Google Calendar and Contacts\",\"glyph\":\"G\",\"tint\":\"#4285f4\",\"how\":\"oauth\",\"oauth\":\"google\"},{\"id\":\"microsoft\",\"name\":\"Outlook.com\",\"detail\":\"Outlook, Hotmail, Live and Microsoft 365\",\"glyph\":\"M\",\"tint\":\"#0078d4\",\"how\":\"oauth\",\"oauth\":\"microsoft\"},{\"id\":\"exchange\",\"name\":\"Microsoft Exchange\",\"detail\":\"A work or school Exchange server\",\"glyph\":\"Ex\",\"tint\":\"#0a5aa4\",\"how\":\"ews\",\"help\":\"Use your work or school address and password; Almanac finds the Exchange server from the address (or type its EWS address under Server settings).\"},{\"id\":\"yahoo\",\"name\":\"Yahoo\",\"detail\":\"Yahoo Mail, calendars and contacts\",\"glyph\":\"Y!\",\"tint\":\"#6001d2\",\"how\":\"oauth\",\"oauth\":\"yahoo\"},{\"id\":\"aol\",\"name\":\"AOL\",\"detail\":\"AOL Mail and calendars\",\"glyph\":\"Aol\",\"tint\":\"#2f2f2f\",\"how\":\"oauth\",\"oauth\":\"aol\"},{\"id\":\"proton\",\"name\":\"Proton Mail\",\"detail\":\"Through Proton Mail Bridge\",\"glyph\":\"P\",\"tint\":\"#6d4aff\",\"how\":\"bridge\",\"domain\":\"proton.me\",\"servers\":{\"imapHost\":\"127.0.0.1\",\"imapPort\":1143,\"smtpHost\":\"127.0.0.1\",\"smtpPort\":1025,\"caldavUrl\":\"\",\"carddavUrl\":\"\"}},{\"id\":\"fastmail\",\"name\":\"Fastmail\",\"detail\":\"Mail, calendars and contacts\",\"glyph\":\"F\",\"tint\":\"#0067b9\",\"how\":\"form\",\"domain\":\"fastmail.com\",\"help\":\"Fastmail wants an app password: Settings › Privacy & Security › Manage app passwords (allow mail, calendars and contacts).\",\"link\":\"https://app.fastmail.com/settings/security/apppasswords\"},{\"id\":\"zoho\",\"name\":\"Zoho Mail\",\"detail\":\"Mail, calendars and contacts\",\"glyph\":\"Z\",\"tint\":\"#e42527\",\"how\":\"form\",\"domain\":\"zoho.com\",\"help\":\"Turn on IMAP access in Zoho Mail (Settings › Mail Accounts › IMAP Access). With two-step sign-in, make an app-specific password at accounts.zoho.com.\",\"link\":\"https://accounts.zoho.com/home#security/app_password\"},{\"id\":\"gmx\",\"name\":\"GMX\",\"detail\":\"GMX Mail\",\"glyph\":\"GMX\",\"tint\":\"#1c449b\",\"how\":\"form\",\"domain\":\"gmx.com\",\"help\":\"Turn on IMAP access in GMX first (E-mail › Settings › POP3 & IMAP).\"},{\"id\":\"mailcom\",\"name\":\"mail.com\",\"detail\":\"mail.com Mail\",\"glyph\":\"m\",\"tint\":\"#004788\",\"how\":\"form\",\"domain\":\"mail.com\",\"help\":\"Turn on IMAP access in mail.com first (E-mail › Settings › POP3 & IMAP).\"},{\"id\":\"yandex\",\"name\":\"Yandex Mail\",\"detail\":\"Mail, calendars and contacts\",\"glyph\":\"Я\",\"tint\":\"#fc3f1d\",\"how\":\"form\",\"domain\":\"yandex.com\",\"help\":\"Turn on mail apps in Yandex Mail (Settings › Mail clients), then make an app password at id.yandex.com › Security.\",\"link\":\"https://id.yandex.com/security/app-passwords\"},{\"id\":\"mailboxorg\",\"name\":\"mailbox.org\",\"detail\":\"Mail, calendars and contacts\",\"glyph\":\"mb\",\"tint\":\"#3b8a3e\",\"how\":\"form\",\"domain\":\"mailbox.org\",\"help\":\"Use your mailbox.org password (or an app password if two-factor sign-in is on).\"},{\"id\":\"posteo\",\"name\":\"Posteo\",\"detail\":\"Mail, calendars and contacts\",\"glyph\":\"Po\",\"tint\":\"#8bbb2a\",\"how\":\"form\",\"domain\":\"posteo.de\",\"help\":\"Use your Posteo address and password.\"},{\"id\":\"tuta\",\"name\":\"Tuta\",\"detail\":\"Only works in Tuta's own apps\",\"glyph\":\"T\",\"tint\":\"#850122\",\"how\":\"none\",\"help\":\"Tuta (Tutanota) keeps mail encrypted in a way only its own apps can read, and offers no IMAP or Bridge, so no other mail app can add it.\"},{\"id\":\"hey\",\"name\":\"HEY\",\"detail\":\"Only works in HEY's own apps\",\"glyph\":\"H\",\"tint\":\"#5522fa\",\"how\":\"none\",\"help\":\"HEY doesn't let other mail apps connect (no IMAP), so it can only be used in HEY's own apps.\"}]"
+
+static mut PW_LOCK: Mutex[i64] = Mutex.new 0
+static mut PW_KEYS: Array[String] = []
+static mut PW_VALS: Array[String] = []
+
+pub def save_password id:String pw:String -> Option[String]
+  PW_LOCK.raw_lock
+  mut updated = false
+  mut i: i64 = 0
+  while i < PW_KEYS.length
+    if PW_KEYS[i] == id
+      PW_VALS[i] = pw
+      updated = true
+      break
+    i += 1
+  if not updated
+    PW_KEYS.push id
+    PW_VALS.push pw
+  PW_LOCK.unlock
+  if (env.get "ALMANAC_TEST_DATA").is_none
+    _ = dbus.dbus_secret_set "Almanac ($id)" KEYCHAIN_SERVICE id pw
+  None
+
+pub def password id:String -> Option[String]
+  PW_LOCK.raw_lock
+  mut found: Option[String] = None
+  mut i: i64 = 0
+  while i < PW_KEYS.length
+    if PW_KEYS[i] == id
+      found = Some PW_VALS[i]
+      break
+    i += 1
+  PW_LOCK.unlock
+  if let Some(p) = found
+    return Some p
+  if (env.get "ALMANAC_TEST_DATA").is_none
+    s = dbus.dbus_secret_get KEYCHAIN_SERVICE id
+    if not s.is_empty
+      return Some s
+  None
+
+pub def forget_password id:String -> ()
+  PW_LOCK.raw_lock
+  mut new_k: Array[String] = []
+  mut new_v: Array[String] = []
+  mut i: i64 = 0
+  while i < PW_KEYS.length
+    if PW_KEYS[i] != id
+      new_k.push PW_KEYS[i]
+      new_v.push PW_VALS[i]
+    i += 1
+  PW_KEYS = new_k
+  PW_VALS = new_v
+  PW_LOCK.unlock
+  if (env.get "ALMANAC_TEST_DATA").is_none
+    mut attrs: Dict[String, String] = Dict {}
+    attrs["service"] = KEYCHAIN_SERVICE
+    attrs["account"] = id
+    _ = dbus.dbus_secret_delete_attrs attrs
+
+pub def need_password a:LiveAccount -> Result[String, String]
+  if not a.hearth.is_empty
+    if dbus.dbus_ping_session "io.github.benwbooth.Accounts" "/io/github/benwbooth/Accounts"
+      if let Ok(vals) = dbus.call_method dbus.BUS_SESSION "io.github.benwbooth.Accounts" "/io/github/benwbooth/Accounts" "io.github.benwbooth.Accounts1" "Password" [a.hearth] 10000
+        if not vals.is_empty
+          return Ok vals[0]
+    if a.id.starts_with "hs:"
+      return Err "Hearth Settings › Accounts is not running"
+  if let Some(p) = password a.id
+    return Ok p
+  Err "${a.name}: password missing, sign in again in Accounts"

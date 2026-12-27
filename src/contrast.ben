@@ -1,0 +1,148 @@
+## Auto-ported from contrast.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import regex
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = (trunc_i32 (math_floor v)) as i64
+  iscale = (trunc_i32 scale) as i64
+  mut frac = (trunc_i32 ((v - (whole as f64)) * scale + 0.5)) as i64
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+## name → (dark, light) from `readonly property color name: dark ? "#…" : "#…"`.
+def theme -> Dict[String, (String, String)]
+  mut qml = @embed_str("../qml/Theme.qml")
+  mut re = (regex.Regex.new "readonly property color (\\w+): (?:dark \\? \"(#[0-9a-fA-F]{6})\" : \"(#[0-9a-fA-F]{6})\"|\"(#[0-9a-fA-F]{6})\")").unwrap
+  mut out: Dict[String, (String, String)] = Dict {}
+  for c in re.captures_iter qml
+    name = c.get_str 1
+    both = c.get 4
+    d_opt = c.get 2
+    l_opt = c.get 3
+    dark = if d_opt.is_some then d_opt.unwrap.text else both.unwrap.text
+    light = if l_opt.is_some then l_opt.unwrap.text else both.unwrap.text
+    out[name] = (dark, light)
+  out
+
+def luminance hex:String -> f64
+  _tmp1 = fn (i:i64)
+    mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
+    if v <= 0.04045
+      v / 12.92
+    else
+      math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
+  _ca2 = do
+    mut i: i64 = 1
+    mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
+    if v <= 0.04045
+      v / 12.92
+    else
+      math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
+  _ca3 = do
+    mut i: i64 = 3
+    mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
+    if v <= 0.04045
+      v / 12.92
+    else
+      math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
+  _ca4 = do
+    mut i: i64 = 5
+    mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
+    if v <= 0.04045
+      v / 12.92
+    else
+      math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
+  ((0.2126 * _ca2) + (0.7152 * _ca3)) + (0.0722 * _ca4)
+
+## WCAG contrast ratio, 1 (none) to 21 (black on white).
+def ratio a:String b:String -> f64
+  mut (x, y) = (luminance a, luminance b)
+  ((if (x > y) == true then x else y) + 0.05) / ((if (x < y) == true then x else y) + 0.05)
+
+@test
+def test_every_text_colour_is_readable_on_its_backgrounds -> ()
+  mut t = theme
+  mut main = ["window", "sidebar", "card", "toolbar", "popup", "field", "toolbarTop", "toolbarBottom", "sidebarTop", "sidebarBottom"]
+  mut all = [main[:], ["hover", "sidebarSelected", "fieldIdle", "segmentOn", "accentSoft"]].concat
+  mut rules: Array[(String, Array[String], f64)] = [("text", all, 7.0), ("secondary", all, 4.5), ("tertiary", main.to_vec, 4.5), ("accent", [main[:], ["accentSoft"]].concat, 4.5), ("accentInk", ["accentFill"], 4.5), ("toastText", ["toast"], 7.0), ("red", ["window", "card"], 3.0), ("orange", ["window", "card"], 3.0)]
+  mut faint: Array[String] = []
+  for _for5 in rules
+    mut fg = _for5.0
+    mut bgs = _for5.1
+    mut need = _for5.2
+    for bg in bgs
+      for _for6 in [("dark", 0), ("light", 1)]
+        mut mode = _for6.0
+        mut pick = _for6.1
+        fg_pair = match t.get fg
+          Some(p) -> p
+          None -> panic "no colour $fg in Theme.qml (t len=${t.length})"
+        bg_pair = match t.get bg
+          Some(p) -> p
+          None -> panic "no colour $bg in Theme.qml (t len=${t.length})"
+        fg_hex = if pick == 0 then fg_pair.0 else fg_pair.1
+        bg_hex = if pick == 0 then bg_pair.0 else bg_pair.1
+        mut r = ratio fg_hex bg_hex
+        if r < need
+          faint.push "$mode: $fg on $bg is ${_ben_fmt_float r 2}:1, needs $need:1"
+  assert faint.is_empty
+
+test "every_text_colour_is_readable_on_its_backgrounds"
+  test_every_text_colour_is_readable_on_its_backgrounds
+
+@test
+def test_ratios_match_the_standard -> ()
+  assert ((math_fabs ((ratio "#000000" "#ffffff") - 21.0)) < 0.01)
+  assert ((math_fabs ((ratio "#777777" "#ffffff") - 4.48)) < 0.01)
+
+test "ratios_match_the_standard"
+  test_ratios_match_the_standard
+

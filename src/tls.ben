@@ -1,0 +1,342 @@
+## Pure BenLang POSIX TCP (with getaddrinfo DNS) + OpenSSL TLS stream FFI (`libssl.so.3`).
+## Also supports in-memory mock streams for offline unit tests.
+import ffi
+import string
+import libc
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648 then u - 4294967296 else u
+
+def _libc sym:String -> i64
+  unsafe
+    h = ffi.dlopen ""
+    ffi.dlsym h sym
+
+def _libssl -> i64
+  unsafe
+    mut h = ffi.dlopen "libssl.so.3"
+    if h == 0
+      h = ffi.dlopen "libssl.so"
+    h
+
+def _ssl sym:String -> i64
+  unsafe
+    h = _libssl
+    if h == 0
+      return 0
+    ffi.dlsym h sym
+
+pub def tcp_connect host:String port:i64 timeout_ms:i64=90000 -> Result[i64, String]
+  mut out_fd: i64 = -1
+  unsafe
+    fn_getaddrinfo = _libc "getaddrinfo"
+    fn_freeaddrinfo = _libc "freeaddrinfo"
+    fn_socket = _libc "socket"
+    fn_connect = _libc "connect"
+    fn_setsockopt = _libc "setsockopt"
+    fn_close = _libc "close"
+    if fn_getaddrinfo == 0 or fn_socket == 0 or fn_connect == 0
+      return Err "libc socket functions missing"
+
+    hints = ffi.alloc 48
+    ffi.memset hints 0 48
+    # ai_family = AF_UNSPEC (0), ai_socktype = SOCK_STREAM (1)
+    ffi.write_i32 hints 8 1
+
+    res_ptr = ffi.alloc 8
+    ffi.write_i64 res_ptr 0 0
+
+    h_cstr = ffi.cstr host
+    p_cstr = ffi.cstr "$port"
+    rc = _sext32 (ffi.call4 fn_getaddrinfo h_cstr p_cstr hints res_ptr)
+    ffi.free hints
+    if rc != 0
+      res0 = ffi.read_i64 res_ptr 0
+      if res0 != 0 and fn_freeaddrinfo != 0
+        _ = ffi.call1 fn_freeaddrinfo res0
+      ffi.free res_ptr
+      return Err "Could not reach $host (DNS error $rc)"
+
+    res0 = ffi.read_i64 res_ptr 0
+    ffi.free res_ptr
+    mut cur = res0
+    while cur != 0
+      fam = _sext32 (ffi.read_i32 cur 4)
+      socktype = _sext32 (ffi.read_i32 cur 8)
+      proto = _sext32 (ffi.read_i32 cur 12)
+      addrlen = (ffi.read_i32 cur 16) & 4294967295
+      addr_ptr = ffi.read_i64 cur 24
+      fd = _sext32 (ffi.call3 fn_socket fam socktype proto)
+      if fd >= 0
+        if timeout_ms > 0 and fn_setsockopt != 0
+          tv = ffi.alloc 16
+          ffi.write_i64 tv 0 (timeout_ms / 1000)
+          ffi.write_i64 tv 8 ((timeout_ms % 1000) * 1000)
+          _ = ffi.call5 fn_setsockopt fd 1 20 tv 16
+          _ = ffi.call5 fn_setsockopt fd 1 21 tv 16
+          ffi.free tv
+        cr = _sext32 (ffi.call3 fn_connect fd addr_ptr addrlen)
+        if cr == 0
+          out_fd = fd
+          break
+        _ = ffi.call1 fn_close fd
+      cur = ffi.read_i64 cur 40
+
+    if res0 != 0 and fn_freeaddrinfo != 0
+      _ = ffi.call1 fn_freeaddrinfo res0
+
+  if out_fd < 0
+    return Err "Could not reach $host:$port"
+  Ok out_fd
+
+pub struct Stream
+  fd: i64
+  ctx: i64
+  ssl: i64
+  is_mock: bool
+  mock_rx: Array[u8]
+  mock_pos: i64
+  mock_tx: Array[u8]
+  rbuf: Array[u8]
+
+impl Stream
+  pub def from_mock rx:Array[u8] -> Stream
+    Stream { fd: -1, ctx: 0, ssl: 0, is_mock: true, mock_rx: rx, mock_pos: 0, mock_tx: [], rbuf: [] }
+
+  pub def connect_plain host:String port:i64 -> Result[Stream, String]
+    fd = (tcp_connect host port 90000)?
+    Ok (Stream { fd: fd, ctx: 0, ssl: 0, is_mock: false, mock_rx: [], mock_pos: 0, mock_tx: [], rbuf: [] })
+
+  pub def connect_tls host:String port:i64 verify:bool=true -> Result[Stream, String]
+    mut s = (Stream.connect_plain host port)?
+    s.upgrade_tls host verify?
+    Ok s
+
+  pub def upgrade_tls inout self host:String verify:bool=true -> Result[(), String]
+    if self.is_mock
+      return Ok ()
+    if self.ssl != 0
+      return Ok ()
+    unsafe
+      fn_method = _ssl "TLS_client_method"
+      fn_ctx_new = _ssl "SSL_CTX_new"
+      fn_ctx_free = _ssl "SSL_CTX_free"
+      fn_ctx_paths = _ssl "SSL_CTX_set_default_verify_paths"
+      fn_ctx_verify = _ssl "SSL_CTX_set_verify"
+      fn_ssl_new = _ssl "SSL_new"
+      fn_ssl_free = _ssl "SSL_free"
+      fn_ssl_set_fd = _ssl "SSL_set_fd"
+      fn_ssl_ctrl = _ssl "SSL_ctrl"
+      fn_ssl_set1_host = _ssl "SSL_set1_host"
+      fn_ssl_connect = _ssl "SSL_connect"
+      if fn_method == 0 or fn_ctx_new == 0 or fn_ssl_new == 0 or fn_ssl_connect == 0
+        return Err "OpenSSL libssl symbols unavailable"
+
+      meth = ffi.call0 fn_method
+      ctx = ffi.call1 fn_ctx_new meth
+      if ctx == 0
+        return Err "SSL_CTX_new failed"
+      if fn_ctx_paths != 0
+        _ = ffi.call1 fn_ctx_paths ctx
+      # SSL_VERIFY_PEER = 1, SSL_VERIFY_NONE = 0
+      if fn_ctx_verify != 0
+        _ = ffi.call3 fn_ctx_verify ctx (if verify then 1 else 0) 0
+
+      ssl = ffi.call1 fn_ssl_new ctx
+      if ssl == 0
+        if fn_ctx_free != 0
+          _ = ffi.call1 fn_ctx_free ctx
+        return Err "SSL_new failed"
+
+      _ = ffi.call2 fn_ssl_set_fd ssl self.fd
+      # SSL_CTRL_SET_TLSEXT_HOSTNAME = 55, TLSEXT_NAMETYPE_host_name = 0
+      if fn_ssl_ctrl != 0
+        h_cstr = ffi.cstr host
+        _ = ffi.call4 fn_ssl_ctrl ssl 55 0 h_cstr
+      if verify and fn_ssl_set1_host != 0
+        h_cstr = ffi.cstr host
+        _ = ffi.call2 fn_ssl_set1_host ssl h_cstr
+
+      rc = _sext32 (ffi.call1 fn_ssl_connect ssl)
+      if rc != 1
+        if fn_ssl_free != 0
+          _ = ffi.call1 fn_ssl_free ssl
+        if fn_ctx_free != 0
+          _ = ffi.call1 fn_ctx_free ctx
+        return Err "TLS handshake failed with $host"
+
+      self.ctx = ctx
+      self.ssl = ssl
+    Ok ()
+
+  pub def set_read_timeout self ms_opt:Option[i64] -> Result[(), String]
+    if self.is_mock or self.fd < 0
+      return Ok ()
+    ms = ms_opt ?? 0
+    unsafe
+      fn_setsockopt = _libc "setsockopt"
+      tv = ffi.alloc 16
+      ffi.write_i64 tv 0 (ms / 1000)
+      ffi.write_i64 tv 8 ((ms % 1000) * 1000)
+      _ = ffi.call5 fn_setsockopt self.fd 1 20 tv 16
+      ffi.free tv
+    Ok ()
+
+  def _raw_read inout self want:i64 -> Result[Array[u8], String]
+    mut out: Array[u8] = []
+    if self.is_mock
+      mut i: i64 = 0
+      while i < want and self.mock_pos < self.mock_rx.length
+        out.push self.mock_rx[self.mock_pos]
+        self.mock_pos += 1
+        i += 1
+      return Ok out
+    if self.fd < 0
+      return Err "stream closed"
+    mut err = ""
+    unsafe
+      buf = ffi.alloc want
+      mut n: i64 = 0
+      if self.ssl != 0
+        fn_ssl_read = _ssl "SSL_read"
+        n = _sext32 (ffi.call3 fn_ssl_read self.ssl buf want)
+      else
+        fn_read = _libc "read"
+        n = ffi.call3 fn_read self.fd buf want
+      if n > 0
+        mut i: i64 = 0
+        while i < n
+          out.push (trunc_u8 (ffi.read_u8 buf i))
+          i += 1
+      elif n < 0
+        err = "socket read failed"
+      ffi.free buf
+    if not err.is_empty
+      return Err err
+    Ok out
+
+  pub def write_bytes inout self data:Array[u8] -> Result[(), String]
+    if data.is_empty
+      return Ok ()
+    if self.is_mock
+      for b in data
+        self.mock_tx.push b
+      return Ok ()
+    if self.fd < 0
+      return Err "stream closed"
+    mut err = ""
+    unsafe
+      n = data.length
+      buf = ffi.alloc n
+      mut i: i64 = 0
+      while i < n
+        ffi.write_u8 buf i (data[i] as i64)
+        i += 1
+      mut sent: i64 = 0
+      if self.ssl != 0
+        fn_ssl_write = _ssl "SSL_write"
+        while sent < n
+          w = _sext32 (ffi.call3 fn_ssl_write self.ssl (buf + sent) (n - sent))
+          if w <= 0
+            err = "TLS write failed"
+            break
+          sent += w
+      else
+        fn_write = _libc "write"
+        while sent < n
+          w = ffi.call3 fn_write self.fd (buf + sent) (n - sent)
+          if w <= 0
+            err = "socket write failed"
+            break
+          sent += w
+      ffi.free buf
+    if not err.is_empty
+      return Err err
+    Ok ()
+
+  pub def write_str inout self s:String -> Result[(), String]
+    self.write_bytes s.bytes
+
+  pub def read_until_lf inout self -> Result[Array[u8], String]
+    mut out: Array[u8] = []
+    while true
+      if self.rbuf.is_empty
+        chunk = (self._raw_read 4096)?
+        if chunk.is_empty
+          return Ok out
+        self.rbuf = chunk
+      mut lf_idx: i64 = -1
+      mut i: i64 = 0
+      while i < self.rbuf.length
+        if (self.rbuf[i] as i64) == 10
+          lf_idx = i
+          break
+        i += 1
+      if lf_idx >= 0
+        mut j: i64 = 0
+        while j <= lf_idx
+          out.push self.rbuf[j]
+          j += 1
+        self.rbuf = self.rbuf[(lf_idx + 1):]
+        return Ok out
+      for b in self.rbuf
+        out.push b
+      self.rbuf = []
+    Ok out
+
+  pub def read_line_str inout self -> Result[String, String]
+    bs = (self.read_until_lf)?
+    Ok (libc.bytes_to_string bs)
+
+  pub def read_exact inout self count:i64 -> Result[Array[u8], String]
+    mut out: Array[u8] = []
+    while out.length < count
+      if self.rbuf.is_empty
+        chunk = (self._raw_read 4096)?
+        if chunk.is_empty
+          return Err "unexpected eof"
+        self.rbuf = chunk
+      need = count - out.length
+      take = if self.rbuf.length < need then self.rbuf.length else need
+      mut i: i64 = 0
+      while i < take
+        out.push self.rbuf[i]
+        i += 1
+      self.rbuf = self.rbuf[take:]
+    Ok out
+
+  pub def close inout self -> ()
+    if self.is_mock
+      return ()
+    unsafe
+      if self.ssl != 0
+        fn_ssl_shutdown = _ssl "SSL_shutdown"
+        fn_ssl_free = _ssl "SSL_free"
+        if fn_ssl_shutdown != 0
+          _ = ffi.call1 fn_ssl_shutdown self.ssl
+        if fn_ssl_free != 0
+          _ = ffi.call1 fn_ssl_free self.ssl
+        self.ssl = 0
+      if self.ctx != 0
+        fn_ctx_free = _ssl "SSL_CTX_free"
+        if fn_ctx_free != 0
+          _ = ffi.call1 fn_ctx_free self.ctx
+        self.ctx = 0
+      if self.fd >= 0
+        fn_close = _libc "close"
+        _ = ffi.call1 fn_close self.fd
+        self.fd = -1
+
+@test
+def test_tls_mock_and_openssl_symbols -> ()
+  assert (_ssl "TLS_client_method") != 0
+  assert (_ssl "SSL_CTX_new") != 0
+  mut s = Stream.from_mock "+OK hello\r\n.\r\n".bytes
+  l1 = s.read_line_str.unwrap
+  assert_eq l1 "+OK hello\r\n"
+  s.write_str "UIDL\r\n".unwrap
+  assert_eq (libc.bytes_to_string s.mock_tx) "UIDL\r\n"
+
+test "tls_mock_and_openssl_symbols"
+  test_tls_mock_and_openssl_symbols

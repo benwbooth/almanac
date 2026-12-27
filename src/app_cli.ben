@@ -1,0 +1,236 @@
+## Auto-ported from cli.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import json
+import fs
+import env
+import path
+import datetime
+import process
+import libc
+import data_types
+import data
+from data_types import parse_dt, data_dir
+from data import Db
+
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _arg_after args:Array[String] name:String offset:i64 -> Option[String]
+  if let Some(i) = args.position (fn (a:String) = a == name)
+    idx = i + offset
+    if idx >= 0 and idx < args.length
+      return Some args[idx]
+  None
+
+## What `--open-event` / `--new-event` asked to open, in the form the window's
+## `openRequest` takes ({event, start} / {newEvent}).
+pub def launch_request -> Option[json.Json]
+  mut args: Array[String] = os_args ()
+  _ifl3 = (_arg_after args "--open-event" 1, _arg_after args "--open-event" 2)
+  if (_ifl3.0.is_some) and (_ifl3.1.is_some)
+    mut id_s = _ifl3.0.unwrap
+    mut start = _ifl3.1.unwrap
+    mut id: i64 = (id_s.parse[i64])?
+    _ = (parse_dt start)?
+    return Some (Dict { "event": id, "start": start, "at": now_ms () })
+  if let Some(day) = _arg_after args "--new-event" 1
+    _ = (parse_dt day)?
+    return Some (Dict { "newEvent": day, "at": now_ms () })
+  mut link = (_arg_after args "--compose" 1).or_else (fn () = (args.skip 1).find (fn (a:String) = a.to_lower.starts_with "mailto:"))
+  if let Some(l) = link
+    return Some (Dict { "compose": compose_from_mailto l, "at": now_ms () })
+  None
+
+## A mailto: link (RFC 6068) as ComposeSheet.openWith's fields:
+## {to, cc, bcc, subject, body, attachments}. Addresses are comma separated;
+## attachments keep only files that exist.
+pub def compose_from_mailto link:String -> json.Json
+  mut rest = if link.length >= 7 and link[0:7].to_lower == "mailto:" then link[7:] else link
+  _soi16 = str_index_of rest "?"
+  mut (to, query) = if _soi16 >= 0 then (rest[0:_soi16], rest[(_soi16 + 1):]) else (rest, "")
+  mut to_list: Array[String] = split_addrs (pct_decode to)
+  mut cc: Array[String] = []
+  mut bcc: Array[String] = []
+  mut subject = ""
+  mut body = ""
+  mut files: Array[String] = []
+  for kv in (query.split "&").filter (fn (kv:String) = not kv.is_empty)
+    _soi19 = str_index_of kv "="
+    mut (k, val_raw) = if _soi19 >= 0 then (kv[0:_soi19], kv[(_soi19 + 1):]) else (kv, "")
+    mut v = pct_decode val_raw
+    match (pct_decode k).to_lower
+      "to" -> to_list.extend (split_addrs v)
+      "cc" -> cc.extend (split_addrs v)
+      "bcc" -> bcc.extend (split_addrs v)
+      "subject" -> subject = v
+      "body" -> body = v.replace "\r\n" "\n"
+      "attach" ->
+        mut p = if v.starts_with "file://" then (pct_decode v[7:]) else v
+        if (Path p).is_file
+          files.push p
+        else
+          eprint "almanac --compose: no such file to attach: $p"
+      "attachment" ->
+        mut p = if v.starts_with "file://" then (pct_decode v[7:]) else v
+        if (Path p).is_file
+          files.push p
+        else
+          eprint "almanac --compose: no such file to attach: $p"
+      _ -> ()
+  Dict { "to": to_list.join ", ", "cc": cc.join ", ", "bcc": bcc.join ", ", "subject": subject, "body": body, "attachments": files }
+
+def split_addrs s:String -> Array[String]
+  ((s.split ",").map (fn (x:String) = x.trim)).filter (fn (a:String) = not a.is_empty)
+
+## %XX decoding (a '+' stays a '+': mailto: links don't use it for spaces).
+def pct_decode s:String -> String
+  mut out: Array[u8] = []
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    if (str_byte_at s i) == 37 and ((i + 3) <= n)
+      if let Ok(x) = _ben_from_str_radix_u8 s[(i + 1):(i + 3)] 16
+        out.push x
+        i += 3
+        continue
+    out.push (trunc_u8 (str_byte_at s i))
+    i += 1
+  libc.bytes_to_string out
+
+def now_ms -> i64
+  datetime.Utc.now.timestamp_millis
+
+## Handles `--version`, `--help`, `--events`: true when it did (the program should then stop).
+pub def run -> bool
+  mut args: Array[String] = os_args ()
+  if args.any (fn (a:String) = a == "--version" or a == "-V")
+    print "almanac 0.1.0"
+    return true
+  if args.any (fn (a:String) = a == "--help" or a == "-h")
+    print "Almanac — Mail, Calendar and Contacts (almanac 0.1.0)\n\nUsage:\n  almanac [OPTIONS]\n\nOptions:\n  --events FROM TO         Print local [FROM, TO) events as JSON\n  --open-event ID START    Open an event at START\n  --new-event DATE         Open the new-event editor on DATE\n  --compose MAILTO         Open compose window from mailto: URI\n  --open SECTION           Start on mail, calendar, or contacts\n  --sample                 Run with built-in sample data\n  --theme MODE             Force light, dark, or system theme\n  --screenshot FILE        Save window screenshot to FILE and exit\n  --version, -V            Print version\n  --help, -h               Show this help"
+    return true
+  _le26 = args.position (fn (a:String) = a == "--events")
+  if _le26.is_none
+    return false
+  mut i = _le26.unwrap
+  mut r_from = if (i + 1) < args.length then args[i + 1] else ""
+  mut to = if (i + 2) < args.length then args[i + 2] else ""
+  match events_json r_from to
+    Ok(v) ->
+      print v.raw
+    Err(e) ->
+      eprint "almanac --events: $e"
+      print (json.obj [json.kv "error" e])
+      process.exit 2
+  true
+
+def events_json r_from:String to:String -> Result[json.Json, String]
+  if (parse_dt r_from).is_none or (parse_dt to).is_none
+    return Err "usage: almanac --events FROM TO (YYYY-MM-DD or YYYY-MM-DDTHH:MM)"
+  mut args: Array[String] = os_args ()
+  if args.any (fn (a:String) = a == "--sample")
+    return Ok (answer Db.sample r_from to "")
+  mut file = data_dir.join "data.json"
+  mut db = if file.exists
+    if let Some(loaded) = Db.load_without_mail
+      loaded.0
+    else
+      return Err "couldn't read ${file.display}"
+  else
+    Db.default_val
+  Ok (answer db r_from to "${file.display}")
+
+## The answer for `--events`: calendars and events, without notes (they can
+## be long and private; the window shows them).
+def answer db:Db r_from:String to:String df:String -> json.Json
+  mut keep = ["id", "title", "start", "end", "allDay", "location", "calendar", "color", "repeats", "occurrence", "virtual", "readOnly", "url"]
+  mut events_res = db.events r_from to
+  mut events: Array[json.Json] = []
+  if let Some(list) = events_res.as_array
+    for e in list
+      mut pairs: Array[(String, json.Json)] = []
+      for k in e.keys
+        if keep.contains k
+          pairs.push (k, e.get k)
+      events.push (json.from_entries pairs)
+  mut calendars: Array[json.Json] = db.calendars.map (fn (c:data_types.Calendar) = Dict { "id": c.id, "name": c.name, "color": c.color, "visible": c.visible })
+  Dict { "dataFile": df, "from": r_from, "to": to, "calendars": calendars, "events": events }
+
+@test
+def test_events_answer_has_no_notes_and_expands_repeats -> ()
+  mut db = Db.sample
+  mut today = datetime.Local.now.naive_local.date
+  mut r_from = (today.add_days (-40)).format "%Y-%m-%d"
+  mut to = (today.add_days 40).format "%Y-%m-%d"
+  mut v = answer db r_from to "/x/data.json"
+  mut events = v["events"].as_array.unwrap
+  assert (not events.is_empty)
+  assert (events.all (fn (e:json.Json) = ((e.get_opt "notes").is_none and (e.get_opt "title").is_some) and (e.get_opt "color").is_some))
+  assert (not v["calendars"].as_array.unwrap.is_empty)
+  assert_eq v["dataFile"] "/x/data.json"
+  assert ((events.filter (fn (e:json.Json) = e["title"].as_str == (Some "Team stand-up"))).length > 20)
+
+test "events_answer_has_no_notes_and_expands_repeats"
+  test_events_answer_has_no_notes_and_expands_repeats
+
+@test
+def test_empty_db_is_no_calendars -> ()
+  mut v = answer Db.default_val "2026-01-01" "2026-02-01" "f"
+  assert_eq v["events"].as_array.unwrap.length 0
+  assert_eq v["calendars"].as_array.unwrap.length 0
+
+test "empty_db_is_no_calendars"
+  test_empty_db_is_no_calendars
+
+@test
+def test_mailto_fields -> ()
+  mut dir = (Path (env.get_env_or "TMPDIR" "/tmp")).join "almanac-compose-test"
+  _ = fs.mkdir_p "${dir.display}"
+  mut f = dir.join "a b.pdf"
+  _ = fs.write_bytes "${f.display}" [trunc_u8 120]
+  _fmt39 = "${f.display}".replace " " "%20"
+  _fmt40 = "${f.display}".replace " " "%20"
+  mut link = "MAILTO:a@b.org,c%20d@e.org?cc=x@y.org&bcc=z@w.org,q@r.org&subject=Hi%20%26%20bye%2B&body=L1%0D%0AL2&attach=$_fmt39&attachment=file://$_fmt40&attach=/nope/missing"
+  mut v = compose_from_mailto link
+  assert_eq (v["to"].as_str ?? "") "a@b.org, c d@e.org"
+  assert_eq (v["cc"].as_str ?? "") "x@y.org"
+  assert_eq (v["bcc"].as_str ?? "") "z@w.org, q@r.org"
+  assert_eq (v["subject"].as_str ?? "") "Hi & bye+"
+  assert_eq (v["body"].as_str ?? "") "L1\nL2"
+  assert_eq v["attachments"].as_array.unwrap.length 2
+  assert_eq (v["attachments"][0].as_str ?? "") "${f.display}"
+  mut v2 = compose_from_mailto "mailto:?to=solo@x.org&subject=%E2%9C%93%"
+  assert_eq (v2["to"].as_str ?? "") "solo@x.org"
+  assert_eq (v2["subject"].as_str ?? "") "\u{2713}%"
+  _ = fs.remove_dir_all "${dir.display}"
+
+test "mailto_fields"
+  test_mailto_fields
+

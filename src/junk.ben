@@ -1,0 +1,418 @@
+## Auto-ported from junk.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import env
+import sqlite
+import mailstore
+import mime
+import data_types as data
+from data_types import Message
+from sync import Mutex
+
+def _ben_fmt_float val:f64 prec:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0.0
+    neg = true
+    v = -v
+  mut scale: f64 = 1.0
+  mut p: i64 = 0
+  while p < prec
+    scale = scale * 10.0
+    p += 1
+  whole = (trunc_i32 (math_floor v)) as i64
+  iscale = (trunc_i32 scale) as i64
+  mut frac = (trunc_i32 ((v - (whole as f64)) * scale + 0.5)) as i64
+  mut w_out = whole
+  if iscale > 0 and frac >= iscale
+    w_out += 1
+    frac -= iscale
+  sgn = if neg == true then "-" else ""
+  if prec <= 0
+    return "$sgn$w_out"
+  mut fs = "$frac"
+  while fs.length < prec
+    fs = "0$fs"
+  "$sgn$w_out.$fs"
+def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
+  if s.length >= width
+    return s
+  ch = if fill.is_empty == true then " " else fill[0:1]
+  need = width - s.length
+  if align < 0
+    mut out = s
+    mut i: i64 = 0
+    while i < need
+      out += ch
+      i += 1
+    return out
+  if align > 0
+    mut pad = ""
+    mut i: i64 = 0
+    while i < need
+      pad += ch
+      i += 1
+    return pad + s
+  left_n = need / 2
+  right_n = need - left_n
+  mut lp = ""
+  mut li: i64 = 0
+  while li < left_n
+    lp += ch
+    li += 1
+  mut rp = ""
+  mut ri: i64 = 0
+  while ri < right_n
+    rp += ch
+    ri += 1
+  lp + s + rp
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < xs.length and i < k
+    out.push xs[i]
+    i += 1
+  out
+def _count_sub hay:String pat:String -> i64
+  if pat.is_empty
+    return 0
+  mut cnt: i64 = 0
+  mut pos: i64 = 0
+  while pos < hay.length
+    if let Some(hit) = hay[pos:].find pat
+      cnt += 1
+      pos = pos + hit + pat.length
+    else
+      break
+  cnt
+
+def _is_tok_char ch:String -> bool
+  if ch.is_empty
+    return false
+  b = str_byte_at ch 0
+  if b >= 128
+    return (ch == "€") or (ch == "£") or ch.is_alphanumeric
+  (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 39 or b == 36
+
+def _all_digits w:String -> bool
+  mut i: i64 = 0
+  while i < w.length
+    b = str_byte_at w i
+    if b < 48 or b > 57
+      return false
+    i += 1
+  not w.is_empty
+
+def _add_tokens prefix:String text:String inout out:Set[String] -> ()
+  mut cur = ""
+  for ch in _ben_utf8_chars text
+    if _is_tok_char ch
+      cur += ch
+    elif not cur.is_empty
+      w = _ben_trim_end_matches (_ben_trim_start_matches cur "'") "'"
+      n = (_ben_utf8_chars w).length
+      if n >= 3 and n <= 24 and (not (_all_digits w))
+        out.insert "$prefix${w.to_lower}"
+      cur = ""
+  if not cur.is_empty
+    w = _ben_trim_end_matches (_ben_trim_start_matches cur "'") "'"
+    n = (_ben_utf8_chars w).length
+    if n >= 3 and n <= 24 and (not (_all_digits w))
+      out.insert "$prefix${w.to_lower}"
+
+## What a message is made of, for the filter: words of its subject and
+## text, who sent it, and signs from its headers.
+pub def tokens m:Message body:String list_heads:String -> Set[String]
+  mut out: Set[String] = Set {}
+  _add_tokens "s:" m.subject out
+  mut text: String = (_ben_arr_take_str (_ben_utf8_chars body) 20000).join ""
+  _add_tokens "" text out
+  _add_tokens "n:" m.from_name out
+  mut email = m.from_email.trim.to_lower
+  if let Some(at_pos) = email.rfind "@"
+    user = email[:at_pos]
+    domain = email[at_pos + 1:]
+    out.insert "fd:$domain"
+    parts = domain.split "."
+    if parts.length > 2
+      out.insert "fd:${parts[parts.length - 2:].join "."}"
+    mut digits: i64 = 0
+    mut ui: i64 = 0
+    while ui < user.length
+      ub = str_byte_at user ui
+      if ub >= 48 and ub <= 57
+        digits += 1
+      ui += 1
+    if digits >= 4
+      out.insert "h:digits-in-sender"
+    if (not m.reply_to.is_empty) and (not (m.reply_to.to_lower.contains domain))
+      out.insert "h:reply-elsewhere"
+  else
+    out.insert "h:no-sender"
+  if m.to.trim.is_empty
+    out.insert "h:no-to"
+  mut heads = list_heads.to_lower
+  if heads.contains "list-unsubscribe:"
+    out.insert "h:list"
+  if heads.contains "list-unsubscribe=one-click"
+    out.insert "h:one-click"
+  links = (_count_sub body "http://") + (_count_sub body "https://")
+  tag = if links == 0 then "0" else (if links <= 3 then "few" else (if links <= 15 then "some" else "many"))
+  out.insert "h:links-$tag"
+  mut alphas: i64 = 0
+  mut lowers: i64 = 0
+  for c in _ben_utf8_chars m.subject
+    if c.is_alphabetic
+      alphas += 1
+      if not c.is_uppercase
+        lowers += 1
+  if alphas > 8 and lowers == 0
+    out.insert "h:shouting"
+  if m.subject.contains "!"
+    out.insert "h:bang"
+  out
+
+## The filter: how many junk and good messages each token was seen in.
+pub type Model = data.JunkModel
+
+## The most telling tokens a score is made of.
+const TELLING: i64 = 15
+## How much a token's own counts must outweigh "no idea" (Robinson's s).
+const STRENGTH: f64 = 0.3
+
+## (A switch for the whole filter.)
+pub const ENABLED: bool = true
+## Above this a message is junk.
+pub const THRESHOLD: f64 = 0.99
+static mut MODEL: Mutex[Option[Model]] = Mutex.new None
+
+## A stored message's tokens (its text from the database; its preview while
+## the text is still downloading).
+def tokens_of id:i64 -> Option[Set[String]]
+  mut m = (mailstore.by_id id)?
+  txts = (mailstore.text id) ?? ("", "", "")
+  body = txts.0
+  html = txts.1
+  text = if not body.trim.is_empty then body else (if not html.is_empty then (mime.html_to_text html) else m.preview)
+  heads = (mailstore.list_heads id false) ?? ""
+  Some (tokens m text heads)
+
+def _load_model -> Model
+  mailstore.junk_model ?? Model.default
+
+## Whether the filter has learned anything yet.
+pub def trained -> bool
+  mut guard = MODEL.lock
+  if guard.is_none
+    guard = Some _load_model
+  m = guard.unwrap
+  MODEL.set (Some m)
+  ((m.spam_docs as i64) + (m.ham_docs as i64)) > 0
+
+## Learns these messages as junk (or as good mail), taking back a lesson
+## the other way first. Slow-ish (reads each message): off the GUI thread.
+pub def learn ids:Array[i64] spam:bool -> i64
+  mut before = mailstore.junk_learned ids
+  mut touched: Set[String] = Set {}
+  mut learned: Array[(i64, Option[bool])] = []
+  mut lessons: Array[(i64, Set[String])] = []
+  for id in ids
+    if (before.get id) != (Some spam)
+      if let Some(t) = tokens_of id
+        lessons.push (id, t)
+  mut model = (MODEL.get) ?? _load_model
+  for item in lessons
+    id = item.0
+    toks = item.1
+    if let Some(was) = before.get id
+      model.learn toks was true
+    model.learn toks spam false
+    for tok in toks
+      touched.insert tok
+    learned.push (id, Some spam)
+  mailstore.save_junk model touched learned
+  MODEL.set (Some model)
+  lessons.length
+
+## The first lessons: what's in Junk / Spam against the inboxes.
+pub def first_lessons junk_folders:Array[String] inbox_folders:Array[String] -> (i64, i64)
+  mut examples = mailstore.junk_examples junk_folders inbox_folders 5000
+  mut spam: Array[i64] = (examples.filter (fn (e:(i64, bool)) = e.1)).map (fn (e:(i64, bool)) = e.0)
+  mut ham: Array[i64] = (examples.filter (fn (e:(i64, bool)) = not e.1)).map (fn (e:(i64, bool)) = e.0)
+  (learn spam true, learn ham false)
+
+## How likely message `id` is junk (0.5 when the filter can't tell).
+pub def score id:i64 -> f64
+  _le46 = tokens_of id
+  if _le46.is_none
+    return 0.5
+  mut toks = (_le46.unwrap)
+  mut model = (MODEL.get) ?? _load_model
+  MODEL.set (Some model)
+  model.score toks
+
+## What the filter was taught about message `id` (by a click), if anything.
+pub def taught id:i64 -> Option[bool]
+  (mailstore.junk_learned [id]).get id
+
+def msg r_from:String subject:String -> Message
+  mut _su47 = Message.default
+  _su47.from_email = r_from
+  _su47.subject = subject
+  _su47.to = "me@example.com"
+  _su47
+
+@test
+def test_learns_what_junk_looks_like -> ()
+  mut model = Model.default_val
+  for i in 0..20
+    mut m = msg "winner${i}0000@prizes.example" "CLAIM YOUR PRIZE NOW!"
+    model.learn (tokens m "You won a free cruise. Click https://prizes.example/claim to claim your prize" "") true false
+  for i in 0..60
+    mut m = msg "sam@friends.example" "Lunch on day $i"
+    model.learn (tokens m "Are you free for lunch on Tuesday? The usual place." "") false false
+  mut junk = msg "lucky55551@prizes.example" "You are a winner, claim your prize"
+  mut good = msg "sam@friends.example" "Lunch Thursday?"
+  mut sj = model.score (tokens junk "Claim your free prize at https://prizes.example/x" "")
+  mut sg = model.score (tokens good "Free for lunch on Thursday?" "")
+  assert (sj > THRESHOLD)
+  assert (sg < 0.5)
+  mut again = model
+  mut m = msg "x@y.example" "hello there"
+  mut t = tokens m "" ""
+  again.learn t true false
+  again.learn t true true
+  assert_eq again.spam_docs model.spam_docs
+  assert_eq (again.counts.get "s:hello") (Some ((trunc_u32 0), (trunc_u32 0)))
+
+test "learns_what_junk_looks_like"
+  test_learns_what_junk_looks_like
+
+## How well it does on real mail (counts only; nothing of the mail shown):
+## the server's Spam against a slice of the Inbox, five ways round, each
+## time learning from four fifths and scoring the fifth left out.
+## ALMANAC_JUNK_EVAL=<copy of mail.sqlite> cargo test --release junk_on_real_mail -- --ignored --nocapture
+@test
+def test_junk_on_real_mail -> ()
+  _le48 = env.var "ALMANAC_JUNK_EVAL"
+  if _le48.is_err
+    return ()
+  mut path = (_le48.unwrap)
+  mut c = (sqlite.open_with_flags path sqlite.SQLITE_OPEN_READONLY).unwrap
+  cols = "from_name, from_email, to_addr, reply_to, subject, body, html"
+  spam_sql = "SELECT $cols FROM messages WHERE folder LIKE '%/[Gmail]/Spam' OR folder LIKE '%/Junk' ORDER BY id"
+  mut spam_rows = (c.query_params spam_sql []).unwrap
+  mut spam: Array[Set[String]] = []
+  for r in spam_rows
+    mut m = Message.default
+    m.from_name = r.get_text 0
+    m.from_email = r.get_text 1
+    m.to = r.get_text 2
+    m.reply_to = r.get_text 3
+    m.subject = r.get_text 4
+    body = r.get_text 5
+    html = r.get_text 6
+    text = if body.trim.is_empty then (mime.html_to_text html) else body
+    spam.push (tokens m text "")
+  ham_n = (env.get "ALMANAC_JUNK_HAM").and_then (fn (x:String) = x.to_i64) ?? 5000
+  ham_sql = "SELECT $cols FROM messages WHERE id IN (SELECT id FROM (SELECT id FROM messages WHERE folder LIKE '%/INBOX' ORDER BY date DESC LIMIT ${ham_n / 2}) UNION SELECT id FROM (SELECT id FROM messages WHERE folder LIKE '%/INBOX' AND id % 17 = 3 LIMIT ${ham_n / 2}))"
+  mut ham_rows = (c.query_params ham_sql []).unwrap
+  mut ham: Array[Set[String]] = []
+  for r in ham_rows
+    mut m = Message.default
+    m.from_name = r.get_text 0
+    m.from_email = r.get_text 1
+    m.to = r.get_text 2
+    m.reply_to = r.get_text 3
+    m.subject = r.get_text 4
+    body = r.get_text 5
+    html = r.get_text 6
+    text = if body.trim.is_empty then (mime.html_to_text html) else body
+    ham.push (tokens m text "")
+  c.close
+  eprint "junk ${spam.length} · good ${ham.length}"
+  mut folds: i64 = 5
+  mut combos: Array[(i64, f64)] = if (env.get "ALMANAC_JUNK_SWEEP").is_some then [(10, 1.0), (15, 1.0), (30, 0.3), (15, 0.3), (60, 1.0), (15, 3.0)] else [(TELLING, STRENGTH)]
+  for combo in combos
+    telling = combo.0
+    strength = combo.1
+    eprint "-- $telling tokens, strength $strength"
+    mut scored: Array[(f64, bool)] = []
+    mut k: i64 = 0
+    while k < folds
+      mut model = Model.default_val
+      mut si: i64 = 0
+      while si < spam.length
+        if (si % folds) != k
+          model.learn spam[si] true false
+        si += 1
+      mut hi: i64 = 0
+      while hi < ham.length
+        if (hi % folds) != k
+          model.learn ham[hi] false false
+        hi += 1
+      si = 0
+      while si < spam.length
+        if (si % folds) == k
+          scored.push (model.score_with spam[si] telling strength, true)
+        si += 1
+      hi = 0
+      while hi < ham.length
+        if (hi % folds) == k
+          scored.push (model.score_with ham[hi] telling strength, false)
+        hi += 1
+      k += 1
+    for th in [0.5, 0.9, 0.99]
+      mut tp: f64 = 0.0
+      mut fp: f64 = 0.0
+      mut fn_c: f64 = 0.0
+      mut good_n: i64 = 0
+      for sc in scored
+        if sc.1
+          if sc.0 > th
+            tp += 1.0
+          else
+            fn_c += 1.0
+        else
+          good_n += 1
+          if sc.0 > th
+            fp += 1.0
+      prec = if (tp + fp) > 0.0 then (tp / (tp + fp)) else 1.0
+      rec = if (tp + fn_c) > 0.0 then (tp / (tp + fn_c)) else 1.0
+      eprint "above $th precision ${_ben_fmt_float prec 3}  recall ${_ben_fmt_float rec 3}  (caught $tp of ${tp + fn_c}, good mail called junk $fp of $good_n)"
+
+test "junk_on_real_mail"
+  test_junk_on_real_mail
+

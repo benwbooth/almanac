@@ -1,0 +1,1493 @@
+## Auto-ported from smime.rs via ben-port v3 -> BenLang LLVM 21 + OpenSSL libcrypto.so.3 FFI.
+import string
+import fs
+import env
+import ffi
+import libc
+import process
+import encoding
+import data_types
+import live_types
+import pgp
+import mime
+from pgp import Check, Decrypted
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648 then u - 4294967296 else u
+
+def _bytes_to_str raw:Array[u8] -> String
+  libc.bytes_to_string raw
+
+def _str_to_bytes s:String -> Array[u8]
+  libc.string_to_bytes s
+
+def _lines s:String -> Array[String]
+  mut out: Array[String] = []
+  mut cur = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if b == 10
+      if cur.ends_with "\r"
+        cur = cur[0:(cur.length - 1)]
+      out.push cur
+      cur = ""
+    else
+      cur += str_from_byte b
+    i += 1
+  if not cur.is_empty
+    if cur.ends_with "\r"
+      cur = cur[0:(cur.length - 1)]
+    out.push cur
+  out
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+
+## ── Cached `libcrypto.so.3` handle & helpers ──────────────────────────────────
+
+static mut LIBCRYPTO_LOCK: Mutex[i64] = Mutex.new 0
+static mut LIBCRYPTO_HDL: i64 = 0
+static mut LEGACY_LOADED: bool = false
+
+def _libcrypto -> i64
+  LIBCRYPTO_LOCK.raw_lock
+  mut h = LIBCRYPTO_HDL
+  if h == 0
+    unsafe
+      h = ffi.dlopen "libcrypto.so.3"
+      if h == 0
+        h = ffi.dlopen "libcrypto.so"
+    LIBCRYPTO_HDL = h
+  LIBCRYPTO_LOCK.unlock
+  h
+
+def _csym name:String -> i64
+  h = _libcrypto ()
+  if h == 0
+    return 0
+  unsafe
+    ffi.dlsym h name
+
+def _err_clear -> ()
+  fn_clr = _csym "ERR_clear_error"
+  if fn_clr != 0
+    unsafe
+      _ = ffi.call0 fn_clr
+
+def _why_ssl -> String
+  fn_get = _csym "ERR_get_error"
+  fn_rsn = _csym "ERR_reason_error_string"
+  if fn_get == 0
+    return "failed"
+  mut reason = ""
+  unsafe
+    err = ffi.call0 fn_get
+    if err != 0 and fn_rsn != 0
+      p = ffi.call1 fn_rsn err
+      if p != 0
+        reason = ffi.read_cstr p
+  _err_clear ()
+  if reason.is_empty then "failed" else reason
+
+def _bio_mem_from_bytes bytes:Array[u8] -> (i64, i64)
+  ## Returns (bio_ptr, pinned_buf_ptr) — caller must free pinned_buf_ptr AFTER BIO_free!
+  fn_new_mb = _csym "BIO_new_mem_buf"
+  fn_s_mem = _csym "BIO_s_mem"
+  fn_new = _csym "BIO_new"
+  if bytes.is_empty
+    if fn_new == 0 or fn_s_mem == 0
+      return (0, 0)
+    unsafe
+      m = ffi.call0 fn_s_mem
+      b = ffi.call1 fn_new m
+      return (b, 0)
+  if fn_new_mb == 0
+    return (0, 0)
+  unsafe
+    p = libc.bytes_to_ptr bytes
+    if p == 0
+      return (0, 0)
+    b = ffi.call2 fn_new_mb p bytes.length
+    if b == 0
+      ffi.free p
+      return (0, 0)
+    (b, p)
+
+def _bio_new_mem -> i64
+  fn_s_mem = _csym "BIO_s_mem"
+  fn_new = _csym "BIO_new"
+  if fn_s_mem == 0 or fn_new == 0
+    return 0
+  unsafe
+    m = ffi.call0 fn_s_mem
+    ffi.call1 fn_new m
+
+def _bio_read_all bio:i64 -> Array[u8]
+  if bio == 0
+    return []
+  fn_ctrl = _csym "BIO_ctrl"
+  if fn_ctrl == 0
+    return []
+  mut out: Array[u8] = []
+  unsafe
+    pp_box = ffi.alloc 8
+    if pp_box != 0
+      ffi.write_i64 pp_box 0 0
+      ## BIO_CTRL_INFO = 3
+      len = ffi.call4 fn_ctrl bio 3 0 pp_box
+      p = ffi.read_i64 pp_box 0
+      if len > 0 and p != 0
+        out = libc.ptr_to_bytes p len
+      ffi.free pp_box
+  out
+
+def _bio_free bio:i64 buf_ptr:i64=0 -> ()
+  fn_bf = _csym "BIO_free"
+  if bio != 0 and fn_bf != 0
+    unsafe
+      _ = ffi.call1 fn_bf bio
+  if buf_ptr != 0
+    unsafe
+      ffi.free buf_ptr
+
+def _bio_reset bio:i64 -> ()
+  fn_ctrl = _csym "BIO_ctrl"
+  if bio != 0 and fn_ctrl != 0
+    unsafe
+      _ = ffi.call4 fn_ctrl bio 1 0 0
+
+## ── Public S/MIME Detection ───────────────────────────────────────────────────
+
+## What kind of S/MIME a message is.
+@derive(Debug, Eq)
+pub enum Kind
+  ## multipart/signed with an application/pkcs7-signature part.
+  Signed
+  ## application/pkcs7-mime, signed-data: the text inside the signature.
+  Opaque
+  ## application/pkcs7-mime, enveloped-data (or authEnveloped).
+  Encrypted
+
+def find hay:Array[u8] needle:Array[u8] -> Option[i64]
+  if needle.is_empty or hay.length < needle.length
+    return None
+  limit = hay.length - needle.length
+  mut i: i64 = 0
+  while i <= limit
+    mut ok = true
+    mut j: i64 = 0
+    while j < needle.length
+      if hay[i + j] != needle[j]
+        ok = false
+        break
+      j += 1
+    if ok
+      return Some i
+    i += 1
+  None
+
+pub def kind raw:Array[u8] -> Option[Kind]
+  limit = if raw.length < 8192 then raw.length else 8192
+  mut head_end = limit
+  if let Some(p) = find raw [13, 10, 13, 10]
+    head_end = p
+  elif let Some(p2) = find raw [10, 10]
+    head_end = p2
+  mut hbytes: Array[u8] = []
+  mut hi: i64 = 0
+  while hi < head_end
+    hbytes.push raw[hi]
+    hi += 1
+  head = (((_bytes_to_str hbytes).to_lower.replace "\r\n " " ").replace "\r\n\t" " ").replace "\n " " "
+  mut ct = ""
+  for l in _lines head
+    if l.starts_with "content-type:"
+      ct = l
+      break
+  if (ct.contains "multipart/signed") and (ct.contains "pkcs7-signature")
+    return Some Kind.Signed
+  if ct.contains "pkcs7-mime"
+    if ct.contains "signed-data"
+      return Some Kind.Opaque
+    return Some Kind.Encrypted
+  None
+
+## From what's stored about a message (its attachments' names): signed or
+## encrypted with S/MIME?
+pub def looks_signed attachments:Array[String] -> bool
+  attachments.any fn (a:String)
+    low = a.to_lower
+    (low == "smime.p7s") or (low.ends_with ".p7s")
+
+pub def looks_encrypted attachments:Array[String] -> bool
+  attachments.any fn (a:String)
+    low = a.to_lower
+    (low == "smime.p7m") or (low.ends_with ".p7m")
+
+pub def available -> bool
+  (_libcrypto ()) != 0
+
+## The system's trusted certificate authorities.
+def ca_bundle -> Option[String]
+  for p in ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/certs/ca-bundle.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"]
+    if fs.path_exists p
+      return Some p
+  if let Some(p) = env.get "SSL_CERT_FILE"
+    if fs.path_exists p
+      return Some p
+  None
+
+## Almanac's S/MIME folder: `mine` (your certificates and keys) and
+## `others` (certificates of people who signed mail to you).
+def store_dir which:String -> String
+  base = "${data_types.data_dir.display}/smime"
+  d = "$base/$which"
+  _ = fs.mkdir_p d
+  _ = fs.chmod base 0o700
+  d
+
+def safe addr:String -> String
+  chars = (_ben_utf8_chars addr.trim.to_lower).map fn (c:String)
+    b = if c.is_empty then -1 else str_byte_at c 0
+    ok = ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)) or ("@.-_+".contains c)
+    if ok then c else "_"
+  chars.join ""
+
+## Writes a private file (0600) with `bytes`.
+def write_private path_str:String bytes:Array[u8] -> Result[(), String]
+  mut fd: i64 = -1
+  unsafe
+    h = ffi.dlopen ""
+    fn_open = ffi.dlsym h "open"
+    if fn_open != 0
+      cp = ffi.cstr path_str
+      ## O_WRONLY | O_CREAT | O_TRUNC = 577, mode 0600 = 384
+      fd = _sext32 (ffi.call3 fn_open cp 577 384)
+      ffi.free cp
+  if fd < 0
+    return Err "couldn't create $path_str"
+  mut ok = true
+  if not bytes.is_empty
+    unsafe
+      h = ffi.dlopen ""
+      fn_wr = ffi.dlsym h "write"
+      if fn_wr == 0
+        ok = false
+      else
+        ptr = libc.bytes_to_ptr bytes
+        if ptr == 0
+          ok = false
+        else
+          mut off: i64 = 0
+          while off < bytes.length
+            w = ffi.call3 fn_wr fd (ptr + off) (bytes.length - off)
+            if w <= 0
+              ok = false
+              break
+            off += w
+          ffi.free ptr
+  unsafe
+    h = ffi.dlopen ""
+    fn_cl = ffi.dlsym h "close"
+    if fn_cl != 0
+      _ = ffi.call1 fn_cl fd
+  if not ok
+    return Err "couldn't write $path_str"
+  Ok ()
+
+## ── X509 Helpers ──────────────────────────────────────────────────────────────
+
+def _x509_free x:i64 -> ()
+  fn_f = _csym "X509_free"
+  if x != 0 and fn_f != 0
+    unsafe
+      _ = ffi.call1 fn_f x
+
+def _read_certs_from_bytes bytes:Array[u8] -> Array[i64]
+  mut out: Array[i64] = []
+  fn_read = _csym "PEM_read_bio_X509"
+  if fn_read == 0 or bytes.is_empty
+    return out
+  (bio, bp) = _bio_mem_from_bytes bytes
+  if bio == 0
+    return out
+  while true
+    mut x: i64 = 0
+    unsafe
+      x = ffi.call4 fn_read bio 0 0 0
+    if x == 0
+      break
+    out.push x
+  _err_clear ()
+  _bio_free bio bp
+  out
+
+def _read_cert path_str:String -> i64
+  bytes = match fs.read_bytes path_str
+    Ok(b) -> b
+    Err(_) -> return 0
+  xs = _read_certs_from_bytes bytes
+  if xs.is_empty
+    return 0
+  mut i: i64 = 1
+  while i < xs.length
+    _x509_free xs[i]
+    i += 1
+  xs[0]
+
+def _read_certs path_str:String -> Array[i64]
+  match fs.read_bytes path_str
+    Ok(b) -> _read_certs_from_bytes b
+    Err(_) -> []
+
+def _cert_to_pem x:i64 -> Option[String]
+  fn_wp = _csym "PEM_write_bio_X509"
+  if x == 0 or fn_wp == 0
+    return None
+  bio = _bio_new_mem ()
+  if bio == 0
+    return None
+  mut rc: i64 = 0
+  unsafe
+    rc = _sext32 (ffi.call2 fn_wp bio x)
+  bytes = if rc == 1 then _bio_read_all bio else []
+  _bio_free bio 0
+  if rc != 1 or bytes.is_empty
+    return None
+  Some (_bytes_to_str bytes)
+
+def _x509_name_text name_ptr:i64 nid:i64 -> Option[String]
+  fn_gt = _csym "X509_NAME_get_text_by_NID"
+  if name_ptr == 0 or fn_gt == 0
+    return None
+  mut out: Option[String] = None
+  unsafe
+    buf = ffi.alloc 1024
+    if buf != 0
+      ffi.memset buf 0 1024
+      rc = _sext32 (ffi.call4 fn_gt name_ptr nid buf 1023)
+      if rc >= 0
+        out = Some (ffi.read_cstr buf)
+      ffi.free buf
+  out
+
+def _asn1_string_text astr:i64 -> Option[String]
+  fn_len = _csym "ASN1_STRING_length"
+  fn_dat = _csym "ASN1_STRING_get0_data"
+  if astr == 0 or fn_len == 0 or fn_dat == 0
+    return None
+  mut out: Option[String] = None
+  unsafe
+    ln = _sext32 (ffi.call1 fn_len astr)
+    dp = ffi.call1 fn_dat astr
+    if ln > 0 and dp != 0
+      bytes = libc.ptr_to_bytes dp ln
+      out = Some (_bytes_to_str bytes)
+  out
+
+def _cert_emails cert:i64 -> Array[String]
+  mut out: Array[String] = []
+  fn_ext = _csym "X509_get_ext_d2i"
+  fn_skn = _csym "OPENSSL_sk_num"
+  fn_skv = _csym "OPENSSL_sk_value"
+  fn_gnf = _csym "GENERAL_NAMES_free"
+  if cert == 0
+    return out
+  ## NID_subject_alt_name = 85, GEN_EMAIL = 1
+  if fn_ext != 0 and fn_skn != 0 and fn_skv != 0
+    unsafe
+      gns = ffi.call4 fn_ext cert 85 0 0
+      if gns != 0
+        cnt = _sext32 (ffi.call1 fn_skn gns)
+        mut i: i64 = 0
+        while i < cnt
+          gn = ffi.call2 fn_skv gns i
+          if gn != 0
+            gtype = ffi.read_i32 gn 0
+            if gtype == 1
+              astr = ffi.read_i64 gn 8
+              if let Some(s) = _asn1_string_text astr
+                low = s.trim.to_lower
+                if (low.contains "@") and not (out.contains low)
+                  out.push low
+          i += 1
+        if fn_gnf != 0
+          _ = ffi.call1 fn_gnf gns
+  if out.is_empty
+    fn_sn = _csym "X509_get_subject_name"
+    fn_idx = _csym "X509_NAME_get_index_by_NID"
+    fn_ent = _csym "X509_NAME_get_entry"
+    fn_ed = _csym "X509_NAME_ENTRY_get_data"
+    if fn_sn != 0 and fn_idx != 0 and fn_ent != 0 and fn_ed != 0
+      unsafe
+        nm = ffi.call1 fn_sn cert
+        if nm != 0
+          mut pos: i64 = -1
+          while true
+            ## NID_pkcs9_emailAddress = 48
+            pos = _sext32 (ffi.call3 fn_idx nm 48 pos)
+            if pos < 0
+              break
+            ent = ffi.call2 fn_ent nm pos
+            if ent != 0
+              astr = ffi.call1 fn_ed ent
+              if let Some(s) = _asn1_string_text astr
+                low = s.trim.to_lower
+                if (low.contains "@") and not (out.contains low)
+                  out.push low
+  out
+
+def _pad2 n:i64 -> String
+  if n < 10 then "0$n" else "$n"
+
+def _pad4 n:i64 -> String
+  if n < 10
+    return "000$n"
+  if n < 100
+    return "00$n"
+  if n < 1000
+    return "0$n"
+  "$n"
+
+def _cert_info cert:i64 -> (String, String, String)
+  if cert == 0
+    return ("", "", "")
+  fn_sn = _csym "X509_get_subject_name"
+  mut cn = ""
+  if fn_sn != 0
+    unsafe
+      nm = ffi.call1 fn_sn cert
+      cn = (_x509_name_text nm 13) ?? ""
+  mut fpr = ""
+  fn_dig = _csym "X509_digest"
+  fn_sha256 = _csym "EVP_sha256"
+  if fn_dig != 0 and fn_sha256 != 0
+    unsafe
+      md_type = ffi.call0 fn_sha256
+      md_buf = ffi.alloc 64
+      len_box = ffi.alloc 8
+      if md_type != 0 and md_buf != 0 and len_box != 0
+        ffi.write_i32 len_box 0 0
+        rc = _sext32 (ffi.call4 fn_dig cert md_type md_buf len_box)
+        if rc == 1
+          dlen = ffi.read_u32 len_box 0
+          d = libc.ptr_to_bytes md_buf dlen
+          mut parts: Array[String] = []
+          for b in d
+            parts.push (_ben_fmt_hex (b & 255) 2 true)
+          fpr = parts.join ""
+      if len_box != 0
+        ffi.free len_box
+      if md_buf != 0
+        ffi.free md_buf
+  mut r_end = ""
+  fn_na = _csym "X509_get0_notAfter"
+  fn_tm = _csym "ASN1_TIME_to_tm"
+  if fn_na != 0 and fn_tm != 0
+    unsafe
+      na = ffi.call1 fn_na cert
+      if na != 0
+        tm_buf = ffi.alloc 64
+        if tm_buf != 0
+          ffi.memset tm_buf 0 64
+          rc = _sext32 (ffi.call2 fn_tm na tm_buf)
+          if rc == 1
+            yr = 1900 + (ffi.read_i32 tm_buf 20)
+            mo = 1 + (ffi.read_i32 tm_buf 16)
+            dy = ffi.read_i32 tm_buf 12
+            r_end = "${_pad4 yr}-${_pad2 mo}-${_pad2 dy}"
+          ffi.free tm_buf
+  (cn, fpr, r_end)
+
+def cert_info_file path_str:String -> (String, String, String)
+  x = _read_cert path_str
+  if x == 0
+    return ("", "", "")
+  res = _cert_info x
+  _x509_free x
+  res
+
+def _expired cert:i64 -> bool
+  fn_na = _csym "X509_get0_notAfter"
+  fn_cmp = _csym "X509_cmp_time"
+  if cert == 0 or fn_na == 0 or fn_cmp == 0
+    return false
+  unsafe
+    na = ffi.call1 fn_na cert
+    if na == 0
+      return false
+    (_sext32 (ffi.call2 fn_cmp na 0)) < 0
+
+def _verify_error d:String -> Option[Check]
+  mut c = Check.default
+  c.state = "error"
+  c.trust = "unknown"
+  c.detail = d
+  Some c
+
+## Checks an S/MIME signature (multipart/signed or opaque). None: not S/MIME signed.
+pub def verify raw:Array[u8] -> Option[Check]
+  k = (kind raw)?
+  if k == Kind.Encrypted
+    return None
+  fn_srp = _csym "SMIME_read_PKCS7"
+  fn_p7_ver = _csym "PKCS7_verify"
+  fn_p7_sig = _csym "PKCS7_get0_signers"
+  fn_p7_free = _csym "PKCS7_free"
+  fn_st_new = _csym "X509_STORE_new"
+  fn_st_free = _csym "X509_STORE_free"
+  fn_st_add = _csym "X509_STORE_add_cert"
+  fn_st_purp = _csym "X509_STORE_set_purpose"
+  fn_skn = _csym "OPENSSL_sk_num"
+  fn_skv = _csym "OPENSSL_sk_value"
+  fn_skf = _csym "OPENSSL_sk_free"
+  fn_in = _csym "X509_get_issuer_name"
+  if fn_srp == 0 or fn_p7_ver == 0 or fn_p7_free == 0
+    return _verify_error "OpenSSL S/MIME isn't available"
+  _err_clear ()
+  (bio, bp) = _bio_mem_from_bytes raw
+  if bio == 0
+    return _verify_error "Out of memory"
+  mut p7: i64 = 0
+  mut bcont: i64 = 0
+  unsafe
+    bcont_box = ffi.alloc 8
+    if bcont_box != 0
+      ffi.write_i64 bcont_box 0 0
+      p7 = ffi.call2 fn_srp bio bcont_box
+      bcont = ffi.read_i64 bcont_box 0
+      ffi.free bcont_box
+  _bio_free bio bp
+  if p7 == 0
+    w = _why_ssl ()
+    if bcont != 0
+      _bio_free bcont 0
+    return _verify_error "The signature couldn't be read ($w)"
+
+  mut signer: i64 = 0
+  mut signers_sk: i64 = 0
+  if fn_p7_sig != 0
+    unsafe
+      signers_sk = ffi.call3 fn_p7_sig p7 0 0
+      if signers_sk != 0 and fn_skn != 0 and fn_skv != 0
+        cnt = _sext32 (ffi.call1 fn_skn signers_sk)
+        if cnt > 0
+          signer = ffi.call2 fn_skv signers_sk 0
+
+  mut bcont_bytes: Array[u8] = []
+  if bcont != 0
+    bcont_bytes = _bio_read_all bcont
+    _bio_free bcont 0
+
+  mut trusted = false
+  mut ok = false
+  mut detail = ""
+
+  if let Some(ca) = ca_bundle ()
+    if fn_st_new != 0 and fn_st_add != 0 and fn_st_free != 0
+      mut store: i64 = 0
+      unsafe
+        store = ffi.call0 fn_st_new
+      if store != 0
+        cas = _read_certs ca
+        for c in cas
+          unsafe
+            _ = ffi.call2 fn_st_add store c
+          _x509_free c
+        ## X509_PURPOSE_SMIME_SIGN = 4
+        if fn_st_purp != 0
+          unsafe
+            _ = ffi.call2 fn_st_purp store 4
+        (bc1, bp1) = if bcont_bytes.is_empty then (0, 0) else _bio_mem_from_bytes bcont_bytes
+        _err_clear ()
+        mut rc: i64 = 0
+        unsafe
+          rc = _sext32 (ffi.call6 fn_p7_ver p7 0 store bc1 0 0)
+          _ = ffi.call1 fn_st_free store
+        if bc1 != 0
+          _bio_free bc1 bp1
+        if rc == 1
+          trusted = true
+          ok = true
+        else
+          _err_clear ()
+
+  if not ok
+    if fn_st_new != 0 and fn_st_free != 0
+      mut store: i64 = 0
+      unsafe
+        store = ffi.call0 fn_st_new
+      if store != 0
+        (bc2, bp2) = if bcont_bytes.is_empty then (0, 0) else _bio_mem_from_bytes bcont_bytes
+        _err_clear ()
+        ## PKCS7_NOVERIFY = 0x20
+        mut rc: i64 = 0
+        unsafe
+          rc = _sext32 (ffi.call6 fn_p7_ver p7 0 store bc2 0 0x20)
+          _ = ffi.call1 fn_st_free store
+        if bc2 != 0
+          _bio_free bc2 bp2
+        if rc == 1
+          ok = true
+          detail = "The signer's certificate isn't from an authority this system trusts"
+        else
+          detail = _why_ssl ()
+
+  mut cn = ""
+  mut fpr = ""
+  mut issuer = ""
+  mut emails: Array[String] = []
+  mut is_exp = false
+  if signer != 0
+    (cn, fpr, _) = _cert_info signer
+    if fn_in != 0
+      mut inm: i64 = 0
+      unsafe
+        inm = ffi.call1 fn_in signer
+      issuer = (_x509_name_text inm 13) ?? ""
+    emails = _cert_emails signer
+    is_exp = (not trusted) and (_expired signer)
+    if ok
+      if let Some(pem) = _cert_to_pem signer
+        for e in emails
+          _ = fs.write_text "${store_dir "others"}/${safe e}.pem" pem
+
+  if signers_sk != 0 and fn_skf != 0
+    unsafe
+      _ = ffi.call1 fn_skf signers_sk
+  unsafe
+    _ = ffi.call1 fn_p7_free p7
+
+  if not issuer.is_empty
+    detail = if detail.is_empty then "Certificate issued by $issuer" else "$detail\nCertificate issued by $issuer"
+
+  who = if (not cn.is_empty) and (not emails.is_empty) then "$cn <${emails[0]}>" else if not emails.is_empty then emails[0] else cn
+  state = if ok and is_exp then "expired" else if ok then "good" else "bad"
+  key_tail = if fpr.length > 16 then fpr[(fpr.length - 16):] else fpr
+  trust = if trusted then "full" else "unknown"
+  Some (Check { state: state, signer: who, key: key_tail, trust: trust, detail: detail })
+
+## ── Certificate Store Queries ───────────────────────────────────────────────
+
+## Other people's certificates (from their signed mail): [(address, name, fingerprint, ends)].
+pub def others_certificates -> Array[(String, String, String, String)]
+  mut out: Array[(String, String, String, String)] = []
+  d = store_dir "others"
+  if let Ok(entries) = fs.read_dir d
+    for res in entries
+      if let Ok(e) = res
+        p = e.entry_path
+        if p.ends_with ".pem"
+          base = fs.basename p
+          addr = base[0:(base.length - 4)]
+          (cn, fpr, r_end) = cert_info_file p
+          out.push (addr, cn, fpr, r_end)
+  out.sort_by (fn (a, b) = if a.0 < b.0 then -1 else if a.0 > b.0 then 1 else 0)
+  out
+
+pub def remove_other addr:String -> ()
+  _ = fs.remove_file "${store_dir "others"}/${safe addr}.pem"
+
+## Your certificates: [(address, name, fingerprint, ends)].
+pub def own_certificates -> Array[(String, String, String, String)]
+  mut out: Array[(String, String, String, String)] = []
+  d = store_dir "mine"
+  if let Ok(entries) = fs.read_dir d
+    for res in entries
+      if let Ok(e) = res
+        p = e.entry_path
+        if p.ends_with ".crt"
+          base = fs.basename p
+          addr = base[0:(base.length - 4)]
+          (cn, fpr, r_end) = cert_info_file p
+          out.push (addr, cn, fpr, r_end)
+  out.sort_by (fn (a, b) = if a.0 < b.0 then -1 else if a.0 > b.0 then 1 else 0)
+  out
+
+def own addr:String -> Option[(String, String, String)]
+  d = store_dir "mine"
+  a = safe addr
+  crt = "$d/$a.crt"
+  key = "$d/$a.key"
+  chain = "$d/$a.chain.pem"
+  if (fs.path_exists crt) and (fs.path_exists key)
+    return Some (crt, key, chain)
+  None
+
+pub def can_sign addr:String -> bool
+  (own addr).is_some
+
+## The certificate to encrypt to someone (theirs from a signed message, or yours).
+def cert_for addr:String -> Option[String]
+  a = safe addr
+  theirs = "${store_dir "others"}/$a.pem"
+  if fs.path_exists theirs
+    return Some theirs
+  (own addr).map (fn (t) = t.0)
+
+## Of these addresses, those without a certificate to encrypt to.
+pub def missing_certificates addrs:Array[String] -> Array[String]
+  addrs.filter (fn (a:String) = (cert_for a).is_none)
+
+## OpenSSL 3's legacy ciphers (RC2, 3DES PKCS#12 files), loaded once.
+def legacy_provider -> ()
+  LIBCRYPTO_LOCK.raw_lock
+  already = LEGACY_LOADED
+  if not already
+    LEGACY_LOADED = true
+  LIBCRYPTO_LOCK.unlock
+  if already
+    return ()
+  fn_pl = _csym "OSSL_PROVIDER_try_load"
+  if fn_pl != 0
+    unsafe
+      cl = ffi.cstr "legacy"
+      cd = ffi.cstr "default"
+      _ = ffi.call3 fn_pl 0 cl 1
+      _ = ffi.call3 fn_pl 0 cd 1
+      ffi.free cd
+      ffi.free cl
+
+def _pkey_free pk:i64 -> ()
+  fn_f = _csym "EVP_PKEY_free"
+  if pk != 0 and fn_f != 0
+    unsafe
+      _ = ffi.call1 fn_f pk
+
+def _pkcs8_pem pkey:i64 password:String -> Result[Array[u8], String]
+  fn_wp8 = _csym "PEM_write_bio_PKCS8PrivateKey"
+  fn_aes = _csym "EVP_aes_256_cbc"
+  if fn_wp8 == 0 or fn_aes == 0
+    return Err "OpenSSL PKCS8 writer unavailable"
+  bio = _bio_new_mem ()
+  if bio == 0
+    return Err "Out of memory"
+  _err_clear ()
+  mut rc: i64 = 0
+  unsafe
+    ciph = ffi.call0 fn_aes
+    cp = ffi.cstr password
+    rc = _sext32 (ffi.call7 fn_wp8 bio pkey ciph cp password.length 0 0)
+    ffi.free cp
+  bytes = if rc == 1 then _bio_read_all bio else []
+  _bio_free bio 0
+  if rc != 1
+    return Err (_why_ssl ())
+  Ok bytes
+
+## Your certificate and key from a .p12 / .pfx file (its password kept as
+## the key's). Returns the address(es) it's for.
+pub def import_p12 file_path:String password:String -> Result[Array[String], String]
+  der = (fs.read_bytes file_path)?
+  unreadable = "It couldn't be read as a certificate file (.p12 / .pfx)"
+  fn_d2i = _csym "d2i_PKCS12_bio"
+  fn_parse = _csym "PKCS12_parse"
+  fn_free = _csym "PKCS12_free"
+  fn_skn = _csym "OPENSSL_sk_num"
+  fn_skv = _csym "OPENSSL_sk_value"
+  fn_skpf = _csym "OPENSSL_sk_pop_free"
+  fn_xf = _csym "X509_free"
+  if fn_d2i == 0 or fn_parse == 0 or fn_free == 0
+    return Err "OpenSSL PKCS12 isn't available"
+  _err_clear ()
+  (bio, bp) = _bio_mem_from_bytes der
+  if bio == 0
+    return Err unreadable
+  mut p12: i64 = 0
+  unsafe
+    p12 = ffi.call2 fn_d2i bio 0
+  _bio_free bio bp
+  if p12 == 0
+    _err_clear ()
+    return Err unreadable
+
+  mut pkey: i64 = 0
+  mut cert: i64 = 0
+  mut ca_sk: i64 = 0
+  mut parsed_ok = false
+  mut parse_err = ""
+  unsafe
+    pk_box = ffi.alloc 8
+    crt_box = ffi.alloc 8
+    ca_box = ffi.alloc 8
+    cp = ffi.cstr password
+    if pk_box != 0 and crt_box != 0 and ca_box != 0
+      ffi.write_i64 pk_box 0 0
+      ffi.write_i64 crt_box 0 0
+      ffi.write_i64 ca_box 0 0
+      _err_clear ()
+      mut rc = _sext32 (ffi.call5 fn_parse p12 cp pk_box crt_box ca_box)
+      if rc != 1
+        first_err = _why_ssl ()
+        legacy_provider ()
+        ffi.write_i64 pk_box 0 0
+        ffi.write_i64 crt_box 0 0
+        ffi.write_i64 ca_box 0 0
+        _err_clear ()
+        rc = _sext32 (ffi.call5 fn_parse p12 cp pk_box crt_box ca_box)
+        if rc != 1
+          _err_clear ()
+          parse_err = first_err
+      if rc == 1
+        parsed_ok = true
+        pkey = ffi.read_i64 pk_box 0
+        cert = ffi.read_i64 crt_box 0
+        ca_sk = ffi.read_i64 ca_box 0
+    ffi.free cp
+    if ca_box != 0
+      ffi.free ca_box
+    if crt_box != 0
+      ffi.free crt_box
+    if pk_box != 0
+      ffi.free pk_box
+    _ = ffi.call1 fn_free p12
+
+  if not parsed_ok
+    w = parse_err.to_lower
+    if (w.contains "mac") or (w.contains "password") or (w.contains "decrypt")
+      return Err "That password isn't right for this file"
+    return Err unreadable
+  if cert == 0
+    _pkey_free pkey
+    return Err unreadable
+  if pkey == 0
+    _x509_free cert
+    return Err "The file has no key"
+
+  emails = _cert_emails cert
+  if emails.is_empty
+    _x509_free cert
+    _pkey_free pkey
+    return Err "This certificate isn't for an email address"
+
+  crt_pem = match _cert_to_pem cert
+    Some(s) -> s
+    None ->
+      _x509_free cert
+      _pkey_free pkey
+      return Err "Certificate encode failed"
+
+  key_bytes = match _pkcs8_pem pkey password
+    Ok(b) -> b
+    Err(e) ->
+      _x509_free cert
+      _pkey_free pkey
+      return Err e
+
+  mut chain_s = ""
+  if ca_sk != 0 and fn_skn != 0 and fn_skv != 0
+    mut cnt: i64 = 0
+    unsafe
+      cnt = _sext32 (ffi.call1 fn_skn ca_sk)
+    mut ci: i64 = 0
+    while ci < cnt
+      mut cx: i64 = 0
+      unsafe
+        cx = ffi.call2 fn_skv ca_sk ci
+      if let Some(cpem) = _cert_to_pem cx
+        chain_s += cpem
+      ci += 1
+    if fn_skpf != 0 and fn_xf != 0
+      unsafe
+        _ = ffi.call2 fn_skpf ca_sk fn_xf
+
+  _x509_free cert
+  _pkey_free pkey
+
+  mine = store_dir "mine"
+  for e in emails
+    _ = live_types.save_password "smime:${safe e}" password
+    a = safe e
+    if let Err(err_w) = fs.write_text "$mine/$a.crt" crt_pem
+      return Err "$err_w"
+    _ = (write_private "$mine/$a.key" key_bytes)?
+    if not chain_s.is_empty
+      _ = fs.write_text "$mine/$a.chain.pem" chain_s
+  Ok emails
+
+## Removes your certificate for an address.
+pub def remove_own addr:String -> ()
+  d = store_dir "mine"
+  a = safe addr
+  live_types.forget_password "smime:$a"
+  for ext in ["crt", "key", "chain.pem"]
+    _ = fs.remove_file "$d/$a.$ext"
+
+## ── Remembered Key Passwords (10-minute TTL) ──────────────────────────────────
+
+static mut REM_LOCK: Mutex[i64] = Mutex.new 0
+static mut REM_ADDRS: Array[String] = []
+static mut REM_PASSES: Array[String] = []
+static mut REM_TIMES: Array[i64] = []
+
+def clear_remembered -> ()
+  REM_LOCK.raw_lock
+  REM_ADDRS = []
+  REM_PASSES = []
+  REM_TIMES = []
+  REM_LOCK.unlock
+
+def remembered addr:String -> Option[String]
+  k = safe addr
+  now = os_monotonic_ms ()
+  REM_LOCK.raw_lock
+  mut found: Option[String] = None
+  mut i: i64 = 0
+  while i < REM_ADDRS.length
+    if REM_ADDRS[i] == k
+      if (now - REM_TIMES[i]) < (600 * 1000)
+        found = Some REM_PASSES[i]
+      break
+    i += 1
+  REM_LOCK.unlock
+  found
+
+def remember addr:String pass:String -> ()
+  k = safe addr
+  now = os_monotonic_ms ()
+  REM_LOCK.raw_lock
+  mut updated = false
+  mut i: i64 = 0
+  while i < REM_ADDRS.length
+    if REM_ADDRS[i] == k
+      REM_PASSES[i] = pass
+      REM_TIMES[i] = now
+      updated = true
+      break
+    i += 1
+  if not updated
+    REM_ADDRS.push k
+    REM_PASSES.push pass
+    REM_TIMES.push now
+  REM_LOCK.unlock
+
+## Whether the key for `addr` can be used now without asking (its password remembered).
+pub def unlocked addr:String -> bool
+  (remembered addr).is_some
+
+## The key in `path`, decrypted with `password`.
+def load_key path_str:String password:String -> Result[i64, String]
+  pem = (fs.read_bytes path_str)?
+  fn_rpk = _csym "PEM_read_bio_PrivateKey"
+  if fn_rpk == 0
+    return Err "OpenSSL private key reader unavailable"
+  _err_clear ()
+  (bio, bp) = _bio_mem_from_bytes pem
+  if bio == 0
+    return Err "Out of memory"
+  mut pkey: i64 = 0
+  unsafe
+    cp = ffi.cstr password
+    pkey = ffi.call4 fn_rpk bio 0 0 cp
+    ffi.free cp
+  _bio_free bio bp
+  _err_clear ()
+  if pkey == 0
+    return Err pgp.BAD_PASSPHRASE
+  Ok pkey
+
+## Checks the password for `addr`'s key and remembers it (10 minutes).
+pub def unlock addr:String password:String -> Result[(), String]
+  (_, key_path, _) = match own addr
+    Some(t) -> t
+    None -> return Err "No certificate of yours for that address"
+  pk = (load_key key_path password)?
+  _pkey_free pk
+  remember addr password
+  Ok ()
+
+## The password for `addr`'s key: given now (checked and remembered), or remembered.
+def password_for addr:String given:Option[String] -> Result[String, String]
+  if let Some(p) = given
+    _ = (unlock addr p)?
+    return Ok p
+  if let Some(p) = remembered addr
+    return Ok p
+  if let Some(p) = live_types.password "smime:${safe addr}"
+    if not p.is_empty
+      return Ok p
+  Err pgp.NEED_PASSPHRASE
+
+## ── Signing, Encryption, Decryption ───────────────────────────────────────────
+
+## A detached signature (DER) over `data` with `signer`'s certificate.
+pub def sign_detached data:Array[u8] signer:String -> Result[Array[u8], String]
+  (crt_p, key_p, chain_p) = match own signer
+    Some(t) -> t
+    None -> return Err "No certificate of yours to sign with"
+  password = (password_for signer None)?
+  pkey = (load_key key_p password)?
+  cert = _read_cert crt_p
+  if cert == 0
+    _pkey_free pkey
+    return Err "Your certificate couldn't be read"
+
+  fn_skn = _csym "OPENSSL_sk_new_null"
+  fn_skp = _csym "OPENSSL_sk_push"
+  fn_skpf = _csym "OPENSSL_sk_pop_free"
+  fn_xf = _csym "X509_free"
+  fn_sign = _csym "CMS_sign"
+  fn_i2d = _csym "i2d_CMS_bio"
+  fn_cf = _csym "CMS_ContentInfo_free"
+  if fn_sign == 0 or fn_i2d == 0 or fn_cf == 0 or fn_skn == 0
+    _x509_free cert
+    _pkey_free pkey
+    return Err "OpenSSL CMS unavailable"
+
+  mut extra: i64 = 0
+  unsafe
+    extra = ffi.call0 fn_skn
+  for c in _read_certs chain_p
+    unsafe
+      _ = ffi.call2 fn_skp extra c
+
+  (in_bio, in_bp) = _bio_mem_from_bytes data
+  _err_clear ()
+  ## CMS_DETACHED (0x40) | CMS_BINARY (0x80) = 0xC0
+  mut cms: i64 = 0
+  unsafe
+    cms = ffi.call5 fn_sign cert pkey extra in_bio 0xC0
+  _bio_free in_bio in_bp
+  if extra != 0 and fn_skpf != 0 and fn_xf != 0
+    unsafe
+      _ = ffi.call2 fn_skpf extra fn_xf
+  _x509_free cert
+  _pkey_free pkey
+  if cms == 0
+    return Err "Couldn't sign: ${_why_ssl ()}"
+
+  out_bio = _bio_new_mem ()
+  mut rc: i64 = 0
+  unsafe
+    rc = _sext32 (ffi.call2 fn_i2d out_bio cms)
+  der = if rc == 1 then _bio_read_all out_bio else []
+  _bio_free out_bio 0
+  unsafe
+    _ = ffi.call1 fn_cf cms
+  if rc != 1
+    return Err "Couldn't sign: ${_why_ssl ()}"
+  Ok der
+
+## `data` encrypted (DER, enveloped-data) to each recipient and to `me`.
+pub def encrypt_to data:Array[u8] recipients:Array[String] me:String -> Result[Array[u8], String]
+  fn_skn = _csym "OPENSSL_sk_new_null"
+  fn_skp = _csym "OPENSSL_sk_push"
+  fn_skpf = _csym "OPENSSL_sk_pop_free"
+  fn_xf = _csym "X509_free"
+  fn_enc = _csym "CMS_encrypt"
+  fn_aes = _csym "EVP_aes_256_cbc"
+  fn_i2d = _csym "i2d_CMS_bio"
+  fn_cf = _csym "CMS_ContentInfo_free"
+  if fn_skn == 0 or fn_skp == 0 or fn_enc == 0 or fn_aes == 0 or fn_i2d == 0 or fn_cf == 0
+    return Err "OpenSSL CMS unavailable"
+
+  mut certs: i64 = 0
+  unsafe
+    certs = ffi.call0 fn_skn
+  mut all_rcpts: Array[String] = []
+  for r in recipients
+    all_rcpts.push r
+  all_rcpts.push me
+  for r in all_rcpts
+    p = match cert_for r
+      Some(cp) -> cp
+      None ->
+        if fn_skpf != 0 and fn_xf != 0
+          unsafe
+            _ = ffi.call2 fn_skpf certs fn_xf
+        return Err "No certificate to encrypt to $r"
+    c = _read_cert p
+    if c == 0
+      if fn_skpf != 0 and fn_xf != 0
+        unsafe
+          _ = ffi.call2 fn_skpf certs fn_xf
+      return Err "The certificate for $r couldn't be read"
+    unsafe
+      _ = ffi.call2 fn_skp certs c
+
+  (in_bio, in_bp) = _bio_mem_from_bytes data
+  _err_clear ()
+  mut cms: i64 = 0
+  unsafe
+    ciph = ffi.call0 fn_aes
+    ## CMS_BINARY = 0x80
+    cms = ffi.call4 fn_enc certs in_bio ciph 0x80
+  _bio_free in_bio in_bp
+  if fn_skpf != 0 and fn_xf != 0
+    unsafe
+      _ = ffi.call2 fn_skpf certs fn_xf
+  if cms == 0
+    return Err "Couldn't encrypt: ${_why_ssl ()}"
+
+  out_bio = _bio_new_mem ()
+  mut rc: i64 = 0
+  unsafe
+    rc = _sext32 (ffi.call2 fn_i2d out_bio cms)
+  der = if rc == 1 then _bio_read_all out_bio else []
+  _bio_free out_bio 0
+  unsafe
+    _ = ffi.call1 fn_cf cms
+  if rc != 1
+    return Err "Couldn't encrypt: ${_why_ssl ()}"
+  Ok der
+
+def _dec_err d:String -> Option[Decrypted]
+  mut r = Decrypted.default
+  r.state = "error"
+  r.detail = d
+  Some r
+
+## Decrypts an S/MIME encrypted message with your key (`passphrase`, or one
+## remembered; state "locked" when needed). None: not S/MIME encrypted.
+pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
+  k = (kind raw)?
+  if k != Kind.Encrypted
+    return None
+  mine = own_certificates ()
+  if mine.is_empty
+    return _dec_err "No certificate of yours to read it with (Settings › Privacy › S/MIME)"
+
+  fn_src = _csym "SMIME_read_CMS"
+  fn_dec = _csym "CMS_decrypt"
+  fn_cf = _csym "CMS_ContentInfo_free"
+  if fn_src == 0 or fn_dec == 0 or fn_cf == 0
+    return _dec_err "OpenSSL CMS unavailable"
+
+  _err_clear ()
+  (in_bio, in_bp) = _bio_mem_from_bytes raw
+  if in_bio == 0
+    return _dec_err "Out of memory"
+  mut bcont: i64 = 0
+  mut cms: i64 = 0
+  unsafe
+    bc_box = ffi.alloc 8
+    if bc_box != 0
+      ffi.write_i64 bc_box 0 0
+      cms = ffi.call2 fn_src in_bio bc_box
+      bcont = ffi.read_i64 bc_box 0
+      ffi.free bc_box
+  _bio_free in_bio in_bp
+  if bcont != 0
+    _bio_free bcont 0
+  if cms == 0
+    return _dec_err "The message couldn't be read (${_why_ssl ()})"
+
+  mut locked = false
+  for entry in mine
+    addr = entry.0
+    (crt_p, key_p, _) = match own addr
+      Some(t) -> t
+      None -> continue
+    pw = match password_for addr passphrase
+      Ok(p) -> p
+      Err(e) ->
+        if (e == pgp.BAD_PASSPHRASE) and (mine.length == 1)
+          unsafe
+            _ = ffi.call1 fn_cf cms
+          mut r = Decrypted.default
+          r.state = "locked"
+          r.detail = e
+          return Some r
+        locked = true
+        continue
+    pkey = match load_key key_p pw
+      Ok(pk) -> pk
+      Err(_) -> continue
+    cert = _read_cert crt_p
+    if cert == 0
+      _pkey_free pkey
+      continue
+    out_bio = _bio_new_mem ()
+    _err_clear ()
+    mut rc: i64 = 0
+    unsafe
+      rc = _sext32 (ffi.call6 fn_dec cms pkey cert 0 out_bio 0)
+    plain = if rc == 1 then _bio_read_all out_bio else []
+    _bio_free out_bio 0
+    _x509_free cert
+    _pkey_free pkey
+    if rc == 1
+      unsafe
+        _ = ffi.call1 fn_cf cms
+      p = mime.parse plain
+      mut d = Decrypted.default
+      d.state = "ok"
+      d.body = p.body
+      d.html = p.html
+      d.attachments = p.attachments.filter (fn (a:String) = not (a.eq_ignore_ascii_case "smime.p7s"))
+      if (kind plain).is_some_and (fn (pk:Kind) = pk != Kind.Encrypted)
+        d.signature = verify plain
+      return Some d
+    _err_clear ()
+
+  unsafe
+    _ = ffi.call1 fn_cf cms
+  if locked
+    mut r = Decrypted.default
+    r.state = "locked"
+    r.detail = pgp.NEED_PASSPHRASE
+    return Some r
+  _dec_err "This message was encrypted for a certificate you don't have"
+
+## ── Tests & In-Process PKCS#12 Test Certificate Factory ───────────────────────
+
+static mut SEQ_LOCK: Mutex[i64] = Mutex.new 0
+static mut TMP_SEQ: i64 = 0
+static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
+
+def _next_tempdir -> String
+  SEQ_LOCK.raw_lock
+  TMP_SEQ += 1
+  n = TMP_SEQ
+  SEQ_LOCK.unlock
+  tmp_base = env.get_env_or "TMPDIR" "/tmp"
+  d = "$tmp_base/almanac-smime-test-${process.id}-$n"
+  _ = fs.mkdir_p d
+  d
+
+def _gen_rsa_2048 -> i64
+  fn_qkg = _csym "EVP_PKEY_Q_keygen"
+  if fn_qkg == 0
+    return 0
+  unsafe
+    c_rsa = ffi.cstr "RSA"
+    pk = ffi.call4 fn_qkg 0 0 c_rsa 2048
+    ffi.free c_rsa
+    pk
+
+def _build_name cn:String mail:Option[String] -> i64
+  fn_nn = _csym "X509_NAME_new"
+  fn_add = _csym "X509_NAME_add_entry_by_NID"
+  mut nm: i64 = 0
+  unsafe
+    nm = ffi.call0 fn_nn
+  if nm == 0
+    return 0
+  ## MBSTRING_UTF8 = 0x1000, NID_commonName = 13, NID_pkcs9_emailAddress = 48
+  unsafe
+    c_cn = ffi.cstr cn
+    _ = ffi.call7 fn_add nm 13 0x1000 c_cn cn.length -1 0
+    ffi.free c_cn
+    if let Some(m) = mail
+      c_m = ffi.cstr m
+      _ = ffi.call7 fn_add nm 48 0x1000 c_m m.length -1 0
+      ffi.free c_m
+  nm
+
+def _build_x509 serial:i64 subj:i64 issuer:i64 pk:i64 -> i64
+  fn_xn = _csym "X509_new"
+  fn_sv = _csym "X509_set_version"
+  fn_gs = _csym "X509_get_serialNumber"
+  fn_as = _csym "ASN1_INTEGER_set"
+  fn_ss = _csym "X509_set_subject_name"
+  fn_si = _csym "X509_set_issuer_name"
+  fn_sp = _csym "X509_set_pubkey"
+  fn_nb = _csym "X509_getm_notBefore"
+  fn_na = _csym "X509_getm_notAfter"
+  fn_ga = _csym "X509_gmtime_adj"
+  unsafe
+    x = ffi.call0 fn_xn
+    if x == 0
+      return 0
+    _ = ffi.call2 fn_sv x 2
+    sn = ffi.call1 fn_gs x
+    _ = ffi.call2 fn_as sn serial
+    _ = ffi.call2 fn_ss x subj
+    _ = ffi.call2 fn_si x issuer
+    _ = ffi.call2 fn_sp x pk
+    nb = ffi.call1 fn_nb x
+    na = ffi.call1 fn_na x
+    _ = ffi.call2 fn_ga nb 0
+    _ = ffi.call2 fn_ga na (2 * 86400)
+    x
+
+def _add_ext cert:i64 issuer_cert:i64 nid:i64 val:String -> ()
+  fn_sctx = _csym "X509V3_set_ctx"
+  fn_conf = _csym "X509V3_EXT_conf_nid"
+  fn_ae = _csym "X509_add_ext"
+  fn_ef = _csym "X509_EXTENSION_free"
+  unsafe
+    ctx = ffi.alloc 128
+    if ctx != 0
+      ffi.memset ctx 0 128
+      _ = ffi.call6 fn_sctx ctx issuer_cert cert 0 0 0
+      cv = ffi.cstr val
+      ext = ffi.call4 fn_conf 0 ctx nid cv
+      ffi.free cv
+      if ext != 0
+        _ = ffi.call3 fn_ae cert ext -1
+        _ = ffi.call1 fn_ef ext
+      ffi.free ctx
+
+## A throwaway certificate authority and a certificate for `email` from it,
+## as a .p12 with `password` (made in process). Returns the .p12 path.
+def make_p12 dir:String email:String password:String -> String
+  ca_key = _gen_rsa_2048 ()
+  me_key = _gen_rsa_2048 ()
+  assert (ca_key != 0 and me_key != 0)
+  ca_name = _build_name "Test CA" None
+  ca = _build_x509 1 ca_name ca_name ca_key
+  ## NID_basic_constraints = 87
+  _add_ext ca 0 87 "critical,CA:TRUE"
+  fn_xsign = _csym "X509_sign"
+  fn_sha256 = _csym "EVP_sha256"
+  fn_nf = _csym "X509_NAME_free"
+  unsafe
+    md = ffi.call0 fn_sha256
+    _ = ffi.call3 fn_xsign ca ca_key md
+    _ = ffi.call1 fn_nf ca_name
+
+  me_name = _build_name "Test Person" (Some email)
+  fn_sn = _csym "X509_get_subject_name"
+  mut ca_subj: i64 = 0
+  unsafe
+    ca_subj = ffi.call1 fn_sn ca
+  me = _build_x509 2 me_name ca_subj me_key
+  unsafe
+    _ = ffi.call1 fn_nf me_name
+  ## 85 = SAN, 83 = keyUsage, 126 = extKeyUsage
+  _add_ext me ca 85 "email:$email"
+  _add_ext me ca 83 "digitalSignature,keyEncipherment"
+  _add_ext me ca 126 "emailProtection"
+  unsafe
+    md = ffi.call0 fn_sha256
+    _ = ffi.call3 fn_xsign me ca_key md
+
+  fn_skn = _csym "OPENSSL_sk_new_null"
+  fn_skp = _csym "OPENSSL_sk_push"
+  fn_skf = _csym "OPENSSL_sk_free"
+  fn_p12c = _csym "PKCS12_create"
+  fn_i2d = _csym "i2d_PKCS12_bio"
+  fn_p12f = _csym "PKCS12_free"
+  unsafe
+    chain = ffi.call0 fn_skn
+    _ = ffi.call2 fn_skp chain ca
+    cpw = ffi.cstr password
+    cnm = ffi.cstr "me"
+    p12 = ffi.call10 fn_p12c cpw cnm me_key me chain 0 0 0 0 0
+    ffi.free cnm
+    ffi.free cpw
+    _ = ffi.call1 fn_skf chain
+    assert (p12 != 0)
+    bio = _bio_new_mem ()
+    rc = _sext32 (ffi.call2 fn_i2d bio p12)
+    assert_eq rc 1
+    der = _bio_read_all bio
+    _bio_free bio 0
+    _ = ffi.call1 fn_p12f p12
+    _x509_free me
+    _x509_free ca
+    _pkey_free me_key
+    _pkey_free ca_key
+    out = "$dir/me.p12"
+    (fs.write_bytes out der).unwrap
+    return out
+  ""
+
+def _wrap_b64_76 data:Array[u8] -> String
+  raw = encoding.base64_encode data
+  mut lines: Array[String] = []
+  mut i: i64 = 0
+  while i < raw.length
+    mut end = i + 76
+    if end > raw.length
+      end = raw.length
+    lines.push raw[i:end]
+    i = end
+  lines.join "\r\n"
+
+@test
+def test_signed_and_encrypted_mail_reads_back -> ()
+  ONE_AT_A_TIME.raw_lock
+  if not available ()
+    ONE_AT_A_TIME.unlock
+    return ()
+  dir = _next_tempdir ()
+  p12 = make_p12 dir "me@example.org" "secret pw"
+  assert_eq (import_p12 p12 "wrong").unwrap_err "That password isn't right for this file"
+  assert_eq (import_p12 p12 "secret pw").unwrap ["me@example.org"]
+  assert (can_sign "me@example.org")
+  live_types.forget_password "smime:me@example.org"
+  part = _str_to_bytes "Content-Type: text/plain\r\n\r\nHello there"
+  assert_eq (sign_detached part "me@example.org").unwrap_err pgp.NEED_PASSPHRASE
+  assert_eq (unlock "me@example.org" "nope").unwrap_err pgp.BAD_PASSPHRASE
+  _ = (unlock "me@example.org" "secret pw").unwrap
+  sig = (sign_detached part "me@example.org").unwrap
+  b64 = _wrap_b64_76 sig
+  part_s = _bytes_to_str part
+  raw = "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=sha-256; boundary=\"almanac-b1\"\r\n\r\n--almanac-b1\r\n$part_s\r\n--almanac-b1\r\nContent-Type: application/pkcs7-signature; name=smime.p7s\r\nContent-Transfer-Encoding: base64\r\n\r\n$b64\r\n--almanac-b1--\r\n"
+  c = (verify (_str_to_bytes raw)).unwrap
+  assert_eq c.state "good"
+  assert_eq c.trust "unknown"
+  assert (c.signer.contains "me@example.org")
+  c2 = (verify (_str_to_bytes (raw.replace "Hello there" "Hello thera"))).unwrap
+  assert_eq c2.state "bad"
+  enc = (encrypt_to part [] "me@example.org").unwrap
+  enc64 = _wrap_b64_76 enc
+  raw_enc = "Content-Type: application/pkcs7-mime; smime-type=enveloped-data; name=smime.p7m\r\nContent-Transfer-Encoding: base64\r\n\r\n$enc64\r\n"
+  assert_eq (kind (_str_to_bytes raw_enc)) (Some Kind.Encrypted)
+  d1 = (decrypt (_str_to_bytes raw_enc) None).unwrap
+  assert_eq d1.state "ok"
+  assert (d1.body.contains "Hello there")
+  clear_remembered ()
+  d2 = (decrypt (_str_to_bytes raw_enc) None).unwrap
+  assert_eq d2.state "locked"
+  d3 = (decrypt (_str_to_bytes raw_enc) (Some "secret pw")).unwrap
+  assert_eq d3.state "ok"
+  remove_own "me@example.org"
+  assert (not (can_sign "me@example.org"))
+  _ = fs.remove_dir_all dir
+  ONE_AT_A_TIME.unlock
+
+test "signed_and_encrypted_mail_reads_back"
+  test_signed_and_encrypted_mail_reads_back
+
+@test
+def test_kinds_are_told_apart -> ()
+  assert_eq (kind (_str_to_bytes "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; boundary=x\r\n\r\n")) (Some Kind.Signed)
+  assert_eq (kind (_str_to_bytes "Content-Type: application/pkcs7-mime; smime-type=signed-data\r\n\r\n")) (Some Kind.Opaque)
+  assert_eq (kind (_str_to_bytes "Content-Type: application/x-pkcs7-mime; smime-type=enveloped-data\r\n\r\n")) (Some Kind.Encrypted)
+  assert_eq (kind (_str_to_bytes "Content-Type: multipart/signed; protocol=\"application/pgp-signature\"\r\n\r\n")) None
+  assert ((looks_signed ["smime.p7s"]) and (looks_encrypted ["smime.p7m"]))
+
+test "kinds_are_told_apart"
+  test_kinds_are_told_apart

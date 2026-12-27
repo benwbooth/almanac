@@ -1,0 +1,118 @@
+## Native embedded Chromium (CEF) message renderer bridge.
+## The Chromium library is loaded lazily by c/web_backend.cpp from the benOS
+## store; no browser process starts until a message body needs rendering.
+import ffi
+
+extern "C"
+  def almanac_web_process_check -> i32
+  def almanac_web_init -> i32
+  def almanac_web_begin_frame -> ()
+  def almanac_web_render html_ptr:i64 width:i64 bg_argb:i64 -> i64
+  def almanac_web_state handle:i64 -> i64
+  def almanac_web_width handle:i64 -> i64
+  def almanac_web_height handle:i64 -> i64
+  def almanac_web_pixels handle:i64 -> i64
+  def almanac_web_image_slot handle:i64 -> i64
+  def almanac_web_image_registered handle:i64 -> i64
+  def almanac_web_image_mark_registered handle:i64 -> ()
+  def almanac_web_link_at handle:i64 x:i64 y:i64 -> i64
+  def almanac_web_revision -> i64
+  def almanac_web_pump -> i64
+  def almanac_web_pending_current -> i64
+  def almanac_web_wait_current timeout_ms:i64 -> ()
+
+pub def process_check -> i32
+  mut r: i32 = -1
+  unsafe
+    r = almanac_web_process_check ()
+  r
+
+pub def init -> bool
+  mut ok = false
+  unsafe
+    ok = (almanac_web_init ()) != 0
+  ok
+
+pub def begin_frame -> ()
+  unsafe
+    almanac_web_begin_frame ()
+
+pub def render html:String width:i64 bg_argb:i64 -> i64
+  if html.is_empty or width <= 0
+    return 0
+  mut h: i64 = 0
+  unsafe
+    p = ffi.cstr html
+    h = almanac_web_render p width bg_argb
+    ffi.free p
+  h
+
+pub def state handle:i64 -> i64
+  mut s: i64 = -1
+  unsafe
+    s = almanac_web_state handle
+  s
+
+pub def width handle:i64 -> i64
+  mut w: i64 = 0
+  unsafe
+    w = almanac_web_width handle
+  w
+
+pub def height handle:i64 -> i64
+  mut h: i64 = 0
+  unsafe
+    h = almanac_web_height handle
+  h
+
+pub def pixels handle:i64 -> i64
+  mut p: i64 = 0
+  unsafe
+    p = almanac_web_pixels handle
+  p
+
+pub def image_slot handle:i64 -> i64
+  mut v: i64 = -1
+  unsafe
+    v = almanac_web_image_slot handle
+  v
+
+pub def image_registered handle:i64 -> i64
+  mut v: i64 = 0
+  unsafe
+    v = almanac_web_image_registered handle
+  v
+
+pub def mark_image_registered handle:i64 -> ()
+  unsafe
+    almanac_web_image_mark_registered handle
+
+pub def link_at handle:i64 x:i64 y:i64 -> String
+  mut href = ""
+  unsafe
+    p = almanac_web_link_at handle x y
+    if p != 0
+      href = ffi.read_cstr p
+  href
+
+pub def revision -> i64
+  mut r: i64 = 0
+  unsafe
+    r = almanac_web_revision ()
+  r
+
+pub def pump -> i64
+  mut r: i64 = 0
+  unsafe
+    r = almanac_web_pump ()
+  r
+
+pub def pending_current -> i64
+  mut n: i64 = 0
+  unsafe
+    n = almanac_web_pending_current ()
+  n
+
+pub def wait_current timeout_ms:i64 -> ()
+  unsafe
+    almanac_web_wait_current timeout_ms

@@ -1,0 +1,549 @@
+## Auto-ported from richtext.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+
+def _ben_trim_start_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.starts_with pat
+    cur = cur[pat.length:]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+## Editing help for the message editor's formatted text (Qt's rich text
+## HTML): Tab and Shift+Tab move a list item one level in or out; Return in
+## quoted text breaks the quote; quotes become real quotes in what's sent.
+## Where the cursor is: the editor puts this character there before asking.
+pub const MARK: String = "\u{E000}"
+## One open list at some point of the HTML.
+struct OpenList
+  tag: String
+  open: String
+  indent: i64
+
+def _starts_space_or_gt s:String -> bool
+  if s.is_empty
+    return false
+  b = str_byte_at s 0
+  b == 32 or b == 62
+
+def _take_digits s:String -> String
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b >= 48 and b <= 57
+      i += 1
+    else
+      break
+  s[0:i]
+
+def _take_tag_name s:String -> String
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+      i += 1
+    else
+      break
+  s[0:i]
+
+def _tag_name_of_open t:String -> String
+  mut s = _ben_trim_start_matches t "<"
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 32 or b == 62
+      break
+    i += 1
+  s[0:i]
+
+def _has_visible_text s:String -> bool
+  parts = s.split "<"
+  mut n: i64 = 0
+  for part in parts
+    t = if n == 0
+      part
+    elif let Some(gt) = part.find ">"
+      part[(gt + 1):]
+    else
+      ""
+    if not t.trim.is_empty
+      return true
+    n += 1
+  false
+
+## The `<ul>` / `<ol>` tags in `html[..end]`, as a stack of the ones still open.
+def open_lists html:String r_end:i64 -> Array[OpenList]
+  mut stack: Array[OpenList] = []
+  mut i = 0
+  while let Some(off) = html[i:r_end].find "<"
+    mut at = i + off
+    _le0 = html[at:r_end].find ">"
+    if _le0.is_none
+      break
+    mut close = (_le0.unwrap)
+    mut tag_text = html[at:(at + close) + 1]
+    mut lower = tag_text.to_lower
+    for t in ["ul", "ol"]
+      if (lower.starts_with "<$t") and (_starts_space_or_gt lower[(1 + t.length):])
+        mut indent = (list_indent lower) ?? (stack.length + 1)
+        stack.push (OpenList { tag: t, open: "$tag_text", indent: indent })
+      elif lower.starts_with "</$t"
+        _ = stack.pop_opt
+    i = (at + close) + 1
+  stack
+
+def list_indent tag:String -> Option[i64]
+  mut at = (tag.find "-qt-list-indent:")?
+  digs = _take_digits tag[at + 16:].trim_start
+  digs.parse[i64]
+
+## The opening tag of a list at `indent` (bullets and numbers change by level, as in Apple Mail).
+def list_open tag:String indent:i64 -> String
+  mut kinds: Array[String] = (if (tag == "ol") == true then ["decimal", "lower-alpha", "lower-roman"] else ["disc", "circle", "square"])
+  _mx3 = 1
+  mut kind = kinds[((if (indent > _mx3) == true then indent else _mx3) - 1) % 3]
+  "<$tag style=\"margin-top: 0px; margin-bottom: 0px; margin-left: 0px; margin-right: 0px; -qt-list-indent: $indent; list-style-type: $kind;\">"
+
+## Removes lists left with nothing in them.
+def drop_empty_lists html_in:String -> String
+  mut html = html_in
+  while true
+    mut before = html.length
+    for t in ["ul", "ol"]
+      mut r_from = 0
+      while let Some(off) = (html[r_from:].find "<$t ").or_else (fn () = html[r_from:].find "<$t>")
+        mut at = r_from + off
+        _le4 = html[at:].find ">"
+        if _le4.is_none
+          break
+        mut gt = (_le4.unwrap)
+        mut after = (at + gt) + 1
+        mut rest = html[after:]
+        mut trimmed = rest.trim_start
+        mut close = "</$t>"
+        if trimmed.starts_with close
+          mut end_p = (after + (rest.length - trimmed.length)) + close.length
+          html = html[:at] + html[end_p:]
+        else
+          r_from = after
+    if html.length == before
+      return html
+  ()
+
+## Joins `</ul>` + `<ul …>` pairs of the same kind and level that meet (so a
+## run of indented items is one list, numbered on from each other).
+def merge_neighbours html_in:String -> String
+  mut html = html_in
+  mut _brk_again = false
+  mut _cnt_again = false
+  while true
+    for t in ["ul", "ol"]
+      mut close = "</$t>"
+      mut r_from = 0
+      while let Some(off) = html[r_from:].find close
+        mut c = r_from + off
+        mut after = c + close.length
+        mut rest = html[after:]
+        mut trimmed = rest.trim_start
+        mut next = after + (rest.length - trimmed.length)
+        if trimmed.to_lower.starts_with "<$t"
+          mut gt = (trimmed.find ">") ?? 0
+          mut next_tag = trimmed[:gt + 1].to_lower
+          mut stack = open_lists html c
+          mut closing = stack.pop_opt
+          mut next_indent = (list_indent next_tag) ?? (stack.length + 1)
+          if (closing.map (fn (l) = (l.tag == t) and (l.indent == next_indent))) ?? false
+            html = html[:c] + html[((next + gt) + 1):]
+            _cnt_again = true
+            break
+        r_from = after
+      if _brk_again
+        break
+      if _cnt_again
+        _cnt_again = false
+        continue
+    if _brk_again
+      break
+    if _cnt_again
+      _cnt_again = false
+      continue
+    return html
+  ()
+
+## The editor's HTML with the list item holding [`MARK`] one level deeper
+## (`deeper`) or shallower; `None` when the mark isn't in a list item.
+## The mark is taken out of the result.
+pub def nest_list_item html:String deeper:bool -> Option[String]
+  mut mark = (html.find MARK)?
+  mut lower = html.to_lower
+  mut start = None
+  mut i = 0
+  while let Some(off) = lower[i:mark].find "<li"
+    mut at = i + off
+    if _starts_space_or_gt lower[(at + 3):]
+      start = Some at
+    i = at + 3
+  mut start = start?
+  if lower[start:mark].contains "</li>"
+    return None
+  mut r_end = (mark + ((lower[mark:].find "</li>")?)) + "</li>".length
+  mut stack = open_lists html start
+  mut list = stack.last?
+  mut item = "${html[start:r_end]}"
+  mut (before, after) = (html[:start], html[r_end:])
+  _ifv5 = do
+    if (deeper and true)
+      mut level = list.indent + 1
+      "$before${list_open list.tag level}$item</${list.tag}>$after"
+    elif stack.length <= 1
+      mut gt = (item.find ">") ?? 0
+      mut para = "<p${item[3:gt]}>${item[gt + 1:item.length - 5]}</p>"
+      "$before</${list.tag}>$para${list.open}$after"
+    else
+      "$before</${list.tag}>$item${list.open}$after"
+  mut out = _ifv5
+  mut out = merge_neighbours (drop_empty_lists out)
+  Some (out.replace MARK "")
+
+## How far each quote level is indented in the editor. (An amount lists
+## never use, so a quoted paragraph can be told from a list item.)
+pub const QUOTE_STEP: u32 = 18
+## Where the next cursor goes after `split_quote` (taken out by the editor).
+pub const CURSOR: String = "\u{E001}"
+## A paragraph's quote level, from its `margin-left` in Qt's HTML (0: not quoted).
+def quote_level open_tag:String -> u32
+  mut lower = open_tag.to_lower
+  _le6 = lower.find "margin-left:"
+  if _le6.is_none
+    return (trunc_u32 0)
+  mut at = (_le6.unwrap)
+  mut rest = lower[at + 12:].trim_start
+  digs = _take_digits rest
+  mut px: i64 = digs.parse[i64] ?? 0
+  if (px > 0) and ((px % 18) == 0)
+    trunc_u32 (px / 18)
+  else
+    trunc_u32 0
+
+## The open tag (`<p …>`) of the paragraph holding byte `at`, and where it starts.
+def paragraph_at lower:String at:i64 -> Option[(i64, i64)]
+  _rfi8 = str_rfind lower[:at] "<p"
+  mut start = (if _rfi8 >= 0 then Some _rfi8 else None)?
+  if (not (_starts_space_or_gt lower[(start + 2):])) or (lower[start:at].contains "</p>")
+    return None
+  mut open_end = (start + ((lower[start:].find ">")?)) + 1
+  Some (start, open_end)
+
+## Return pressed in quoted text (the cursor is at [`MARK`]): the quote is
+## broken there, as in Apple Mail: the text before stays quoted, a new empty
+## line that isn't (with [`CURSOR`] in it) comes next, then the rest of the
+## quote. `None` when the cursor isn't in a quoted paragraph.
+pub def split_quote html:String -> Option[String]
+  mut mark = (html.find MARK)?
+  mut lower = html.to_lower
+  mut (start, open_end) = (paragraph_at lower mark)?
+  mut open = html[start:open_end]
+  if (quote_level open) == (trunc_u32 0)
+    return None
+  mut r_end = mark + ((lower[mark:].find "</p>")?)
+  mut stack: Array[String] = []
+  mut i = open_end
+  while let Some(off) = lower[i:mark].find "<"
+    mut at = i + off
+    mut close = (at + ((lower[at:].find ">") ?? 0)) + 1
+    mut tag = html[at:close]
+    if tag.starts_with "</"
+      _ = stack.pop_opt
+    elif ((not (tag.ends_with "/>")) and (not (lower[at:].starts_with "<br"))) and (not (lower[at:].starts_with "<img"))
+      stack.push "$tag"
+    i = close
+  mut closing = ""
+  mut si: i64 = stack.length - 1
+  while si >= 0
+    closing += "</${_tag_name_of_open stack[si]}>"
+    si -= 1
+  mut reopening = stack.join ""
+  mut before = html[open_end:mark]
+  mut after = _ben_trim_start_matches html[(mark + MARK.length):r_end] " "
+  mut plain = open.replacen "margin-left:" "margin-left:0px; -almanac-was:" 1
+  mut out = ""
+  out += html[:start]
+  if _has_visible_text before
+    out += "$open$before$closing</p>"
+  out += "$plain$CURSOR</p>"
+  if _has_visible_text after
+    out += "$open$reopening$after</p>"
+  out += html[r_end + 4:]
+  Some out
+
+## The end of a selection (its start is [`MARK`]).
+pub const END: String = "\u{E002}"
+## A paragraph's open tag at quote `level` (its other formatting kept).
+def with_level tag:String level:u32 -> String
+  mut px = (level as i64) * 18
+  mut lower = tag.to_lower
+  if let Some(_ifb36) = lower.find "margin-left:"
+    mut at = _ifb36
+    mut rest = tag[at + 12:]
+    mut trimmed = rest.trim_start
+    mut lead = rest.length - trimmed.length
+    mut digits = (_take_digits trimmed).length
+    "${tag[:(at + 12) + lead]}$px${rest[lead + digits:]}"
+  elif let Some(_ifb37) = lower.find "style=\""
+    mut at = _ifb37
+    "${tag[:at + 7]}margin-left:${px}px; ${tag[at + 7:]}"
+  else
+    "<p style=\"margin-left:${px}px;\"${tag[2:]}"
+
+## Increase / Decrease Quote Level: every paragraph from the one holding
+## [`MARK`] to the one holding [`END`] one level in (`step` 1) or out (-1),
+## formatting kept. The marks are taken out.
+pub def change_quote html:String step:i32 -> Option[String]
+  mut (a, b) = ((html.find MARK)?, (html.find END)?)
+  mut (a, b) = (if (a < b) == true then a else b, if (a > b) == true then a else b)
+  mut lower = html.to_lower
+  mut (first, _) = (paragraph_at lower a)?
+  mut last = b + ((lower[b:].find "</p>")?)
+  mut out = ""
+  out += html[:first]
+  mut i = first
+  while let Some(off) = lower[i:last].find "<p"
+    mut at = i + off
+    out += html[i:at]
+    if not (_starts_space_or_gt lower[(at + 2):])
+      out += html[at:at + 2]
+      i = at + 2
+      continue
+    mut close = (at + ((lower[at:].find ">")?)) + 1
+    mut tag = html[at:close]
+    _mx38 = ((quote_level tag) as i64) + (step as i64)
+    _lvl = if _mx38 > 0 then _mx38 else 0
+    out += with_level tag (trunc_u32 _lvl)
+    i = close
+  out += html[i:]
+  Some ((out.replace MARK "").replace END "")
+
+## What's sent: quoted paragraphs (indented in the editor) become real quotes,
+## with the blue bar at the left that mail apps show (one per level).
+pub def quotes_for_sending html:String -> String
+  mut lower = html.to_lower
+  _le40 = lower.find "<body"
+  if _le40.is_none
+    return html
+  mut body = (_le40.unwrap)
+  _le41 = (lower[body:].find ">").map (fn (x) = (body + x) + 1)
+  if _le41.is_none
+    return html
+  mut body_open = (_le41.unwrap)
+  _rfi42 = str_rfind lower "</body>"
+  mut body_close = (if _rfi42 >= 0 then Some _rfi42 else None) ?? html.length
+  mut out = html[:body_open]
+  mut level: i64 = 0
+  mut i = body_open
+  mut quote = "<blockquote style=\"margin:0 0 0 0; padding-left:10px; border-left:2px solid #2f7cf6;\">"
+  while i < body_close
+    _le43 = lower[i:body_close].find "<"
+    if _le43.is_none
+      out += html[i:body_close]
+      break
+    mut off = (_le43.unwrap)
+    if off > 0
+      out += html[i:i + off]
+      i += off
+      continue
+    mut tag_end = i + (((lower[i:].find ">").map (fn (x) = x + 1)) ?? 1)
+    mut name = _take_tag_name lower[i + 1:tag_end]
+    mut r_end = tag_end
+    if not ((name.is_empty or (lower[i:tag_end].ends_with "/>")) or (name == "br") or (name == "hr") or (name == "img"))
+      mut (open_t, close_t) = ("<$name", "</$name>")
+      mut depth: i64 = 0
+      mut j = i
+      mut found_end = body_close
+      while j < body_close
+        mut next_open = (lower[j:body_close].find open_t).map (fn (x) = j + x)
+        mut next_close = (lower[j:body_close].find close_t).map (fn (x) = j + x)
+        if next_open.is_some and next_close.is_some
+          o = next_open.unwrap
+          c = next_close.unwrap
+          if o < c
+            depth += 1
+            j = o + open_t.length
+            continue
+        if next_close.is_some
+          c = next_close.unwrap
+          depth -= 1
+          j = c + close_t.length
+          if depth <= 0
+            found_end = j
+            break
+          continue
+        break
+      r_end = if found_end > tag_end then found_end else tag_end
+    mut element = html[i:r_end]
+    mut want: i64 = if name == "p"
+      (quote_level html[i:tag_end]) as i64
+    elif ((name == "table") or (name == "ul") or (name == "ol"))
+      level
+    else
+      0
+    while level < want
+      out += quote
+      level += 1
+    while level > want
+      out += "</blockquote>"
+      level -= 1
+    if (want > 0) and (name == "p")
+      mut tag = html[i:tag_end]
+      mut at = (tag.to_lower.find "margin-left:") ?? 0
+      mut rest_m = tag[(at + 12):]
+      mut trimmed_m = rest_m.trim_start
+      mut digits = (_take_digits trimmed_m).length
+      mut lead = rest_m.length - trimmed_m.length
+      out += "${tag[:(at + 12) + lead]}0${tag[((at + 12) + lead) + digits:]}${element[tag.length:]}"
+    else
+      out += element
+    i = r_end
+  while level > 0
+    out += "</blockquote>"
+    level -= 1
+  out += html[body_close:]
+  out
+
+const P0: String = "<p style=\" margin-top:0px; margin-left:0px;\">"
+const P1: String = "<p style=\" margin-top:0px; margin-left:18px;\">"
+const P2: String = "<p style=\" margin-top:0px; margin-left:36px;\">"
+def doc body:String -> String
+  "<html><body style=\"font-size:9pt\">\n$body</body></html>"
+
+@test
+def test_return_breaks_a_quote_and_keeps_formatting -> ()
+  mut html = doc "${P0}Hi</p>\n${P1}On Monday Sam wrote:</p>\n${P1}one <span style=\"font-weight:700;\">bo${MARK}ld</span> two</p>\n${P1}three</p>"
+  mut out = (split_quote html).unwrap
+  assert (out.contains "${P1}one <span style=\"font-weight:700;\">bo</span></p>")
+  assert (out.contains "$CURSOR</p>$P1<span style=\"font-weight:700;\">ld</span> two</p>")
+  mut cur = (out.find CURSOR).unwrap
+  _rfi51 = str_rfind out[:cur] "<p"
+  mut open = out[(if _rfi51 >= 0 then Some _rfi51 else None).unwrap:cur]
+  assert_eq (quote_level open) 0
+  mut r_end = doc "${P1}line one$MARK</p>\n${P1}line two</p>"
+  mut out = (split_quote r_end).unwrap
+  assert_eq (out.matches "line one").length 1
+  assert (not (out.contains "$P1</p>"))
+  assert (split_quote (doc "${P0}plain$MARK text</p>")).is_none
+
+test "return_breaks_a_quote_and_keeps_formatting"
+  test_return_breaks_a_quote_and_keeps_formatting
+
+@test
+def test_quotes_are_sent_as_quotes -> ()
+  mut html = doc "${P0}Reply</p>\n${P1}On Monday Sam wrote:</p>\n${P1}one</p>\n${P2}older</p>\n${P0}after</p>"
+  mut sent = quotes_for_sending html
+  assert_eq (sent.matches "<blockquote").length 2
+  assert_eq (sent.matches "</blockquote>").length 2
+  mut q = (sent.find "<blockquote").unwrap
+  assert ((sent[:q].contains "Reply") and (not (sent[:q].contains "one")))
+  _rfi52 = str_rfind sent "</blockquote>"
+  assert ((sent.find "after").unwrap > (if _rfi52 >= 0 then Some _rfi52 else None).unwrap)
+  assert ((not (sent.contains "margin-left:18px")) and (not (sent.contains "margin-left:36px")))
+  assert (sent.contains "border-left:2px solid #2f7cf6")
+  mut plain = doc "${P0}Just text</p>"
+  assert_eq (quotes_for_sending plain) plain
+
+test "quotes_are_sent_as_quotes"
+  test_quotes_are_sent_as_quotes
+
+@test
+def test_quote_level_goes_up_and_down_keeping_formatting -> ()
+  mut html = doc "$P0<span style=\"font-weight:700;\">${MARK}bold</span></p>\n${P0}two$END</p>\n${P0}three</p>"
+  mut up = (change_quote html 1).unwrap
+  assert_eq (up.matches "margin-left:18px").length 2
+  assert ((up.contains "<span style=\"font-weight:700;\">bold</span>") and (up.contains "three"))
+  mut again = (up.replacen "$P1<span" "$P1$MARK<span" 1).replacen "two" "two$END" 1
+  mut deeper = (change_quote again 1).unwrap
+  assert_eq (deeper.matches "margin-left:36px").length 2
+  mut back = (change_quote ((deeper.replacen "$P2<span" "$P2$MARK<span" 1).replacen "two" "two$END" 1) -1).unwrap
+  assert_eq (back.matches "margin-left:18px").length 2
+
+test "quote_level_goes_up_and_down_keeping_formatting"
+  test_quote_level_goes_up_and_down_keeping_formatting
+
+def items html:String -> Array[(i64, String)]
+  mut v = []
+  mut i = 0
+  while let Some(off) = html[i:].find "<li"
+    mut at = i + off
+    mut gt = ((html[at:].find ">").unwrap + at) + 1
+    mut r_end = (html[gt:].find "</li>").unwrap + gt
+    mut level = ((open_lists html at).last.map (fn (l:OpenList) = l.indent)) ?? 0
+    v.push (level, "${html[gt:r_end]}")
+    i = r_end
+  v
+
+const QT: String = "<ul style=\"margin-top: 0px; -qt-list-indent: 1;\"><li style=\" margin-top:0px;\">one</li>\n<li style=\" margin-top:0px;\">two\u{E000}</li>\n<li style=\" margin-top:0px;\">three</li></ul>\n<p>after</p>"
+@test
+def test_tab_moves_an_item_in -> ()
+  mut out = (nest_list_item QT true).unwrap
+  assert_eq (items out) [(1, "one"), (2, "two"), (1, "three")]
+  assert (not (out.contains MARK))
+  assert (out.contains "list-style-type: circle")
+
+test "tab_moves_an_item_in"
+  test_tab_moves_an_item_in
+
+@test
+def test_neighbours_join_one_list -> ()
+  mut once = (nest_list_item QT true).unwrap
+  mut marked = once.replace "three" "three\u{E000}"
+  mut twice = (nest_list_item marked true).unwrap
+  assert_eq (items twice) [(1, "one"), (2, "two"), (2, "three")]
+  assert_eq (twice.matches "-qt-list-indent: 2").length 1
+
+test "neighbours_join_one_list"
+  test_neighbours_join_one_list
+
+@test
+def test_shift_tab_moves_it_back_out -> ()
+  mut once = (nest_list_item QT true).unwrap
+  mut marked = once.replace "two" "two\u{E000}"
+  mut back = (nest_list_item marked false).unwrap
+  assert_eq (items back) [(1, "one"), (1, "two"), (1, "three")]
+  assert (not (back.contains "-qt-list-indent: 2"))
+
+test "shift_tab_moves_it_back_out"
+  test_shift_tab_moves_it_back_out
+
+@test
+def test_shift_tab_at_the_top_level_leaves_the_list -> ()
+  mut out = (nest_list_item QT false).unwrap
+  assert_eq (items out) [(1, "one"), (1, "three")]
+  assert (out.contains "<p style=\" margin-top:0px;\">two</p>")
+
+test "shift_tab_at_the_top_level_leaves_the_list"
+  test_shift_tab_at_the_top_level_leaves_the_list
+
+@test
+def test_outside_a_list_nothing_happens -> ()
+  assert (nest_list_item "<p>plain\u{E000} text</p>" true).is_none
+  assert (nest_list_item "<ul><li>a</li></ul><p>b\u{E000}</p>" true).is_none
+
+test "outside_a_list_nothing_happens"
+  test_outside_a_list_nothing_happens
+

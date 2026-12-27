@@ -1,0 +1,23 @@
+## Accounts service helper module (Store methods merged into store.ben to keep module DAG acyclic).
+import json
+import accounts
+import live
+import live_types
+import oauth
+from live_types import LiveAccount
+
+## Almanac's keyring entry (background threads only).
+pub def own_secret key:String -> Option[String]
+  live_types.password key
+
+pub def same_live_account a:LiveAccount b:LiveAccount -> bool
+  (a.id == b.id) and (a.name == b.name) and (a.email == b.email) and (a.full_name == b.full_name) and (a.username == b.username) and (a.imap_host == b.imap_host) and (a.imap_port == b.imap_port) and (a.smtp_host == b.smtp_host) and (a.smtp_port == b.smtp_port) and (a.caldav_url == b.caldav_url) and (a.carddav_url == b.carddav_url) and (a.provider == b.provider) and (a.client_id == b.client_id) and (a.client_secret == b.client_secret) and (a.tenant == b.tenant) and (a.incoming == b.incoming) and (a.hearth == b.hearth)
+
+pub def accounts_service_mode_target mode:String hearth:String -> String
+  if mode.starts_with "account:"
+    return hearth
+  if mode.starts_with "mail:"
+    p = mode[5:]
+    if not (["google", "microsoft", "yahoo", "aol"].contains p)
+      return "mail:$p"
+  if mode.is_empty then "" else "add"

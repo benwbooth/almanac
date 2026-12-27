@@ -1,0 +1,937 @@
+## Auto-ported from codeblock.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
+import string
+import json
+import libc
+
+def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+  digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
+  if val == 0
+    mut z = "0"
+    while z.length < width
+      z = "0$z"
+    return z
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < width
+    out = "0$out"
+  out
+def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+  if s.is_empty
+    return Err "empty"
+  mut acc: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    mut d: i64 = -1
+    if b >= 48 and b <= 57
+      d = b - 48
+    elif b >= 97 and b <= 122
+      d = (b - 97) + 10
+    elif b >= 65 and b <= 90
+      d = (b - 65) + 10
+    if d < 0 or d >= radix
+      return Err "invalid digit"
+    acc = (acc * radix) + d
+    i += 1
+  Ok acc
+
+def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u8 r.unwrap)
+
+def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+  r = _ben_from_str_radix_i64 s radix
+  if r.is_err
+    return Err "invalid"
+  Ok (trunc_u32 r.unwrap)
+def _ben_trim_end_matches s:String pat:String -> String
+  if pat.is_empty
+    return s
+  mut cur = s
+  while cur.ends_with pat
+    cur = cur[0:(cur.length - pat.length)]
+  cur
+def _ben_utf8_chars s:String -> Array[String]
+  mut out: Array[String] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out.push s[i:end]
+    i = end
+  out
+const KNOWN_SYNTAXES: Array[String] = [
+  "Plain Text", "Bourne Again Shell (bash)", "C", "C#", "C++", "CSS",
+  "Clojure", "D", "Diff", "Erlang", "Go", "Groovy", "HTML", "Haskell",
+  "Java", "JavaScript", "JSON", "LaTeX", "Lisp", "Lua", "Makefile",
+  "Markdown", "MATLAB", "Objective-C", "OCaml", "Pascal", "Perl", "PHP",
+  "Python", "R", "Ruby", "Rust", "Scala", "SQL", "Tcl", "XML", "YAML",
+  "Batch File"
+]
+
+struct SyntaxReference
+  name: String
+
+struct Style
+  fg: String
+  bold: bool
+  italic: bool
+
+## The colours of a block in the editor (light or dark) and what's sent.
+struct Look
+  label_bg: String
+  label_fg: String
+  code_bg: String
+  theme: String
+
+const LIGHT: Look = Look { label_bg: "#eaeef2", label_fg: "#57606a", code_bg: "#f6f8fa", theme: "InspiredGitHub" }
+const DARK: Look = Look { label_bg: "#2c2e37", label_fg: "#a0a4ad", code_bg: "#1f2028", theme: "base16-ocean.dark" }
+def look dark:bool -> Look
+  if dark
+    DARK
+  else
+    LIGHT
+
+## The languages offered in the picker (those the highlighter knows), by name.
+pub def languages -> Array[String]
+  mut wanted = ["Plain Text", "Bash", "C", "C#", "C++", "CSS", "Clojure", "D", "Diff", "Erlang", "Go", "Groovy", "HTML", "Haskell", "Java", "JavaScript", "JSON", "LaTeX", "Lisp", "Lua", "Makefile", "Markdown", "MATLAB", "Objective-C", "OCaml", "Pascal", "Perl", "PHP", "Python", "R", "Ruby", "Rust", "Scala", "SQL", "Tcl", "TypeScript", "XML", "YAML", "Batch File"]
+  mut out: Array[String] = []
+  for n in wanted
+    if (n == "TypeScript") or (syntax_named n).is_some
+      out.push n
+  out
+
+## The highlighter's own name for a language shown by its usual one.
+def real_name shown:String -> String
+  if shown.eq_ignore_ascii_case "bash"
+    "Bourne Again Shell (bash)"
+  else
+    shown
+
+## …and the other way.
+def shown_name real:String -> String
+  if real == "Bourne Again Shell (bash)"
+    "Bash"
+  else
+    real
+
+def syntax_named name:String -> Option[SyntaxReference]
+  mut rname = real_name name
+  for s in KNOWN_SYNTAXES
+    if s.eq_ignore_ascii_case rname
+      return Some (SyntaxReference { name: s })
+  None
+
+## The syntax for a language as people write it after ``` ("py", "rust",
+## "C++", "sh"…); plain text when it's not known.
+def syntax_for lang:String -> SyntaxReference
+  mut l = lang.trim.to_lower
+  alias = match l
+    "sh" -> "Bash"
+    "shell" -> "Bash"
+    "zsh" -> "Bash"
+    "console" -> "Bash"
+    "shellscript" -> "Bash"
+    "bash" -> "Bash"
+    "js" -> "JavaScript"
+    "jsx" -> "JavaScript"
+    "node" -> "JavaScript"
+    "javascript" -> "JavaScript"
+    "ts" -> "JavaScript"
+    "tsx" -> "JavaScript"
+    "typescript" -> "JavaScript"
+    "py" -> "Python"
+    "python" -> "Python"
+    "python3" -> "Python"
+    "rs" -> "Rust"
+    "rust" -> "Rust"
+    "c" -> "C"
+    "h" -> "C"
+    "c++" -> "C++"
+    "cpp" -> "C++"
+    "cc" -> "C++"
+    "hpp" -> "C++"
+    "cs" -> "C#"
+    "csharp" -> "C#"
+    "c#" -> "C#"
+    "css" -> "CSS"
+    "go" -> "Go"
+    "golang" -> "Go"
+    "rb" -> "Ruby"
+    "ruby" -> "Ruby"
+    "yml" -> "YAML"
+    "yaml" -> "YAML"
+    "md" -> "Markdown"
+    "markdown" -> "Markdown"
+    "objc" -> "Objective-C"
+    "objective-c" -> "Objective-C"
+    "tex" -> "LaTeX"
+    "latex" -> "LaTeX"
+    "html" -> "HTML"
+    "htm" -> "HTML"
+    "xml" -> "XML"
+    "svg" -> "XML"
+    "json" -> "JSON"
+    "sql" -> "SQL"
+    "java" -> "Java"
+    "lua" -> "Lua"
+    "php" -> "PHP"
+    "perl" -> "Perl"
+    "pl" -> "Perl"
+    "r" -> "R"
+    "haskell" -> "Haskell"
+    "hs" -> "Haskell"
+    "scala" -> "Scala"
+    "clojure" -> "Clojure"
+    "clj" -> "Clojure"
+    "lisp" -> "Lisp"
+    "erl" -> "Erlang"
+    "erlang" -> "Erlang"
+    "ocaml" -> "OCaml"
+    "ml" -> "OCaml"
+    "diff" -> "Diff"
+    "patch" -> "Diff"
+    "makefile" -> "Makefile"
+    "make" -> "Makefile"
+    "bat" -> "Batch File"
+    "batch" -> "Batch File"
+    "text" -> "Plain Text"
+    "txt" -> "Plain Text"
+    "plain" -> "Plain Text"
+    "plain text" -> "Plain Text"
+    "" -> "Plain Text"
+    _ -> ""
+  if not alias.is_empty
+    if let Some(s) = syntax_named alias
+      return s
+  if let Some(s) = syntax_named l
+    return s
+  SyntaxReference { name: "Plain Text" }
+
+## The name shown over a block ("Python" for "py"); TypeScript keeps its own
+## name (coloured as JavaScript).
+pub def language_name lang:String -> String
+  mut l = lang.trim.to_lower
+  _ifl2 = l
+  if ((_ifl2 == "ts") or (_ifl2 == "tsx") or (_ifl2 == "typescript"))
+    return "TypeScript"
+  shown_name (syntax_for lang).name
+
+def esc t:String -> String
+  ((t.replace "&" "&amp;").replace "<" "&lt;").replace ">" "&gt;"
+
+def _is_word_char b:i64 -> bool
+  (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 95
+
+def _is_digit_b b:i64 -> bool
+  b >= 48 and b <= 57
+
+def _is_keyword sname:String word:String -> bool
+  match word
+    "if" | "else" | "elif" | "while" | "for" | "in" | "return" | "break" | "continue" | "match" | "switch" | "case" | "default" | "true" | "false" | "null" | "None" | "True" | "False" | "nil" -> return true
+    _ -> ()
+  match sname
+    "Python" ->
+      match word
+        "def" | "class" | "import" | "from" | "as" | "with" | "try" | "except" | "finally" | "raise" | "lambda" | "and" | "or" | "not" | "is" | "pass" | "yield" | "async" | "await" | "self" -> true
+        _ -> false
+    "Rust" ->
+      match word
+        "fn" | "let" | "mut" | "pub" | "struct" | "enum" | "impl" | "trait" | "use" | "mod" | "crate" | "where" | "loop" | "type" | "const" | "static" | "async" | "await" | "self" | "Self" | "ref" | "move" -> true
+        _ -> false
+    "JavaScript" | "Java" | "C" | "C++" | "C#" | "Go" ->
+      match word
+        "fn" | "function" | "const" | "let" | "var" | "class" | "struct" | "enum" | "import" | "export" | "from" | "new" | "this" | "typeof" | "void" | "async" | "await" | "func" | "package" | "type" | "interface" | "static" | "public" | "private" | "int" | "char" | "bool" | "float" | "double" | "long" -> true
+        _ -> false
+    "SQL" ->
+      w = word.to_upper
+      match w
+        "SELECT" | "FROM" | "WHERE" | "INSERT" | "INTO" | "VALUES" | "UPDATE" | "SET" | "DELETE" | "CREATE" | "TABLE" | "DROP" | "JOIN" | "ON" | "AND" | "OR" | "NOT" | "ORDER" | "BY" | "GROUP" | "LIMIT" -> true
+        _ -> false
+    "Bourne Again Shell (bash)" ->
+      match word
+        "then" | "fi" | "do" | "done" | "esac" | "export" | "local" | "echo" | "exit" | "function" -> true
+        _ -> false
+    _ -> false
+
+def _hash_comment_lang sname:String -> bool
+  match sname
+    "Python" | "Bourne Again Shell (bash)" | "Ruby" | "Perl" | "R" | "YAML" | "Makefile" -> true
+    _ -> false
+
+def _slash_comment_lang sname:String -> bool
+  match sname
+    "Rust" | "JavaScript" | "C" | "C++" | "C#" | "Go" | "Java" | "CSS" | "Scala" | "PHP" | "Objective-C" | "D" | "Groovy" -> true
+    _ -> false
+
+## The code's lines as coloured runs (style, text), each line without its end.
+def coloured lang:String code:String dark:bool sending:bool -> Array[Array[(Style, String)]]
+  sname = (syntax_for lang).name
+  use_dark = dark and (not sending)
+  fg_plain = if use_dark then "#c0c5ce" else "#333333"
+  fg_kw = if use_dark then "#b48ead" else "#a71d5d"
+  fg_str = if use_dark then "#a3be8c" else "#183691"
+  fg_num = if use_dark then "#d08770" else "#0086b3"
+  fg_cmt = if use_dark then "#65737e" else "#969896"
+  fg_fn = if use_dark then "#8fa1b3" else "#795da3"
+
+  normalized = code.replace "\t" "    "
+  raw_lines = normalized.split "\n"
+  mut out: Array[Array[(Style, String)]] = []
+  has_hash = _hash_comment_lang sname
+  has_slash = _slash_comment_lang sname
+  is_plain = sname == "Plain Text"
+
+  for raw in raw_lines
+    line = _ben_trim_end_matches raw "\r"
+    if line.is_empty
+      out.push []
+      continue
+    if is_plain
+      out.push [(Style { fg: fg_plain, bold: false, italic: false }, line)]
+      continue
+    mut runs: Array[(Style, String)] = []
+    mut i: i64 = 0
+    n = line.length
+    while i < n
+      b = str_byte_at line i
+      if has_hash and b == 35
+        runs.push (Style { fg: fg_cmt, bold: false, italic: true }, line[i:])
+        break
+      if has_slash and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+        runs.push (Style { fg: fg_cmt, bold: false, italic: true }, line[i:])
+        break
+      if sname == "SQL" and b == 45 and i + 1 < n and (str_byte_at line (i + 1)) == 45
+        runs.push (Style { fg: fg_cmt, bold: false, italic: true }, line[i:])
+        break
+      if b == 34 or b == 39 or b == 96
+        q = b
+        mut j = i + 1
+        while j < n
+          cb = str_byte_at line j
+          if cb == 92 and j + 1 < n
+            j += 2
+            continue
+          if cb == q
+            j += 1
+            break
+          j += 1
+        runs.push (Style { fg: fg_str, bold: false, italic: false }, line[i:j])
+        i = j
+        continue
+      if _is_digit_b b
+        mut j = i + 1
+        while j < n
+          cb = str_byte_at line j
+          if _is_digit_b cb or cb == 46 or cb == 120 or cb == 88 or (cb >= 97 and cb <= 102) or (cb >= 65 and cb <= 70)
+            j += 1
+          else
+            break
+        runs.push (Style { fg: fg_num, bold: false, italic: false }, line[i:j])
+        i = j
+        continue
+      if _is_word_char b
+        mut j = i + 1
+        while j < n and (_is_word_char (str_byte_at line j))
+          j += 1
+        word = line[i:j]
+        if _is_keyword sname word
+          runs.push (Style { fg: fg_kw, bold: true, italic: false }, word)
+        elif j < n and (str_byte_at line j) == 40
+          runs.push (Style { fg: fg_fn, bold: false, italic: false }, word)
+        else
+          runs.push (Style { fg: fg_plain, bold: false, italic: false }, word)
+        i = j
+        continue
+      mut j = i + 1
+      while j < n
+        cb = str_byte_at line j
+        if cb == 34 or cb == 39 or cb == 96 or (has_hash and cb == 35) or (_is_word_char cb)
+          break
+        if has_slash and cb == 47 and j + 1 < n and (str_byte_at line (j + 1)) == 47
+          break
+        j += 1
+      runs.push (Style { fg: fg_plain, bold: false, italic: false }, line[i:j])
+      i = j
+    out.push runs
+  out
+
+def run_html s:Style text:String -> String
+  mut css = "color:${s.fg};"
+  if s.bold
+    css += "font-weight:bold;"
+  if s.italic
+    css += "font-style:italic;"
+  "<span style=\"$css\">${esc text}</span>"
+
+## A block as the editor shows it: the language over the coloured code, each
+## line a paragraph (so Enter in it makes a new line of code).
+pub def editor_block lang:String code:String dark:bool -> String
+  mut lk = look dark
+  mut lines: Array[String] = []
+  for runs in coloured lang code dark false
+    mut parts: Array[String] = []
+    for r in runs
+      parts.push (run_html r.0 r.1)
+    inner = parts.join ""
+    lines.push "<p style=\"margin:0;white-space:pre-wrap;font-family:'monospace';\">$inner</p>"
+  lines_html = lines.join ""
+  "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"6\" border=\"0\" style=\"margin-top:6px;margin-bottom:6px;\"><tr><td bgcolor=\"${lk.label_bg}\"><p style=\"margin:0;\"><span style=\"font-size:8pt;color:${lk.label_fg};\">${esc (language_name lang)}</span></p></td></tr><tr><td bgcolor=\"${lk.code_bg}\">$lines_html</td></tr></table>"
+
+## A block as sent: <pre><code> with the colours inline (light, whatever the
+## editor shows).
+pub def sent_block lang:String code:String -> String
+  mut lines: Array[String] = []
+  for runs in coloured lang code false true
+    mut parts: Array[String] = []
+    for r in runs
+      parts.push (run_html r.0 r.1)
+    lines.push (parts.join "")
+  mut r_class = (((language_name lang).to_lower.replace "#" "sharp").replace "++" "pp").replace " " "-"
+  code_html = lines.join "\n"
+  "<pre style=\"background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:12px;margin:8px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:13px;line-height:1.45;white-space:pre;overflow-x:auto;color:#24292f\"><code class=\"language-$r_class\">$code_html</code></pre>"
+
+## HTML text → plain text (tags dropped, entities read).
+def text_of html:String -> String
+  mut out = ""
+  mut in_tag = false
+  for c in _ben_utf8_chars html
+    mut _mf7 = false
+    if not _mf7
+      if (c == "<")
+        _mf7 = true
+        in_tag = true
+    if not _mf7
+      if (c == ">")
+        if (in_tag)
+          _mf7 = true
+          in_tag = false
+    if not _mf7
+      if (not in_tag)
+        _mf7 = true
+        out += c
+    if not _mf7
+      _mf7 = true
+      ()
+  decode out
+
+def _char_from_u32 cp:i64 -> Option[String]
+  if cp <= 0 or cp > 1114111 or (cp >= 55296 and cp <= 57343)
+    return None
+  if cp < 128
+    return Some (libc.bytes_to_string [(trunc_u8 cp)])
+  if cp < 2048
+    return Some (libc.bytes_to_string [(trunc_u8 (192 | (cp >> 6))), (trunc_u8 (128 | (cp & 63)))])
+  if cp < 65536
+    return Some (libc.bytes_to_string [(trunc_u8 (224 | (cp >> 12))), (trunc_u8 (128 | ((cp >> 6) & 63))), (trunc_u8 (128 | (cp & 63)))])
+  Some (libc.bytes_to_string [(trunc_u8 (240 | (cp >> 18))), (trunc_u8 (128 | ((cp >> 12) & 63))), (trunc_u8 (128 | ((cp >> 6) & 63))), (trunc_u8 (128 | (cp & 63)))])
+
+def decode s:String -> String
+  mut out = ""
+  mut rest = s
+  while let Some(i) = rest.find "&"
+    out += rest[:i]
+    mut after = rest[i:]
+    _le8 = (after.find ";").filter (fn (e) = e <= 10)
+    if _le8.is_none
+      out += "&"
+      rest = after[1:]
+      continue
+    mut r_end = _le8.unwrap
+    mut name = after[1:r_end]
+    mut ch: Option[String] = match name
+      "amp" -> Some "&"
+      "lt" -> Some "<"
+      "gt" -> Some ">"
+      "quot" -> Some "\""
+      "apos" -> Some "'"
+      "nbsp" -> Some " "
+      _ ->
+        if (name.starts_with "#x") or (name.starts_with "#X")
+          match _ben_from_str_radix_i64 name[2:] 16
+            Ok(v) -> _char_from_u32 v
+            Err(_) -> None
+        elif name.starts_with "#"
+          match name[1:].parse[i64]
+            Some(v) -> _char_from_u32 v
+            None -> None
+        else
+          None
+    match ch
+      Some(c) ->
+        out += if c == "\u{a0}" then " " else c
+        rest = after[r_end + 1:]
+      None ->
+        out += "&"
+        rest = after[1:]
+  out += rest
+  out.replace "\u{a0}" " "
+
+## A cell's inner HTML (as the editor writes it) → its lines.
+def cell_text inner:String -> String
+  mut lower = inner.to_lower
+  mut lines: Array[String] = []
+  if lower.contains "<p"
+    mut at = 0
+    while let Some(s) = (lower[at:].find "<p").map (fn (i) = at + i)
+      mut open_end = ((lower[s:].find ">").map (fn (i) = (s + i) + 1)) ?? lower.length
+      mut close = ((lower[open_end:].find "</p>").map (fn (i) = open_end + i)) ?? lower.length
+      lines.push (br_lines inner[open_end:close])
+      _mn14 = close + 4
+      _mn15 = lower.length
+      at = if (_mn14 < _mn15) == true then _mn14 else _mn15
+  else
+    lines.push (br_lines inner)
+  lines.join "\n"
+
+def br_lines html:String -> String
+  mut s = html
+  for b in ["<br />", "<br/>", "<br>", "<BR>"]
+    s = s.replace b "\n"
+  (text_of s).replace "\u{2028}" "\n"
+
+## The editor's code blocks: (start, end) of each table in `html`, its
+## language and its code.
+def editor_blocks html:String -> Array[(i64, i64, String, String)]
+  mut lower = html.to_lower
+  mut out = []
+  mut at = 0
+  while let Some(s) = (lower[at:].find "<table").map (fn (i) = at + i)
+    _le16 = (lower[s:].find "</table>").map (fn (i) = (s + i) + "</table>".length)
+    if _le16.is_none
+      break
+    mut e = (_le16.unwrap)
+    mut t = lower[s:e]
+    mut is_code = ([LIGHT.label_bg, DARK.label_bg].any (fn (bg) = t.contains "bgcolor=\"$bg\"")) and ([LIGHT.code_bg, DARK.code_bg].any (fn (bg) = t.contains "bgcolor=\"$bg\""))
+    if is_code and (not (t[6:].contains "<table"))
+      _blk17 = do
+        mut v = []
+        mut c = 0
+        while let Some(td) = (t[c:].find "<td").map (fn (i) = c + i)
+          mut open_end = ((t[td:].find ">").map (fn (i) = (td + i) + 1)) ?? t.length
+          mut close = ((t[open_end:].find "</td>").map (fn (i) = open_end + i)) ?? t.length
+          v.push (s + open_end, s + close)
+          c = close
+        v
+      mut cells: Array[(i64, i64)] = _blk17
+      if cells.length == 2
+        mut lang = (text_of html[cells[0].0:cells[0].1]).trim
+        mut code = cell_text html[cells[1].0:cells[1].1]
+        out.push (s, e, lang, code)
+    at = e
+  out
+
+## Every code block in the editor coloured again (after typing in one, or
+## a new language). The cursor's mark (U+E000) stays where it was in the
+## code. None when there are no code blocks.
+pub def refresh html:String dark:bool -> Option[String]
+  mut blocks = editor_blocks html
+  if blocks.is_empty
+    return None
+  mut out = ""
+  mut last = 0
+  for _for18 in blocks
+    mut s = _for18.0
+    mut e = _for18.1
+    mut lang = _for18.2
+    mut code = _for18.3
+    out += html[last:s]
+    out += with_mark lang code (fn (l, c) = editor_block l c dark) (fn (l, c) = editor_block l c dark)
+    last = e
+  out += html[last:]
+  Some out
+
+## A block made again, the cursor's mark (U+E000) kept at its place in the
+## code (or in the language) and left out of the colouring.
+def with_mark lang:String code:String make:fn (String, String) -> String _plain:fn (String, String) -> String -> String
+  mut MARK: String = "\u{e000}"
+  if let Some(_ifb19) = code.find MARK
+    mut i = _ifb19
+    mut clean = code.replacen MARK "" 1
+    mut built = make lang clean
+    mut chars_before = ((_ben_utf8_chars code[:i]).filter (fn (c:String) = c != "\n")).length
+    mut lines_before = (code[:i].matches "\n").length
+    return place_mark built chars_before lines_before
+  if lang.contains MARK
+    mut built = make (lang.replace MARK "") code
+    return built.replacen "</span></p></td></tr>" "\u{e000}</span></p></td></tr>" 1
+  make lang code
+
+def _utf8_step_at s:String pos:i64 -> i64
+  if pos >= s.length
+    return 1
+  b = str_byte_at s pos
+  if (b & 248) == 240
+    4
+  elif (b & 240) == 224
+    3
+  elif (b & 224) == 192
+    2
+  else
+    1
+
+## Puts the mark into a made block's code after `chars` characters of text
+## (on line `line`).
+def place_mark block:String chars:i64 line:i64 -> String
+  _rfi20 = str_rfind block "<td"
+  mut cell: i64 = 0
+  if _rfi20 >= 0
+    if let Some(gt) = block[_rfi20:].find ">"
+      cell = _rfi20 + gt + 1
+  mut count = 0
+  mut para = 0
+  mut i = cell
+  mut in_tag = false
+  mut seen_lines = 0
+  while i < block.length
+    c = str_byte_at block i
+    if in_tag
+      if c == 62
+        in_tag = false
+      i += 1
+      continue
+    if c == 60
+      if block[i:].starts_with "</p>"
+        para += 1
+        seen_lines = para
+      if block[i:].starts_with "</td>"
+        break
+      if (count == chars) and (seen_lines == line) and (not (block[i:].starts_with "</")) and (not (block[i:].starts_with "<p"))
+        return "${block[:i]}\u{e000}${block[i:]}"
+      in_tag = true
+      i += 1
+      continue
+    if (count == chars) and (seen_lines == line)
+      return "${block[:i]}\u{e000}${block[i:]}"
+    if c == 38
+      if let Some(e) = block[i:].find ";"
+        i += e + 1
+      else
+        i += 1
+    else
+      i += _utf8_step_at block i
+    count += 1
+  mut p = 0
+  mut at = cell
+  while let Some(close) = (block[at:].find "</p>").map (fn (x) = at + x)
+    if p == line
+      return "${block[:close]}\u{e000}${block[close:]}"
+    p += 1
+    at = close + 4
+  block
+
+## For sending and saving: the editor's code blocks as <pre><code>.
+pub def for_sending html:String -> String
+  mut blocks = editor_blocks html
+  if blocks.is_empty
+    return html
+  mut out = ""
+  mut last = 0
+  for _for23 in blocks
+    mut s = _for23.0
+    mut e = _for23.1
+    mut lang = _for23.2
+    mut code = _for23.3
+    out += html[last:s]
+    out += sent_block lang (code.replace "\u{e000}" "")
+    last = e
+  out += html[last:]
+  out
+
+## A message opened to be written again (a draft, a reply's quote): its
+## <pre><code class="language-…"> blocks as editor blocks.
+pub def for_editing html:String dark:bool -> String
+  mut lower = html.to_lower
+  if (not (lower.contains "<pre")) or (not (lower.contains "language-"))
+    return html
+  mut out = ""
+  mut last = 0
+  mut at = 0
+  while let Some(s) = (lower[at:].find "<pre").map (fn (i) = at + i)
+    _le24 = (lower[s:].find "</pre>").map (fn (i) = (s + i) + 6)
+    if _le24.is_none
+      break
+    mut e = (_le24.unwrap)
+    mut inner = lower[s:e]
+    if let Some(_ifb25) = inner.find "<code"
+      mut c = _ifb25
+      mut tag_end = ((inner[c:].find ">").map (fn (i) = c + i)) ?? c
+      mut tag = inner[c:tag_end]
+      if let Some(_ifb26) = tag.find "language-"
+        mut l = _ifb26
+        mut lang = ""
+        rest_tag = tag[l + 9:]
+        for ch in _ben_utf8_chars rest_tag
+          b0 = str_byte_at ch 0
+          is_ok = (b0 >= 65 and b0 <= 90) or (b0 >= 97 and b0 <= 122) or (b0 >= 48 and b0 <= 57) or ("+#-_.".contains ch)
+          if not is_ok
+            break
+          lang += ch
+        _mv27 = do
+          match lang
+            "csharp" -> "C#"
+            "cpp" -> "C++"
+            "plain-text" -> "Plain Text"
+            _ ->
+              mut other = lang
+              other
+        mut lang = _mv27
+        mut code_html = html[(s + tag_end) + 1:e - 6]
+        _ss28 = code_html
+        _sfx29 = "</code>"
+        _call32 = (if (_ss28.ends_with _sfx29) == true then Some _ss28[0:(_ss28.length - _sfx29.length)] else None).or_else fn ()
+          _ss30 = code_html
+          _sfx31 = "</CODE>"
+          if (_ss30.ends_with _sfx31) == true then Some _ss30[0:(_ss30.length - _sfx31.length)] else None
+        mut code_html = _call32 ?? code_html
+        out += html[last:s]
+        out += editor_block lang (br_lines code_html) dark
+        last = e
+    at = e
+  out += html[last:]
+  out
+
+def _inline_md s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    rest = s[i:]
+    if rest.starts_with "`"
+      if let Some(close) = rest[1:].find "`"
+        code = rest[1:(1 + close)]
+        out += "<code style=\"font-family:monospace\">${esc code}</code>"
+        i += 1 + close + 1
+        continue
+    if rest.starts_with "**"
+      if let Some(close) = rest[2:].find "**"
+        inner = _inline_md rest[2:(2 + close)]
+        out += "<strong>$inner</strong>"
+        i += 2 + close + 2
+        continue
+    if rest.starts_with "~~"
+      if let Some(close) = rest[2:].find "~~"
+        inner = _inline_md rest[2:(2 + close)]
+        out += "<del>$inner</del>"
+        i += 2 + close + 2
+        continue
+    if rest.starts_with "*"
+      if let Some(close) = rest[1:].find "*"
+        if close > 0
+          inner = _inline_md rest[1:(1 + close)]
+          out += "<em>$inner</em>"
+          i += 1 + close + 1
+          continue
+    if rest.starts_with "["
+      if let Some(mid) = rest.find "]("
+        if let Some(end_p) = rest[(mid + 2):].find ")"
+          label = _inline_md rest[1:mid]
+          href = esc rest[(mid + 2):(mid + 2 + end_p)]
+          out += "<a href=\"$href\">$label</a>"
+          i += mid + 2 + end_p + 1
+          continue
+    step = _utf8_step_at s i
+    out += esc s[i:(i + step)]
+    i += step
+  out
+
+## Markdown (pasted into a message) → HTML for the editor, its fenced code
+## as code blocks.
+pub def markdown_html md:String dark:bool -> String
+  lines = md.split "\n"
+  mut out = ""
+  mut i: i64 = 0
+  n = lines.length
+  while i < n
+    line = _ben_trim_end_matches lines[i] "\r"
+    trimmed = line.trim_start
+    if (trimmed.starts_with "```") or (trimmed.starts_with "~~~")
+      fence = trimmed[:3]
+      lang = trimmed[3:].trim
+      i += 1
+      mut code_lines: Array[String] = []
+      while i < n
+        cl = _ben_trim_end_matches lines[i] "\r"
+        if cl.trim.starts_with fence
+          i += 1
+          break
+        code_lines.push cl
+        i += 1
+      out += editor_block lang (code_lines.join "\n") dark
+      continue
+    if trimmed.is_empty
+      i += 1
+      continue
+    if trimmed.starts_with "#"
+      mut level: i64 = 0
+      while level < trimmed.length and level < 6 and (str_byte_at trimmed level) == 35
+        level += 1
+      if level > 0 and level < trimmed.length and (str_byte_at trimmed level) == 32
+        body = _inline_md trimmed[(level + 1):].trim
+        out += "<h$level>$body</h$level>\n"
+        i += 1
+        continue
+    if trimmed.starts_with "> "
+      mut q_lines: Array[String] = []
+      while i < n
+        ql = (_ben_trim_end_matches lines[i] "\r").trim_start
+        if not (ql.starts_with "> ")
+          break
+        q_lines.push (_inline_md ql[2:])
+        i += 1
+      out += "<blockquote><p>${q_lines.join "<br />"}</p></blockquote>\n"
+      continue
+    if (trimmed.starts_with "- ") or (trimmed.starts_with "* ")
+      mut items: Array[String] = []
+      while i < n
+        il = (_ben_trim_end_matches lines[i] "\r").trim_start
+        if not ((il.starts_with "- ") or (il.starts_with "* "))
+          break
+        item_txt = il[2:]
+        if item_txt.starts_with "[ ] "
+          items.push "<li><input type=\"checkbox\" disabled=\"\"/> ${_inline_md item_txt[4:]}</li>"
+        elif (item_txt.starts_with "[x] ") or (item_txt.starts_with "[X] ")
+          items.push "<li><input type=\"checkbox\" disabled=\"\" checked=\"\"/> ${_inline_md item_txt[4:]}</li>"
+        else
+          items.push "<li>${_inline_md item_txt}</li>"
+        i += 1
+      out += "<ul>\n${items.join "\n"}\n</ul>\n"
+      continue
+    mut para: Array[String] = []
+    while i < n
+      pl = _ben_trim_end_matches lines[i] "\r"
+      pt = pl.trim_start
+      if pt.is_empty or (pt.starts_with "```") or (pt.starts_with "~~~") or (pt.starts_with "# ") or (pt.starts_with "## ") or (pt.starts_with "### ") or (pt.starts_with "> ") or (pt.starts_with "- ") or (pt.starts_with "* ")
+        break
+      para.push (_inline_md pl)
+      i += 1
+    out += "<p>${para.join " "}</p>\n"
+  out
+
+## Whether pasted text looks like Markdown (worth turning into formatting).
+pub def looks_like_markdown t:String -> bool
+  mut signs = 0
+  for line in str_lines t
+    mut l = line.trim_start
+    if (l.starts_with "```") or (l.starts_with "~~~")
+      return true
+    if (((l.starts_with "# ") or (l.starts_with "## ")) or (l.starts_with "### ")) or (l.starts_with "> ")
+      signs += 2
+    mut _sc46 = ((l.starts_with "- ") or (l.starts_with "* "))
+    if not _sc46
+      mut _sc45 = (l.length > 2)
+      if _sc45
+        _so38 = l
+        _dlm39 = ". "
+        _soi40 = str_index_of _so38 _dlm39
+        _call44 = (if _soi40 >= 0 then Some (_so38[0:_soi40], _so38[(_soi40 + _dlm39.length):]) else None).is_some_and fn (_cp0)
+          mut n = _cp0.0
+          mut _sc43 = (not n.is_empty)
+          if _sc43
+            _call42 = (_ben_utf8_chars n).all fn (c:String)
+              _asc41 = c
+              ((if (_asc41.is_empty) == true then -1 else (str_byte_at _asc41 0)) >= 48) and ((if (_asc41.is_empty) == true then -1 else (str_byte_at _asc41 0)) <= 57)
+            _sc43 = _call42
+          _sc43
+        _sc45 = _call44
+      _sc46 = _sc45
+    if (_sc46 and true)
+      signs += 1
+    if ((l.contains "**") or (l.contains "](http")) or ((l.matches "`").length >= 2)
+      signs += 1
+  signs >= 2
+
+@test
+def test_list_syntaxes -> ()
+  _fmt47 = KNOWN_SYNTAXES.join " | "
+  eprint "$_fmt47"
+
+test "list_syntaxes"
+  test_list_syntaxes
+
+@test
+def test_languages_by_their_usual_names -> ()
+  assert_eq (language_name "py") "Python"
+  assert_eq (language_name "rust") "Rust"
+  assert_eq (language_name "sh") "Bash"
+  assert_eq (language_name "c++") "C++"
+  assert_eq (language_name "ts") "TypeScript"
+  assert_eq (language_name "nonsense") "Plain Text"
+  assert (languages.contains "Python")
+
+test "languages_by_their_usual_names"
+  test_languages_by_their_usual_names
+
+@test
+def test_code_is_coloured_and_comes_back_out -> ()
+  mut b = editor_block "python" "def f(x):\n    return x  # done" false
+  assert (b.contains "color:#")
+  mut found = editor_blocks "<p>hi</p>$b<p>after</p>"
+  assert_eq found.length 1
+  assert_eq found[0].2 "Python"
+  assert_eq found[0].3 "def f(x):\n    return x  # done"
+
+test "code_is_coloured_and_comes_back_out"
+  test_code_is_coloured_and_comes_back_out
+
+@test
+def test_sent_as_pre_code_and_opened_again_as_a_block -> ()
+  _fmt48 = editor_block "rust" "fn main() {\n    let a = 1 < 2;\n}" false
+  mut editor = "<p>hi</p>$_fmt48"
+  mut sent = for_sending editor
+  assert ((sent.contains "<pre") and (sent.contains "class=\"language-rust\""))
+  assert (sent.contains "&lt;")
+  mut again = for_editing sent false
+  mut found = editor_blocks again
+  assert_eq found.length 1
+  assert_eq found[0].2 "Rust"
+  assert_eq found[0].3 "fn main() {\n    let a = 1 < 2;\n}"
+
+test "sent_as_pre_code_and_opened_again_as_a_block"
+  test_sent_as_pre_code_and_opened_again_as_a_block
+
+@test
+def test_the_cursor_mark_stays_in_place -> ()
+  mut editor = editor_block "python" "ab\ncd" false
+  mut marked = editor.replacen ">cd<" ">c\u{e000}d<" 1
+  assert_ne marked editor
+  mut found = editor_blocks marked
+  assert_eq found[0].3 "ab\nc\u{e000}d"
+  mut again = (refresh marked false).unwrap
+  mut back = editor_blocks again
+  assert_eq back[0].3 "ab\nc\u{e000}d"
+
+test "the_cursor_mark_stays_in_place"
+  test_the_cursor_mark_stays_in_place
+
+@test
+def test_pasted_markdown_becomes_formatting -> ()
+  mut md = "# Title\n\nSome **bold** text.\n\n```js\nconst a = 1;\n```\n"
+  assert (looks_like_markdown md)
+  mut html = markdown_html md false
+  assert (html.contains "<h1>Title</h1>")
+  assert (html.contains "<strong>bold</strong>")
+  assert_eq (editor_blocks html)[0].2 "JavaScript"
+  assert (not (looks_like_markdown "Hi Sam,\nsee you at 5.\n"))
+
+test "pasted_markdown_becomes_formatting"
+  test_pasted_markdown_becomes_formatting
+
