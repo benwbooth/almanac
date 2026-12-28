@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""End-to-end feature test suite for Almanac (CLI + UIPROBE_SCRIPT GUI)."""
+
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "out" / "almanac"
+
+
+def make_env(tmp_dir: Path, extra: dict | None = None) -> dict:
+    env = os.environ.copy()
+    env["XDG_CONFIG_HOME"] = str(tmp_dir / "config")
+    env["XDG_DATA_HOME"] = str(tmp_dir / "data")
+    env["XDG_CACHE_HOME"] = str(tmp_dir / "cache")
+    env["XDG_STATE_HOME"] = str(tmp_dir / "state")
+    env["BEN_NO_CRASH_UI"] = "1"
+    env["BEN_UI_PERF"] = "1"
+    for k in ("UIPROBE_SCRIPT", "UIPROBE_OUT", "BENUI_SCREENSHOT"):
+        env.pop(k, None)
+    if extra:
+        env.update(extra)
+    return env
+
+
+def decode_png_rgba(path: Path) -> tuple[int, int, bytes]:
+    """Minimal pure-stdlib PNG decoder supporting 8-bit RGB/RGBA non-interlaced PNGs."""
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG header: {path}"
+    pos = 8
+    width = height = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(
+                ">IIBBBBB", chunk
+            )
+            assert bit_depth == 8 and interlace == 0, f"Unsupported PNG format: {bit_depth}/{interlace}"
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    bpp = 4 if color_type == 6 else 3
+    raw = zlib.decompress(bytes(idat))
+    stride = width * bpp
+    out = bytearray(height * stride)
+    in_pos = 0
+    for y in range(height):
+        ftype = raw[in_pos]
+        in_pos += 1
+        row_off = y * stride
+        for x in range(stride):
+            val = raw[in_pos + x]
+            a = out[row_off + x - bpp] if x >= bpp else 0
+            b = out[row_off - stride + x] if y > 0 else 0
+            c = out[row_off - stride + x - bpp] if (x >= bpp and y > 0) else 0
+            if ftype == 0:
+                recon = val
+            elif ftype == 1:
+                recon = (val + a) & 0xFF
+            elif ftype == 2:
+                recon = (val + b) & 0xFF
+            elif ftype == 3:
+                recon = (val + ((a + b) >> 1)) & 0xFF
+            elif ftype == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                recon = (val + pr) & 0xFF
+            else:
+                raise ValueError(f"Unsupported PNG filter {ftype}")
+            out[row_off + x] = recon
+        in_pos += stride
+    if bpp == 3:
+        rgba = bytearray(width * height * 4)
+        for i in range(width * height):
+            rgba[i * 4 : i * 4 + 3] = out[i * 3 : i * 3 + 3]
+            rgba[i * 4 + 3] = 255
+        return width, height, bytes(rgba)
+    return width, height, bytes(out)
+
+
+def region_diff_ratio(
+    img1: tuple[int, int, bytes],
+    img2: tuple[int, int, bytes],
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    step: int = 2,
+) -> float:
+    w1, h1, b1 = img1
+    w2, h2, b2 = img2
+    assert (w1, h1) == (w2, h2), f"Image size mismatch: {(w1, h1)} vs {(w2, h2)}"
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w1, x1), min(h1, y1)
+    diff = 0
+    total = 0
+    for y in range(y0, y1, step):
+        row = y * w1 * 4
+        for x in range(x0, x1, step):
+            off = row + x * 4
+            if (
+                abs(b1[off] - b2[off]) > 8
+                or abs(b1[off + 1] - b2[off + 1]) > 8
+                or abs(b1[off + 2] - b2[off + 2]) > 8
+            ):
+                diff += 1
+            total += 1
+    return diff / max(1, total)
+
+
+def region_unique_colors(
+    img: tuple[int, int, bytes], x0: int, y0: int, x1: int, y1: int, step: int = 4
+) -> int:
+    w, h, b = img
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    colors = set()
+    for y in range(y0, y1, step):
+        row = y * w * 4
+        for x in range(x0, x1, step):
+            off = row + x * 4
+            colors.add((b[off] >> 3, b[off + 1] >> 3, b[off + 2] >> 3))
+    return len(colors)
+
+
+def collect_texts(node: dict, out: list[dict] | None = None) -> list[dict]:
+    if out is None:
+        out = []
+    if "text" in node and node["text"]:
+        out.append(node)
+    for ch in node.get("c", []):
+        collect_texts(ch, out)
+    return out
+
+
+def find_nodes(node: dict, *, id_name: str | None = None, type_name: str | None = None) -> list[dict]:
+    res = []
+
+    def walk(n: dict) -> None:
+        ok = True
+        if id_name is not None and n.get("id") != id_name:
+            ok = False
+        if type_name is not None and n.get("t") != type_name:
+            ok = False
+        if ok:
+            res.append(n)
+        for ch in n.get("c", []):
+            walk(ch)
+
+    walk(node)
+    return res
+
+
+def color_luminance(hex_color: str) -> float:
+    s = hex_color.lstrip("#")
+    if len(s) == 8:
+        s = s[2:]
+    r = int(s[0:2], 16)
+    g = int(s[2:4], 16)
+    b = int(s[4:6], 16)
+    return 0.299 * r + 0.587 * g + 0.114 * b
+
+
+class Runner:
+    def __init__(self) -> None:
+        self.passed: list[str] = []
+        self.failed: list[tuple[str, str]] = []
+
+    def run_test(self, name: str, fn) -> None:
+        try:
+            fn()
+            self.passed.append(name)
+            print(f"[PASS] {name}")
+        except Exception as exc:
+            self.failed.append((name, str(exc)))
+            print(f"[FAIL] {name}: {exc}")
+
+
+def main() -> int:
+    if not BIN.exists():
+        print(f"ERROR: Almanac binary not found at {BIN}", file=sys.stderr)
+        return 1
+
+    r = Runner()
+
+    with tempfile.TemporaryDirectory(prefix="almanac-features-") as tmp:
+        tmp_dir = Path(tmp)
+
+        # ── 1. CLI Tests ──────────────────────────────────────────────────────
+        def test_cli_version() -> None:
+            cp = subprocess.run(
+                [str(BIN), "--version"],
+                env=make_env(tmp_dir),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert cp.returncode == 0, f"exit={cp.returncode} stderr={cp.stderr}"
+            assert "almanac 0.1.0" in cp.stdout, f"unexpected stdout: {cp.stdout!r}"
+
+        def test_cli_help() -> None:
+            cp = subprocess.run(
+                [str(BIN), "--help"],
+                env=make_env(tmp_dir),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert cp.returncode == 0, f"exit={cp.returncode} stderr={cp.stderr}"
+            for flag in ("--events", "--open-event", "--new-event", "--compose", "--sample", "--screenshot"):
+                assert flag in cp.stdout, f"missing {flag} in --help output"
+
+        def test_cli_events_sample() -> None:
+            cp = subprocess.run(
+                [str(BIN), "--events", "2026-12-01", "2027-01-31", "--sample"],
+                env=make_env(tmp_dir),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert cp.returncode == 0, f"exit={cp.returncode} stderr={cp.stderr}"
+            payload = json.loads(cp.stdout)
+            assert "calendars" in payload and len(payload["calendars"]) >= 1, "missing calendars"
+            assert "events" in payload and len(payload["events"]) >= 3, "missing events"
+            titles = {ev.get("title", "") for ev in payload["events"]}
+            for expected in ("Team stand-up", "Pay rent", "Sam Lee's Birthday"):
+                assert expected in titles, f"missing sample event {expected!r} in {titles}"
+
+        r.run_test("CLI --version", test_cli_version)
+        r.run_test("CLI --help", test_cli_help)
+        r.run_test("CLI --events --sample", test_cli_events_sample)
+
+        # ── 2. Interactive GUI Tests via UIPROBE_SCRIPT ───────────────────────
+        probe_out = tmp_dir / "probe_out"
+        probe_out.mkdir(parents=True, exist_ok=True)
+        script_path = tmp_dir / "probe.txt"
+        script_path.write_text(
+            "\n".join(
+                [
+                    "wait 250",
+                    "paint",
+                    "dump init",
+                    "shot thread0",
+                    # Hover / tooltip on AppMenu button (28, 26)
+                    "move 28 26",
+                    "wait 950",
+                    "paint",
+                    "shot hover_tooltip",
+                    "move 640 26",
+                    "wait 300",
+                    # Select second thread (Riley Park) & capture body render
+                    "click 390 211",
+                    "wait 300",
+                    "paint",
+                    "dump thread1",
+                    "shot thread1",
+                    # Sidebar switching: Flagged -> Archive -> Inbox
+                    "click 110 144",
+                    "wait 200",
+                    "paint",
+                    "dump sidebar_flagged",
+                    "click 110 317",
+                    "wait 200",
+                    "paint",
+                    "dump sidebar_archive",
+                    "click 110 94",
+                    "wait 200",
+                    "paint",
+                    "dump sidebar_inbox",
+                    # Scrolling message list
+                    "wheel 390 350 -360",
+                    "wait 150",
+                    "paint",
+                    "dump scrolled_down",
+                    "wheel 390 350 360",
+                    "wait 150",
+                    "paint",
+                    "dump scrolled_up",
+                    # Search filtering ('budget')
+                    "key f ctrl",
+                    "wait 150",
+                    "type budget",
+                    "wait 600",
+                    "paint",
+                    "dump search_budget",
+                    "key Escape",
+                    "wait 150",
+                    "key Escape",
+                    "wait 150",
+                    # Calendar view (Ctrl+2)
+                    "key 2 ctrl",
+                    "wait 200",
+                    "paint",
+                    "dump cal_view",
+                    # Contacts view (Ctrl+3)
+                    "key 3 ctrl",
+                    "wait 200",
+                    "paint",
+                    "dump contacts_view",
+                    # Back to Mail (Ctrl+1)
+                    "key 1 ctrl",
+                    "wait 200",
+                    "paint",
+                    # AppMenu -> View -> Light Appearance
+                    "click 28 26",
+                    "wait 150",
+                    "move 112 146",
+                    "wait 250",
+                    "paint",
+                    "dump view_submenu",
+                    "click 363 409",
+                    "wait 200",
+                    "paint",
+                    "dump theme_light",
+                    # AppMenu -> View -> Dark Appearance
+                    "click 28 26",
+                    "wait 150",
+                    "move 112 146",
+                    "wait 250",
+                    "click 363 436",
+                    "wait 200",
+                    "paint",
+                    "dump theme_dark",
+                    # Titlebar drag
+                    "press 640 26",
+                    "move 700 40",
+                    "wait 50",
+                    "release 700 40",
+                    "wait 100",
+                    "paint",
+                    "dump after_drag",
+                    "quit",
+                ]
+            )
+            + "\n"
+        )
+
+        gui_cp = subprocess.run(
+            [str(BIN), "--sample"],
+            env=make_env(
+                tmp_dir,
+                {
+                    "UIPROBE_SCRIPT": str(script_path),
+                    "UIPROBE_OUT": str(probe_out),
+                },
+            ),
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+
+        def load_dump(name: str) -> dict:
+            p = probe_out / f"{name}.json"
+            assert p.exists(), f"missing dump {p} (exit={gui_cp.returncode})"
+            data = json.loads(p.read_text())
+            assert isinstance(data, list) and len(data) >= 1, f"empty window list in {name}"
+            return data[0]["root"]
+
+        def test_gui_exit_ok() -> None:
+            assert gui_cp.returncode == 0, f"GUI probe exited {gui_cp.returncode}:\n{gui_cp.stderr[-1000:]}"
+
+        def test_hover_tooltip() -> None:
+            img0 = decode_png_rgba(probe_out / "thread0.png")
+            img_tip = decode_png_rgba(probe_out / "hover_tooltip.png")
+            ratio = region_diff_ratio(img0, img_tip, 0, 35, 340, 100, step=1)
+            assert ratio > 0.02, f"Expected tooltip pixels to render below AppMenu button, diff_ratio={ratio:.4f}"
+
+        def test_thread_selection_and_body_render() -> None:
+            assert "page reloaded" in gui_cp.stderr, "Missing ALMANAC-PANE page reloaded log"
+            assert "loading succeeded" in gui_cp.stderr, "Missing ALMANAC-PANE loading succeeded log"
+            img0 = decode_png_rgba(probe_out / "thread0.png")
+            img1 = decode_png_rgba(probe_out / "thread1.png")
+            # Reader pane is x=560..1280, y=52..800
+            uniq0 = region_unique_colors(img0, 560, 52, 1280, 800)
+            uniq1 = region_unique_colors(img1, 560, 52, 1280, 800)
+            diff = region_diff_ratio(img0, img1, 560, 52, 1280, 800, step=2)
+            assert uniq0 >= 4 and uniq1 >= 4, f"Reader pane appears blank: uniq0={uniq0}, uniq1={uniq1}"
+            assert diff > 0.01, f"Selecting second thread did not change rendered body: diff={diff:.4f}"
+
+        def test_sidebar_switching() -> None:
+            def header_texts(root: dict) -> list[str]:
+                return [n["text"] for n in collect_texts(root) if 220 <= n["x"] <= 460 and n["y"] < 50]
+
+            def subjects(root: dict) -> list[str]:
+                return [n["text"] for n in collect_texts(root) if n.get("id") == "rowSubject"]
+
+            init_root = load_dump("init")
+            flagged_root = load_dump("sidebar_flagged")
+            archive_root = load_dump("sidebar_archive")
+            inbox_root = load_dump("sidebar_inbox")
+
+            assert "Inbox" in header_texts(init_root), f"init header={header_texts(init_root)}"
+            assert "Flagged" in header_texts(flagged_root), f"flagged header={header_texts(flagged_root)}"
+            assert len(subjects(flagged_root)) < len(subjects(init_root)), (
+                f"Flagged did not filter message list: {len(subjects(flagged_root))} vs {len(subjects(init_root))}"
+            )
+            assert "Archive" in header_texts(archive_root), f"archive header={header_texts(archive_root)}"
+            assert subjects(archive_root) != subjects(flagged_root), "Archive list matched Flagged list"
+            assert "Inbox" in header_texts(inbox_root), f"inbox return header={header_texts(inbox_root)}"
+            assert len(subjects(inbox_root)) == len(subjects(init_root)), "Inbox return did not restore list"
+
+        def test_message_list_scroll() -> None:
+            init_ml = find_nodes(load_dump("sidebar_inbox"), id_name="messageList")
+            down_ml = find_nodes(load_dump("scrolled_down"), id_name="messageList")
+            up_ml = find_nodes(load_dump("scrolled_up"), id_name="messageList")
+            assert init_ml and down_ml and up_ml, "messageList node missing"
+            y0 = float(init_ml[0].get("contentY", 0.0))
+            y_down = float(down_ml[0].get("contentY", 0.0))
+            y_up = float(up_ml[0].get("contentY", 0.0))
+            assert y_down > y0 + 50.0, f"Expected wheel down to increase contentY: y0={y0}, y_down={y_down}"
+            assert y_up < y_down - 50.0, f"Expected wheel up to decrease contentY: y_down={y_down}, y_up={y_up}"
+
+        def test_search_filtering() -> None:
+            root = load_dump("search_budget")
+            texts = collect_texts(root)
+            all_str = [n["text"] for n in texts]
+            subjects = [n["text"] for n in texts if n.get("id") == "rowSubject"]
+            assert "budget" in all_str, f"Search input did not receive 'budget': {all_str[:20]}"
+            assert any("budget" in s.lower() for s in subjects), f"No budget subject found: {subjects}"
+            assert len(subjects) == 1, f"Expected 1 filtered subject for 'budget', got {subjects}"
+
+        def test_calendar_view() -> None:
+            root = load_dump("cal_view")
+            texts = {n["text"] for n in collect_texts(root)}
+            for expected in ("Calendar", "Day", "Week", "Month", "Year", "Today"):
+                assert expected in texts, f"Missing Calendar UI text {expected!r}"
+
+        def test_contacts_view() -> None:
+            root = load_dump("contacts_view")
+            texts = {n["text"] for n in collect_texts(root)}
+            for expected in ("Contacts", "All Contacts", "12 cards", "Friends", "Coworkers"):
+                assert expected in texts, f"Missing Contacts UI text {expected!r}"
+
+        def test_appmenu_view_appearance() -> None:
+            sub_texts = {n["text"] for n in collect_texts(load_dump("view_submenu"))}
+            assert "Light Appearance" in sub_texts and "Dark Appearance" in sub_texts, (
+                f"View submenu missing appearance entries: {sorted(sub_texts)}"
+            )
+            light_roots = find_nodes(load_dump("theme_light"), id_name="shotRoot")
+            dark_roots = find_nodes(load_dump("theme_dark"), id_name="shotRoot")
+            assert light_roots and dark_roots, "shotRoot missing in theme dumps"
+            light_c = light_roots[0].get("color", "")
+            dark_c = dark_roots[0].get("color", "")
+            assert light_c != dark_c, f"Theme color did not change: light={light_c} dark={dark_c}"
+            assert color_luminance(light_c) > color_luminance(dark_c) + 80.0, (
+                f"Expected Light Appearance brighter than Dark Appearance: light={light_c}, dark={dark_c}"
+            )
+
+        def test_titlebar_drag() -> None:
+            root = load_dump("after_drag")
+            shot_roots = find_nodes(root, id_name="shotRoot")
+            assert shot_roots, "shotRoot missing after titlebar drag"
+            texts = {n["text"] for n in collect_texts(root)}
+            assert "Mail" in texts and "Inbox" in texts, "UI corrupted after titlebar drag"
+
+        r.run_test("GUI probe session clean exit", test_gui_exit_ok)
+        r.run_test("Hover / tooltip renders on AppMenu button", test_hover_tooltip)
+        r.run_test("Thread selection & message body render", test_thread_selection_and_body_render)
+        r.run_test("Mail sidebar switching (Inbox / Flagged / Archive)", test_sidebar_switching)
+        r.run_test("Message list scrolling (contentY down & up)", test_message_list_scroll)
+        r.run_test("Search filtering ('budget')", test_search_filtering)
+        r.run_test("Calendar view (Ctrl+2)", test_calendar_view)
+        r.run_test("Contacts view (Ctrl+3)", test_contacts_view)
+        r.run_test("AppMenu -> View -> Light/Dark Appearance", test_appmenu_view_appearance)
+        r.run_test("Titlebar drag (ChromeTitleArea)", test_titlebar_drag)
+
+    total = len(r.passed) + len(r.failed)
+    print(f"\nSUMMARY: {len(r.passed)}/{total} passed")
+    if r.failed:
+        for name, err in r.failed:
+            print(f"  FAILED: {name} -> {err}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

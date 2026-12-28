@@ -35,6 +35,11 @@ static mut G_LAST_SYNC_BUSY: bool = false
 static mut G_LAST_SYNC_LOADING: bool = false
 static mut G_LAST_SYNC_ONBOARDED: bool = false
 static mut G_LAST_SYNC_STATUS: String = ""
+static mut G_LAST_SYNC_PAGE_JSON: String = ""
+static mut G_LAST_SYNC_WINDOW_JSON: String = ""
+static mut G_LAST_SYNC_MAIL_CHECK: String = ""
+static mut G_LAST_SYNC_LIST_JSON: String = ""
+static mut G_LAST_SYNC_THEME: String = ""
 
 def _round_i64 v:f64 -> i64
   if v >= 0.0 then (v + 0.5) as i64 else (v - 0.5) as i64
@@ -175,51 +180,69 @@ def ensure_store -> Store
     return st
   Store.from_idx G_STORE_IDX
 
+def _sync_num obj:i64 prop:String v:f64 inout changed:Array[String] -> ()
+  if (ui_core.peek_num obj prop) != v
+    ui_core.write_raw obj prop (ui_js.num v)
+    changed.push prop
+
+def _sync_bool obj:i64 prop:String v:bool inout changed:Array[String] -> ()
+  if (ui_core.peek_bool obj prop) != v
+    ui_core.write_raw obj prop (ui_js.bool v)
+    changed.push prop
+
+def _sync_str obj:i64 prop:String v:String inout changed:Array[String] -> ()
+  if (ui_core.peek_str obj prop) != v
+    ui_core.write_raw obj prop (ui_js.str v)
+    changed.push prop
+
 pub def sync_store_obj obj:i64 -> ()
   if obj < 0 or not (ui_core.alive obj)
     return ()
   st = ensure_store ()
+  mut changed: Array[String] = []
   G_SYNCING = true
-  ui_core.write_raw obj "revision" (ui_js.num (st.revision as f64))
-  ui_core.write_raw obj "startSection" (ui_js.num (st.start_section as f64))
-  ui_core.write_raw obj "newMail" (ui_js.num (st.new_mail as f64))
-  ui_core.write_raw obj "showRequests" (ui_js.num (st.show_requests as f64))
-  ui_core.write_raw obj "progressDone" (ui_js.num (st.progress_done as f64))
-  ui_core.write_raw obj "progressTotal" (ui_js.num (st.progress_total as f64))
-  ui_core.write_raw obj "undoId" (ui_js.num (st.undo_id as f64))
-  ui_core.write_raw obj "serverSearching" (ui_js.bool st.server_searching)
-  ui_core.write_raw obj "onboarded" (ui_js.bool st.onboarded)
-  ui_core.write_raw obj "busy" (ui_js.bool st.busy)
-  ui_core.write_raw obj "loading" (ui_js.bool st.loading)
-  ui_core.write_raw obj "accountsService" (ui_js.bool st.accounts_service)
-  ui_core.write_raw obj "screenshotPath" (ui_js.str st.screenshot_path)
-  ui_core.write_raw obj "theme" (ui_js.str st.theme)
-  ui_core.write_raw obj "startPanel" (ui_js.str st.start_panel)
-  ui_core.write_raw obj "openUrl" (ui_js.str st.open_url)
-  ui_core.write_raw obj "mailUndoText" (ui_js.str st.mail_undo_text)
-  ui_core.write_raw obj "windowJson" (ui_js.str st.window_json)
-  ui_core.write_raw obj "pageJson" (ui_js.str st.page_json)
-  ui_core.write_raw obj "mailCheckDone" (ui_js.str st.mail_check_done)
-  ui_core.write_raw obj "listJson" (ui_js.str st.list_json)
-  ui_core.write_raw obj "imageStatsJson" (ui_js.str st.image_stats_json)
-  ui_core.write_raw obj "junkJson" (ui_js.str st.junk_json)
-  ui_core.write_raw obj "junkSuspectsJson" (ui_js.str st.junk_suspects_json)
-  ui_core.write_raw obj "signingIn" (ui_js.str st.signing_in)
-  ui_core.write_raw obj "registering" (ui_js.str st.registering)
-  ui_core.write_raw obj "googleProject" (ui_js.str st.google_project)
-  ui_core.write_raw obj "attachmentsReady" (ui_js.str st.attachments_ready)
-  ui_core.write_raw obj "statusText" (ui_js.str st.status_text)
-  ui_core.write_raw obj "openRequest" (ui_js.str st.open_request)
-  ui_core.write_raw obj "discovered" (ui_js.str st.discovered)
-  ui_core.write_raw obj "spelling" (ui_js.str st.spelling)
-  ui_core.write_raw obj "alertsJson" (ui_js.str st.alerts_json)
-  ui_core.write_raw obj "signatureJson" (ui_js.str st.signature_json)
-  ui_core.write_raw obj "decryptedJson" (ui_js.str st.decrypted_json)
-  ui_core.write_raw obj "pgpStatusJson" (ui_js.str st.pgp_status_json)
-  ui_core.write_raw obj "cloudUploadsJson" (ui_js.str st.cloud_uploads_json)
-  ui_core.write_raw obj "accountsFallback" (ui_js.str st.accounts_fallback)
-  ui_core.write_raw obj "accountsGone" (ui_js.str st.accounts_gone)
+  _sync_num obj "revision" (st.revision as f64) changed
+  _sync_num obj "startSection" (st.start_section as f64) changed
+  _sync_num obj "newMail" (st.new_mail as f64) changed
+  _sync_num obj "showRequests" (st.show_requests as f64) changed
+  _sync_num obj "progressDone" (st.progress_done as f64) changed
+  _sync_num obj "progressTotal" (st.progress_total as f64) changed
+  _sync_num obj "undoId" (st.undo_id as f64) changed
+  _sync_bool obj "serverSearching" st.server_searching changed
+  _sync_bool obj "onboarded" st.onboarded changed
+  _sync_bool obj "busy" st.busy changed
+  _sync_bool obj "loading" st.loading changed
+  _sync_bool obj "accountsService" st.accounts_service changed
+  _sync_str obj "screenshotPath" st.screenshot_path changed
+  _sync_str obj "theme" st.theme changed
+  _sync_str obj "startPanel" st.start_panel changed
+  _sync_str obj "openUrl" st.open_url changed
+  _sync_str obj "mailUndoText" st.mail_undo_text changed
+  _sync_str obj "windowJson" st.window_json changed
+  _sync_str obj "pageJson" st.page_json changed
+  _sync_str obj "mailCheckDone" st.mail_check_done changed
+  _sync_str obj "listJson" st.list_json changed
+  _sync_str obj "imageStatsJson" st.image_stats_json changed
+  _sync_str obj "junkJson" st.junk_json changed
+  _sync_str obj "junkSuspectsJson" st.junk_suspects_json changed
+  _sync_str obj "signingIn" st.signing_in changed
+  _sync_str obj "registering" st.registering changed
+  _sync_str obj "googleProject" st.google_project changed
+  _sync_str obj "attachmentsReady" st.attachments_ready changed
+  _sync_str obj "statusText" st.status_text changed
+  _sync_str obj "openRequest" st.open_request changed
+  _sync_str obj "discovered" st.discovered changed
+  _sync_str obj "spelling" st.spelling changed
+  _sync_str obj "alertsJson" st.alerts_json changed
+  _sync_str obj "signatureJson" st.signature_json changed
+  _sync_str obj "decryptedJson" st.decrypted_json changed
+  _sync_str obj "pgpStatusJson" st.pgp_status_json changed
+  _sync_str obj "cloudUploadsJson" st.cloud_uploads_json changed
+  _sync_str obj "accountsFallback" st.accounts_fallback changed
+  _sync_str obj "accountsGone" st.accounts_gone changed
   G_SYNCING = false
+  for prop in changed
+    ui_core.notify obj prop
 
 pub def pump -> ()
   if G_STORE_IDX < 0
@@ -236,12 +259,22 @@ pub def pump -> ()
     loading = st.loading
     onb = st.onboarded
     stxt = st.status_text
-    if rev != G_LAST_SYNC_REV or busy != G_LAST_SYNC_BUSY or loading != G_LAST_SYNC_LOADING or onb != G_LAST_SYNC_ONBOARDED or stxt != G_LAST_SYNC_STATUS
+    pjson = st.page_json
+    wjson = st.window_json
+    mcd = st.mail_check_done
+    ljson = st.list_json
+    thm = st.theme
+    if rev != G_LAST_SYNC_REV or busy != G_LAST_SYNC_BUSY or loading != G_LAST_SYNC_LOADING or onb != G_LAST_SYNC_ONBOARDED or stxt != G_LAST_SYNC_STATUS or pjson != G_LAST_SYNC_PAGE_JSON or wjson != G_LAST_SYNC_WINDOW_JSON or mcd != G_LAST_SYNC_MAIL_CHECK or ljson != G_LAST_SYNC_LIST_JSON or thm != G_LAST_SYNC_THEME
       G_LAST_SYNC_REV = rev
       G_LAST_SYNC_BUSY = busy
       G_LAST_SYNC_LOADING = loading
       G_LAST_SYNC_ONBOARDED = onb
       G_LAST_SYNC_STATUS = stxt
+      G_LAST_SYNC_PAGE_JSON = pjson
+      G_LAST_SYNC_WINDOW_JSON = wjson
+      G_LAST_SYNC_MAIL_CHECK = mcd
+      G_LAST_SYNC_LIST_JSON = ljson
+      G_LAST_SYNC_THEME = thm
       sync_store_obj G_STORE_OBJ
 
 def hook_status_text obj:i64 -> ()
