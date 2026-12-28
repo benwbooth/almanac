@@ -40,6 +40,11 @@ static mut G_LAST_SYNC_WINDOW_JSON: String = ""
 static mut G_LAST_SYNC_MAIL_CHECK: String = ""
 static mut G_LAST_SYNC_LIST_JSON: String = ""
 static mut G_LAST_SYNC_THEME: String = ""
+static mut G_LAST_SYNC_OPEN_URL: String = ""
+static mut G_LAST_SYNC_SIGNING_IN: String = ""
+static mut G_LAST_SYNC_ACCOUNTS_FALLBACK: String = ""
+static mut G_LAST_SYNC_ACCOUNTS_GONE: String = ""
+static mut G_LAST_SYNC_ACCOUNTS_SERVICE: bool = false
 
 def _round_i64 v:f64 -> i64
   if v >= 0.0 then (v + 0.5) as i64 else (v - 0.5) as i64
@@ -264,7 +269,12 @@ pub def pump -> ()
     mcd = st.mail_check_done
     ljson = st.list_json
     thm = st.theme
-    if rev != G_LAST_SYNC_REV or busy != G_LAST_SYNC_BUSY or loading != G_LAST_SYNC_LOADING or onb != G_LAST_SYNC_ONBOARDED or stxt != G_LAST_SYNC_STATUS or pjson != G_LAST_SYNC_PAGE_JSON or wjson != G_LAST_SYNC_WINDOW_JSON or mcd != G_LAST_SYNC_MAIL_CHECK or ljson != G_LAST_SYNC_LIST_JSON or thm != G_LAST_SYNC_THEME
+    ourl = st.open_url
+    sin = st.signing_in
+    afb = st.accounts_fallback
+    agone = st.accounts_gone
+    asvc = st.accounts_service
+    if st.is_dirty or rev != G_LAST_SYNC_REV or busy != G_LAST_SYNC_BUSY or loading != G_LAST_SYNC_LOADING or onb != G_LAST_SYNC_ONBOARDED or stxt != G_LAST_SYNC_STATUS or pjson != G_LAST_SYNC_PAGE_JSON or wjson != G_LAST_SYNC_WINDOW_JSON or mcd != G_LAST_SYNC_MAIL_CHECK or ljson != G_LAST_SYNC_LIST_JSON or thm != G_LAST_SYNC_THEME or ourl != G_LAST_SYNC_OPEN_URL or sin != G_LAST_SYNC_SIGNING_IN or afb != G_LAST_SYNC_ACCOUNTS_FALLBACK or agone != G_LAST_SYNC_ACCOUNTS_GONE or asvc != G_LAST_SYNC_ACCOUNTS_SERVICE
       G_LAST_SYNC_REV = rev
       G_LAST_SYNC_BUSY = busy
       G_LAST_SYNC_LOADING = loading
@@ -275,6 +285,12 @@ pub def pump -> ()
       G_LAST_SYNC_MAIL_CHECK = mcd
       G_LAST_SYNC_LIST_JSON = ljson
       G_LAST_SYNC_THEME = thm
+      G_LAST_SYNC_OPEN_URL = ourl
+      G_LAST_SYNC_SIGNING_IN = sin
+      G_LAST_SYNC_ACCOUNTS_FALLBACK = afb
+      G_LAST_SYNC_ACCOUNTS_GONE = agone
+      G_LAST_SYNC_ACCOUNTS_SERVICE = asvc
+      st.clear_dirty
       sync_store_obj G_STORE_OBJ
 
 def hook_status_text obj:i64 -> ()
@@ -327,8 +343,9 @@ def hook_new_mail obj:i64 -> ()
 
 def init_store obj:i64 -> ()
   G_STORE_OBJ = obj
-  _ = ensure_store ()
+  st = ensure_store ()
   sync_store_obj obj
+  st.clear_dirty
   ui_core.slot_hook obj "statusText" G_HOOK_STATUS
   ui_core.slot_hook obj "onboarded" G_HOOK_ONBOARDED
   ui_core.slot_hook obj "busy" G_HOOK_BUSY

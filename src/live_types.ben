@@ -228,7 +228,7 @@ pub def save_password id:String pw:String -> Option[String]
     PW_VALS.push pw
   PW_LOCK.unlock
   if (env.get "ALMANAC_TEST_DATA").is_none
-    _ = dbus.dbus_secret_set "Almanac ($id)" KEYCHAIN_SERVICE id pw
+    _ = dbus.dbus_secret_set_kv "Almanac ($id)" KEYCHAIN_SERVICE "username" id pw
   None
 
 pub def password id:String -> Option[String]
@@ -244,9 +244,12 @@ pub def password id:String -> Option[String]
   if let Some(p) = found
     return Some p
   if (env.get "ALMANAC_TEST_DATA").is_none
-    s = dbus.dbus_secret_get KEYCHAIN_SERVICE id
+    s = dbus.dbus_secret_get_kv KEYCHAIN_SERVICE "username" id
     if not s.is_empty
       return Some s
+    s2 = dbus.dbus_secret_get KEYCHAIN_SERVICE id
+    if not s2.is_empty
+      return Some s2
   None
 
 pub def forget_password id:String -> ()
@@ -263,10 +266,8 @@ pub def forget_password id:String -> ()
   PW_VALS = new_v
   PW_LOCK.unlock
   if (env.get "ALMANAC_TEST_DATA").is_none
-    mut attrs: Dict[String, String] = Dict {}
-    attrs["service"] = KEYCHAIN_SERVICE
-    attrs["account"] = id
-    _ = dbus.dbus_secret_delete_attrs attrs
+    _ = dbus.dbus_secret_delete_kv KEYCHAIN_SERVICE "username" id
+    _ = dbus.dbus_secret_delete_kv KEYCHAIN_SERVICE "account" id
 
 pub def need_password a:LiveAccount -> Result[String, String]
   if not a.hearth.is_empty

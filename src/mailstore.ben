@@ -1526,14 +1526,23 @@ pub def known_uids source:String -> Dict[String, Array[u32]]
   mut out: Dict[String, Array[u32]] = Dict {}
   if not path.exists
     return out
-  if let Ok(c) = _conn_for path
-    if let Ok(rws) = c.query_params "SELECT folder, uid FROM messages WHERE source = ?1 AND uid > 0" [sqlite.val_text source]
-      for r in rws
-        f = r.get_text 0
-        u = trunc_u32 (r.get_int 1)
-        mut arr = (out.get f) ?? []
-        arr.push u
-        out.insert f arr
+  if let Ok(mut c) = _conn_for path
+    if let Ok(mut st) = c.prepare "SELECT folder, uid FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND uid > 0 ORDER BY folder"
+      _ = st.bind_text 1 source
+      mut cur_folder = ""
+      mut cur_uids: Array[u32] = []
+      while (st.step) == (sqlite.SQLITE_ROW)
+        f = st.column_text 0
+        u = trunc_u32 (st.column_int64 1)
+        if f != cur_folder
+          if not cur_folder.is_empty
+            out.insert cur_folder cur_uids
+          cur_folder = f
+          cur_uids = []
+        cur_uids.push u
+      if not cur_folder.is_empty
+        out.insert cur_folder cur_uids
+      _ = st.finalize
   out
 
 pub def folder_counts -> Array[(String, i64, i64, i64)]

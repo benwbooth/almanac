@@ -69,6 +69,11 @@ pub def is_on -> bool
 ## The service is there, waiting (up to 15 s) for the first look if it's
 ## still going on. Background threads only.
 pub def wait_on -> bool
+  if (STATE_NUM.load 0) == 0 and (not disabled)
+    set_state State.Checking
+    on = detect
+    set_state (if on then State.On else State.Off)
+    return on
   mut until = (os_monotonic_ms ()) + (15 * 1000)
   while (STATE_NUM.load 0) == 1
     if (os_monotonic_ms ()) >= until
@@ -109,15 +114,21 @@ pub struct Client
   address: String
 
 def map_err e:String -> Error
-  if let Some(pos) = e.find ": "
-    name = e[:pos]
-    msg = e[pos + 2:].trim
+  mut raw = e.trim
+  if raw.starts_with "dbus reply error: "
+    raw = raw[18:].trim
+  mut name = raw
+  mut msg = ""
+  if let Some(pos) = raw.find ": "
+    name = raw[:pos].trim
+    msg = raw[pos + 2:].trim
+  if name.contains "."
     mut short = name
     ri = str_rfind name "."
     if ri >= 0
       short = name[(ri + 1):]
     if short == "SignedOut"
-      return Error.SignedOut (if msg.is_empty then name else msg)
+      return Error.SignedOut (if msg.is_empty then "Sign in again in Settings › Accounts." else msg)
     elif short == "NotAllowed"
       return Error.NotAllowed (if msg.is_empty then name else msg)
     else

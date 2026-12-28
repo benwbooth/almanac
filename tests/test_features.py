@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 
@@ -475,6 +476,88 @@ def main() -> int:
         r.run_test("Contacts view (Ctrl+3)", test_contacts_view)
         r.run_test("AppMenu -> View -> Light/Dark Appearance", test_appmenu_view_appearance)
         r.run_test("Titlebar drag (ChromeTitleArea)", test_titlebar_drag)
+
+        # ── 3. Regression Tests (Privacy Banner, Bridge Pump, Keyring/Accounts, RSS) ──
+        def test_remote_privacy_banner_css() -> None:
+            src = (ROOT / "src" / "qml" / "MessagePage.ben").read_text()
+            assert ".remote .grow{flex:1 1 200px;min-width:160px;overflow-wrap:break-word}" in src, (
+                "MessagePage.ben missing fixed .remote .grow CSS"
+            )
+            assert ".remote .grow{min-width:0;overflow-wrap:anywhere}" not in src, (
+                "MessagePage.ben still contains broken 1-char-per-line .remote .grow CSS"
+            )
+
+        def test_bridge_pump_and_accounts_fixes() -> None:
+            bridge_src = (ROOT / "src" / "bridge.ben").read_text()
+            pump_start = bridge_src.index("pub def pump -> ()")
+            pump_end = bridge_src.index("def hook_status_text", pump_start)
+            pump_body = bridge_src[pump_start:pump_end]
+            for field in ("st.open_url", "st.signing_in", "st.accounts_fallback", "st.accounts_gone", "st.is_dirty"):
+                assert field in pump_body, f"bridge.ben pump() missing {field} change detection"
+
+            live_types_src = (ROOT / "src" / "live_types.ben").read_text()
+            assert 'dbus_secret_get_kv KEYCHAIN_SERVICE "username"' in live_types_src, (
+                "live_types.ben must query keyring via username attribute (matching Rust keyring crate)"
+            )
+            accounts_src = (ROOT / "src" / "accounts.ben").read_text()
+            assert 'raw.starts_with "dbus reply error: "' in accounts_src, (
+                "accounts.ben map_err must strip dbus reply error prefix for SignedOut/NotAllowed"
+            )
+            mailstore_src = (ROOT / "src" / "mailstore.ben").read_text()
+            ku_start = mailstore_src.index("pub def known_uids")
+            ku_body = mailstore_src[ku_start : ku_start + 900]
+            assert "c.prepare" in ku_body and "ORDER BY folder" in ku_body, (
+                "mailstore.ben known_uids must stream via c.prepare + ORDER BY folder"
+            )
+
+        def test_rss_bounded_idle() -> None:
+            rss_script = tmp_dir / "rss_probe.txt"
+            rss_script.write_text("wait 6500\nquit\n")
+            rss_out = tmp_dir / "rss_out"
+            rss_out.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.Popen(
+                [str(BIN), "--sample"],
+                env=make_env(
+                    tmp_dir,
+                    {
+                        "UIPROBE_SCRIPT": str(rss_script),
+                        "UIPROBE_OUT": str(rss_out),
+                    },
+                ),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            samples_kb: list[int] = []
+            try:
+                for _ in range(6):
+                    time.sleep(1.0)
+                    if proc.poll() is not None:
+                        break
+                    status_path = Path(f"/proc/{proc.pid}/status")
+                    if status_path.exists():
+                        for line in status_path.read_text().splitlines():
+                            if line.startswith("VmRSS:"):
+                                samples_kb.append(int(line.split()[1]))
+                                break
+                try:
+                    proc.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    proc.communicate(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+            assert len(samples_kb) >= 3, f"Too few RSS samples collected: {samples_kb}"
+            max_mb = max(samples_kb) / 1024.0
+            delta_mb = (samples_kb[-1] - samples_kb[0]) / 1024.0
+            assert max_mb < 600.0, f"RSS exceeded 600 MB during idle: {max_mb:.1f} MB ({samples_kb})"
+            assert delta_mb < 100.0, f"RSS grew by {delta_mb:.1f} MB during 6s idle: {samples_kb}"
+
+        r.run_test("Remote-content privacy banner CSS (no 1-char wrap)", test_remote_privacy_banner_css)
+        r.run_test("Bridge pump() & accounts/keyring/known_uids regression checks", test_bridge_pump_and_accounts_fixes)
+        r.run_test("Memory RSS stays bounded over 6s idle", test_rss_bounded_idle)
 
     total = len(r.passed) + len(r.failed)
     print(f"\nSUMMARY: {len(r.passed)}/{total} passed")

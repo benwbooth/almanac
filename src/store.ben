@@ -3954,8 +3954,10 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
   slot_lock = Mutex.new 0
   mut done_flag = false
   mut result_opt: Option[(Array[Wanted], Known)] = None
+  mut backed_info: Option[(String, Array[Folder])] = None
   id = acct.id
   name = acct.name
+  had_errors = not errors.is_empty
   t.queue fn (st)
     mut store = st
     now = "${datetime.Local.now.format "%Y-%m-%d %H:%M"}"
@@ -3974,14 +3976,19 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
       txt = if errors.is_empty then summary else "$name: ${errors.join "; "}"
       store.set_status_text txt
     src = "live:$id"
-    pair = if store.db.backed
+    mut local_pair: Option[(Array[Wanted], Known)] = None
+    mut local_backed: Option[(String, Array[Folder])] = None
+    if store.db.backed
       store.flush_in_background
-      (data.partial_wanted src store.db.folders, mailstore.known_uids src)
+      if (not had_errors) or (not new_ids.is_empty)
+        local_backed = Some (src, store.db.folders)
     else
-      (store.db.partial_messages src, store.db.known_uids src)
+      if (not had_errors) or (not new_ids.is_empty)
+        local_pair = Some (store.db.partial_messages src, store.db.known_uids src)
     store.changed
     slot_lock.raw_lock
-    result_opt = Some pair
+    result_opt = local_pair
+    backed_info = local_backed
     done_flag = true
     slot_lock.unlock
   # Note: if t.queue runs asynchronously, callers drain or poll slot
@@ -3994,6 +4001,8 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
       break
     sync.sleep_ms 20
     waited += 20
+  if let Some(bi) = backed_info
+    return Some (data.partial_wanted bi.0 bi.1, mailstore.known_uids bi.0)
   result_opt
 
 def _deliver_account_texts t:Store acct:LiveAccount wanted:Array[Wanted] lane:Lane backed:bool -> ()
