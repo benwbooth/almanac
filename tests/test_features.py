@@ -3,10 +3,13 @@
 
 import json
 import os
+import select
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -342,6 +345,16 @@ def main() -> int:
                     "wait 100",
                     "paint",
                     "dump after_drag",
+                    # PaneGrip drag on sidebarPane right edge (default w=220, grip x=216..225)
+                    "press 220 300",
+                    "move 250 300",
+                    "wait 50",
+                    "move 280 300",
+                    "wait 50",
+                    "release 280 300",
+                    "wait 150",
+                    "paint",
+                    "dump after_pane_grip",
                     "quit",
                 ]
             )
@@ -466,6 +479,17 @@ def main() -> int:
             texts = {n["text"] for n in collect_texts(root)}
             assert "Mail" in texts and "Inbox" in texts, "UI corrupted after titlebar drag"
 
+        def test_pane_grip_drag() -> None:
+            before_nodes = find_nodes(load_dump("after_drag"), id_name="sidebarPane")
+            after_nodes = find_nodes(load_dump("after_pane_grip"), id_name="sidebarPane")
+            assert before_nodes and after_nodes, "sidebarPane node missing"
+            w_before = float(before_nodes[0]["w"])
+            w_after = float(after_nodes[0]["w"])
+            assert w_after >= w_before + 30.0, (
+                f"PaneGrip drag did not widen sidebarPane (MouseArea pointer grab): "
+                f"before={w_before:.1f}, after={w_after:.1f}"
+            )
+
         r.run_test("GUI probe session clean exit", test_gui_exit_ok)
         r.run_test("Hover / tooltip renders on AppMenu button", test_hover_tooltip)
         r.run_test("Thread selection & message body render", test_thread_selection_and_body_render)
@@ -476,6 +500,7 @@ def main() -> int:
         r.run_test("Contacts view (Ctrl+3)", test_contacts_view)
         r.run_test("AppMenu -> View -> Light/Dark Appearance", test_appmenu_view_appearance)
         r.run_test("Titlebar drag (ChromeTitleArea)", test_titlebar_drag)
+        r.run_test("PaneGrip drag resizes sidebarPane (MouseArea pointer grab)", test_pane_grip_drag)
 
         # ── 3. Regression Tests (Privacy Banner, Bridge Pump, Keyring/Accounts, RSS) ──
         def test_remote_privacy_banner_css() -> None:
@@ -555,9 +580,102 @@ def main() -> int:
             assert max_mb < 600.0, f"RSS exceeded 600 MB during idle: {max_mb:.1f} MB ({samples_kb})"
             assert delta_mb < 100.0, f"RSS grew by {delta_mb:.1f} MB during 6s idle: {samples_kb}"
 
+        def test_wayland_app_id() -> None:
+            xdg = os.environ.get("XDG_RUNTIME_DIR", "")
+            wl_disp = os.environ.get("WAYLAND_DISPLAY", "")
+            assert xdg and wl_disp, "WAYLAND_DISPLAY / XDG_RUNTIME_DIR required to verify Wayland app_id"
+            real_wl = Path(xdg) / wl_disp
+            assert real_wl.exists(), f"Real Wayland socket missing: {real_wl}"
+
+            sock_name = f"almanac-test-wl-{os.getpid()}"
+            sock_path = Path(xdg) / sock_name
+            sock_path.unlink(missing_ok=True)
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(sock_path))
+            srv.listen(4)
+            srv.settimeout(8.0)
+
+            captured = bytearray()
+            stop = threading.Event()
+            expected_payload = b"\x08\x00\x00\x00almanac\x00"
+
+            def _proxy() -> None:
+                try:
+                    cli, _ = srv.accept()
+                except Exception:
+                    return
+                up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    up.connect(str(real_wl))
+                    while not stop.is_set():
+                        readable, _, _ = select.select([cli, up], [], [], 0.1)
+                        for s in readable:
+                            data, anc, _, _ = s.recvmsg(65536, socket.CMSG_SPACE(256))
+                            if not data and not anc:
+                                return
+                            dst = up if s is cli else cli
+                            if s is cli:
+                                captured.extend(data)
+                            dst.sendmsg([data] if data else [b""], anc)
+                except Exception:
+                    pass
+                finally:
+                    cli.close()
+                    up.close()
+
+            t = threading.Thread(target=_proxy, daemon=True)
+            t.start()
+            proc = None
+            try:
+                wl_env = make_env(
+                    tmp_dir,
+                    {
+                        "WAYLAND_DISPLAY": sock_name,
+                        "DBUS_SESSION_BUS_ADDRESS": "",
+                        "BENUI_MULTI_INSTANCE": "1",
+                    },
+                )
+                proc = subprocess.Popen(
+                    [str(BIN), "--sample"],
+                    env=wl_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline:
+                    if expected_payload in captured:
+                        break
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+            finally:
+                stop.set()
+                t.join(timeout=2.0)
+                srv.close()
+                sock_path.unlink(missing_ok=True)
+
+            assert len(captured) > 0, "No Wayland wire traffic captured from Almanac"
+            idx = captured.find(expected_payload)
+            assert idx >= 8, "Wayland wire stream missing xdg_toplevel.set_app_id('almanac')"
+            _obj_id, size_op = struct.unpack_from("<II", captured, idx - 8)
+            opcode = size_op & 0xFFFF
+            msg_size = size_op >> 16
+            assert opcode == 3 and msg_size == 20, (
+                f"Expected xdg_toplevel.set_app_id (opcode=3, size=20), got opcode={opcode}, size={msg_size}"
+            )
+            assert b"mail-" not in captured.lower(), "Wayland app_id must not be title-slugified ('mail-...')"
+
         r.run_test("Remote-content privacy banner CSS (no 1-char wrap)", test_remote_privacy_banner_css)
         r.run_test("Bridge pump() & accounts/keyring/known_uids regression checks", test_bridge_pump_and_accounts_fixes)
         r.run_test("Memory RSS stays bounded over 6s idle", test_rss_bounded_idle)
+        r.run_test("Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)", test_wayland_app_id)
 
     total = len(r.passed) + len(r.failed)
     print(f"\nSUMMARY: {len(r.passed)}/{total} passed")
