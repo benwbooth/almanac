@@ -8,9 +8,11 @@ extern "C"
   def almanac_web_init -> i32
   def almanac_web_begin_frame -> ()
   def almanac_web_render html_ptr:i64 width:i64 bg_argb:i64 -> i64
+  def almanac_web_render_scaled html_ptr:i64 width:i64 scale:i64 bg_argb:i64 -> i64
   def almanac_web_state handle:i64 -> i64
   def almanac_web_width handle:i64 -> i64
   def almanac_web_height handle:i64 -> i64
+  def almanac_web_scale handle:i64 -> i64
   def almanac_web_pixels handle:i64 -> i64
   def almanac_web_image_slot handle:i64 -> i64
   def almanac_web_image_registered handle:i64 -> i64
@@ -38,12 +40,16 @@ pub def begin_frame -> ()
     almanac_web_begin_frame ()
 
 pub def render html:String width:i64 bg_argb:i64 -> i64
+  render_scaled html width 1 bg_argb
+
+pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   if html.is_empty or width <= 0
     return 0
+  sc = if scale > 0 then scale else 1
   mut h: i64 = 0
   unsafe
     p = ffi.cstr html
-    h = almanac_web_render p width bg_argb
+    h = almanac_web_render_scaled p width sc bg_argb
     ffi.free p
   h
 
@@ -64,6 +70,12 @@ pub def height handle:i64 -> i64
   unsafe
     h = almanac_web_height handle
   h
+
+pub def scale handle:i64 -> i64
+  mut s: i64 = 1
+  unsafe
+    s = almanac_web_scale handle
+  if s > 0 then s else 1
 
 pub def pixels handle:i64 -> i64
   mut p: i64 = 0

@@ -672,10 +672,199 @@ def main() -> int:
             )
             assert b"mail-" not in captured.lower(), "Wayland app_id must not be title-slugified ('mail-...')"
 
+        def test_backed_inbox_not_stuck_loading() -> None:
+            import sqlite3 as _sqlite3
+
+            store_src = (ROOT / "src" / "store.ben").read_text()
+            assert "static mut MAIL_READ_DONE: bool = true" in store_src, (
+                "MAIL_READ_DONE must default to true so SQLite-backed startup does not stick loading=true forever"
+            )
+            assert "elif (not MAIL_READ_DONE) and (not self.db.backed)" in store_src, (
+                "Store.initialize must not enter loading waiter when self.db.backed is true"
+            )
+            bridge_src = (ROOT / "src" / "bridge.ben").read_text()
+            assert 'ui_core.notify r.h "count"' in bridge_src, (
+                "RowCount setCount/insertAt/removeAt must notify 'count' so windowed ListView updates"
+            )
+
+            backed_tmp = tmp_dir / "backed_inbox"
+            data_dir = backed_tmp / "data" / "almanac"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            data_json = {
+                "accounts": [{"id": "acct1", "name": "Test", "email": "me@example.com", "kind": "imap"}],
+                "folders": [
+                    {"id": "acct1:INBOX", "account": "acct1", "name": "Inbox", "kind": "inbox", "path": "INBOX"},
+                ],
+                "messages": [],
+                "calendars": [],
+                "events": [],
+                "contacts": [],
+                "groups": [],
+                "sources": [],
+                "next_id": 100,
+                "theme": "light",
+                "live": [],
+                "folder_marks": {},
+                "rules": [],
+                "smart_mailboxes": [],
+                "vips": [],
+                "blocked": [],
+                "muted": [],
+                "signatures": [],
+                "smart_groups": [],
+                "outbox": [],
+                "fired_alerts": [],
+                "my_card": 0,
+                "onboarded": True,
+                "hearth_migrated": True,
+                "html_version": 3,
+                "is_sample": False,
+                "subscriptions": [],
+                "settings": {"conversations": True, "sort_by": "date", "sort_ascending": False},
+                "calendar_looks": {},
+            }
+            (data_dir / "data.json").write_text(json.dumps(data_json))
+
+            conn = _sqlite3.connect(str(data_dir / "mail.sqlite"))
+            conn.executescript(
+                """
+                CREATE TABLE messages(
+                    id INTEGER PRIMARY KEY, folder TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+                    uid INTEGER NOT NULL DEFAULT 0, date INTEGER NOT NULL DEFAULT 0,
+                    from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '',
+                    to_addr TEXT NOT NULL DEFAULT '', cc TEXT NOT NULL DEFAULT '',
+                    subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+                    html TEXT NOT NULL DEFAULT '', invite TEXT NOT NULL DEFAULT '',
+                    read INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0,
+                    attachments TEXT NOT NULL DEFAULT '[]', raw_ref TEXT NOT NULL DEFAULT '',
+                    remind_at INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '',
+                    partial INTEGER NOT NULL DEFAULT 0, in_reply_to TEXT NOT NULL DEFAULT '',
+                    refs TEXT NOT NULL DEFAULT '', reply_to TEXT NOT NULL DEFAULT '',
+                    preview TEXT NOT NULL DEFAULT '', flag_color INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE folder_counts(folder TEXT PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0,
+                    unread INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE msg_threads(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, tk TEXT NOT NULL,
+                    date INTEGER NOT NULL, read INTEGER NOT NULL);
+                CREATE INDEX msg_threads_by_conv ON msg_threads(folder, tk);
+                CREATE TABLE convs(folder TEXT NOT NULL, tkey TEXT NOT NULL, latest INTEGER NOT NULL,
+                    top_id INTEGER NOT NULL, n INTEGER NOT NULL, unread INTEGER NOT NULL,
+                    PRIMARY KEY(folder, tkey)) WITHOUT ROWID;
+                CREATE TABLE flag_colors(id INTEGER PRIMARY KEY, color INTEGER NOT NULL);
+                INSERT INTO meta VALUES ('convs', '2'), ('counts', '2'), ('list', '1');
+                INSERT INTO folder_counts VALUES ('acct1:INBOX', 3, 1, 0);
+                """
+            )
+            for idx, (mid, subj, sender) in enumerate(
+                [
+                    (11, "Alpha launch notes", "Alice Smith"),
+                    (12, "Beta schedule", "Bob Jones"),
+                    (13, "Gamma invoice", "Carol Lee"),
+                ]
+            ):
+                ts = 1798000000 + idx * 100
+                tk = f"msg-{mid}@example.com"
+                conn.execute(
+                    "INSERT INTO messages (id, folder, date, from_name, from_email, to_addr, subject, body, read, message_id, preview) "
+                    "VALUES (?, 'acct1:INBOX', ?, ?, 'sender@example.com', 'me@example.com', ?, 'Hello body', ?, ?, 'Hello body')",
+                    (mid, ts, sender, subj, 0 if idx == 2 else 1, f"<{tk}>"),
+                )
+                conn.execute("INSERT INTO msg_threads VALUES (?, 'acct1:INBOX', ?, ?, ?)", (mid, tk, ts, 0 if idx == 2 else 1))
+                conn.execute("INSERT INTO convs VALUES ('acct1:INBOX', ?, ?, ?, 1, ?)", (tk, ts, mid, 1 if idx == 2 else 0))
+            conn.commit()
+            conn.close()
+
+            probe_dir = backed_tmp / "probe_out"
+            probe_dir.mkdir(parents=True, exist_ok=True)
+            probe_script = backed_tmp / "probe.txt"
+            probe_script.write_text("wait 1200\npaint\ndump backed\n")
+            env = make_env(
+                backed_tmp,
+                {
+                    "ALMANAC_TEST_DATA": str(data_dir),
+                    "ALMANAC_CEF_DISABLE": "1",
+                    "UIPROBE_SCRIPT": str(probe_script),
+                    "UIPROBE_OUT": str(probe_dir),
+                },
+            )
+            cp = subprocess.run([str(BIN), "--real-data"], env=env, capture_output=True, text=True, timeout=25)
+            assert cp.returncode == 0, f"backed inbox run failed: exit={cp.returncode} stderr={cp.stderr[-400:]}"
+            dump_file = probe_dir / "backed.json"
+            assert dump_file.exists(), "missing backed.json dump"
+            dump = json.loads(dump_file.read_text())
+            texts = [n.get("text", "") for w in dump for n in find_nodes(w.get("root", {}), type_name="Text")]
+            assert not any("Loading mail" in t for t in texts), f"Inbox stuck on 'Loading mail...': {texts[:20]}"
+            assert any("3 conversations" in t for t in texts), f"Expected '3 conversations' in header, got: {[t for t in texts if 'conv' in t or 'msg' in t or 'Inbox' in t]}"
+            assert any("Gamma invoice" in t for t in texts), "Expected conversation row 'Gamma invoice' in middle pane"
+
+        def test_cef_hidpi_2x_and_plain_wheel_no_zoom() -> None:
+            web_cpp = (ROOT / "c" / "web_backend.cpp").read_text()
+            assert "si->device_scale_factor = (float)sc;" in web_cpp, (
+                "c/web_backend.cpp must set CEF device_scale_factor from display scale"
+            )
+            assert "almanac_web_render_scaled" in web_cpp, (
+                "c/web_backend.cpp must export almanac_web_render_scaled"
+            )
+            bridge_src = (ROOT / "src" / "bridge.ben").read_text()
+            assert "WebBackend.render_scaled html iw sc bg_argb" in bridge_src, (
+                "bridge.ben must pass canvas_scale to WebBackend.render_scaled"
+            )
+            assert "ui.ui_draw_image_ex cid uri ix (iy - (_round_i64 sy_off)) log_w log_h" in bridge_src, (
+                "bridge.ben must draw HiDPI CEF buffer using logical dimensions log_w x log_h"
+            )
+
+            hidpi_tmp = tmp_dir / "hidpi2x"
+            probe_dir = hidpi_tmp / "probe_out"
+            probe_dir.mkdir(parents=True, exist_ok=True)
+            probe_script = hidpi_tmp / "probe.txt"
+            probe_script.write_text(
+                "\n".join(
+                    [
+                        "wait 400",
+                        "paint",
+                        "wait 2500",
+                        "paint",
+                        "wait 500",
+                        "paint",
+                        "shot before_wheel",
+                        "wheel 850 400 120",
+                        "wheel 850 400 120",
+                        "wheel 850 400 120",
+                        "wheel 850 400 120",
+                        "wait 400",
+                        "paint",
+                        "shot after_wheel",
+                    ]
+                )
+            )
+            env = make_env(
+                hidpi_tmp,
+                {
+                    "BENUI_TEST_SCALE": "2",
+                    "UIPROBE_SCRIPT": str(probe_script),
+                    "UIPROBE_OUT": str(probe_dir),
+                },
+            )
+            cp = subprocess.run([str(BIN), "--sample"], env=env, capture_output=True, text=True, timeout=30)
+            assert cp.returncode == 0, f"2x HiDPI CEF run failed: exit={cp.returncode} stderr={cp.stderr[-400:]}"
+            before_png = probe_dir / "before_wheel.png"
+            after_png = probe_dir / "after_wheel.png"
+            assert before_png.exists() and after_png.exists(), "missing 2x HiDPI screenshots"
+            img_before = decode_png_rgba(before_png)
+            img_after = decode_png_rgba(after_png)
+            # Plain wheel without Ctrl must NOT trigger WheelHandler zoom (reader header stays identical)
+            hdr_diff = region_diff_ratio(img_before, img_after, 580, 60, 1240, 220, step=4)
+            assert hdr_diff < 0.05, (
+                f"Plain mouse wheel unexpectedly zoomed/changed reader header (diff={hdr_diff:.3f})"
+            )
+
         r.run_test("Remote-content privacy banner CSS (no 1-char wrap)", test_remote_privacy_banner_css)
         r.run_test("Bridge pump() & accounts/keyring/known_uids regression checks", test_bridge_pump_and_accounts_fixes)
         r.run_test("Memory RSS stays bounded over 6s idle", test_rss_bounded_idle)
         r.run_test("Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)", test_wayland_app_id)
+        r.run_test("SQLite-backed Inbox clears 'Loading mail...' and shows conversations", test_backed_inbox_not_stuck_loading)
+        r.run_test("CEF 2x HiDPI scaling & plain wheel does not trigger zoom", test_cef_hidpi_2x_and_plain_wheel_no_zoom)
 
     total = len(r.passed) + len(r.failed)
     print(f"\nSUMMARY: {len(r.passed)}/{total} passed")

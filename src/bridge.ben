@@ -105,8 +105,9 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   cef_dis = env.get "ALMANAC_CEF_DISABLE" ?? ""
   if cef_dis != "1"
     WebBackend.begin_frame ()
+    sc = math.max_i64 1 (ui_canvas.canvas_scale cid)
     bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
-    h_cef = WebBackend.render html iw bg_argb
+    h_cef = WebBackend.render_scaled html iw sc bg_argb
     if h_cef > 0
       mut st_cef = WebBackend.state h_cef
       if st_cef == 0 and not ((env.get "BENUI_SCREENSHOT" ?? "").is_empty)
@@ -115,6 +116,9 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
       if st_cef == 1
         cw = WebBackend.width h_cef
         ch = WebBackend.height h_cef
+        c_sc = math.max_i64 1 (WebBackend.scale h_cef)
+        log_w = math.max_i64 1 ((cw + c_sc - 1) / c_sc)
+        log_h = math.max_i64 1 ((ch + c_sc - 1) / c_sc)
         slot = WebBackend.image_slot h_cef
         if cw > 0 and ch > 0 and slot >= 0
           uri = "web://almanac-slot-${slot}"
@@ -127,7 +131,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
           if prev_h != h_cef
             G_WEB_LAST_HANDLE[item] = h_cef
             G_WEB_SCROLL_Y[item] = 0.0
-          max_s = if (ch as f64) > h then (ch as f64) - h else 0.0
+          max_s = if (log_h as f64) > h then (log_h as f64) - h else 0.0
           G_WEB_MAX_SCROLL[item] = max_s
           mut sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
           if sy_off < 0.0
@@ -137,7 +141,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
           G_WEB_SCROLL_Y[item] = sy_off
           ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
           ui_canvas.canvas_clip_push cid ix iy iw ih
-          ui.ui_draw_image_ex cid uri ix (iy - (_round_i64 sy_off)) cw ch 0 0 255 0 0
+          ui.ui_draw_image_ex cid uri ix (iy - (_round_i64 sy_off)) log_w log_h 0 0 255 0 0
           ui_canvas.canvas_clip_pop cid
           return ()
   ui_scene.paint_web_engine_fallback item cid sx sy w h 1.0
@@ -1725,9 +1729,12 @@ def rc_setCount r:ui_js.HostReq -> ui_js.Val
   ensure_rc r.h
   n = (ui_js.to_i64 (ui_js.arg r.args 0)) as i32
   mut rc = G_ROWCOUNTS[r.h]
+  old_n = rc.count
   rc.set_count n
   G_ROWCOUNTS[r.h] = rc
   ui_core.write_raw r.h "count" (ui_js.num (rc.count as f64))
+  if rc.count != old_n
+    ui_core.notify r.h "count"
   ui_js.Val.Undef
 
 def rc_insertAt r:ui_js.HostReq -> ui_js.Val
@@ -1735,9 +1742,12 @@ def rc_insertAt r:ui_js.HostReq -> ui_js.Val
   at = (ui_js.to_i64 (ui_js.arg r.args 0)) as i32
   n = (ui_js.to_i64 (ui_js.arg r.args 1)) as i32
   mut rc = G_ROWCOUNTS[r.h]
+  old_n = rc.count
   rc.insert_at at n
   G_ROWCOUNTS[r.h] = rc
   ui_core.write_raw r.h "count" (ui_js.num (rc.count as f64))
+  if rc.count != old_n
+    ui_core.notify r.h "count"
   ui_js.Val.Undef
 
 def rc_removeAt r:ui_js.HostReq -> ui_js.Val
@@ -1745,9 +1755,12 @@ def rc_removeAt r:ui_js.HostReq -> ui_js.Val
   at = (ui_js.to_i64 (ui_js.arg r.args 0)) as i32
   n = (ui_js.to_i64 (ui_js.arg r.args 1)) as i32
   mut rc = G_ROWCOUNTS[r.h]
+  old_n = rc.count
   rc.remove_at at n
   G_ROWCOUNTS[r.h] = rc
   ui_core.write_raw r.h "count" (ui_js.num (rc.count as f64))
+  if rc.count != old_n
+    ui_core.notify r.h "count"
   ui_js.Val.Undef
 
 ## ── CraftText singleton ────────────────────────────────────────────────────

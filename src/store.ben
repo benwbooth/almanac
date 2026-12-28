@@ -58,7 +58,7 @@ static mut UI_Q: Array[fn (Store) -> ()] = []
 
 ## Async flags & request generations (lifted to static mut so they persist across calls).
 static mut MAIL_READ_LOCK: Mutex[i64] = Mutex.new 0
-static mut MAIL_READ_DONE: bool = false
+static mut MAIL_READ_DONE: bool = true
 static mut MAIL_READ_VAL: Option[MailRead] = None
 
 static mut SAVE_SOON: AtomicBool = AtomicBool.new false
@@ -204,6 +204,10 @@ impl StoreRust
           legacy = pair.1
           if legacy.is_empty and (d.html_version >= (trunc_u32 3)) and mailstore.db_path.exists
             d.backed = true
+            MAIL_READ_LOCK.raw_lock
+            MAIL_READ_DONE = true
+            MAIL_READ_VAL = None
+            MAIL_READ_LOCK.unlock
             lib.startup_mark "mail in the database: nothing to read first"
           else
             ver = d.html_version
@@ -724,7 +728,7 @@ impl Store
         self.flush_in_background
       self.changed
       lib.startup_mark "mail shown"
-    elif not MAIL_READ_DONE
+    elif (not MAIL_READ_DONE) and (not self.db.backed)
       # Spawn waiter if Db.load_without_mail started background reader
       t = self.qt_thread
       self.set_loading true
