@@ -799,12 +799,12 @@ def main() -> int:
             assert any("Gamma invoice" in t for t in texts), "Expected conversation row 'Gamma invoice' in middle pane"
 
         def test_cef_hidpi_2x_and_plain_wheel_no_zoom() -> None:
-            web_cpp = (ROOT / "c" / "web_backend.cpp").read_text()
-            assert "si->device_scale_factor = (float)sc;" in web_cpp, (
-                "c/web_backend.cpp must set CEF device_scale_factor from display scale"
+            web_ben = (ROOT / "src" / "WebBackend.ben").read_text()
+            assert "_set_browser_zoom" in web_ben, (
+                "src/WebBackend.ben must configure HiDPI zoom for 2x CEF rendering"
             )
-            assert "almanac_web_render_scaled" in web_cpp, (
-                "c/web_backend.cpp must export almanac_web_render_scaled"
+            assert "pub def render_scaled" in web_ben, (
+                "src/WebBackend.ben must export render_scaled"
             )
             bridge_src = (ROOT / "src" / "bridge.ben").read_text()
             assert "WebBackend.render_scaled html iw sc bg_argb" in bridge_src, (

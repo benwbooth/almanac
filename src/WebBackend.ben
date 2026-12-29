@@ -1,54 +1,2510 @@
-## Native embedded Chromium (CEF) message renderer bridge.
-## The Chromium library is loaded lazily by c/web_backend.cpp from the benOS
-## store; no browser process starts until a message body needs rendering.
+## Native embedded Chromium (CEF) message renderer — 100% pure BenLang (LLVM 21).
+## Dynamically loads `libcef.so` from the benOS store via `dlopen(..., RTLD_NOW | RTLD_GLOBAL)`
+## on a background pthread so startup never blocks the UI thread, and implements the full CEF
+## C API (handlers, custom `almanacmsg://` scheme, 1x/2x HiDPI rendering, link & word extraction,
+## text selection/copy, signal preservation, per-PID cache dirs + stale PID pruning, and clean exit).
 import ffi
+import math
 
-extern "C"
-  def almanac_web_process_check -> i32
-  def almanac_web_init -> i32
-  def almanac_web_init_async -> ()
-  def almanac_web_begin_frame -> ()
-  def almanac_web_render html_ptr:i64 width:i64 bg_argb:i64 -> i64
-  def almanac_web_render_scaled html_ptr:i64 width:i64 scale:i64 bg_argb:i64 -> i64
-  def almanac_web_state handle:i64 -> i64
-  def almanac_web_width handle:i64 -> i64
-  def almanac_web_height handle:i64 -> i64
-  def almanac_web_scale handle:i64 -> i64
-  def almanac_web_pixels handle:i64 -> i64
-  def almanac_web_image_slot handle:i64 -> i64
-  def almanac_web_image_registered handle:i64 -> i64
-  def almanac_web_image_mark_registered handle:i64 -> ()
-  def almanac_web_link_at handle:i64 x:i64 y:i64 -> i64
-  def almanac_web_select_text handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 -> i64
-  def almanac_web_select_rects handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 out_buf:i64 max_rects:i64 -> i64
-  def almanac_web_word_at handle:i64 x:i64 y:i64 out_rect:i64 -> i64
-  def almanac_web_all_text handle:i64 -> i64
-  def almanac_web_all_rects handle:i64 out_buf:i64 max_rects:i64 -> i64
-  def almanac_web_revision -> i64
-  def almanac_web_pump -> i64
-  def almanac_web_pending_current -> i64
-  def almanac_web_wait_current timeout_ms:i64 -> ()
-  def almanac_web_exit code:i32 -> ()
+## ── Constants (verified against CEF API 15800 & Linux x86_64 ABI) ────────────
+const WB_GLOBAL_SLOT: i64 = 50
+const CEF_API_VERSION: i64 = 15800
+const RTLD_NOW_GLOBAL: i64 = 258
+const CEF_SCHEME_STANDARD_SECURE: i64 = 9
+const CEF_RUNTIME_STYLE_ALLOY: i64 = 2
+const LOGSEVERITY_DISABLE: i64 = 99
+const PET_VIEW: i64 = 0
+const ERR_ABORTED: i64 = -3
+const CLOCK_MONOTONIC: i64 = 1
+const SIGINT_NUM: i64 = 2
+const SIGTERM_NUM: i64 = 15
+const ESRCH_NUM: i64 = 3
+const S_IFMT_MASK: i64 = 61440
+const S_IFREG_VAL: i64 = 32768
+const S_IFDIR_VAL: i64 = 16384
+const DIRENT_DNAME_OFF: i64 = 19
+const STAT_SIZE: i64 = 144
+const STAT_MODE_OFF: i64 = 24
+const SIGACTION_SIZE: i64 = 152
 
-pub def process_check -> i32
-  mut r: i32 = -1
+const MAX_ACTIVE_BROWSERS: i64 = 2
+const MAX_CACHE_BYTES: i64 = 25165824
+const MAX_CACHE_ENTRIES: i64 = 16
+const WEB_IMAGE_SLOTS: i64 = 8
+
+## CEF struct sizes
+const SZ_MAIN_ARGS: i64 = 16
+const SZ_SETTINGS: i64 = 496
+const SZ_WINDOW_INFO: i64 = 88
+const SZ_BROWSER_SETTINGS: i64 = 264
+const SZ_SCREEN_INFO: i64 = 56
+const SZ_APP: i64 = 80
+const SZ_BPH: i64 = 96
+const SZ_CLIENT: i64 = 200
+const SZ_RENDER_H: i64 = 176
+const SZ_DISPLAY_H: i64 = 144
+const SZ_LIFE_H: i64 = 88
+const SZ_LOAD_H: i64 = 72
+const SZ_RESOURCE_H: i64 = 96
+const SZ_SCHEME_FACTORY: i64 = 48
+
+## Entry states
+const ST_QUEUED: i64 = 0
+const ST_LOADING: i64 = 1
+const ST_READY: i64 = 2
+const ST_FAILED: i64 = 3
+
+## Entry flag bits (field 29)
+const FL_BROWSER_ALIVE: i64 = 1
+const FL_BROWSER_CLOSED: i64 = 2
+const FL_CLOSING: i64 = 4
+const FL_STARTED: i64 = 8
+const FL_IMG_REG: i64 = 16
+
+## Global state table slots (each slot k is at byte offset k * 8)
+const S_DLOPEN: i64 = 0
+const S_DLSYM: i64 = 1
+const S_DLCLOSE: i64 = 2
+const S_MUTEX_INIT: i64 = 3
+const S_MUTEX_LOCK: i64 = 4
+const S_MUTEX_UNLOCK: i64 = 5
+const S_PTHREAD_CREATE: i64 = 6
+const S_PTHREAD_DETACH: i64 = 7
+const S_CLOCK_GETTIME: i64 = 8
+const S_USLEEP: i64 = 9
+const S_SIGACTION: i64 = 10
+const S_GETPID: i64 = 11
+const S_KILL: i64 = 12
+const S_ERRNO_LOC: i64 = 13
+const S_STAT: i64 = 14
+const S_LSTAT: i64 = 15
+const S_MKDIR: i64 = 16
+const S_RMDIR: i64 = 17
+const S_UNLINK: i64 = 18
+const S_OPENDIR: i64 = 19
+const S_READDIR: i64 = 20
+const S_CLOSEDIR: i64 = 21
+const S_FOPEN: i64 = 22
+const S_FREAD: i64 = 23
+const S_FCLOSE: i64 = 24
+const S_FFLUSH: i64 = 25
+const S__EXIT: i64 = 26
+const S_GETENV: i64 = 27
+const S_REALLOC: i64 = 28
+
+const S_CEF_HANDLE: i64 = 30
+const S_CEF_API_HASH: i64 = 31
+const S_CEF_EXEC_PROC: i64 = 32
+const S_CEF_INIT: i64 = 33
+const S_CEF_CREATE_BROWSER: i64 = 34
+const S_CEF_REG_SCHEME: i64 = 35
+const S_CEF_STR_FREE: i64 = 36
+const S_CEF_GET_BROWSER: i64 = 37
+const S_APP: i64 = 38
+const S_BPH: i64 = 39
+
+const S_MU: i64 = 40
+const S_INIT_MU: i64 = 41
+const S_RC_MU: i64 = 42
+const S_SAVED_TERM: i64 = 43
+const S_SAVED_INT: i64 = 44
+const S_MAIN_ARGS: i64 = 45
+const S_ARGS_LOADED: i64 = 46
+const S_FACTORY: i64 = 47
+const S_RUN_CACHE_DIR: i64 = 48
+const S_TRACE_FLAG: i64 = 49
+
+const S_CEF_READY: i64 = 50
+const S_CEF_FAILED: i64 = 51
+const S_CEF_INIT_STARTED: i64 = 52
+const S_CEF_INIT_DONE: i64 = 53
+const S_SHUTTING_DOWN: i64 = 54
+const S_REVISION: i64 = 55
+const S_HAVE_SAVED_SIGS: i64 = 56
+
+const S_ENTRIES_PTR: i64 = 60
+const S_ENTRIES_LEN: i64 = 61
+const S_ENTRIES_CAP: i64 = 62
+const S_QUEUE_PTR: i64 = 63
+const S_QUEUE_LEN: i64 = 64
+const S_QUEUE_CAP: i64 = 65
+const S_NEXT_ID: i64 = 66
+const S_ACTIVE_BROWSERS: i64 = 67
+const S_CACHE_BYTES: i64 = 68
+const S_FRAME: i64 = 69
+const S_NEXT_IMAGE_SLOT: i64 = 70
+const S_SLOT_OWNER_PTR: i64 = 71
+
+## Entry field indices (byte offset = idx * 8, total 33 fields = 264 bytes)
+const E_ID: i64 = 0
+const E_KEY: i64 = 1
+const E_BASE_KEY: i64 = 2
+const E_WIDTH: i64 = 3
+const E_SCALE: i64 = 4
+const E_ACTUAL_SCALE: i64 = 5
+const E_BG_ARGB: i64 = 6
+const E_HTML_RB: i64 = 7
+const E_FRAME: i64 = 8
+const E_STATE: i64 = 9
+const E_TARGET_H: i64 = 10
+const E_HAS_METRICS: i64 = 11
+const E_RESIZE_SENT: i64 = 12
+const E_METRIC_LINKS: i64 = 13
+const E_METRIC_WORDS: i64 = 14
+const E_PAINT_BGRA: i64 = 15
+const E_PAINT_CAP: i64 = 16
+const E_PAINT_LEN: i64 = 17
+const E_PAINT_W: i64 = 18
+const E_PAINT_H: i64 = 19
+const E_TARGET_PAINTS: i64 = 20
+const E_FIRST_PAINT_MS: i64 = 21
+const E_SNAP_W: i64 = 22
+const E_SNAP_H: i64 = 23
+const E_SNAP_BGRA: i64 = 24
+const E_SNAP_LEN: i64 = 25
+const E_LINKS: i64 = 26
+const E_WORDS: i64 = 27
+const E_BROWSER_ID: i64 = 28
+const E_FLAGS: i64 = 29
+const E_STARTED_MS: i64 = 30
+const E_IMAGE_SLOT: i64 = 31
+const E_CLIENT: i64 = 32
+const ENTRY_BYTES: i64 = 264
+
+## ── Low-level State Table & Synchronization Helpers ──────────────────────────
+
+def _sget st:i64 slot:i64 -> i64
   unsafe
-    r = almanac_web_process_check ()
-  r
+    ffi.read_i64 st (slot * 8)
 
-pub def init -> bool
+def _sset st:i64 slot:i64 v:i64 -> ()
+  unsafe
+    ffi.write_i64 st (slot * 8) v
+
+def _eget e:i64 fld:i64 -> i64
+  unsafe
+    ffi.read_i64 e (fld * 8)
+
+def _eset e:i64 fld:i64 v:i64 -> ()
+  unsafe
+    ffi.write_i64 e (fld * 8) v
+
+def _eflag_get e:i64 bit:i64 -> bool
+  ((_eget e E_FLAGS) & bit) != 0
+
+def _eflag_set e:i64 bit:i64 on:bool -> ()
+  cur = _eget e E_FLAGS
+  if on
+    _eset e E_FLAGS (cur | bit)
+  else
+    _eset e E_FLAGS (cur & (-1 ^ bit))
+
+def _state -> i64
+  mut st: i64 = 0
+  unsafe
+    st = ffi.global_get WB_GLOBAL_SLOT
+    if st != 0
+      return st
+    st = ffi.alloc 1024
+    ffi.memset st 0 1024
+    mut h = ffi.dlopen ""
+    if h == 0
+      h = ffi.dlopen "libc.so.6"
+    _sset st S_DLOPEN (ffi.dlsym h "dlopen")
+    _sset st S_DLSYM (ffi.dlsym h "dlsym")
+    _sset st S_DLCLOSE (ffi.dlsym h "dlclose")
+    _sset st S_MUTEX_INIT (ffi.dlsym h "pthread_mutex_init")
+    _sset st S_MUTEX_LOCK (ffi.dlsym h "pthread_mutex_lock")
+    _sset st S_MUTEX_UNLOCK (ffi.dlsym h "pthread_mutex_unlock")
+    _sset st S_PTHREAD_CREATE (ffi.dlsym h "pthread_create")
+    _sset st S_PTHREAD_DETACH (ffi.dlsym h "pthread_detach")
+    _sset st S_CLOCK_GETTIME (ffi.dlsym h "clock_gettime")
+    _sset st S_USLEEP (ffi.dlsym h "usleep")
+    _sset st S_SIGACTION (ffi.dlsym h "sigaction")
+    _sset st S_GETPID (ffi.dlsym h "getpid")
+    _sset st S_KILL (ffi.dlsym h "kill")
+    _sset st S_ERRNO_LOC (ffi.dlsym h "__errno_location")
+    _sset st S_STAT (ffi.dlsym h "stat")
+    _sset st S_LSTAT (ffi.dlsym h "lstat")
+    _sset st S_MKDIR (ffi.dlsym h "mkdir")
+    _sset st S_RMDIR (ffi.dlsym h "rmdir")
+    _sset st S_UNLINK (ffi.dlsym h "unlink")
+    _sset st S_OPENDIR (ffi.dlsym h "opendir")
+    _sset st S_READDIR (ffi.dlsym h "readdir")
+    _sset st S_CLOSEDIR (ffi.dlsym h "closedir")
+    _sset st S_FOPEN (ffi.dlsym h "fopen")
+    _sset st S_FREAD (ffi.dlsym h "fread")
+    _sset st S_FCLOSE (ffi.dlsym h "fclose")
+    _sset st S_FFLUSH (ffi.dlsym h "fflush")
+    _sset st S__EXIT (ffi.dlsym h "_exit")
+    _sset st S_GETENV (ffi.dlsym h "getenv")
+    _sset st S_REALLOC (ffi.dlsym h "realloc")
+
+    fn_mi = _sget st S_MUTEX_INIT
+    mu = ffi.alloc 64
+    ffi.memset mu 0 64
+    _ = ffi.call2_i32 fn_mi mu 0
+    _sset st S_MU mu
+
+    imu = ffi.alloc 64
+    ffi.memset imu 0 64
+    _ = ffi.call2_i32 fn_mi imu 0
+    _sset st S_INIT_MU imu
+
+    rcmu = ffi.alloc 64
+    ffi.memset rcmu 0 64
+    _ = ffi.call2_i32 fn_mi rcmu 0
+    _sset st S_RC_MU rcmu
+
+    sterm = ffi.alloc SIGACTION_SIZE
+    ffi.memset sterm 0 SIGACTION_SIZE
+    _sset st S_SAVED_TERM sterm
+
+    sint = ffi.alloc SIGACTION_SIZE
+    ffi.memset sint 0 SIGACTION_SIZE
+    _sset st S_SAVED_INT sint
+
+    margs = ffi.alloc SZ_MAIN_ARGS
+    ffi.memset margs 0 SZ_MAIN_ARGS
+    _sset st S_MAIN_ARGS margs
+
+    owners = ffi.alloc (WEB_IMAGE_SLOTS * 8)
+    ffi.memset owners 0 (WEB_IMAGE_SLOTS * 8)
+    _sset st S_SLOT_OWNER_PTR owners
+
+    _sset st S_NEXT_ID 1
+    _sset st S_TRACE_FLAG -1
+    ffi.global_set WB_GLOBAL_SLOT st
+  st
+
+def _lock_mu st:i64 -> ()
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_MUTEX_LOCK) (_sget st S_MU)
+
+def _unlock_mu st:i64 -> ()
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_MUTEX_UNLOCK) (_sget st S_MU)
+
+def _lock_init st:i64 -> ()
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_MUTEX_LOCK) (_sget st S_INIT_MU)
+
+def _unlock_init st:i64 -> ()
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_MUTEX_UNLOCK) (_sget st S_INIT_MU)
+
+def _lock_rc st:i64 -> ()
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_MUTEX_LOCK) (_sget st S_RC_MU)
+
+def _unlock_rc st:i64 -> ()
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_MUTEX_UNLOCK) (_sget st S_RC_MU)
+
+def _flag_load st:i64 slot:i64 -> i64
+  _lock_rc st
+  v = _sget st slot
+  _unlock_rc st
+  v
+
+def _flag_store st:i64 slot:i64 v:i64 -> ()
+  _lock_rc st
+  _sset st slot v
+  _unlock_rc st
+
+def _flag_exchange st:i64 slot:i64 v:i64 -> i64
+  _lock_rc st
+  old = _sget st slot
+  _sset st slot v
+  _unlock_rc st
+  old
+
+def _rev_inc st:i64 -> ()
+  _lock_rc st
+  _sset st S_REVISION ((_sget st S_REVISION) + 1)
+  _unlock_rc st
+
+def _now_ms st:i64 -> i64
+  mut ms: i64 = 0
+  unsafe
+    ts = ffi.alloc 16
+    if ts != 0
+      _ = ffi.call2_i32 (_sget st S_CLOCK_GETTIME) CLOCK_MONOTONIC ts
+      sec = ffi.read_i64 ts 0
+      nsec = ffi.read_i64 ts 8
+      ms = sec * 1000 + (nsec / 1000000)
+      ffi.free ts
+  ms
+
+def _getenv_str st:i64 name:String -> String
+  mut out = ""
+  unsafe
+    cs = ffi.cstr name
+    p = ffi.call1 (_sget st S_GETENV) cs
+    ffi.free cs
+    if p != 0
+      out = ffi.read_cstr p
+  out
+
+def _trace_on st:i64 -> bool
+  f = _sget st S_TRACE_FLAG
+  if f >= 0
+    return f != 0
+  v = _getenv_str st "ALMANAC_CEF_TRACE"
+  res = if v.is_empty then 0 else 1
+  _sset st S_TRACE_FLAG res
+  res != 0
+
+def _get_errno st:i64 -> i64
+  mut err: i64 = 0
+  unsafe
+    p = ffi.call0 (_sget st S_ERRNO_LOC)
+    if p != 0
+      err = ffi.read_i32 p 0
+  err
+
+## ── UTF-8 <-> UTF-16 & String Helpers ────────────────────────────────────────
+
+## Allocates a single block holding `cef_string_t` (24 B) + UTF-16 code units.
+## Free the returned pointer with `ffi.free`.
+def _cef_str_new s:String -> i64
+  n = s.length
+  mut blk: i64 = 0
+  unsafe
+    blk = ffi.alloc (24 + (n + 1) * 2)
+    if blk == 0
+      return 0
+    buf = blk + 24
+    mut i: i64 = 0
+    mut out_len: i64 = 0
+    while i < n
+      c = str_byte_at s i
+      mut cp: i64 = 0
+      mut step: i64 = 1
+      if c < 128
+        cp = c
+        step = 1
+      elif (c & 224) == 192
+        cp = c & 31
+        step = 2
+      elif (c & 240) == 224
+        cp = c & 15
+        step = 3
+      else
+        cp = c & 7
+        step = 4
+      mut k: i64 = 1
+      while k < step and i + k < n
+        cp = (cp << 6) | ((str_byte_at s (i + k)) & 63)
+        k += 1
+      if cp >= 65536
+        cp2 = cp - 65536
+        hi = 55296 + ((cp2 >> 10) & 1023)
+        lo = 56320 + (cp2 & 1023)
+        ffi.write_u16 buf (out_len * 2) hi
+        out_len += 1
+        ffi.write_u16 buf (out_len * 2) lo
+        out_len += 1
+      else
+        ffi.write_u16 buf (out_len * 2) cp
+        out_len += 1
+      i += step
+    ffi.write_u16 buf (out_len * 2) 0
+    ffi.write_i64 blk 0 buf
+    ffi.write_i64 blk 8 out_len
+    ffi.write_i64 blk 16 0
+  blk
+
+def _cef_str_to_u8 cs:i64 -> String
+  if cs == 0
+    return ""
+  mut out = ""
+  unsafe
+    sptr = ffi.read_i64 cs 0
+    slen = ffi.read_i64 cs 8
+    if sptr == 0 or slen <= 0
+      return ""
+    buf = ffi.alloc (slen * 4 + 1)
+    if buf == 0
+      return ""
+    mut i: i64 = 0
+    mut o: i64 = 0
+    while i < slen
+      mut cp = ffi.read_u16 sptr (i * 2)
+      if cp >= 55296 and cp <= 56319 and i + 1 < slen
+        lo = ffi.read_u16 sptr ((i + 1) * 2)
+        if lo >= 56320 and lo <= 57343
+          cp = 65536 + ((cp - 55296) << 10) + (lo - 56320)
+          i += 1
+      if cp < 128
+        ffi.write_u8 buf o cp
+        o += 1
+      elif cp < 2048
+        ffi.write_u8 buf o (192 | ((cp >> 6) & 31))
+        ffi.write_u8 buf (o + 1) (128 | (cp & 63))
+        o += 2
+      elif cp < 65536
+        ffi.write_u8 buf o (224 | ((cp >> 12) & 15))
+        ffi.write_u8 buf (o + 1) (128 | ((cp >> 6) & 63))
+        ffi.write_u8 buf (o + 2) (128 | (cp & 63))
+        o += 3
+      else
+        ffi.write_u8 buf o (240 | ((cp >> 18) & 7))
+        ffi.write_u8 buf (o + 1) (128 | ((cp >> 12) & 63))
+        ffi.write_u8 buf (o + 2) (128 | ((cp >> 6) & 63))
+        ffi.write_u8 buf (o + 3) (128 | (cp & 63))
+        o += 4
+      i += 1
+    out = ffi.read_bytes buf o
+    ffi.free buf
+  out
+
+def _hex_nib b:i64 -> i64
+  if b >= 48 and b <= 57
+    return b - 48
+  if b >= 97 and b <= 102
+    return b - 97 + 10
+  if b >= 65 and b <= 70
+    return b - 65 + 10
+  -1
+
+def _percent_decode s:String -> String
+  n = s.length
+  if n == 0
+    return ""
+  mut out = ""
+  unsafe
+    buf = ffi.alloc (n + 1)
+    if buf == 0
+      return s
+    mut i: i64 = 0
+    mut o: i64 = 0
+    while i < n
+      b = str_byte_at s i
+      if b == 37 and i + 2 < n
+        hi = _hex_nib (str_byte_at s (i + 1))
+        lo = _hex_nib (str_byte_at s (i + 2))
+        if hi >= 0 and lo >= 0
+          ffi.write_u8 buf o ((hi << 4) | lo)
+          o += 1
+          i += 3
+          continue
+      ffi.write_u8 buf o b
+      o += 1
+      i += 1
+    out = ffi.read_bytes buf o
+    ffi.free buf
+  out
+
+def _parse_i64_prefix s:String -> i64
+  n = s.length
+  mut i: i64 = 0
+  while i < n and (str_byte_at s i) == 32
+    i += 1
+  mut neg = false
+  if i < n and (str_byte_at s i) == 45
+    neg = true
+    i += 1
+  elif i < n and (str_byte_at s i) == 43
+    i += 1
+  mut acc: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    if b < 48 or b > 57
+      break
+    acc = acc * 10 + (b - 48)
+    i += 1
+  if neg then -acc else acc
+
+def _find_byte s:String ch:i64 start:i64 -> i64
+  n = s.length
+  mut i = start
+  while i < n
+    if (str_byte_at s i) == ch
+      return i
+    i += 1
+  -1
+
+## ── RefBuf (Raw Thread-Safe Shared Byte Buffer) ──────────────────────────────
+## Layout (24 B): 0:refs, 8:data_ptr, 16:data_len
+
+def _refbuf_new s:String -> i64
+  n = s.length
+  mut rb: i64 = 0
+  unsafe
+    rb = ffi.alloc 24
+    if rb == 0
+      return 0
+    dp = ffi.cstr s
+    ffi.write_i64 rb 0 1
+    ffi.write_i64 rb 8 dp
+    ffi.write_i64 rb 16 n
+  rb
+
+def _refbuf_add_ref st:i64 rb:i64 -> ()
+  if rb == 0
+    return ()
+  _lock_rc st
+  unsafe
+    r = ffi.read_i64 rb 0
+    ffi.write_i64 rb 0 (r + 1)
+  _unlock_rc st
+
+def _refbuf_release st:i64 rb:i64 -> ()
+  if rb == 0
+    return ()
+  _lock_rc st
+  mut nr: i64 = 0
+  unsafe
+    nr = (ffi.read_i64 rb 0) - 1
+    ffi.write_i64 rb 0 nr
+  _unlock_rc st
+  if nr <= 0
+    unsafe
+      dp = ffi.read_i64 rb 8
+      if dp != 0
+        ffi.free dp
+      ffi.free rb
+
+## ── RectTextVec (Raw LinkRect / WordRect Vector, 40 B per item) ──────────────
+## Header (24 B): 0:items_ptr, 8:len, 16:cap
+## Item   (40 B): 0:x, 8:y, 16:w, 24:h, 32:cstr_ptr
+
+def _rtvec_new -> i64
+  mut v: i64 = 0
+  unsafe
+    v = ffi.alloc 24
+    if v != 0
+      ffi.write_i64 v 0 0
+      ffi.write_i64 v 8 0
+      ffi.write_i64 v 16 0
+  v
+
+def _rtvec_free v:i64 -> ()
+  if v == 0
+    return ()
+  unsafe
+    items = ffi.read_i64 v 0
+    len = ffi.read_i64 v 8
+    mut i: i64 = 0
+    while i < len
+      sp = ffi.read_i64 items (i * 40 + 32)
+      if sp != 0
+        ffi.free sp
+      i += 1
+    if items != 0
+      ffi.free items
+    ffi.free v
+
+def _rtvec_len v:i64 -> i64
+  if v == 0
+    return 0
+  unsafe
+    ffi.read_i64 v 8
+
+def _rtvec_push st:i64 v:i64 x:i64 y:i64 w:i64 h:i64 txt:String -> ()
+  if v == 0
+    return ()
+  unsafe
+    mut items = ffi.read_i64 v 0
+    len = ffi.read_i64 v 8
+    mut cap = ffi.read_i64 v 16
+    if len >= cap
+      ncap = if cap <= 0 then 16 else cap * 2
+      items = ffi.call2 (_sget st S_REALLOC) items (ncap * 40)
+      if items == 0
+        return ()
+      ffi.write_i64 v 0 items
+      ffi.write_i64 v 16 ncap
+    off = len * 40
+    ffi.write_i64 items off x
+    ffi.write_i64 items (off + 8) y
+    ffi.write_i64 items (off + 16) w
+    ffi.write_i64 items (off + 24) h
+    ffi.write_i64 items (off + 32) (ffi.cstr txt)
+    ffi.write_i64 v 8 (len + 1)
+
+## ── 64-bit FNV-1a + Murmur3 Finalizer Hash ───────────────────────────────────
+
+def _lshr33 h:i64 -> i64
+  (h >> 33) & 2147483647
+
+def _hash_mix64 h_in:i64 -> i64
+  mut h = h_in ^ (_lshr33 h_in)
+  h = h * (-49064778989728563)
+  h = h ^ (_lshr33 h)
+  h = h * (-4265267296055464877)
+  h ^ (_lshr33 h)
+
+def _hash_render_base html:String bg:i64 -> i64
+  mut h: i64 = 1469598103934665603
+  mut k: i64 = 0
+  while k < 8
+    b = (bg >> (k * 8)) & 255
+    h = (h ^ b) * 1099511628211
+    k += 1
+  n = html.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at html i
+    h = (h ^ b) * 1099511628211
+    i += 1
+  _hash_mix64 h
+
+def _hash_render_key base:i64 width:i64 scale:i64 -> i64
+  w_u = width & 4294967295
+  s_u = scale & 4294967295
+  h = base ^ (w_u * (-7046029254386353131)) ^ (s_u * 5871781006564002453)
+  _hash_mix64 h
+
+## ── Filesystem & Process Helpers (libc FFI) ──────────────────────────────────
+
+def _file_exists st:i64 p:String -> bool
+  if p.is_empty
+    return false
   mut ok = false
   unsafe
-    ok = (almanac_web_init ()) != 0
+    cs = ffi.cstr p
+    sb = ffi.alloc STAT_SIZE
+    if sb != 0
+      rc = ffi.call2_i32 (_sget st S_STAT) cs sb
+      if rc == 0
+        mode = ffi.read_u32 sb STAT_MODE_OFF
+        ok = (mode & S_IFMT_MASK) == S_IFREG_VAL
+      ffi.free sb
+    ffi.free cs
   ok
 
-pub def init_async -> ()
+def _is_dir_lstat st:i64 p:String -> bool
+  mut ok = false
   unsafe
-    almanac_web_init_async ()
+    cs = ffi.cstr p
+    sb = ffi.alloc STAT_SIZE
+    if sb != 0
+      rc = ffi.call2_i32 (_sget st S_LSTAT) cs sb
+      if rc == 0
+        mode = ffi.read_u32 sb STAT_MODE_OFF
+        ok = (mode & S_IFMT_MASK) == S_IFDIR_VAL
+      ffi.free sb
+    ffi.free cs
+  ok
+
+def _mkdir_p st:i64 p:String -> ()
+  n = p.length
+  mut i: i64 = 1
+  while i < n
+    if (str_byte_at p i) == 47
+      sub = p[0:i]
+      unsafe
+        cs = ffi.cstr sub
+        _ = ffi.call2_i32 (_sget st S_MKDIR) cs 448
+        ffi.free cs
+    i += 1
+  if n > 0
+    unsafe
+      cs = ffi.cstr p
+      _ = ffi.call2_i32 (_sget st S_MKDIR) cs 448
+      ffi.free cs
+
+def _rm_recursive st:i64 dir_path:String -> ()
+  if dir_path.is_empty
+    return ()
+  mut d: i64 = 0
+  unsafe
+    cs = ffi.cstr dir_path
+    d = ffi.call1 (_sget st S_OPENDIR) cs
+    if d == 0
+      _ = ffi.call1_i32 (_sget st S_UNLINK) cs
+      ffi.free cs
+      return ()
+    ffi.free cs
+  while true
+    mut de: i64 = 0
+    unsafe
+      de = ffi.call1 (_sget st S_READDIR) d
+    if de == 0
+      break
+    mut nm = ""
+    unsafe
+      nm = ffi.read_cstr (de + DIRENT_DNAME_OFF)
+    if nm == "." or nm == ".."
+      continue
+    full = "$dir_path/$nm"
+    if _is_dir_lstat st full
+      _rm_recursive st full
+    else
+      unsafe
+        fcs = ffi.cstr full
+        _ = ffi.call1_i32 (_sget st S_UNLINK) fcs
+        ffi.free fcs
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_CLOSEDIR) d
+    dcs = ffi.cstr dir_path
+    _ = ffi.call1_i32 (_sget st S_RMDIR) dcs
+    ffi.free dcs
+
+def _prune_stale_run_dirs st:i64 base_dir:String -> ()
+  mut d: i64 = 0
+  unsafe
+    cs = ffi.cstr base_dir
+    d = ffi.call1 (_sget st S_OPENDIR) cs
+    ffi.free cs
+  if d == 0
+    return ()
+  mut my_pid: i64 = 0
+  unsafe
+    my_pid = ffi.call0_i32 (_sget st S_GETPID)
+  while true
+    mut de: i64 = 0
+    unsafe
+      de = ffi.call1 (_sget st S_READDIR) d
+    if de == 0
+      break
+    mut nm = ""
+    unsafe
+      nm = ffi.read_cstr (de + DIRENT_DNAME_OFF)
+    if not (nm.starts_with "run-")
+      continue
+    pid = _parse_i64_prefix nm[4:]
+    if pid <= 0 or pid == my_pid
+      continue
+    mut kr: i64 = 0
+    unsafe
+      kr = ffi.call2_i32 (_sget st S_KILL) pid 0
+    if kr != 0 and (_get_errno st) == ESRCH_NUM
+      _rm_recursive st "$base_dir/$nm"
+  unsafe
+    _ = ffi.call1_i32 (_sget st S_CLOSEDIR) d
+
+def _cleanup_run_cache_dir st:i64 -> ()
+  p = _sget st S_RUN_CACHE_DIR
+  if p == 0
+    return ()
+  mut path_s = ""
+  unsafe
+    path_s = ffi.read_cstr p
+  if not path_s.is_empty
+    _rm_recursive st path_s
+
+## ── Command-line args from /proc/self/cmdline ────────────────────────────────
+
+def _load_args st:i64 -> ()
+  if (_sget st S_ARGS_LOADED) != 0
+    return ()
+  _sset st S_ARGS_LOADED 1
+  mut args: Array[String] = []
+  unsafe
+    p_path = ffi.cstr "/proc/self/cmdline"
+    p_mode = ffi.cstr "rb"
+    f = ffi.call2 (_sget st S_FOPEN) p_path p_mode
+    ffi.free p_path
+    ffi.free p_mode
+    if f != 0
+      buf = ffi.alloc 4096
+      if buf != 0
+        mut raw_cap: i64 = 4096
+        mut raw_len: i64 = 0
+        mut raw = ffi.alloc raw_cap
+        while raw != 0
+          n = ffi.call4 (_sget st S_FREAD) buf 1 4096 f
+          if n <= 0
+            break
+          if raw_len + n > raw_cap
+            raw_cap = (raw_len + n) * 2
+            raw = ffi.call2 (_sget st S_REALLOC) raw raw_cap
+            if raw == 0
+              break
+          ffi.memcpy (raw + raw_len) buf n
+          raw_len += n
+        if raw != 0 and raw_len > 0
+          mut i: i64 = 0
+          while i < raw_len
+            mut j = i
+            while j < raw_len and (ffi.read_u8 raw j) != 0
+              j += 1
+            if j > i
+              args.push (ffi.read_bytes (raw + i) (j - i))
+            i = j + 1
+        if raw != 0
+          ffi.free raw
+        ffi.free buf
+      _ = ffi.call1_i32 (_sget st S_FCLOSE) f
+  if args.is_empty
+    args.push "almanac"
+  argc = args.length
+  unsafe
+    argv = ffi.alloc ((argc + 1) * 8)
+    mut i: i64 = 0
+    while i < argc
+      ffi.write_i64 argv (i * 8) (ffi.cstr args[i])
+      i += 1
+    ffi.write_i64 argv (argc * 8) 0
+    ma = _sget st S_MAIN_ARGS
+    ffi.write_i32 ma 0 argc
+    ffi.write_i64 ma 8 argv
+
+def _is_cef_subprocess st:i64 -> bool
+  _load_args st
+  unsafe
+    ma = _sget st S_MAIN_ARGS
+    argc = ffi.read_i32 ma 0
+    argv = ffi.read_i64 ma 8
+    mut i: i64 = 1
+    while i < argc
+      ap = ffi.read_i64 argv (i * 8)
+      if ap != 0
+        s = ffi.read_cstr ap
+        if s.starts_with "--type="
+          return true
+      i += 1
+  false
+
+## ── Finding & Loading libcef.so ──────────────────────────────────────────────
+
+def _find_cef_lib st:i64 -> String
+  env_lib = _getenv_str st "ALMANAC_CEF_LIB"
+  if not env_lib.is_empty and (_file_exists st env_lib)
+    return env_lib
+  env_dir = _getenv_str st "BEN_CEF_DIR"
+  if not env_dir.is_empty
+    for sub in ["/lib/libcef.so", "/libcef.so", "/Release/libcef.so"]
+      cand = "$env_dir$sub"
+      if _file_exists st cand
+        return cand
+  mut best = ""
+  mut d: i64 = 0
+  unsafe
+    cs = ffi.cstr "/ben/store"
+    d = ffi.call1 (_sget st S_OPENDIR) cs
+    ffi.free cs
+  if d != 0
+    while true
+      mut de: i64 = 0
+      unsafe
+        de = ffi.call1 (_sget st S_READDIR) d
+      if de == 0
+        break
+      mut nm = ""
+      unsafe
+        nm = ffi.read_cstr (de + DIRENT_DNAME_OFF)
+      if nm == "." or nm == ".."
+        continue
+      if not (nm.starts_with "cef-runtime-")
+        continue
+      cand = "/ben/store/$nm/lib/libcef.so"
+      if (_file_exists st cand) and cand > best
+        best = cand
+    unsafe
+      _ = ffi.call1_i32 (_sget st S_CLOSEDIR) d
+  best
+
+def _load_cef st:i64 -> bool
+  if (_sget st S_CEF_HANDLE) != 0
+    return true
+  dis = _getenv_str st "ALMANAC_CEF_DISABLE"
+  if not dis.is_empty and (str_byte_at dis 0) != 48
+    return false
+  lib = _find_cef_lib st
+  if lib.is_empty
+    return false
+  mut h: i64 = 0
+  unsafe
+    cs = ffi.cstr lib
+    h = ffi.call2 (_sget st S_DLOPEN) cs RTLD_NOW_GLOBAL
+    ffi.free cs
+  if h == 0
+    return false
+  unsafe
+    fn_ds = _sget st S_DLSYM
+    s0 = ffi.cstr "cef_api_hash"
+    f_hash = ffi.call2 fn_ds h s0
+    ffi.free s0
+    s1 = ffi.cstr "cef_execute_process"
+    f_exec = ffi.call2 fn_ds h s1
+    ffi.free s1
+    s2 = ffi.cstr "cef_initialize"
+    f_init = ffi.call2 fn_ds h s2
+    ffi.free s2
+    s3 = ffi.cstr "cef_browser_host_create_browser"
+    f_cb = ffi.call2 fn_ds h s3
+    ffi.free s3
+    s4 = ffi.cstr "cef_register_scheme_handler_factory"
+    f_rs = ffi.call2 fn_ds h s4
+    ffi.free s4
+    s5 = ffi.cstr "cef_string_userfree_utf16_free"
+    f_sf = ffi.call2 fn_ds h s5
+    ffi.free s5
+    s6 = ffi.cstr "cef_browser_host_get_browser_by_identifier"
+    f_gb = ffi.call2 fn_ds h s6
+    ffi.free s6
+    if f_hash == 0 or f_exec == 0 or f_init == 0 or f_cb == 0 or f_rs == 0 or f_sf == 0 or f_gb == 0
+      _ = ffi.call1_i32 (_sget st S_DLCLOSE) h
+      return false
+    _sset st S_CEF_HANDLE h
+    _sset st S_CEF_API_HASH f_hash
+    _sset st S_CEF_EXEC_PROC f_exec
+    _sset st S_CEF_INIT f_init
+    _sset st S_CEF_CREATE_BROWSER f_cb
+    _sset st S_CEF_REG_SCHEME f_rs
+    _sset st S_CEF_STR_FREE f_sf
+    _sset st S_CEF_GET_BROWSER f_gb
+    _ = ffi.call2 f_hash CEF_API_VERSION 0
+  true
+
+## ── Unified Refcounted CEF Base Callbacks ────────────────────────────────────
+## Every CEF handler struct puts:
+##   offset 0:          base.size (= sz, always a multiple of 8)
+##   offset sz + 0:     refs (i64)
+##   offset sz + 8:     kind (0=plain, 1=BrowserClient, 2=ResourceHandler)
+##   offset sz + 16..:  extra fields
+
+def _cef_base_add_ref obj:i64 -> ()
+  if obj == 0
+    return ()
+  unsafe
+    fn_ar = ffi.read_i64 obj 8
+    if fn_ar != 0
+      _ = ffi.call1 fn_ar obj
+
+def _cef_base_release obj:i64 -> ()
+  if obj == 0
+    return ()
+  unsafe
+    fn_rl = ffi.read_i64 obj 16
+    if fn_rl != 0
+      _ = ffi.call1_i32 fn_rl obj
+
+def _rc_add b:i64 -> ()
+  if b == 0
+    return ()
+  st = _state ()
+  _lock_rc st
+  unsafe
+    sz = ffi.read_i64 b 0
+    r = ffi.read_i64 b sz
+    ffi.write_i64 b sz (r + 1)
+  _unlock_rc st
+
+def _rc_release b:i64 -> i32
+  if b == 0
+    return 0
+  st = _state ()
+  mut nr: i64 = 0
+  mut sz: i64 = 0
+  mut kind: i64 = 0
+  _lock_rc st
+  unsafe
+    sz = ffi.read_i64 b 0
+    nr = (ffi.read_i64 b sz) - 1
+    ffi.write_i64 b sz nr
+    if nr <= 0
+      kind = ffi.read_i64 b (sz + 8)
+  _unlock_rc st
+  if nr <= 0
+    if kind == 1
+      ## BrowserClient: release render, display, life, load sub-handlers
+      unsafe
+        r_p = ffi.read_i64 b (sz + 24)
+        d_p = ffi.read_i64 b (sz + 32)
+        lf_p = ffi.read_i64 b (sz + 40)
+        ld_p = ffi.read_i64 b (sz + 48)
+        _cef_base_release r_p
+        _cef_base_release d_p
+        _cef_base_release lf_p
+        _cef_base_release ld_p
+    elif kind == 2
+      ## ResourceHandler: release RefBuf data
+      unsafe
+        rb = ffi.read_i64 b (sz + 16)
+        _refbuf_release st rb
+    unsafe
+      ffi.free b
+    return 1
+  0
+
+def _rc_one b:i64 -> i32
+  if b == 0
+    return 0
+  st = _state ()
+  _lock_rc st
+  mut r: i64 = 0
+  unsafe
+    sz = ffi.read_i64 b 0
+    r = ffi.read_i64 b sz
+  _unlock_rc st
+  if r == 1 then 1 else 0
+
+def _rc_at_least_one b:i64 -> i32
+  if b == 0
+    return 0
+  st = _state ()
+  _lock_rc st
+  mut r: i64 = 0
+  unsafe
+    sz = ffi.read_i64 b 0
+    r = ffi.read_i64 b sz
+  _unlock_rc st
+  if r >= 1 then 1 else 0
+
+def _init_base obj:i64 sz:i64 init_refs:i64 kind:i64 -> ()
+  unsafe
+    ffi.write_i64 obj 0 sz
+    ffi.write_i64 obj 8 (ffi.fn_ptr _rc_add)
+    ffi.write_i64 obj 16 (ffi.fn_ptr _rc_release)
+    ffi.write_i64 obj 24 (ffi.fn_ptr _rc_one)
+    ffi.write_i64 obj 32 (ffi.fn_ptr _rc_at_least_one)
+    ffi.write_i64 obj sz init_refs
+    ffi.write_i64 obj (sz + 8) kind
+
+## ── Signal Preservation (BenUI SIGTERM/SIGINT) ───────────────────────────────
+
+def _restore_app_signals st:i64 -> ()
+  if (_flag_load st S_HAVE_SAVED_SIGS) == 0
+    return ()
+  unsafe
+    fn_sa = _sget st S_SIGACTION
+    _ = ffi.call3_i32 fn_sa SIGTERM_NUM (_sget st S_SAVED_TERM) 0
+    _ = ffi.call3_i32 fn_sa SIGINT_NUM (_sget st S_SAVED_INT) 0
+
+## ── App + BrowserProcessHandler Callbacks ────────────────────────────────────
+
+def _app_before_cmd _a:i64 process_type:i64 cmd:i64 -> ()
+  if cmd == 0
+    return ()
+  if process_type != 0
+    pt = _cef_str_to_u8 process_type
+    if not pt.is_empty
+      return ()
+  mut fn_app: i64 = 0
+  unsafe
+    fn_app = ffi.read_i64 cmd 152
+  if fn_app == 0
+    return ()
+  for sw in ["disable-gpu", "disable-gpu-compositing", "disable-dev-shm-usage", "disable-background-networking", "disable-component-update", "disable-default-apps", "disable-extensions", "disable-sync", "no-first-run"]
+    cs = _cef_str_new sw
+    if cs != 0
+      unsafe
+        _ = ffi.call2 fn_app cmd cs
+        ffi.free cs
+
+def _app_reg_schemes _a:i64 registrar:i64 -> ()
+  if registrar == 0
+    return ()
+  cs = _cef_str_new "almanacmsg"
+  if cs != 0
+    unsafe
+      fn_add = ffi.read_i64 registrar 16
+      if fn_add != 0
+        _ = ffi.call3_i32 fn_add registrar cs CEF_SCHEME_STANDARD_SECURE
+      ffi.free cs
+
+def _app_get_bph a:i64 -> i64
+  if a == 0
+    return 0
+  mut bph: i64 = 0
+  unsafe
+    bph = ffi.read_i64 a (SZ_APP + 16)
+  if bph == 0
+    return 0
+  _cef_base_add_ref bph
+  bph
+
+def _bph_ctx_init _bph:i64 -> ()
+  st = _state ()
+  _restore_app_signals st
+
+def _ensure_app st:i64 -> ()
+  if (_sget st S_APP) != 0
+    return ()
+  unsafe
+    ## AppCtx: 80 + 24 = 104 bytes (80:refs, 88:kind, 96:bph)
+    app = ffi.alloc (SZ_APP + 24)
+    ffi.memset app 0 (SZ_APP + 24)
+    _init_base app SZ_APP 1000000 0
+    ffi.write_i64 app 40 (ffi.fn_ptr _app_before_cmd)
+    ffi.write_i64 app 48 (ffi.fn_ptr _app_reg_schemes)
+    ffi.write_i64 app 64 (ffi.fn_ptr _app_get_bph)
+
+    ## BphCtx: 96 + 24 = 120 bytes (96:refs, 104:kind, 112:app)
+    bph = ffi.alloc (SZ_BPH + 24)
+    ffi.memset bph 0 (SZ_BPH + 24)
+    _init_base bph SZ_BPH 1 0
+    ffi.write_i64 bph 48 (ffi.fn_ptr _bph_ctx_init)
+    ffi.write_i64 bph (SZ_BPH + 16) app
+    ffi.write_i64 app (SZ_APP + 16) bph
+
+    _sset st S_APP app
+    _sset st S_BPH bph
+
+## ── Entry Table & Queue Management (All require g_mu held) ───────────────────
+
+def _entry_new -> i64
+  mut e: i64 = 0
+  unsafe
+    e = ffi.alloc ENTRY_BYTES
+    if e != 0
+      ffi.memset e 0 ENTRY_BYTES
+      _eset e E_WIDTH 600
+      _eset e E_SCALE 1
+      _eset e E_ACTUAL_SCALE 1
+      _eset e E_BG_ARGB 4294967295
+      _eset e E_STATE ST_QUEUED
+      _eset e E_IMAGE_SLOT -1
+  e
+
+def _entry_free st:i64 e:i64 -> ()
+  if e == 0
+    return ()
+  _refbuf_release st (_eget e E_HTML_RB)
+  _rtvec_free (_eget e E_METRIC_LINKS)
+  _rtvec_free (_eget e E_METRIC_WORDS)
+  _rtvec_free (_eget e E_LINKS)
+  _rtvec_free (_eget e E_WORDS)
+  unsafe
+    pb = _eget e E_PAINT_BGRA
+    if pb != 0
+      ffi.free pb
+    sb = _eget e E_SNAP_BGRA
+    if sb != 0
+      ffi.free sb
+    cl = _eget e E_CLIENT
+    if cl != 0
+      _cef_base_release cl
+    ffi.free e
+
+def _find_entry_locked st:i64 id:i64 -> i64
+  ptr = _sget st S_ENTRIES_PTR
+  len = _sget st S_ENTRIES_LEN
+  if ptr == 0 or len <= 0
+    return 0
+  mut i: i64 = 0
+  while i < len
+    mut e: i64 = 0
+    unsafe
+      e = ffi.read_i64 ptr (i * 8)
+    if e != 0 and (_eget e E_ID) == id
+      return e
+    i += 1
+  0
+
+def _find_entry_by_key_locked st:i64 key:i64 -> i64
+  ptr = _sget st S_ENTRIES_PTR
+  len = _sget st S_ENTRIES_LEN
+  if ptr == 0 or len <= 0
+    return 0
+  mut i: i64 = 0
+  while i < len
+    mut e: i64 = 0
+    unsafe
+      e = ffi.read_i64 ptr (i * 8)
+    if e != 0 and (_eget e E_KEY) == key
+      return e
+    i += 1
+  0
+
+def _entries_push_locked st:i64 e:i64 -> ()
+  mut ptr = _sget st S_ENTRIES_PTR
+  len = _sget st S_ENTRIES_LEN
+  cap = _sget st S_ENTRIES_CAP
+  unsafe
+    if len >= cap
+      ncap = if cap <= 0 then 32 else cap * 2
+      ptr = ffi.call2 (_sget st S_REALLOC) ptr (ncap * 8)
+      if ptr == 0
+        return ()
+      _sset st S_ENTRIES_PTR ptr
+      _sset st S_ENTRIES_CAP ncap
+    ffi.write_i64 ptr (len * 8) e
+    _sset st S_ENTRIES_LEN (len + 1)
+
+def _entries_remove_idx_locked st:i64 idx:i64 -> i64
+  ptr = _sget st S_ENTRIES_PTR
+  len = _sget st S_ENTRIES_LEN
+  if ptr == 0 or idx < 0 or idx >= len
+    return 0
+  mut e: i64 = 0
+  unsafe
+    e = ffi.read_i64 ptr (idx * 8)
+    last = len - 1
+    if idx < last
+      ffi.write_i64 ptr (idx * 8) (ffi.read_i64 ptr (last * 8))
+    _sset st S_ENTRIES_LEN last
+  e
+
+def _queue_push_locked st:i64 id:i64 -> ()
+  mut ptr = _sget st S_QUEUE_PTR
+  len = _sget st S_QUEUE_LEN
+  cap = _sget st S_QUEUE_CAP
+  unsafe
+    if len >= cap
+      ncap = if cap <= 0 then 32 else cap * 2
+      ptr = ffi.call2 (_sget st S_REALLOC) ptr (ncap * 8)
+      if ptr == 0
+        return ()
+      _sset st S_QUEUE_PTR ptr
+      _sset st S_QUEUE_CAP ncap
+    ffi.write_i64 ptr (len * 8) id
+    _sset st S_QUEUE_LEN (len + 1)
+
+def _queue_pop_locked st:i64 -> i64
+  ptr = _sget st S_QUEUE_PTR
+  len = _sget st S_QUEUE_LEN
+  if ptr == 0 or len <= 0
+    return 0
+  mut id: i64 = 0
+  unsafe
+    id = ffi.read_i64 ptr 0
+    mut i: i64 = 1
+    while i < len
+      ffi.write_i64 ptr ((i - 1) * 8) (ffi.read_i64 ptr (i * 8))
+      i += 1
+    _sset st S_QUEUE_LEN (len - 1)
+  id
+
+def _evict_locked st:i64 -> ()
+  if (_sget st S_ENTRIES_LEN) <= MAX_CACHE_ENTRIES and (_sget st S_CACHE_BYTES) <= MAX_CACHE_BYTES
+    return ()
+  cur_frame = _sget st S_FRAME
+  owners = _sget st S_SLOT_OWNER_PTR
+  while (_sget st S_ENTRIES_LEN) > MAX_CACHE_ENTRIES or (_sget st S_CACHE_BYTES) > MAX_CACHE_BYTES
+    ptr = _sget st S_ENTRIES_PTR
+    len = _sget st S_ENTRIES_LEN
+    mut best_idx: i64 = -1
+    mut best_id: i64 = 9223372036854775807
+    mut i: i64 = 0
+    while i < len
+      mut e: i64 = 0
+      unsafe
+        e = ffi.read_i64 ptr (i * 8)
+      if e != 0
+        es = _eget e E_STATE
+        if (_eget e E_FRAME) < cur_frame and (es == ST_READY or es == ST_FAILED) and (not (_eflag_get e FL_BROWSER_ALIVE)) and (_eget e E_BROWSER_ID) == 0
+          eid = _eget e E_ID
+          if eid < best_id
+            best_id = eid
+            best_idx = i
+      i += 1
+    if best_idx < 0
+      break
+    e = _entries_remove_idx_locked st best_idx
+    if e != 0
+      slen = _eget e E_SNAP_LEN
+      cb = _sget st S_CACHE_BYTES
+      _sset st S_CACHE_BYTES (if cb > slen then cb - slen else 0)
+      slot = _eget e E_IMAGE_SLOT
+      if slot >= 0 and slot < WEB_IMAGE_SLOTS and owners != 0
+        unsafe
+          if (ffi.read_i64 owners (slot * 8)) == (_eget e E_ID)
+            ffi.write_i64 owners (slot * 8) 0
+      _entry_free st e
+
+## ── Measure Script & Metric Parsing ──────────────────────────────────────────
+
+def _measure_script -> String
+  mut s = "(function(){try{"
+  s += "if(document.documentElement)document.documentElement.style.overflow='hidden';"
+  s += "var ifs=document.querySelectorAll('iframe');"
+  s += "for(var fi=0;fi<ifs.length;fi++){try{"
+  s += "var f=ifs[fi],d=f.contentDocument;"
+  s += "if(d&&d.documentElement)d.documentElement.style.overflow='hidden';"
+  s += "if(d&&d.body){var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
+  s += "if(fh>1)f.style.height=fh+'px';}"
+  s += "}catch(e){}}"
+  s += "var b=document.body;var h=0;"
+  s += "if(b){var r=b.getBoundingClientRect();h=Math.ceil(r.height);if(b.scrollHeight>h)h=b.scrollHeight;}"
+  s += "if(h<1)h=1;"
+  s += "var out=[];"
+  s += "function addLinks(doc,ox,oy){if(!doc)return;var as=doc.querySelectorAll('a[href]');"
+  s += "for(var i=0;i<as.length&&out.length<256;i++){"
+  s += "var a=as[i],q=a.getBoundingClientRect();"
+  s += "if(q.width>1&&q.height>1){"
+  s += "var href=a.getAttribute('href')||'';"
+  s += "out.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(href));"
+  s += "}}}"
+  s += "addLinks(document,0,window.scrollY);"
+  s += "for(var fi2=0;fi2<ifs.length&&out.length<256;fi2++){try{"
+  s += "var f2=ifs[fi2],fr=f2.getBoundingClientRect();"
+  s += "addLinks(f2.contentDocument,fr.left,fr.top+window.scrollY);"
+  s += "}catch(e){}}"
+  s += "var wbuf=[];var wtot=0;"
+  s += "function flushW(){if(wbuf.length){console.log('ALMTXT|'+wbuf.join('|'));wbuf=[];}}"
+  s += "function addWords(doc,ox,oy){if(!doc||!doc.body)return;"
+  s += "var tw=doc.createTreeWalker(doc.body,4,{acceptNode:function(n){"
+  s += "var p=n.parentNode&&n.parentNode.nodeName;if(/^(SCRIPT|STYLE|NOSCRIPT|HEAD|TITLE)$/.test(p))return 2;"
+  s += "if(!n.nodeValue||!/\\S/.test(n.nodeValue))return 2;return 1;}});"
+  s += "var rng=doc.createRange();var node;"
+  s += "while((node=tw.nextNode())&&wtot<6000){"
+  s += "var s=node.nodeValue;var re=/\\S+/g;var m;"
+  s += "while((m=re.exec(s))!==null&&wtot<6000){"
+  s += "try{rng.setStart(node,m.index);rng.setEnd(node,m.index+m[0].length);"
+  s += "var q=rng.getBoundingClientRect();"
+  s += "if(q.width>0.5&&q.height>0.5){"
+  s += "wbuf.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(m[0]));"
+  s += "wtot++;if(wbuf.length>=250)flushW();}}catch(e){}}}}"
+  s += "addWords(document,0,window.scrollY);"
+  s += "for(var fi3=0;fi3<ifs.length&&wtot<6000;fi3++){try{"
+  s += "var f3=ifs[fi3],fr3=f3.getBoundingClientRect();"
+  s += "addWords(f3.contentDocument,fr3.left,fr3.top+window.scrollY);"
+  s += "}catch(e){}}"
+  s += "flushW();"
+  s += "document.title='ALM|'+h+'|'+out.join('|');"
+  s += "}catch(e){document.title='ALMERR|'+e;}})();"
+  s
+
+def _parse_words_msg st:i64 e:i64 msg:String -> ()
+  if not (msg.starts_with "ALMTXT|")
+    return ()
+  mut vec = _eget e E_METRIC_WORDS
+  if vec == 0
+    vec = _rtvec_new ()
+    _eset e E_METRIC_WORDS vec
+  mut pos: i64 = 7
+  n = msg.length
+  while pos < n and (_rtvec_len vec) < 6000
+    mut nxt = _find_byte msg 124 pos
+    if nxt < 0
+      nxt = n
+    item = msg[pos:nxt]
+    pos = nxt + 1
+    if item.is_empty
+      continue
+    c1 = _find_byte item 44 0
+    if c1 < 0
+      continue
+    c2 = _find_byte item 44 (c1 + 1)
+    if c2 < 0
+      continue
+    c3 = _find_byte item 44 (c2 + 1)
+    if c3 < 0
+      continue
+    c4 = _find_byte item 44 (c3 + 1)
+    if c4 < 0
+      continue
+    wx = _parse_i64_prefix item[0:c1]
+    wy = _parse_i64_prefix item[(c1 + 1):c2]
+    ww = _parse_i64_prefix item[(c2 + 1):c3]
+    wh = _parse_i64_prefix item[(c3 + 1):c4]
+    wtxt = _percent_decode item[(c4 + 1):]
+    if not wtxt.is_empty
+      _rtvec_push st vec wx wy ww wh wtxt
+
+def _parse_metric_title st:i64 e:i64 t:String -> ()
+  if t.starts_with "ALMERR|"
+    _eset e E_STATE ST_FAILED
+    _refbuf_release st (_eget e E_HTML_RB)
+    _eset e E_HTML_RB 0
+    _rev_inc st
+    return ()
+  if not (t.starts_with "ALM|")
+    return ()
+  p = _find_byte t 124 4
+  if p < 0
+    return ()
+  mut h = _parse_i64_prefix t[4:p]
+  sc_raw = _eget e E_SCALE
+  sc = if sc_raw > 0 then sc_raw else 1
+  max_h = 6000 / sc
+  if h < 1
+    h = 1
+  if h > max_h
+    h = max_h
+  links = _rtvec_new ()
+  mut pos = p + 1
+  n = t.length
+  while pos < n and (_rtvec_len links) < 256
+    mut nxt = _find_byte t 124 pos
+    if nxt < 0
+      nxt = n
+    item = t[pos:nxt]
+    pos = nxt + 1
+    if item.is_empty
+      continue
+    c1 = _find_byte item 44 0
+    if c1 < 0
+      continue
+    c2 = _find_byte item 44 (c1 + 1)
+    if c2 < 0
+      continue
+    c3 = _find_byte item 44 (c2 + 1)
+    if c3 < 0
+      continue
+    c4 = _find_byte item 44 (c3 + 1)
+    if c4 < 0
+      continue
+    lx = _parse_i64_prefix item[0:c1]
+    ly = _parse_i64_prefix item[(c1 + 1):c2]
+    lw = _parse_i64_prefix item[(c2 + 1):c3]
+    lh = _parse_i64_prefix item[(c3 + 1):c4]
+    href = _percent_decode item[(c4 + 1):]
+    if not href.is_empty
+      _rtvec_push st links lx ly lw lh href
+  if _trace_on st
+    eprint "CEF_TRACE title id=${_eget e E_ID} h=$h max_h=$max_h sc=$sc links=${_rtvec_len links}"
+  _rtvec_free (_eget e E_METRIC_LINKS)
+  _eset e E_TARGET_H h
+  _eset e E_METRIC_LINKS links
+  _eset e E_HAS_METRICS 1
+
+## ── Per-Browser CEF Handler Callbacks ────────────────────────────────────────
+## Sub-handler owner client pointer is stored at (base_size + 16).
+## BrowserClient entry_id is stored at (SZ_CLIENT + 16).
+
+def _sub_entry_id sub_h:i64 base_sz:i64 -> i64
+  if sub_h == 0
+    return 0
+  unsafe
+    cl = ffi.read_i64 sub_h (base_sz + 16)
+    if cl == 0
+      return 0
+    ffi.read_i64 cl (SZ_CLIENT + 16)
+
+def _rh_get_view_rect self_p:i64 _b:i64 r:i64 -> ()
+  if r == 0
+    return ()
+  st = _state ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0
+    unsafe
+      ffi.write_i32 r 0 0
+      ffi.write_i32 r 4 0
+      ffi.write_i32 r 8 1
+      ffi.write_i32 r 12 1
+    return ()
+  mut w: i64 = 600
+  mut h: i64 = 240
+  mut sc: i64 = 1
+  eid = _sub_entry_id self_p SZ_RENDER_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0
+    w = _eget e E_WIDTH
+    th = _eget e E_TARGET_H
+    h = if th > 0 then th else 240
+    esc = _eget e E_SCALE
+    sc = if esc > 1 then esc else 1
+  _unlock_mu st
+  rw = (if w > 0 then w else 1) * sc
+  rh = (if h > 0 then h else 1) * sc
+  unsafe
+    ffi.write_i32 r 0 0
+    ffi.write_i32 r 4 0
+    ffi.write_i32 r 8 rw
+    ffi.write_i32 r 12 rh
+
+def _rh_get_screen_info self_p:i64 _b:i64 si:i64 -> i32
+  if si == 0
+    return 0
+  st = _state ()
+  mut w: i64 = 600
+  mut h: i64 = 240
+  mut sc: i64 = 1
+  eid = _sub_entry_id self_p SZ_RENDER_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0
+    w = _eget e E_WIDTH
+    th = _eget e E_TARGET_H
+    h = if th > 0 then th else 240
+    esc = _eget e E_SCALE
+    sc = if esc > 1 then esc else 1
+  _unlock_mu st
+  rw = (if w > 0 then w else 1) * sc
+  rh = (if h > 0 then h else 1) * sc
+  unsafe
+    ffi.write_i64 si 0 SZ_SCREEN_INFO
+    ffi.write_f32 si 8 1.0
+    ffi.write_i32 si 12 32
+    ffi.write_i32 si 16 8
+    ffi.write_i32 si 20 0
+    ffi.write_i32 si 24 0
+    ffi.write_i32 si 28 0
+    ffi.write_i32 si 32 rw
+    ffi.write_i32 si 36 rh
+    ffi.write_i32 si 40 0
+    ffi.write_i32 si 44 0
+    ffi.write_i32 si 48 rw
+    ffi.write_i32 si 52 rh
+  1
+
+def _rh_get_screen_point _self_p:i64 _b:i64 vx:i32 vy:i32 sx:i64 sy:i64 -> i32
+  unsafe
+    if sx != 0
+      ffi.write_i32 sx 0 (vx as i64)
+    if sy != 0
+      ffi.write_i32 sy 0 (vy as i64)
+  1
+
+def _rh_on_paint self_p:i64 _b:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buffer:i64 width_i32:i32 height_i32:i32 -> ()
+  st = _state ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0
+    return ()
+  w = width_i32 as i64
+  h = height_i32 as i64
+  if (ptype as i64) != PET_VIEW or buffer == 0 or w <= 0 or h <= 0
+    return ()
+  eid = _sub_entry_id self_p SZ_RENDER_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e == 0 or (_eget e E_STATE) != ST_LOADING
+    _unlock_mu st
+    return ()
+  esc = _eget e E_SCALE
+  sc = if esc > 0 then esc else 1
+  ew = _eget e E_WIDTH
+  th = _eget e E_TARGET_H
+  exp_w = ew * sc
+  exp_h = th * sc
+  match_hi = (w == exp_w) and (h == exp_h)
+  match_1x = (w == ew) and (h == th)
+  if _trace_on st
+    eprint "CEF_TRACE paint id=$eid w=$w h=$h e->w=$ew target_h=$th sc=$sc exp=${exp_w}x$exp_h has_m=${_eget e E_HAS_METRICS}"
+  dh = if h >= exp_h then h - exp_h else exp_h - h
+  match_hi_approx = (th > 0) and ((_eget e E_RESIZE_SENT) != 0) and (w == exp_w) and (dh <= 4)
+  if th > 0 and (not match_hi) and (not match_1x) and (not match_hi_approx)
+    _unlock_mu st
+    return ()
+  bytes = w * h * 4
+  mut pb = _eget e E_PAINT_BGRA
+  mut pcap = _eget e E_PAINT_CAP
+  if bytes > pcap
+    unsafe
+      pb = ffi.call2 (_sget st S_REALLOC) pb bytes
+    if pb == 0
+      _unlock_mu st
+      return ()
+    _eset e E_PAINT_BGRA pb
+    _eset e E_PAINT_CAP bytes
+  unsafe
+    ffi.memcpy pb buffer bytes
+  _eset e E_PAINT_LEN bytes
+  _eset e E_PAINT_W w
+  _eset e E_PAINT_H h
+  _eset e E_ACTUAL_SCALE (if (match_hi or match_hi_approx) then sc else 1)
+  if th > 0 and (match_hi or match_1x or match_hi_approx) and (_eget e E_HAS_METRICS) != 0
+    tp = _eget e E_TARGET_PAINTS
+    if tp == 0
+      _eset e E_FIRST_PAINT_MS (_now_ms st)
+    _eset e E_TARGET_PAINTS (tp + 1)
+  _unlock_mu st
+
+def _disp_on_title self_p:i64 _b:i64 title:i64 -> ()
+  st = _state ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0
+    return ()
+  t = _cef_str_to_u8 title
+  if not (t.starts_with "ALM|") and not (t.starts_with "ALMERR|")
+    return ()
+  eid = _sub_entry_id self_p SZ_DISPLAY_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0 and (_eget e E_STATE) == ST_LOADING
+    _parse_metric_title st e t
+  _unlock_mu st
+
+def _disp_on_console self_p:i64 _b:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -> i32
+  st = _state ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0
+    return 1
+  m = _cef_str_to_u8 message
+  if not (m.starts_with "ALMTXT|")
+    return 0
+  eid = _sub_entry_id self_p SZ_DISPLAY_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0 and (_eget e E_STATE) == ST_LOADING
+    _parse_words_msg st e m
+  _unlock_mu st
+  1
+
+def _set_browser_zoom browser:i64 sc:i64 -> ()
+  if sc <= 1 or browser == 0
+    return ()
+  mut host: i64 = 0
+  unsafe
+    fn_gh = ffi.read_i64 browser 48
+    if fn_gh != 0
+      host = ffi.call1 fn_gh browser
+  if host != 0
+    zoom = (math_log (sc as f64)) / (math_log 1.2)
+    zbits = math.to_bits zoom
+    unsafe
+      fn_sz = ffi.read_i64 host 160
+      if fn_sz != 0
+        _ = ffi.call_i64_f64_bits fn_sz host zbits
+    _cef_base_release host
+
+def _life_after_created self_p:i64 browser:i64 -> ()
+  if browser == 0
+    return ()
+  st = _state ()
+  mut bid: i64 = 0
+  unsafe
+    fn_id = ffi.read_i64 browser 120
+    if fn_id != 0
+      bid = ffi.call1_i32 fn_id browser
+  mut sc: i64 = 1
+  eid = _sub_entry_id self_p SZ_LIFE_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0
+    _eset e E_BROWSER_ID bid
+    _eflag_set e FL_BROWSER_ALIVE true
+    esc = _eget e E_SCALE
+    sc = if esc > 1 then esc else 1
+  _unlock_mu st
+  if sc > 1
+    _set_browser_zoom browser sc
+
+def _life_before_close self_p:i64 _browser:i64 -> ()
+  st = _state ()
+  eid = _sub_entry_id self_p SZ_LIFE_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0
+    _eset e E_BROWSER_ID 0
+    _eflag_set e FL_BROWSER_ALIVE false
+    _eflag_set e FL_BROWSER_CLOSED true
+    _eflag_set e FL_CLOSING false
+    if (_eget e E_STATE) == ST_LOADING
+      _eset e E_STATE ST_FAILED
+      _refbuf_release st (_eget e E_HTML_RB)
+      _eset e E_HTML_RB 0
+      ab = _sget st S_ACTIVE_BROWSERS
+      if ab > 0
+        _sset st S_ACTIVE_BROWSERS (ab - 1)
+      _rev_inc st
+  _unlock_mu st
+
+def _life_do_close _self_p:i64 _browser:i64 -> i32
+  0
+
+def _load_on_end self_p:i64 browser:i64 frame:i64 _http_code:i32 -> ()
+  if frame == 0
+    return ()
+  mut is_m: i64 = 0
+  unsafe
+    fn_im = ffi.read_i64 frame 160
+    if fn_im != 0
+      is_m = ffi.call1_i32 fn_im frame
+  if is_m == 0
+    return ()
+  st = _state ()
+  mut sc: i64 = 1
+  eid = _sub_entry_id self_p SZ_LOAD_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0
+    esc = _eget e E_SCALE
+    if esc > 1
+      sc = esc
+  _unlock_mu st
+  if sc > 1 and browser != 0
+    _set_browser_zoom browser sc
+  mut code = _measure_script ()
+  if sc > 1
+    code = "setTimeout(function(){" + code + "}, 60);"
+  cs_code = _cef_str_new code
+  cs_url = _cef_str_new ""
+  if cs_code != 0 and cs_url != 0
+    unsafe
+      fn_js = ffi.read_i64 frame 152
+      if fn_js != 0
+        _ = ffi.call4 fn_js frame cs_code cs_url 0
+  unsafe
+    if cs_code != 0
+      ffi.free cs_code
+    if cs_url != 0
+      ffi.free cs_url
+
+def _load_on_error self_p:i64 _browser:i64 frame:i64 code_i32:i32 _err_text:i64 _failed_url:i64 -> ()
+  if (code_i32 as i64) == ERR_ABORTED
+    return ()
+  if frame == 0
+    return ()
+  mut is_m: i64 = 0
+  unsafe
+    fn_im = ffi.read_i64 frame 160
+    if fn_im != 0
+      is_m = ffi.call1_i32 fn_im frame
+  if is_m == 0
+    return ()
+  st = _state ()
+  eid = _sub_entry_id self_p SZ_LOAD_H
+  _lock_mu st
+  e = _find_entry_locked st eid
+  if e != 0 and (_eget e E_STATE) == ST_LOADING and (not (_eflag_get e FL_CLOSING))
+    _eset e E_STATE ST_FAILED
+    _refbuf_release st (_eget e E_HTML_RB)
+    _eset e E_HTML_RB 0
+    _rev_inc st
+  _unlock_mu st
+
+def _client_get_render c:i64 -> i64
+  if c == 0
+    return 0
+  mut p: i64 = 0
+  unsafe
+    p = ffi.read_i64 c (SZ_CLIENT + 24)
+  _cef_base_add_ref p
+  p
+
+def _client_get_display c:i64 -> i64
+  if c == 0
+    return 0
+  mut p: i64 = 0
+  unsafe
+    p = ffi.read_i64 c (SZ_CLIENT + 32)
+  _cef_base_add_ref p
+  p
+
+def _client_get_life c:i64 -> i64
+  if c == 0
+    return 0
+  mut p: i64 = 0
+  unsafe
+    p = ffi.read_i64 c (SZ_CLIENT + 40)
+  _cef_base_add_ref p
+  p
+
+def _client_get_load c:i64 -> i64
+  if c == 0
+    return 0
+  mut p: i64 = 0
+  unsafe
+    p = ffi.read_i64 c (SZ_CLIENT + 48)
+  _cef_base_add_ref p
+  p
+
+## ── Custom Scheme Handler: almanacmsg://msg/<entry-id> ───────────────────────
+## ResourceHandler layout: 0..95 cef_resource_handler_t, 96:refs, 104:kind=2, 112:refbuf, 120:pos
+
+def _res_open _self_p:i64 _req:i64 handle_req:i64 _cb:i64 -> i32
+  if handle_req != 0
+    unsafe
+      ffi.write_i32 handle_req 0 1
+  1
+
+def _res_headers self_p:i64 response:i64 response_len:i64 _redir:i64 -> ()
+  if self_p == 0 or response == 0
+    return ()
+  cs_mime = _cef_str_new "text/html"
+  unsafe
+    fn_mime = ffi.read_i64 response 104
+    if fn_mime != 0 and cs_mime != 0
+      _ = ffi.call2 fn_mime response cs_mime
+    if cs_mime != 0
+      ffi.free cs_mime
+    fn_st = ffi.read_i64 response 72
+    if fn_st != 0
+      _ = ffi.call2 fn_st response 200
+    if response_len != 0
+      rb = ffi.read_i64 self_p (SZ_RESOURCE_H + 16)
+      dlen = if rb != 0 then (ffi.read_i64 rb 16) else 0
+      ffi.write_i64 response_len 0 dlen
+
+def _res_read self_p:i64 out_p:i64 to_read_i32:i32 bytes_read:i64 _cb:i64 -> i32
+  to_read = to_read_i32 as i64
+  if self_p == 0 or out_p == 0 or to_read <= 0
+    if bytes_read != 0
+      unsafe
+        ffi.write_i32 bytes_read 0 0
+    return 0
+  unsafe
+    rb = ffi.read_i64 self_p (SZ_RESOURCE_H + 16)
+    pos = ffi.read_i64 self_p (SZ_RESOURCE_H + 24)
+    if rb == 0
+      if bytes_read != 0
+        ffi.write_i32 bytes_read 0 0
+      return 0
+    dptr = ffi.read_i64 rb 8
+    dlen = ffi.read_i64 rb 16
+    if pos >= dlen
+      if bytes_read != 0
+        ffi.write_i32 bytes_read 0 0
+      return 0
+    mut take = dlen - pos
+    if take > to_read
+      take = to_read
+    ffi.memcpy out_p (dptr + pos) take
+    ffi.write_i64 self_p (SZ_RESOURCE_H + 24) (pos + take)
+    if bytes_read != 0
+      ffi.write_i32 bytes_read 0 take
+  1
+
+def _res_skip self_p:i64 to_skip:i64 bytes_skipped:i64 _cb:i64 -> i32
+  if self_p == 0
+    return 0
+  unsafe
+    rb = ffi.read_i64 self_p (SZ_RESOURCE_H + 16)
+    pos = ffi.read_i64 self_p (SZ_RESOURCE_H + 24)
+    dlen = if rb != 0 then (ffi.read_i64 rb 16) else 0
+    rem = if dlen > pos then dlen - pos else 0
+    take = if to_skip > 0 and to_skip < rem then to_skip else rem
+    ffi.write_i64 self_p (SZ_RESOURCE_H + 24) (pos + take)
+    if bytes_skipped != 0
+      ffi.write_i64 bytes_skipped 0 take
+  1
+
+def _res_cancel self_p:i64 -> ()
+  if self_p == 0
+    return ()
+  unsafe
+    rb = ffi.read_i64 self_p (SZ_RESOURCE_H + 16)
+    if rb != 0
+      dlen = ffi.read_i64 rb 16
+      ffi.write_i64 self_p (SZ_RESOURCE_H + 24) dlen
+
+def _factory_create _self_p:i64 _b:i64 _f:i64 _scheme:i64 request:i64 -> i64
+  if request == 0
+    return 0
+  st = _state ()
+  mut url_cs: i64 = 0
+  unsafe
+    fn_gu = ffi.read_i64 request 48
+    if fn_gu != 0
+      url_cs = ffi.call1 fn_gu request
+  url = _cef_str_to_u8 url_cs
+  if url_cs != 0
+    unsafe
+      _ = ffi.call1 (_sget st S_CEF_STR_FREE) url_cs
+  ## Find last '/'
+  mut slash: i64 = -1
+  mut i: i64 = url.length - 1
+  while i >= 0
+    if (str_byte_at url i) == 47
+      slash = i
+      break
+    i -= 1
+  if slash < 0
+    return 0
+  mut id: i64 = 0
+  mut j = slash + 1
+  if j >= url.length
+    return 0
+  while j < url.length
+    b = str_byte_at url j
+    if b < 48 or b > 57
+      return 0
+    id = id * 10 + (b - 48)
+    if id > 1000000000
+      return 0
+    j += 1
+  mut rb: i64 = 0
+  _lock_mu st
+  e = _find_entry_locked st id
+  if e != 0
+    rb = _eget e E_HTML_RB
+    if rb != 0
+      _refbuf_add_ref st rb
+  _unlock_mu st
+  if rb == 0
+    return 0
+  mut rh: i64 = 0
+  unsafe
+    rh = ffi.alloc (SZ_RESOURCE_H + 32)
+    if rh == 0
+      _refbuf_release st rb
+      return 0
+    ffi.memset rh 0 (SZ_RESOURCE_H + 32)
+    _init_base rh SZ_RESOURCE_H 1 2
+    ffi.write_i64 rh 40 (ffi.fn_ptr _res_open)
+    ffi.write_i64 rh 56 (ffi.fn_ptr _res_headers)
+    ffi.write_i64 rh 64 (ffi.fn_ptr _res_skip)
+    ffi.write_i64 rh 72 (ffi.fn_ptr _res_read)
+    ffi.write_i64 rh 88 (ffi.fn_ptr _res_cancel)
+    ffi.write_i64 rh (SZ_RESOURCE_H + 16) rb
+    ffi.write_i64 rh (SZ_RESOURCE_H + 24) 0
+  rh
+
+## ── Browser Lifecycle & Pump ─────────────────────────────────────────────────
+
+def _start_browser st:i64 id:i64 -> ()
+  mut w: i64 = 600
+  mut sc: i64 = 1
+  mut bg: i64 = 4294967295
+  _lock_mu st
+  e0 = _find_entry_locked st id
+  if e0 == 0 or (_eget e0 E_STATE) != ST_QUEUED
+    _unlock_mu st
+    return ()
+  _eset e0 E_STATE ST_LOADING
+  _eflag_set e0 FL_STARTED true
+  _eset e0 E_STARTED_MS (_now_ms st)
+  w = _eget e0 E_WIDTH
+  esc = _eget e0 E_SCALE
+  sc = if esc > 1 then esc else 1
+  bg = _eget e0 E_BG_ARGB
+  _unlock_mu st
+
+  ## Allocate BrowserClient (200 + 56 = 256 B) + 4 sub-handlers
+  mut client: i64 = 0
+  unsafe
+    client = ffi.alloc (SZ_CLIENT + 56)
+    ffi.memset client 0 (SZ_CLIENT + 56)
+    _init_base client SZ_CLIENT 1 1
+    ffi.write_i64 client 72 (ffi.fn_ptr _client_get_display)
+    ffi.write_i64 client 144 (ffi.fn_ptr _client_get_life)
+    ffi.write_i64 client 152 (ffi.fn_ptr _client_get_load)
+    ffi.write_i64 client 168 (ffi.fn_ptr _client_get_render)
+    ffi.write_i64 client (SZ_CLIENT + 16) id
+
+    rh = ffi.alloc (SZ_RENDER_H + 24)
+    ffi.memset rh 0 (SZ_RENDER_H + 24)
+    _init_base rh SZ_RENDER_H 1 0
+    ffi.write_i64 rh 56 (ffi.fn_ptr _rh_get_view_rect)
+    ffi.write_i64 rh 64 (ffi.fn_ptr _rh_get_screen_point)
+    ffi.write_i64 rh 72 (ffi.fn_ptr _rh_get_screen_info)
+    ffi.write_i64 rh 96 (ffi.fn_ptr _rh_on_paint)
+    ffi.write_i64 rh (SZ_RENDER_H + 16) client
+
+    dh = ffi.alloc (SZ_DISPLAY_H + 24)
+    ffi.memset dh 0 (SZ_DISPLAY_H + 24)
+    _init_base dh SZ_DISPLAY_H 1 0
+    ffi.write_i64 dh 48 (ffi.fn_ptr _disp_on_title)
+    ffi.write_i64 dh 88 (ffi.fn_ptr _disp_on_console)
+    ffi.write_i64 dh (SZ_DISPLAY_H + 16) client
+
+    lf = ffi.alloc (SZ_LIFE_H + 24)
+    ffi.memset lf 0 (SZ_LIFE_H + 24)
+    _init_base lf SZ_LIFE_H 1 0
+    ffi.write_i64 lf 64 (ffi.fn_ptr _life_after_created)
+    ffi.write_i64 lf 72 (ffi.fn_ptr _life_do_close)
+    ffi.write_i64 lf 80 (ffi.fn_ptr _life_before_close)
+    ffi.write_i64 lf (SZ_LIFE_H + 16) client
+
+    ld = ffi.alloc (SZ_LOAD_H + 24)
+    ffi.memset ld 0 (SZ_LOAD_H + 24)
+    _init_base ld SZ_LOAD_H 1 0
+    ffi.write_i64 ld 56 (ffi.fn_ptr _load_on_end)
+    ffi.write_i64 ld 64 (ffi.fn_ptr _load_on_error)
+    ffi.write_i64 ld (SZ_LOAD_H + 16) client
+
+    ffi.write_i64 client (SZ_CLIENT + 24) rh
+    ffi.write_i64 client (SZ_CLIENT + 32) dh
+    ffi.write_i64 client (SZ_CLIENT + 40) lf
+    ffi.write_i64 client (SZ_CLIENT + 48) ld
+
+  _lock_mu st
+  e1 = _find_entry_locked st id
+  if e1 != 0
+    _eset e1 E_CLIENT client
+  _unlock_mu st
+
+  cs_url = _cef_str_new "almanacmsg://msg/$id"
+  mut ok: i64 = 0
+  unsafe
+    wi = ffi.alloc SZ_WINDOW_INFO
+    ffi.memset wi 0 SZ_WINDOW_INFO
+    ffi.write_i64 wi 0 SZ_WINDOW_INFO
+    ffi.write_i32 wi 32 0
+    ffi.write_i32 wi 36 0
+    ffi.write_i32 wi 40 (w * sc)
+    ffi.write_i32 wi 44 (240 * sc)
+    ffi.write_i32 wi 56 1
+    ffi.write_i32 wi 60 0
+    ffi.write_i32 wi 64 0
+    ffi.write_i32 wi 80 CEF_RUNTIME_STYLE_ALLOY
+
+    bs = ffi.alloc SZ_BROWSER_SETTINGS
+    ffi.memset bs 0 SZ_BROWSER_SETTINGS
+    ffi.write_i64 bs 0 SZ_BROWSER_SETTINGS
+    ffi.write_i32 bs 8 30
+    bg32 = (-16777216) | (bg & 16777215)
+    ffi.write_i32 bs 248 bg32
+
+    ok = ffi.call6_i32 (_sget st S_CEF_CREATE_BROWSER) wi client cs_url bs 0 0
+    ffi.free wi
+    ffi.free bs
+    if cs_url != 0
+      ffi.free cs_url
+
+  if ok == 0
+    _lock_mu st
+    e2 = _find_entry_locked st id
+    if e2 != 0
+      if (_eget e2 E_CLIENT) == client
+        _eset e2 E_CLIENT 0
+      _eset e2 E_STATE ST_FAILED
+      _refbuf_release st (_eget e2 E_HTML_RB)
+      _eset e2 E_HTML_RB 0
+      _rev_inc st
+    ab = _sget st S_ACTIVE_BROWSERS
+    if ab > 0
+      _sset st S_ACTIVE_BROWSERS (ab - 1)
+    _unlock_mu st
+    _cef_base_release client
+
+def _finalize_entry_locked st:i64 e:i64 -> ()
+  w = _eget e E_PAINT_W
+  h = _eget e E_PAINT_H
+  plen = _eget e E_PAINT_LEN
+  pb = _eget e E_PAINT_BGRA
+  if w <= 0 or h <= 0 or pb == 0 or plen < w * h * 4
+    _eset e E_STATE ST_FAILED
+    _refbuf_release st (_eget e E_HTML_RB)
+    _eset e E_HTML_RB 0
+    _rev_inc st
+    return ()
+  old_snap = _eget e E_SNAP_BGRA
+  if old_snap != 0
+    unsafe
+      ffi.free old_snap
+  _eset e E_SNAP_W w
+  _eset e E_SNAP_H h
+  _eset e E_SNAP_BGRA pb
+  _eset e E_SNAP_LEN plen
+  _eset e E_PAINT_BGRA 0
+  _eset e E_PAINT_CAP 0
+  _eset e E_PAINT_LEN 0
+
+  _rtvec_free (_eget e E_LINKS)
+  _eset e E_LINKS (_eget e E_METRIC_LINKS)
+  _eset e E_METRIC_LINKS 0
+
+  _rtvec_free (_eget e E_WORDS)
+  _eset e E_WORDS (_eget e E_METRIC_WORDS)
+  _eset e E_METRIC_WORDS 0
+
+  _eset e E_STATE ST_READY
+  _refbuf_release st (_eget e E_HTML_RB)
+  _eset e E_HTML_RB 0
+
+  slot = _sget st S_NEXT_IMAGE_SLOT
+  _sset st S_NEXT_IMAGE_SLOT ((slot + 1) % WEB_IMAGE_SLOTS)
+  owners = _sget st S_SLOT_OWNER_PTR
+  eid = _eget e E_ID
+  if owners != 0
+    mut prev: i64 = 0
+    unsafe
+      prev = ffi.read_i64 owners (slot * 8)
+    if prev != 0 and prev != eid
+      pe = _find_entry_locked st prev
+      if pe != 0
+        _eflag_set pe FL_IMG_REG false
+    unsafe
+      ffi.write_i64 owners (slot * 8) eid
+  _eset e E_IMAGE_SLOT slot
+  _eflag_set e FL_IMG_REG false
+  _sset st S_CACHE_BYTES ((_sget st S_CACHE_BYTES) + plen)
+  _rev_inc st
+
+def _with_browser_host st:i64 browser_id:i64 action:i64 -> ()
+  fn_gb = _sget st S_CEF_GET_BROWSER
+  if fn_gb == 0 or browser_id == 0
+    return ()
+  mut b: i64 = 0
+  unsafe
+    b = ffi.call1 fn_gb browser_id
+  if b == 0
+    return ()
+  mut valid: i64 = 0
+  unsafe
+    fn_iv = ffi.read_i64 b 40
+    if fn_iv != 0
+      valid = ffi.call1_i32 fn_iv b
+  if valid != 0
+    mut host: i64 = 0
+    unsafe
+      fn_gh = ffi.read_i64 b 48
+      if fn_gh != 0
+        host = ffi.call1 fn_gh b
+    if host != 0
+      if action == 1
+        ## resize + invalidate
+        unsafe
+          fn_wr = ffi.read_i64 host 304
+          if fn_wr != 0
+            _ = ffi.call1 fn_wr host
+          fn_inv = ffi.read_i64 host 328
+          if fn_inv != 0
+            _ = ffi.call2 fn_inv host PET_VIEW
+      elif action == 2
+        ## close_browser(host, 1)
+        unsafe
+          fn_cl = ffi.read_i64 host 48
+          if fn_cl != 0
+            _ = ffi.call2 fn_cl host 1
+      _cef_base_release host
+  _cef_base_release b
+
+def _pump_impl st:i64 -> ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0 or (_flag_load st S_CEF_READY) == 0
+    return ()
+  _restore_app_signals st
+  mut resize_bids: Array[i64] = []
+  mut close_bids: Array[i64] = []
+  mut starts: Array[i64] = []
+  mut release_clients: Array[i64] = []
+
+  _lock_mu st
+  now = _now_ms st
+  ptr = _sget st S_ENTRIES_PTR
+  len = _sget st S_ENTRIES_LEN
+  mut i: i64 = 0
+  while i < len
+    mut e: i64 = 0
+    unsafe
+      e = ffi.read_i64 ptr (i * 8)
+    if e != 0
+      cl = _eget e E_CLIENT
+      if cl != 0 and (_eflag_get e FL_BROWSER_CLOSED)
+        release_clients.push cl
+        _eset e E_CLIENT 0
+      mut es = _eget e E_STATE
+      bid = _eget e E_BROWSER_ID
+      if es == ST_LOADING
+        if bid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_RESIZE_SENT) == 0
+          _eset e E_RESIZE_SENT 1
+          resize_bids.push bid
+        if bid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_TARGET_H) > 0 and (_eget e E_TARGET_PAINTS) >= 1
+          tp = _eget e E_TARGET_PAINTS
+          fp_ms = _eget e E_FIRST_PAINT_MS
+          if tp >= 2 or (now - fp_ms) >= 45
+            _finalize_entry_locked st e
+            es = _eget e E_STATE
+        if es == ST_LOADING and (_eflag_get e FL_STARTED) and (now - (_eget e E_STARTED_MS)) > 8000
+          _eset e E_STATE ST_FAILED
+          _refbuf_release st (_eget e E_HTML_RB)
+          _eset e E_HTML_RB 0
+          _rev_inc st
+          es = ST_FAILED
+        if es != ST_LOADING and bid != 0 and (not (_eflag_get e FL_CLOSING))
+          _eflag_set e FL_CLOSING true
+          close_bids.push bid
+          ab = _sget st S_ACTIVE_BROWSERS
+          if ab > 0
+            _sset st S_ACTIVE_BROWSERS (ab - 1)
+      elif (es == ST_READY or es == ST_FAILED) and bid != 0 and (not (_eflag_get e FL_CLOSING))
+        _eflag_set e FL_CLOSING true
+        close_bids.push bid
+        ab = _sget st S_ACTIVE_BROWSERS
+        if ab > 0
+          _sset st S_ACTIVE_BROWSERS (ab - 1)
+    i += 1
+
+  while (_sget st S_ACTIVE_BROWSERS) < MAX_ACTIVE_BROWSERS and (_sget st S_QUEUE_LEN) > 0
+    qid = _queue_pop_locked st
+    qe = _find_entry_locked st qid
+    if qe == 0 or (_eget qe E_STATE) != ST_QUEUED
+      continue
+    _sset st S_ACTIVE_BROWSERS ((_sget st S_ACTIVE_BROWSERS) + 1)
+    starts.push qid
+  _unlock_mu st
+
+  for bid in resize_bids
+    _with_browser_host st bid 1
+  for bid in close_bids
+    _with_browser_host st bid 2
+  for sid in starts
+    _start_browser st sid
+  for cl in release_clients
+    _cef_base_release cl
+
+## ── CEF Initialization (Sync & Async Thread) ─────────────────────────────────
+
+def _ensure_cef_ready st:i64 -> bool
+  if (_flag_load st S_CEF_READY) != 0
+    return true
+  if (_flag_load st S_CEF_FAILED) != 0
+    return false
+  _lock_init st
+  if (_flag_load st S_CEF_READY) != 0
+    _unlock_init st
+    return true
+  if (_flag_load st S_CEF_FAILED) != 0
+    _unlock_init st
+    return false
+  if not (_load_cef st)
+    _flag_store st S_CEF_FAILED 1
+    _flag_store st S_CEF_INIT_DONE 1
+    _unlock_init st
+    return false
+  _load_args st
+  _ensure_app st
+
+  mut base_dir = _getenv_str st "ALMANAC_CEF_CACHE_DIR"
+  if base_dir.is_empty
+    xdg = _getenv_str st "XDG_CACHE_HOME"
+    if not xdg.is_empty
+      base_dir = "$xdg/almanac/cef"
+    else
+      home = _getenv_str st "HOME"
+      if not home.is_empty
+        base_dir = "$home/.cache/almanac/cef"
+      else
+        base_dir = "/tmp/almanac-cef"
+  _mkdir_p st base_dir
+  _prune_stale_run_dirs st base_dir
+  mut pid: i64 = 0
+  unsafe
+    pid = ffi.call0_i32 (_sget st S_GETPID)
+  cache_dir = "$base_dir/run-$pid"
+  _mkdir_p st cache_dir
+  unsafe
+    old_rc = _sget st S_RUN_CACHE_DIR
+    if old_rc != 0
+      ffi.free old_rc
+    _sset st S_RUN_CACHE_DIR (ffi.cstr cache_dir)
+
+  cs_cache = _cef_str_new cache_dir
+  app = _sget st S_APP
+  _cef_base_add_ref app
+
+  if (_flag_load st S_HAVE_SAVED_SIGS) == 0
+    unsafe
+      fn_sa = _sget st S_SIGACTION
+      r1 = ffi.call3_i32 fn_sa SIGTERM_NUM 0 (_sget st S_SAVED_TERM)
+      r2 = ffi.call3_i32 fn_sa SIGINT_NUM 0 (_sget st S_SAVED_INT)
+      if r1 == 0 and r2 == 0
+        _flag_store st S_HAVE_SAVED_SIGS 1
+
+  mut ok: i64 = 0
+  unsafe
+    cef_st = ffi.alloc SZ_SETTINGS
+    ffi.memset cef_st 0 SZ_SETTINGS
+    ffi.write_i64 cef_st 0 SZ_SETTINGS
+    ffi.write_i32 cef_st 8 1
+    ffi.write_i32 cef_st 88 1
+    ffi.write_i32 cef_st 96 1
+    if cs_cache != 0
+      ffi.write_i64 cef_st 128 (ffi.read_i64 cs_cache 0)
+      ffi.write_i64 cef_st 136 (ffi.read_i64 cs_cache 8)
+      ffi.write_i64 cef_st 144 0
+    ffi.write_i32 cef_st 256 LOGSEVERITY_DISABLE
+    ffi.write_i32 cef_st 344 -1
+    ok = ffi.call4_i32 (_sget st S_CEF_INIT) (_sget st S_MAIN_ARGS) cef_st app 0
+    ffi.free cef_st
+    if cs_cache != 0
+      ffi.free cs_cache
+
+  if ok == 0
+    _restore_app_signals st
+    _flag_store st S_CEF_FAILED 1
+    _flag_store st S_CEF_INIT_DONE 1
+    _unlock_init st
+    return false
+
+  _restore_app_signals st
+  unsafe
+    fac = ffi.alloc (SZ_SCHEME_FACTORY + 16)
+    ffi.memset fac 0 (SZ_SCHEME_FACTORY + 16)
+    _init_base fac SZ_SCHEME_FACTORY 1000000 0
+    ffi.write_i64 fac 40 (ffi.fn_ptr _factory_create)
+    _sset st S_FACTORY fac
+    cs_sc = _cef_str_new "almanacmsg"
+    if cs_sc != 0
+      _ = ffi.call3_i32 (_sget st S_CEF_REG_SCHEME) cs_sc 0 fac
+      ffi.free cs_sc
+
+  _flag_store st S_CEF_READY 1
+  _flag_store st S_CEF_INIT_DONE 1
+  _unlock_init st
+  true
+
+def _cef_init_thread _arg:i64 -> i64
+  st = _state ()
+  _ = _ensure_cef_ready st
+  _flag_store st S_CEF_INIT_DONE 1
+  _pump_impl st
+  _rev_inc st
+  0
+
+def _start_cef_init_async st:i64 -> ()
+  if (_flag_load st S_CEF_READY) != 0 or (_flag_load st S_CEF_FAILED) != 0
+    return ()
+  if (_flag_exchange st S_CEF_INIT_STARTED 1) != 0
+    return ()
+  unsafe
+    tid_buf = ffi.alloc 8
+    if tid_buf != 0
+      ffi.write_i64 tid_buf 0 0
+      rc = ffi.call4_i32 (_sget st S_PTHREAD_CREATE) tid_buf 0 (ffi.fn_ptr _cef_init_thread) 0
+      if rc == 0
+        tid = ffi.read_i64 tid_buf 0
+        _ = ffi.call1_i32 (_sget st S_PTHREAD_DETACH) tid
+      else
+        _flag_store st S_CEF_INIT_STARTED 0
+      ffi.free tid_buf
+
+## ── Text Selection Helpers (Logical CSS Coords) ──────────────────────────────
+
+def _iabs v:i64 -> i64
+  if v < 0 then -v else v
+
+def _imin a:i64 b:i64 -> i64
+  if a < b then a else b
+
+def _imax a:i64 b:i64 -> i64
+  if a > b then a else b
+
+## Returns array of word indices in e.words selected between (x0,y0) and (x1,y1).
+def _collect_selected_word_idxs e:i64 x0_in:i64 y0_in:i64 x1_in:i64 y1_in:i64 -> Array[i64]
+  mut sel: Array[i64] = []
+  if e == 0 or (_eget e E_STATE) != ST_READY
+    return sel
+  wvec = _eget e E_WORDS
+  wlen = _rtvec_len wvec
+  if wvec == 0 or wlen <= 0
+    return sel
+  mut x0 = x0_in
+  mut y0 = y0_in
+  mut x1 = x1_in
+  mut y1 = y1_in
+  if y1 < y0 - 8 or ((_iabs (y1 - y0)) <= 8 and x1 < x0)
+    tx = x0
+    x0 = x1
+    x1 = tx
+    ty = y0
+    y0 = y1
+    y1 = ty
+  single_line = (y1 - y0) <= 12
+  mut items: i64 = 0
+  unsafe
+    items = ffi.read_i64 wvec 0
+  mut i: i64 = 0
+  while i < wlen
+    off = i * 40
+    mut wx: i64 = 0
+    mut wy: i64 = 0
+    mut ww: i64 = 0
+    mut wh: i64 = 0
+    unsafe
+      wx = ffi.read_i64 items off
+      wy = ffi.read_i64 items (off + 8)
+      ww = ffi.read_i64 items (off + 16)
+      wh = ffi.read_i64 items (off + 24)
+    wy_mid = wy + wh / 2
+    if single_line
+      y_lo = (_imin y0 y1) - 6
+      y_hi = (_imax y0 y1) + 6
+      if (wy_mid >= y_lo and wy_mid <= y_hi) or (wy <= y0 and wy + wh >= y0)
+        if wx + ww > x0 and wx < x1
+          sel.push i
+    else
+      tol = _imax 8 (wh / 2)
+      on_start = (wy <= y0 and wy + wh >= y0) or ((_iabs (wy_mid - y0)) <= tol)
+      on_end = (wy <= y1 and wy + wh >= y1) or ((_iabs (wy_mid - y1)) <= tol)
+      if on_start and on_end
+        if wx + ww > x0 and wx < x1
+          sel.push i
+      elif on_start
+        if wx + ww > x0
+          sel.push i
+      elif on_end
+        if wx < x1
+          sel.push i
+      elif wy_mid > y0 and wy_mid < y1
+        sel.push i
+    i += 1
+  sel
+
+def _join_words_from_vec wvec:i64 idxs:Array[i64] -> String
+  if wvec == 0 or idxs.is_empty
+    return ""
+  mut items: i64 = 0
+  unsafe
+    items = ffi.read_i64 wvec 0
+  mut parts: Array[String] = []
+  mut has_prev = false
+  mut prev_y: i64 = 0
+  mut prev_h: i64 = 0
+  for idx in idxs
+    off = idx * 40
+    mut wy: i64 = 0
+    mut wh: i64 = 0
+    mut wtxt = ""
+    unsafe
+      wy = ffi.read_i64 items (off + 8)
+      wh = ffi.read_i64 items (off + 24)
+      sp = ffi.read_i64 items (off + 32)
+      if sp != 0
+        wtxt = ffi.read_cstr sp
+    if has_prev
+      tol = _imax 6 ((_imax prev_h wh) / 2)
+      if (_iabs (wy - prev_y)) > tol
+        parts.push "\n"
+      else
+        parts.push " "
+    parts.push wtxt
+    prev_y = wy
+    prev_h = wh
+    has_prev = true
+  parts.join ""
+
+def _merge_word_rects wvec:i64 idxs:Array[i64] max_rects:i64 -> Array[i64]
+  mut out: Array[i64] = []
+  if wvec == 0 or idxs.is_empty
+    return out
+  mut items: i64 = 0
+  unsafe
+    items = ffi.read_i64 wvec 0
+  for idx in idxs
+    off = idx * 40
+    mut wx: i64 = 0
+    mut wy: i64 = 0
+    mut ww: i64 = 0
+    mut wh: i64 = 0
+    unsafe
+      wx = ffi.read_i64 items off
+      wy = ffi.read_i64 items (off + 8)
+      ww = ffi.read_i64 items (off + 16)
+      wh = ffi.read_i64 items (off + 24)
+    n = out.length
+    if n >= 4
+      lx = out[n - 4]
+      ly = out[n - 3]
+      lw = out[n - 2]
+      lh = out[n - 1]
+      tol = _imax 6 ((_imax lh wh) / 2)
+      if (_iabs (wy - ly)) <= tol and wx >= lx - 4
+        nx1 = _imin lx wx
+        ny1 = _imin ly wy
+        nx2 = _imax (lx + lw) (wx + ww)
+        ny2 = _imax (ly + lh) (wy + wh)
+        out[n - 4] = nx1
+        out[n - 3] = ny1
+        out[n - 2] = nx2 - nx1
+        out[n - 1] = ny2 - ny1
+        continue
+    if (out.length / 4) < max_rects
+      out.push wx
+      out.push wy
+      out.push ww
+      out.push wh
+  out
+
+## ── Public Almanac WebBackend API ────────────────────────────────────────────
+
+pub def process_check -> i32
+  st = _state ()
+  _load_args st
+  if not (_is_cef_subprocess st)
+    return -1
+  if not (_load_cef st)
+    return 1
+  _ensure_app st
+  app = _sget st S_APP
+  _cef_base_add_ref app
+  mut r: i64 = -1
+  unsafe
+    r = ffi.call3_i32 (_sget st S_CEF_EXEC_PROC) (_sget st S_MAIN_ARGS) app 0
+  if r >= 0
+    return trunc_i32 r
+  -1
+
+pub def init -> bool
+  st = _state ()
+  _ensure_cef_ready st
+
+pub def init_async -> ()
+  st = _state ()
+  _start_cef_init_async st
 
 pub def begin_frame -> ()
-  unsafe
-    almanac_web_begin_frame ()
+  st = _state ()
+  _lock_mu st
+  _sset st S_FRAME ((_sget st S_FRAME) + 1)
+  _evict_locked st
+  _unlock_mu st
 
 pub def render html:String width:i64 bg_argb:i64 -> i64
   render_scaled html width 1 bg_argb
@@ -56,158 +2512,350 @@ pub def render html:String width:i64 bg_argb:i64 -> i64
 pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   if html.is_empty or width <= 0
     return 0
-  sc = if scale > 0 then scale else 1
-  mut h: i64 = 0
-  unsafe
-    p = ffi.cstr html
-    h = almanac_web_render_scaled p width sc bg_argb
-    ffi.free p
-  h
+  st = _state ()
+  if (_flag_load st S_CEF_FAILED) != 0
+    return -1
+  _start_cef_init_async st
+  mut w = width
+  if w < 40
+    w = 40
+  if w > 4000
+    w = 4000
+  mut sc = scale
+  if sc < 1
+    sc = 1
+  if sc > 4
+    sc = 4
+  bg = if bg_argb == 0 then 4294967295 else bg_argb
+  base_key = _hash_render_base html bg
+  key = _hash_render_key base_key w sc
+  mut handle: i64 = 0
+
+  _lock_mu st
+  cur_frame = _sget st S_FRAME
+  existing = _find_entry_by_key_locked st key
+  if existing != 0
+    _eset existing E_FRAME cur_frame
+    handle = _eget existing E_ID
+    if (_eget existing E_STATE) == ST_FAILED
+      _unlock_mu st
+      return handle
+  if handle == 0
+    ## Drop older queued renders for the same document (e.g. while dragging a split)
+    mut idx: i64 = (_sget st S_ENTRIES_LEN) - 1
+    while idx >= 0
+      ptr = _sget st S_ENTRIES_PTR
+      mut x: i64 = 0
+      unsafe
+        x = ffi.read_i64 ptr (idx * 8)
+      if x != 0 and (_eget x E_BASE_KEY) == base_key and (_eget x E_STATE) == ST_QUEUED and (_eget x E_KEY) != key
+        dropped = _entries_remove_idx_locked st idx
+        _entry_free st dropped
+      idx -= 1
+    e = _entry_new ()
+    if e != 0
+      nid = _sget st S_NEXT_ID
+      _sset st S_NEXT_ID (nid + 1)
+      _eset e E_ID nid
+      _eset e E_KEY key
+      _eset e E_BASE_KEY base_key
+      _eset e E_WIDTH w
+      _eset e E_SCALE sc
+      _eset e E_BG_ARGB bg
+      _eset e E_FRAME cur_frame
+      _eset e E_HTML_RB (_refbuf_new html)
+      _eset e E_STATE ST_QUEUED
+      handle = nid
+      _entries_push_locked st e
+      _queue_push_locked st handle
+  _evict_locked st
+  _unlock_mu st
+  _pump_impl st
+  handle
 
 pub def state handle:i64 -> i64
-  mut s: i64 = -1
-  unsafe
-    s = almanac_web_state handle
-  s
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  mut res: i64 = -1
+  if e != 0
+    es = _eget e E_STATE
+    if es == ST_READY
+      res = 1
+    elif es == ST_FAILED
+      res = -1
+    else
+      res = 0
+  _unlock_mu st
+  res
 
 pub def width handle:i64 -> i64
-  mut w: i64 = 0
-  unsafe
-    w = almanac_web_width handle
-  w
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  res = if e != 0 then (_eget e E_SNAP_W) else 0
+  _unlock_mu st
+  res
 
 pub def height handle:i64 -> i64
-  mut h: i64 = 0
-  unsafe
-    h = almanac_web_height handle
-  h
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  res = if e != 0 then (_eget e E_SNAP_H) else 0
+  _unlock_mu st
+  res
 
 pub def scale handle:i64 -> i64
-  mut s: i64 = 1
-  unsafe
-    s = almanac_web_scale handle
-  if s > 0 then s else 1
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  mut res: i64 = 1
+  if e != 0
+    asc = _eget e E_ACTUAL_SCALE
+    if asc > 0
+      res = asc
+  _unlock_mu st
+  res
 
 pub def pixels handle:i64 -> i64
-  mut p: i64 = 0
-  unsafe
-    p = almanac_web_pixels handle
-  p
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  mut res: i64 = 0
+  if e != 0 and (_eget e E_STATE) == ST_READY and (_eget e E_SNAP_LEN) > 0
+    res = _eget e E_SNAP_BGRA
+  _unlock_mu st
+  res
 
 pub def image_slot handle:i64 -> i64
-  mut v: i64 = -1
-  unsafe
-    v = almanac_web_image_slot handle
-  v
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  mut res: i64 = -1
+  if e != 0 and (_eget e E_STATE) == ST_READY
+    res = _eget e E_IMAGE_SLOT
+  _unlock_mu st
+  res
 
 pub def image_registered handle:i64 -> i64
-  mut v: i64 = 0
-  unsafe
-    v = almanac_web_image_registered handle
-  v
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  mut res: i64 = 0
+  if e != 0 and (_eget e E_STATE) == ST_READY and (_eflag_get e FL_IMG_REG)
+    res = 1
+  _unlock_mu st
+  res
 
 pub def mark_image_registered handle:i64 -> ()
-  unsafe
-    almanac_web_image_mark_registered handle
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  if e != 0 and (_eget e E_STATE) == ST_READY
+    slot = _eget e E_IMAGE_SLOT
+    owners = _sget st S_SLOT_OWNER_PTR
+    eid = _eget e E_ID
+    if slot >= 0 and slot < WEB_IMAGE_SLOTS and owners != 0
+      mut prev: i64 = 0
+      unsafe
+        prev = ffi.read_i64 owners (slot * 8)
+      if prev != 0 and prev != eid
+        pe = _find_entry_locked st prev
+        if pe != 0
+          _eflag_set pe FL_IMG_REG false
+      unsafe
+        ffi.write_i64 owners (slot * 8) eid
+    _eflag_set e FL_IMG_REG true
+  _unlock_mu st
 
 pub def link_at handle:i64 x:i64 y:i64 -> String
+  st = _state ()
   mut href = ""
-  unsafe
-    p = almanac_web_link_at handle x y
-    if p != 0
-      href = ffi.read_cstr p
+  _lock_mu st
+  e = _find_entry_locked st handle
+  if e != 0 and (_eget e E_STATE) == ST_READY
+    lvec = _eget e E_LINKS
+    llen = _rtvec_len lvec
+    if lvec != 0 and llen > 0
+      mut items: i64 = 0
+      unsafe
+        items = ffi.read_i64 lvec 0
+      mut i: i64 = 0
+      while i < llen
+        off = i * 40
+        mut lx: i64 = 0
+        mut ly: i64 = 0
+        mut lw: i64 = 0
+        mut lh: i64 = 0
+        unsafe
+          lx = ffi.read_i64 items off
+          ly = ffi.read_i64 items (off + 8)
+          lw = ffi.read_i64 items (off + 16)
+          lh = ffi.read_i64 items (off + 24)
+        if x >= lx and y >= ly and x < lx + lw and y < ly + lh
+          unsafe
+            sp = ffi.read_i64 items (off + 32)
+            if sp != 0
+              href = ffi.read_cstr sp
+          break
+        i += 1
+  _unlock_mu st
   href
 
 pub def select_text handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 -> String
-  mut txt = ""
-  unsafe
-    p = almanac_web_select_text handle x0 y0 x1 y1
-    if p != 0
-      txt = ffi.read_cstr p
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  idxs = _collect_selected_word_idxs e x0 y0 x1 y1
+  txt = if e != 0 then (_join_words_from_vec (_eget e E_WORDS) idxs) else ""
+  _unlock_mu st
   txt
 
 pub def select_rects handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 -> Array[i64]
-  mut out: Array[i64] = []
-  max_r: i64 = 128
-  unsafe
-    buf = ffi.alloc (max_r * 4 * 8)
-    if buf != 0
-      n = almanac_web_select_rects handle x0 y0 x1 y1 buf max_r
-      mut i: i64 = 0
-      while i < n
-        off = i * 32
-        out.push (ffi.read_i64 buf off)
-        out.push (ffi.read_i64 buf (off + 8))
-        out.push (ffi.read_i64 buf (off + 16))
-        out.push (ffi.read_i64 buf (off + 24))
-        i += 1
-      ffi.free buf
-  out
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  idxs = _collect_selected_word_idxs e x0 y0 x1 y1
+  rs = if e != 0 then (_merge_word_rects (_eget e E_WORDS) idxs 128) else []
+  _unlock_mu st
+  rs
 
 pub def word_at handle:i64 x:i64 y:i64 -> (String, Array[i64])
+  st = _state ()
   mut txt = ""
   mut rect: Array[i64] = []
-  unsafe
-    buf = ffi.alloc 32
-    if buf != 0
-      p = almanac_web_word_at handle x y buf
-      if p != 0
-        txt = ffi.read_cstr p
-        rect.push (ffi.read_i64 buf 0)
-        rect.push (ffi.read_i64 buf 8)
-        rect.push (ffi.read_i64 buf 16)
-        rect.push (ffi.read_i64 buf 24)
-      ffi.free buf
+  _lock_mu st
+  e = _find_entry_locked st handle
+  if e != 0 and (_eget e E_STATE) == ST_READY
+    wvec = _eget e E_WORDS
+    wlen = _rtvec_len wvec
+    if wvec != 0 and wlen > 0
+      mut items: i64 = 0
+      unsafe
+        items = ffi.read_i64 wvec 0
+      mut best_idx: i64 = -1
+      mut best_dist: i64 = 1000000
+      mut i: i64 = 0
+      while i < wlen
+        off = i * 40
+        mut wx: i64 = 0
+        mut wy: i64 = 0
+        mut ww: i64 = 0
+        mut wh: i64 = 0
+        unsafe
+          wx = ffi.read_i64 items off
+          wy = ffi.read_i64 items (off + 8)
+          ww = ffi.read_i64 items (off + 16)
+          wh = ffi.read_i64 items (off + 24)
+        if x >= wx - 4 and x <= wx + ww + 4 and y >= wy - 4 and y <= wy + wh + 4
+          best_idx = i
+          break
+        cx = wx + ww / 2
+        cy = wy + wh / 2
+        if (_iabs (cy - y)) <= (_imax 10 wh)
+          dx = _iabs (cx - x)
+          if dx < best_dist and dx < 40
+            best_dist = dx
+            best_idx = i
+        i += 1
+      if best_idx >= 0
+        boff = best_idx * 40
+        unsafe
+          rect.push (ffi.read_i64 items boff)
+          rect.push (ffi.read_i64 items (boff + 8))
+          rect.push (ffi.read_i64 items (boff + 16))
+          rect.push (ffi.read_i64 items (boff + 24))
+          sp = ffi.read_i64 items (boff + 32)
+          if sp != 0
+            txt = ffi.read_cstr sp
+  _unlock_mu st
   (txt, rect)
 
 pub def all_text handle:i64 -> String
+  st = _state ()
   mut txt = ""
-  unsafe
-    p = almanac_web_all_text handle
-    if p != 0
-      txt = ffi.read_cstr p
+  _lock_mu st
+  e = _find_entry_locked st handle
+  if e != 0 and (_eget e E_STATE) == ST_READY
+    wvec = _eget e E_WORDS
+    wlen = _rtvec_len wvec
+    if wvec != 0 and wlen > 0
+      mut idxs: Array[i64] = []
+      mut i: i64 = 0
+      while i < wlen
+        idxs.push i
+        i += 1
+      txt = _join_words_from_vec wvec idxs
+  _unlock_mu st
   txt
 
 pub def all_rects handle:i64 -> Array[i64]
-  mut out: Array[i64] = []
-  max_r: i64 = 256
-  unsafe
-    buf = ffi.alloc (max_r * 4 * 8)
-    if buf != 0
-      n = almanac_web_all_rects handle buf max_r
+  st = _state ()
+  mut rs: Array[i64] = []
+  _lock_mu st
+  e = _find_entry_locked st handle
+  if e != 0 and (_eget e E_STATE) == ST_READY
+    wvec = _eget e E_WORDS
+    wlen = _rtvec_len wvec
+    if wvec != 0 and wlen > 0
+      mut idxs: Array[i64] = []
       mut i: i64 = 0
-      while i < n
-        off = i * 32
-        out.push (ffi.read_i64 buf off)
-        out.push (ffi.read_i64 buf (off + 8))
-        out.push (ffi.read_i64 buf (off + 16))
-        out.push (ffi.read_i64 buf (off + 24))
+      while i < wlen
+        idxs.push i
         i += 1
-      ffi.free buf
-  out
+      rs = _merge_word_rects wvec idxs 256
+  _unlock_mu st
+  rs
 
 pub def revision -> i64
-  mut r: i64 = 0
-  unsafe
-    r = almanac_web_revision ()
-  r
+  st = _state ()
+  _flag_load st S_REVISION
 
 pub def pump -> i64
-  mut r: i64 = 0
-  unsafe
-    r = almanac_web_pump ()
-  r
+  st = _state ()
+  _pump_impl st
+  _flag_load st S_REVISION
 
 pub def pending_current -> i64
+  st = _state ()
+  _lock_mu st
+  cur_frame = _sget st S_FRAME
+  ptr = _sget st S_ENTRIES_PTR
+  len = _sget st S_ENTRIES_LEN
   mut n: i64 = 0
-  unsafe
-    n = almanac_web_pending_current ()
+  mut i: i64 = 0
+  while i < len
+    mut e: i64 = 0
+    unsafe
+      e = ffi.read_i64 ptr (i * 8)
+    if e != 0 and (_eget e E_FRAME) == cur_frame
+      es = _eget e E_STATE
+      if es == ST_QUEUED or es == ST_LOADING
+        n += 1
+    i += 1
+  _unlock_mu st
   n
 
 pub def wait_current timeout_ms:i64 -> ()
-  unsafe
-    almanac_web_wait_current timeout_ms
+  st = _state ()
+  start = _now_ms st
+  _start_cef_init_async st
+  while true
+    if (_flag_load st S_CEF_INIT_DONE) != 0
+      if (_flag_load st S_CEF_FAILED) != 0
+        return ()
+      _pump_impl st
+      if (pending_current ()) == 0
+        return ()
+    if ((_now_ms st) - start) >= timeout_ms
+      return ()
+    unsafe
+      _ = ffi.call1_i32 (_sget st S_USLEEP) 10000
 
 pub def exit_clean code:i32 -> ()
+  st = _state ()
+  _flag_store st S_SHUTTING_DOWN 1
+  _cleanup_run_cache_dir st
   unsafe
-    almanac_web_exit code
+    _ = ffi.call1_i32 (_sget st S_FFLUSH) 0
+    _ = ffi.call1 (_sget st S__EXIT) (code as i64)

@@ -57,19 +57,72 @@ def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-## name → (dark, light) from `readonly property color name: dark ? "#…" : "#…"`.
+## name → (dark, light) extracted directly from the live pure-BenLang `src/qml/Theme.ben`.
+def _extract_hex_in_line ln:String -> String
+  p = ln.find "(ui_js.str \"#" ?? -1
+  if p < 0
+    return ""
+  start = p + 12
+  if start + 7 <= ln.length
+    return ln[start:(start + 7)]
+  ""
+
 def theme -> Dict[String, (String, String)]
-  mut qml = @embed_str("../qml/Theme.qml")
-  mut re = (regex.Regex.new "readonly property color (\\w+): (?:dark \\? \"(#[0-9a-fA-F]{6})\" : \"(#[0-9a-fA-F]{6})\"|\"(#[0-9a-fA-F]{6})\")").unwrap
+  src = @embed_str("qml/Theme.ben")
+  mut binds: Dict[String, (String, String)] = Dict {}
+  mut cur_bind = ""
+  mut seen_dark = false
+  mut seen_else = false
+  mut dark_hex = ""
+  mut light_hex = ""
   mut out: Dict[String, (String, String)] = Dict {}
-  for c in re.captures_iter qml
-    name = c.get_str 1
-    both = c.get 4
-    d_opt = c.get 2
-    l_opt = c.get 3
-    dark = if d_opt.is_some then d_opt.unwrap.text else both.unwrap.text
-    light = if l_opt.is_some then l_opt.unwrap.text else both.unwrap.text
-    out[name] = (dark, light)
+  for ln in src.lines
+    t = ln.trim
+    if t.starts_with "def _q_bind_"
+      if not cur_bind.is_empty and not dark_hex.is_empty and not light_hex.is_empty
+        binds[cur_bind] = (dark_hex, light_hex)
+      sp = t.find " " ?? -1
+      rest = if sp >= 0 then t[(sp + 1):] else ""
+      sp2 = rest.find " " ?? rest.length
+      cur_bind = rest[0:sp2]
+      seen_dark = false
+      seen_else = false
+      dark_hex = ""
+      light_hex = ""
+    elif not cur_bind.is_empty
+      if t.contains "\"dark\")"
+        seen_dark = true
+      elif seen_dark and t == "else"
+        seen_else = true
+      elif seen_dark
+        hx = _extract_hex_in_line t
+        if not hx.is_empty
+          if not seen_else
+            dark_hex = hx
+          else
+            light_hex = hx
+    if t.starts_with "ui_core.bind _q_o0 \""
+      r1 = t[20:]
+      q = r1.find "\"" ?? -1
+      if q > 0
+        pname = r1[0:q]
+        bp = r1.find "_q_bind_" ?? -1
+        if bp >= 0
+          brest = r1[bp:]
+          bsp = brest.find " " ?? brest.length
+          bname = brest[0:bsp]
+          if let Some(pair) = binds.get bname
+            out[pname] = pair
+    elif t.starts_with "ui_core.set_value _q_o0 \""
+      r1 = t[25:]
+      q = r1.find "\"" ?? -1
+      if q > 0
+        pname = r1[0:q]
+        hx = _extract_hex_in_line r1
+        if not hx.is_empty
+          out[pname] = (hx, hx)
+  if not cur_bind.is_empty and not dark_hex.is_empty and not light_hex.is_empty
+    binds[cur_bind] = (dark_hex, light_hex)
   out
 
 def luminance hex:String -> f64
@@ -124,10 +177,10 @@ def test_every_text_colour_is_readable_on_its_backgrounds -> ()
         mut pick = _for6.1
         fg_pair = match t.get fg
           Some(p) -> p
-          None -> panic "no colour $fg in Theme.qml (t len=${t.length})"
+          None -> panic "no colour $fg in src/qml/Theme.ben (t len=${t.length})"
         bg_pair = match t.get bg
           Some(p) -> p
-          None -> panic "no colour $bg in Theme.qml (t len=${t.length})"
+          None -> panic "no colour $bg in src/qml/Theme.ben (t len=${t.length})"
         fg_hex = if pick == 0 then fg_pair.0 else fg_pair.1
         bg_hex = if pick == 0 then bg_pair.0 else bg_pair.1
         mut r = ratio fg_hex bg_hex

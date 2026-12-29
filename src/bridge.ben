@@ -182,6 +182,14 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
               ri += 4
           ui_canvas.canvas_clip_pop cid
           return ()
+      if st_cef == 0
+        ## CEF is actively initializing or rendering this HTML message: keep the
+        ## message pane clean (surface background only) and swap atomically to the
+        ## rendered HTML bitmap when ready. Never flash plain-text fallback mode!
+        ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
+        return ()
+  if not (env.get "ALMANAC_TRACE_FALLBACK" ?? "").is_empty
+    eprint "ALMANAC_WEB_FALLBACK_PAINTED"
   ui_scene.paint_web_engine_fallback item cid sx sy w h 1.0
 
 def wheel_almanac_web item:i64 _lx:f64 _ly:f64 dy:f64 -> bool

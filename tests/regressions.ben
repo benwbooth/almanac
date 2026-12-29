@@ -101,6 +101,25 @@ def test_ui_message_select_copy bin:String inout passed:i64 inout failed:i64 -> 
   assert_true (all_txt.length > 20) "Ctrl+A + Ctrl+C copied message pane text (len=${all_txt.length})" passed failed
   assert_true (drag_txt.length > 0) "Drag-select + Ctrl+C copied message pane text (len=${drag_txt.length})" passed failed
 
+def test_ui_no_plaintext_flash_on_html_click bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/no_flash.probe"
+  err_log = "$out_dir/no_flash.err"
+  # Click HTML newsletter email (Garden Club, row ~5 in list) and Riley Park (row ~2),
+  # sampling early frames immediately after click AND after CEF settles.
+  # Plain-text fallback MUST NEVER paint while CEF is initializing or rendering HTML!
+  script = "wait 300\npaint\nshot html_init_early\nclick 330 430\npaint\nshot html_click_0ms\nwait 60\npaint\nshot html_click_60ms\nwait 1800\npaint\nshot html_click_settled\nclick 760 280\nkey A ctrl\nkey C ctrl\nclip_dump html_clicked_text\nquit\n"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TRACE_FALLBACK=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$4\"", "_", bin, probe, out_dir, err_log]
+  assert_true r.is_ok "HTML click zero-intermediate-state probe exited 0" passed failed
+  err = (fs.read_text (Path err_log)) ?? ""
+  assert_true (not (err.contains "ALMANAC_WEB_FALLBACK_PAINTED")) "Zero plain-text fallback frames shown while HTML loads" passed failed
+  assert_true (fs.path_exists "$out_dir/html_click_0ms.png") "Early 0ms frame after HTML email click captured" passed failed
+  assert_true (fs.path_exists "$out_dir/html_click_settled.png") "Settled HTML frame after email click captured" passed failed
+  clicked_txt = (fs.read_text (Path "$out_dir/html_clicked_text.txt")) ?? ""
+  assert_true (clicked_txt.length > 20) "Settled clicked HTML email rendered & selectable (len=${clicked_txt.length})" passed failed
+
 def main -> ()
   home = env.get "HOME" ?? "/home/ben"
   bin = env.get "ALMANAC_TEST_BIN" ?? "$home/.local/bin/almanac"
@@ -111,6 +130,7 @@ def main -> ()
   test_cli_calendar_events bin passed failed
   test_ui_no_regression_warnings bin passed failed
   test_ui_message_select_copy bin passed failed
+  test_ui_no_plaintext_flash_on_html_click bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1
