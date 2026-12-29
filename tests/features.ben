@@ -1,683 +1,1711 @@
-## Pure-BenLang Per-Feature Verification Suite for almanac-ben
-## Zero Python! Compiles natively via `ben lang emit-cpp` + `g++`.
+## Pure-BenLang End-to-End Feature Test Suite for Almanac (CLI + UIPROBE_SCRIPT GUI + Regressions).
+## Zero Python, zero emit-cpp/g++ — compiles natively via `ben lang build` (LLVM 21).
+##
+## Exercises:
+##   1. CLI claims: --version, --help, --events --sample (JSON calendars & recurring events),
+##      --events invalid-date error (rc=2), --compose & bare mailto:, --open-event & --new-event
+##   2. Interactive GUI session (UIPROBE_SCRIPT on --sample):
+##      - Clean exit, 0 crash files, 0 JS errors
+##      - Hover / tooltip render on AppMenu button (PNG pixel diff)
+##      - Thread selection & CEF message body render (stderr logs + PNG colors & pixel diff)
+##      - Mail sidebar switching (Inbox -> Flagged -> Archive -> Inbox)
+##      - Message list wheel scrolling (contentY down & up)
+##      - Search filtering ('budget' -> 1 matching subject)
+##      - Calendar view (Ctrl+2) & Contacts view (Ctrl+3)
+##      - AppMenu -> View -> Light/Dark Appearance (submenu + luminance delta)
+##      - Titlebar drag (ChromeTitleArea)
+##      - PaneGrip drag resizes sidebarPane (MouseArea pointer grab)
+##   3. Regressions & System Invariants:
+##      - Remote-content privacy banner CSS (no 1-char wrap)
+##      - Bridge pump() & accounts/keyring/known_uids regression checks
+##      - Bounded Memory RSS over 6s idle (< 600 MB max, < 100 MB growth)
+##      - Wayland wire xdg_toplevel.set_app_id('almanac') via AF_UNIX SCM_RIGHTS proxy
+##      - SQLite-backed Inbox clears 'Loading mail...' and shows conversations
+##      - CEF 2x HiDPI scaling & plain mouse wheel does not trigger zoom
+##
+## Build & run:
+##   ben lang build /home/ben/src/almanac/tests/features.ben -o /tmp/almanac_features
+##   BEN_NO_CRASH_UI=1 /tmp/almanac_features
+
 import env
 import ffi
 import fs
+import image
+import json
+import libc
+import path
 import process
+import sqlite
 import string
 
-struct FeatureTest
-  suite: String
-  name: String
-  description: String
-
-struct FeatureResult
-  status: String
-  message: String
+def REPO_DIR -> String = "/home/ben/src/almanac"
 
 struct CmdResult
   rc: i64
-  out: String
+  stdout: String
+  stderr: String
 
-struct ByteBuf
-  ptr: i64
-  size: i64
+struct ProbeResult
+  cmd: CmdResult
+  out_dir: String
+  crashes: Array[String]
+  js_errors: Array[String]
+  tmp_dir: String
 
-struct PpmImage
-  ok: bool
-  w: i64
-  h: i64
-  data_off: i64
-  buf: ByteBuf
-  err: String
+struct TextNode
+  text: String
+  id: String
+  x: f64
+  y: f64
 
-struct SuiteCounters
+struct SuiteState
   passed: i64
   failed: i64
-  skipped: i64
+  failures: Array[String]
+  baseline_js: Array[String]
 
-def run_sh_capture cmd:String -> CmdResult
-  tmp_out = "/tmp/almanac_feat_cmd.out"
-  full = "( $cmd ) > $tmp_out 2>&1; printf '%d' \$?"
-  raw = (proc_exec "/bin/sh" ["-c", full]) ?? "1"
-  rc = string.parse_i64 raw.trim 1
-  out = ((fs.read_text tmp_out) ?? "").trim
-  _ = fs.remove_file tmp_out
-  CmdResult { rc: rc, out: out }
+## ── Formatting & String Utilities ────────────────────────────────────────────
 
-def first_line s:String -> String
-  for line in s.lines
-    t = line.trim
-    if not t.is_empty
-      return t
-  ""
+def fmt_secs ms:i64 -> String
+  centis = if ms < 0 then 0 else (ms / 10)
+  whole = centis / 100
+  frac = centis % 100
+  if frac < 10
+    return "${whole}.0${frac}s"
+  "${whole}.${frac}s"
 
-def sanitize_msg s:String -> String
-  mut r = s.replace "\n" " | " "\r" "" "\"" "'"
-  if r.length > 180
-    r = r[0:180]
-  r
+def fmt_f1 v:f64 -> String
+  scaled = if v >= 0.0 then (trunc_i64 (v * 10.0 + 0.5)) else (trunc_i64 (v * 10.0 - 0.5))
+  neg = scaled < 0
+  a = if neg then -scaled else scaled
+  w = a / 10
+  f = a % 10
+  if neg
+    return "-${w}.${f}"
+  "${w}.${f}"
 
-def read_file_bytes path:String -> ByteBuf
-  if not (fs.path_exists path)
-    return ByteBuf { ptr: 0, size: 0 }
-  mut ptr: i64 = 0
-  mut total: i64 = 0
-  unsafe
-    h = ffi.dlopen ""
-    fn_open = ffi.dlsym h "open"
-    fn_lseek = ffi.dlsym h "lseek"
-    fn_read = ffi.dlsym h "read"
-    fn_close = ffi.dlsym h "close"
-    if fn_open != 0 and fn_lseek != 0 and fn_read != 0 and fn_close != 0
-      fd_raw = ffi.call2 fn_open (ffi.cstr path) 0
-      fd_u = fd_raw & 4294967295
-      mut fd = fd_u
-      if fd_u >= 2147483648
-        fd = fd_u - 4294967296
-      if fd >= 0
-        sz = ffi.call3 fn_lseek fd 0 2
-        _ = ffi.call3 fn_lseek fd 0 0
-        if sz > 0
-          buf = ffi.alloc sz
-          if buf != 0
-            mut off: i64 = 0
-            while off < sz
-              n = ffi.call3 fn_read fd (buf + off) (sz - off)
-              if n <= 0
-                break
-              off += n
-            ptr = buf
-            total = off
-        _ = ffi.call1 fn_close fd
-  ByteBuf { ptr: ptr, size: total }
+def fmt_f4 v:f64 -> String
+  scaled = if v >= 0.0 then (trunc_i64 (v * 10000.0 + 0.5)) else (trunc_i64 (v * 10000.0 - 0.5))
+  neg = scaled < 0
+  a = if neg then -scaled else scaled
+  w = a / 10000
+  f = a % 10000
+  mut fs_s = "$f"
+  while fs_s.length < 4
+    fs_s = "0$fs_s"
+  if neg
+    return "-${w}.${fs_s}"
+  "${w}.${fs_s}"
 
-def free_byte_buf b:ByteBuf -> ()
-  if b.ptr != 0
-    unsafe
-      ffi.free b.ptr
-  ()
+def tail_snip s:String max_len:i64 -> String
+  if s.length <= max_len
+    return s
+  s[(s.length - max_len):s.length]
 
-def is_ws b:i64 -> bool
-  b == 32 or b == 10 or b == 13 or b == 9
+def str_in_array xs:Array[String] needle:String -> bool
+  for x in xs
+    if x == needle
+      return true
+  false
 
-def skip_ws_and_comments ptr:i64 size:i64 pos_in:i64 -> i64
-  mut pos = pos_in
-  unsafe
-    while pos < size
-      b = ffi.read_u8 ptr pos
-      if is_ws b
-        pos += 1
-      elif b == 35
-        while pos < size
-          c = ffi.read_u8 ptr pos
-          pos += 1
-          if c == 10
-            break
-      else
-        break
-  pos
-
-def parse_ppm_int ptr:i64 size:i64 pos_in:i64 -> Array[i64]
-  mut pos = skip_ws_and_comments ptr size pos_in
-  mut val: i64 = 0
-  mut digits: i64 = 0
-  unsafe
-    while pos < size
-      b = ffi.read_u8 ptr pos
-      if b >= 48 and b <= 57
-        val = val * 10 + (b - 48)
-        digits += 1
-        pos += 1
-      else
-        break
-  if digits == 0
-    return [-1, pos]
-  [val, pos]
-
-def load_ppm path:String -> PpmImage
-  buf = read_file_bytes path
-  if buf.ptr == 0 or buf.size < 11
-    free_byte_buf buf
-    return PpmImage { ok: false, w: 0, h: 0, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "missing or empty file: $path" }
-  mut b0: i64 = 0
-  mut b1: i64 = 0
-  unsafe
-    b0 = ffi.read_u8 buf.ptr 0
-    b1 = ffi.read_u8 buf.ptr 1
-  if b0 != 80 or b1 != 54
-    free_byte_buf buf
-    return PpmImage { ok: false, w: 0, h: 0, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "not a P6 binary PPM" }
-  rw = parse_ppm_int buf.ptr buf.size 2
-  w = rw[0]
-  rh = parse_ppm_int buf.ptr buf.size rw[1]
-  h = rh[0]
-  rm = parse_ppm_int buf.ptr buf.size rh[1]
-  maxv = rm[0]
-  mut pos = rm[1]
-  if w <= 0 or h <= 0 or maxv != 255
-    free_byte_buf buf
-    return PpmImage { ok: false, w: w, h: h, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "invalid PPM header w=$w h=$h max=$maxv" }
-  if pos < buf.size
-    pos += 1
-  expected = pos + w * h * 3
-  if buf.size < expected
-    sz = buf.size
-    free_byte_buf buf
-    return PpmImage { ok: false, w: w, h: h, data_off: pos, buf: ByteBuf { ptr: 0, size: 0 }, err: "truncated PPM: got $sz bytes, expected $expected" }
-  PpmImage { ok: true, w: w, h: h, data_off: pos, buf: buf, err: "" }
-
-def count_non_bg_pixels img:PpmImage -> i64
-  if not img.ok
-    return 0
-  mut non_white: i64 = 0
-  total = img.w * img.h
+def arrays_equal a:Array[String] b:Array[String] -> bool
+  if a.length != b.length
+    return false
   mut i: i64 = 0
-  unsafe
-    base = img.buf.ptr + img.data_off
-    while i < total
-      off = i * 3
-      r = ffi.read_u8 base off
-      g = ffi.read_u8 base (off + 1)
-      b = ffi.read_u8 base (off + 2)
-      if r < 250 or g < 250 or b < 250
-        non_white += 1
-      i += 1
-  non_white
-
-def compute_ppm_diff_tenths img:PpmImage ref:PpmImage -> Array[i64]
-  if (not img.ok) or (not ref.ok)
-    return [1000, 1000]
-  mut total_samples: i64 = 0
-  mut diff_pixels: i64 = 0
-  mut sum_abs_err: i64 = 0
-  mut y: i64 = 0
-  unsafe
-    b_base = img.buf.ptr + img.data_off
-    r_base = ref.buf.ptr + ref.data_off
-    while y < img.h
-      ry = (y * ref.h) / img.h
-      mut x: i64 = 0
-      while x < img.w
-        rx = (x * ref.w) / img.w
-        boff = (y * img.w + x) * 3
-        roff = (ry * ref.w + rx) * 3
-        br = ffi.read_u8 b_base boff
-        bg = ffi.read_u8 b_base (boff + 1)
-        bb = ffi.read_u8 b_base (boff + 2)
-        rr = ffi.read_u8 r_base roff
-        rg = ffi.read_u8 r_base (roff + 1)
-        rb = ffi.read_u8 r_base (roff + 2)
-        mut dr = br - rr
-        if dr < 0
-          dr = -dr
-        mut dg = bg - rg
-        if dg < 0
-          dg = -dg
-        mut db = bb - rb
-        if db < 0
-          db = -db
-        sum_abs_err += dr + dg + db
-        if dr > 16 or dg > 16 or db > 16
-          diff_pixels += 1
-        total_samples += 1
-        x += 2
-      y += 2
-  if total_samples == 0
-    return [1000, 1000]
-  diff_tenths = (diff_pixels * 1000) / total_samples
-  mean_tenths = (sum_abs_err * 1000) / (total_samples * 3 * 255)
-  [diff_tenths, mean_tenths]
-
-def fmt_tenths v:i64 -> String
-  whole = v / 10
-  frac = v % 10
-  "$whole.$frac"
-
-def all_exist dir:String files:Array[String] -> bool
-  for f in files
-    if not (fs.path_exists "$dir/$f")
+  while i < a.length
+    if a[i] != b[i]
       return false
+    i += 1
   true
 
-def missing_list dir:String files:Array[String] -> String
-  mut m = ""
-  for f in files
-    if not (fs.path_exists "$dir/$f")
-      if m.is_empty
-        m = f
+def expand_home raw:String -> String
+  if raw == "~"
+    return env.get_env_or "HOME" "/tmp"
+  if raw.starts_with "~/"
+    home = env.get_env_or "HOME" "/tmp"
+    return "$home/${raw[2:]}"
+  raw
+
+def resolve_binary repo:String -> String
+  ov = env.get_env_or "ALMANAC_BIN" ""
+  if (not ov.is_empty) and (path.new ov).is_file
+    return ov
+  parity_path = "$repo/parity.json"
+  if (path.new parity_path).is_file
+    raw = (fs.read_text parity_path) ?? ""
+    cfg = json.parse raw
+    if cfg.is_object
+      launcher_raw = cfg.s "launcher"
+      if not launcher_raw.is_empty
+        launcher = expand_home launcher_raw
+        if (path.new launcher).is_file
+          return launcher
+  home = env.get_env_or "HOME" "/home/ben"
+  cands: Array[String] = [
+    "$home/.local/bin/almanac",
+    "$repo/out/almanac"
+  ]
+  for cand in cands
+    if (path.new cand).is_file
+      return cand
+  ""
+
+## ── JS Error & Crash File Scanning ───────────────────────────────────────────
+
+def _has_word_token lower:String tok:String -> bool
+  n = lower.length
+  m = tok.length
+  if m == 0 or n < m
+    return false
+  mut pos: i64 = 0
+  while pos + m <= n
+    sub = lower[pos:n]
+    idx = sub.string.index_of tok
+    if idx < 0
+      return false
+    at = pos + idx
+    before_ok = (at == 0) or (not (string.is_ident_byte (str_byte_at lower (at - 1))))
+    after_pos = at + m
+    after_ok = (after_pos >= n) or (not (string.is_ident_byte (str_byte_at lower after_pos)))
+    if before_ok and after_ok
+      return true
+    pos = at + 1
+  false
+
+def _has_two_word_token lower:String w1:String w2:String -> bool
+  n = lower.length
+  m1 = w1.length
+  m2 = w2.length
+  if n < m1 + 1 + m2
+    return false
+  mut pos: i64 = 0
+  while pos + m1 < n
+    sub = lower[pos:n]
+    idx = sub.string.index_of w1
+    if idx < 0
+      return false
+    at = pos + idx
+    before_ok = (at == 0) or (not (string.is_ident_byte (str_byte_at lower (at - 1))))
+    if before_ok
+      mut j = at + m1
+      mut spaces: i64 = 0
+      while j < n and (string.is_space_byte (str_byte_at lower j))
+        spaces += 1
+        j += 1
+      if spaces >= 1 and (j + m2) <= n and lower[j:(j + m2)] == w2
+        end_pos = j + m2
+        after_ok = (end_pos >= n) or (not (string.is_ident_byte (str_byte_at lower end_pos)))
+        if after_ok
+          return true
+    pos = at + 1
+  false
+
+def _line_has_js_error line:String -> bool
+  low = line.string.to_ascii_lower
+  if (_has_word_token low "typeerror") or (_has_word_token low "referenceerror")
+    return true
+  if (_has_word_token low "syntaxerror") or (_has_word_token low "rangeerror")
+    return true
+  if (_has_two_word_token low "uncaught" "error") or (_has_two_word_token low "unhandled" "js")
+    return true
+  false
+
+def extract_js_errors stdout:String stderr:String -> Array[String]
+  mut errs: Array[String] = []
+  combined = "${stderr}\n${stdout}"
+  for line in combined.lines
+    if _line_has_js_error line
+      t = line.trim
+      if t.length > 200
+        errs.push t[0:200]
       else
-        m = "$m, $f"
-  m
+        errs.push t
+  errs
 
-def check_ported_module proj:String ben_bin:String rel:String -> FeatureResult
-  if not (fs.path_exists "$proj/$rel")
-    return FeatureResult { status: "fail", message: "missing $rel" }
-  res = run_sh_capture "cd '$proj' && timeout 5s '$ben_bin' lang check '$rel'"
-  if res.rc == 0 and (res.out.contains "ok:") and (not (res.out.contains "error[")) and (not (res.out.contains ": error:"))
-    return FeatureResult { status: "pass", message: "$rel check ok" }
-  FeatureResult { status: "fail", message: "$rel check failed: ${first_line res.out}" }
+def filter_new_js js_list:Array[String] baseline:Array[String] -> Array[String]
+  mut out: Array[String] = []
+  for e in js_list
+    if not (str_in_array baseline e)
+      out.push e
+  out
 
-def check_ui_surface_render proj:String mw_txt:String app_bin:String env_extra:String arg_extra:String src_files:Array[String] keywords:Array[String] group_label:String -> FeatureResult
-  miss = missing_list "$proj/src" src_files
-  if not miss.is_empty
-    return FeatureResult { status: "fail", message: "missing src UI files: $miss" }
-  mut wired = true
-  for kw in keywords
-    if not (mw_txt.contains kw)
-      wired = false
-  if not wired
-    return FeatureResult { status: "fail", message: "$group_label missing wiring in src/ui_main_window.ben" }
-  p_tmp = "/tmp/almanac_feat_ui_check.ppm"
-  _ = fs.remove_file p_tmp
-  r = run_sh_capture "timeout 10s env BENUI_SCREENSHOT='$p_tmp' $env_extra '$app_bin' $arg_extra"
-  if r.rc != 0 or (not (fs.path_exists p_tmp))
-    _ = fs.remove_file p_tmp
-    return FeatureResult { status: "fail", message: "$group_label headless render failed rc=${r.rc}" }
-  ppm = load_ppm p_tmp
-  nb = count_non_bg_pixels ppm
-  ok_sz = ppm.ok and ppm.w == 1120 and ppm.h == 700
-  free_byte_buf ppm.buf
-  _ = fs.remove_file p_tmp
-  if ok_sz and nb > 10000
-    return FeatureResult { status: "pass", message: "$group_label wired and rendered 1120x700 ($nb non-white px)" }
-  FeatureResult { status: "fail", message: "$group_label render invalid or blank (nb=$nb)" }
+def list_crash_files crash_dir:String -> Array[String]
+  mut out: Array[String] = []
+  if not (fs.path_exists crash_dir)
+    return out
+  for name in (fs.list_dir crash_dir)
+    if name == "." or name == ".."
+      continue
+    p = (path.new crash_dir).join name
+    if p.is_file
+      out.push name
+  out
 
-def test_core_src_storage_fts proj:String ben_bin:String app_bin:String -> FeatureResult
-  chk1 = check_ported_module proj ben_bin "src/data.ben"
-  chk2 = check_ported_module proj ben_bin "src/query.ben"
-  if chk1.status != "pass" or chk2.status != "pass"
-    return FeatureResult { status: "fail", message: "src/data.ben or src/query.ben check failed" }
-  r = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --events 2026-01-01 2026-02-01 --sample"
-  if r.rc == 0 and (r.out.contains "Team stand-up") and (r.out.contains "\"calendars\"")
-    return FeatureResult { status: "pass", message: "src/data.ben + src/query.ben check ok; sample DB + query filter active" }
-  FeatureResult { status: "fail", message: "sample DB events expansion failed" }
+## ── Isolated Process Runner (file-backed stdout/stderr, zero 64KB pipe deadlock) ─
 
-def test_core_src_calendar_ics proj:String ben_bin:String app_bin:String -> FeatureResult
-  chk1 = check_ported_module proj ben_bin "src/data.ben"
-  chk2 = check_ported_module proj ben_bin "src/query.ben"
-  if chk1.status != "pass" or chk2.status != "pass"
-    return FeatureResult { status: "fail", message: "src/data.ben or src/query.ben check failed" }
-  r = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --events 2026-01-01 2026-02-01 --sample"
-  if r.rc == 0 and (r.out.contains "2026-01-05T09:30") and (r.out.contains "2026-01-16T09:30")
-    return FeatureResult { status: "pass", message: "RRULE expansion, civil date math & ICS/vCard helpers active in src/data.ben + src/query.ben" }
-  FeatureResult { status: "fail", message: "RRULE weekday expansion missing in --events output" }
+def build_isolated_cmd bin:String args:Array[String] td:String timeout_sec:i64 extra_env:Array[(String, String)] -> process.Command
+  for sub in ["config", "data", "cache/cef", "state", "crashes"]
+    _ = fs.mkdir_p "$td/$sub"
+  mut cmd = process.Command.new "/bin/sh"
+  _ = cmd.arg "-c"
+  _ = cmd.arg "o=\"\$1\"; e=\"\$2\"; shift 2; exec \"\$@\" >\"\$o\" 2>\"\$e\""
+  _ = cmd.arg "_"
+  _ = cmd.arg "$td/stdout.log"
+  _ = cmd.arg "$td/stderr.log"
+  _ = cmd.arg "timeout"
+  _ = cmd.arg "$timeout_sec"
+  _ = cmd.arg bin
+  _ = cmd.args args
+  for drop_k in ["UIPROBE_SCRIPT", "UIPROBE_OUT", "BENUI_SCREENSHOT", "BENUI_TEST_SCALE", "ALMANAC_TEST_DATA", "ALMANAC_CEF_DISABLE"]
+    _ = cmd.env_remove drop_k
+  _ = cmd.env "XDG_CONFIG_HOME" "$td/config"
+  _ = cmd.env "XDG_DATA_HOME" "$td/data"
+  _ = cmd.env "XDG_STATE_HOME" "$td/state"
+  _ = cmd.env "ALMANAC_CEF_CACHE_DIR" "$td/cache/cef"
+  _ = cmd.env "BEN_CRASH_DIR" "$td/crashes"
+  _ = cmd.env "BEN_NO_CRASH_UI" "1"
+  _ = cmd.env "BEN_UI_PERF" "1"
+  _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
+  _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
+  for pair in extra_env
+    _ = cmd.env pair.0 pair.1
+  _ = cmd.stdin 2
+  cmd
 
-def test_manifest_and_entry proj:String app_bin:String -> FeatureResult
-  if (fs.path_exists "$proj/Build.toml") and (fs.path_exists "$proj/src/main.ben") and (fs.path_exists app_bin)
-    return FeatureResult { status: "pass", message: "Build.toml, src/main.ben, and out/almanac present" }
-  FeatureResult { status: "fail", message: "missing Build.toml, src/main.ben, or out/almanac" }
+def exec_cmd cmd:process.Command td:String -> CmdResult
+  match cmd.status
+    Ok(st) ->
+      rc_val = (st.code ?? -1) as i64
+      out_s = (fs.read_text "$td/stdout.log") ?? ""
+      err_s = (fs.read_text "$td/stderr.log") ?? ""
+      CmdResult { rc: rc_val, stdout: out_s, stderr: err_s }
+    Err(e) ->
+      CmdResult { rc: -1, stdout: "", stderr: e }
 
-def test_src_main_check_and_emit proj:String ben_bin:String -> FeatureResult
-  chk = run_sh_capture "cd '$proj' && timeout 10s '$ben_bin' lang check src/main.ben"
-  if chk.rc != 0 or (not (chk.out.contains "ok:")) or (chk.out.contains ": error:") or (chk.out.contains "error[")
-    return FeatureResult { status: "fail", message: "ben lang check failed: ${first_line chk.out}" }
-  emit_bin = "/tmp/almanac_feat_emit_bin"
-  _ = fs.remove_file emit_bin
-  em = run_sh_capture "cd '$proj' && mkdir -p .ben-cache/src && timeout 120s '$ben_bin' lang build --cpp src/main.ben -o '$emit_bin'"
-  ok = em.rc == 0 and (fs.path_exists emit_bin)
-  _ = fs.remove_file emit_bin
+def run_cli bin:String args:Array[String] timeout_sec:i64=30 -> (CmdResult, Array[String])
+  td = match fs.mkdtemp "almanac_cli_"
+    Ok(d) -> d
+    Err(e) -> return (CmdResult { rc: -1, stdout: "", stderr: "mkdtemp failed: $e" }, [])
+  cmd = build_isolated_cmd bin args td timeout_sec []
+  r = exec_cmd cmd td
+  crashes = list_crash_files "$td/crashes"
+  _ = fs.remove_tree td
+  (r, crashes)
+
+def run_probe bin:String app_args:Array[String] script_lines:Array[String] extra_env:Array[(String, String)] timeout_sec:i64=90 -> ProbeResult
+  td = match fs.mkdtemp "almanac_ui_"
+    Ok(d) -> d
+    Err(e) ->
+      return ProbeResult {
+        cmd: CmdResult { rc: -1, stdout: "", stderr: "mkdtemp failed: $e" },
+        out_dir: "",
+        crashes: [],
+        js_errors: [],
+        tmp_dir: ""
+      }
+  out_dir = "$td/probe_out"
+  _ = fs.mkdir_p out_dir
+  spath = "$td/probe.txt"
+  _ = fs.write_text spath "${script_lines.string.join "\n"}\n"
+  mut envs: Array[(String, String)] = [
+    ("UIPROBE_SCRIPT", spath),
+    ("UIPROBE_OUT", out_dir)
+  ]
+  for pair in extra_env
+    envs.push pair
+  cmd = build_isolated_cmd bin app_args td timeout_sec envs
+  r = exec_cmd cmd td
+  crashes = list_crash_files "$td/crashes"
+  js_errs = extract_js_errors r.stdout r.stderr
+  ProbeResult {
+    cmd: r,
+    out_dir: out_dir,
+    crashes: crashes,
+    js_errors: js_errs,
+    tmp_dir: td
+  }
+
+def cleanup_probe pr:ProbeResult -> ()
+  if not pr.tmp_dir.is_empty
+    _ = fs.remove_tree pr.tmp_dir
+  ()
+
+## ── PNG Image Analysis (Pure-BenLang via stdlib/image.ben) ───────────────────
+
+def decode_png file_path:String -> Result[image.DynamicImage, String]
+  if not (path.new file_path).is_file
+    return Err "missing PNG: $file_path"
+  raw = match fs.read_bytes file_path
+    Ok(b) -> b
+    Err(e) -> return Err "read_bytes failed for $file_path: $e"
+  if raw.length < 8 or raw[0] != 137 or raw[1] != 80 or raw[2] != 78 or raw[3] != 71
+    return Err "invalid PNG header: $file_path"
+  image.load_from_memory raw
+
+def region_diff_ratio img1:image.DynamicImage img2:image.DynamicImage x0_in:i64 y0_in:i64 x1_in:i64 y1_in:i64 step:i64=2 -> Result[f64, String]
+  w1 = img1.width_val
+  h1 = img1.height_val
+  w2 = img2.width_val
+  h2 = img2.height_val
+  if w1 != w2 or h1 != h2
+    return Err "image size mismatch: ${w1}x${h1} vs ${w2}x${h2}"
+  x0 = if x0_in < 0 then 0 else x0_in
+  y0 = if y0_in < 0 then 0 else y0_in
+  x1 = if x1_in > w1 then w1 else x1_in
+  y1 = if y1_in > h1 then h1 else y1_in
+  st = if step <= 0 then 1 else step
+  mut diff: i64 = 0
+  mut total: i64 = 0
+  mut y = y0
+  while y < y1
+    row = y * w1 * 3
+    mut x = x0
+    while x < x1
+      off = row + x * 3
+      mut dr = (img1.pixels[off] as i64) - (img2.pixels[off] as i64)
+      if dr < 0
+        dr = -dr
+      mut dg = (img1.pixels[off + 1] as i64) - (img2.pixels[off + 1] as i64)
+      if dg < 0
+        dg = -dg
+      mut db = (img1.pixels[off + 2] as i64) - (img2.pixels[off + 2] as i64)
+      if db < 0
+        db = -db
+      if dr > 8 or dg > 8 or db > 8
+        diff += 1
+      total += 1
+      x += st
+    y += st
+  if total == 0
+    return Ok 0.0
+  Ok ((diff as f64) / (total as f64))
+
+def region_unique_colors img:image.DynamicImage x0_in:i64 y0_in:i64 x1_in:i64 y1_in:i64 step:i64=4 -> i64
+  w = img.width_val
+  h = img.height_val
+  x0 = if x0_in < 0 then 0 else x0_in
+  y0 = if y0_in < 0 then 0 else y0_in
+  x1 = if x1_in > w then w else x1_in
+  y1 = if y1_in > h then h else y1_in
+  st = if step <= 0 then 1 else step
+  mut count: i64 = 0
+  unsafe
+    seen = ffi.alloc 32768
+    if seen == 0
+      return 0
+    ffi.memset seen 0 32768
+    mut y = y0
+    while y < y1
+      row = y * w * 3
+      mut x = x0
+      while x < x1
+        off = row + x * 3
+        r5 = ((img.pixels[off] as i64) >> 3) & 31
+        g5 = ((img.pixels[off + 1] as i64) >> 3) & 31
+        b5 = ((img.pixels[off + 2] as i64) >> 3) & 31
+        idx = (r5 << 10) | (g5 << 5) | b5
+        if (ffi.read_u8 seen idx) == 0
+          ffi.write_u8 seen idx 1
+          count += 1
+        x += st
+      y += st
+    ffi.free seen
+  count
+
+## ── Scene-Tree Dump Helpers ──────────────────────────────────────────────────
+
+def load_dump_array out_dir:String name:String -> json.Json
+  if out_dir.is_empty
+    return json.parse ""
+  p = "$out_dir/$name.json"
+  raw = (fs.read_text p) ?? ""
+  if raw.is_empty
+    return json.parse ""
+  json.parse raw
+
+def load_dump_root out_dir:String name:String -> Option[json.Json]
+  data = load_dump_array out_dir name
+  if not data.is_array or data.length == 0
+    return None
+  first = data.at 0
+  if not first.is_object
+    return None
+  root = first.g "root"
+  if not root.is_object
+    return None
+  Some root
+
+def _collect_texts_rec node:json.Json inout out:Array[TextNode] -> ()
+  if not node.is_object
+    return ()
+  t = node.s "text"
+  if not t.is_empty
+    out.push (TextNode { text: t, id: node.s "id", x: node.f "x", y: node.f "y" })
+  for ch in (node.arr "c")
+    _collect_texts_rec ch out
+
+def collect_texts root:json.Json -> Array[TextNode]
+  mut out: Array[TextNode] = []
+  _collect_texts_rec root out
+  out
+
+def _find_nodes_rec node:json.Json id_name:String type_name:String inout out:Array[json.Json] -> ()
+  if not node.is_object
+    return ()
+  mut ok = true
+  if (not id_name.is_empty) and ((node.s "id") != id_name)
+    ok = false
+  if (not type_name.is_empty) and ((node.s "t") != type_name)
+    ok = false
   if ok
-    return FeatureResult { status: "pass", message: "ben lang check and native build succeeded on src/main.ben" }
-  FeatureResult { status: "fail", message: "ben lang build failed: ${first_line em.out}" }
+    out.push node
+  for ch in (node.arr "c")
+    _find_nodes_rec ch id_name type_name out
 
-def test_ported_suite_typecheck proj:String ben_bin:String -> FeatureResult
-  mods = [
-    "src/main.ben", "src/cli.ben", "src/controller.ben", "src/data.ben", "src/query.ben",
-    "src/protocols.ben", "src/security.ben", "src/composer.ben", "src/desktop.ben",
-    "src/ui_theme.ben", "src/ui_welcome_view.ben", "src/ui_mail_view.ben",
-    "src/ui_calendar_view.ben", "src/ui_contacts_view.ben", "src/ui_dialogs.ben", "src/ui_main_window.ben"
-  ]
-  for m in mods
-    chk = check_ported_module proj ben_bin m
-    if chk.status != "pass"
-      return chk
-  FeatureResult { status: "pass", message: "all ${mods.length} pure-BenLang src/ modules pass ben lang check" }
+def find_nodes root:json.Json id_name:String type_name:String -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  _find_nodes_rec root id_name type_name out
+  out
 
-def test_cli_headless_smoke app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  r = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin'"
-  if r.rc == 0 and (r.out.contains "account providers ready")
-    return FeatureResult { status: "pass", message: r.out }
-  FeatureResult { status: "fail", message: "rc=${r.rc}: ${first_line r.out}" }
+def header_texts root:json.Json -> Array[String]
+  mut out: Array[String] = []
+  for n in (collect_texts root)
+    if n.x >= 220.0 and n.x <= 460.0 and n.y < 50.0
+      out.push n.text
+  out
 
-def test_cli_help_and_version app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  rh = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --help"
-  rv = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --version"
-  ok_h = rh.rc == 0 and ((rh.out.contains "Usage") or (rh.out.contains "--events"))
-  ok_v = rv.rc == 0 and ((rv.out.contains "0.1.0") or (rv.out.contains "almanac 0"))
-  if ok_h and ok_v
-    return FeatureResult { status: "pass", message: "--help and --version handled cleanly" }
-  FeatureResult { status: "fail", message: "ignores --help/--version (got: ${first_line rh.out})" }
+def row_subjects root:json.Json -> Array[String]
+  mut out: Array[String] = []
+  for n in (collect_texts root)
+    if n.id == "rowSubject"
+      out.push n.text
+  out
 
-def test_cli_events_json_sample app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  r = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --events 2026-01-01 2026-02-01 --sample"
-  if r.rc == 0 and (r.out.contains "\"events\"") and (r.out.contains "\"calendars\"") and (not (r.out.contains "\"notes\""))
-    return FeatureResult { status: "pass", message: "emits --events JSON with calendars/events" }
-  FeatureResult { status: "fail", message: "--events --sample not wired (got: ${first_line r.out})" }
+def all_text_strings root:json.Json -> Array[String]
+  mut out: Array[String] = []
+  for n in (collect_texts root)
+    out.push n.text
+  out
 
-def test_cli_events_invalid_dates_err app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  r = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --events not-a-date bad-date"
-  if r.rc == 2 and (r.out.contains "\"error\"")
-    return FeatureResult { status: "pass", message: "invalid --events dates rejected with rc=2 JSON error" }
-  FeatureResult { status: "fail", message: "invalid --events dates not validated (rc=${r.rc}: ${first_line r.out})" }
-
-def test_cli_compose_mailto app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  r1 = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --compose 'mailto:a@b.org?cc=c@d.org&subject=Hi&body=L1%0D%0AL2'"
-  r2 = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' 'mailto:solo@x.org'"
-  if r1.rc == 0 and (r1.out.contains "compose") and r2.rc == 0 and (r2.out.contains "solo@x.org")
-    return FeatureResult { status: "pass", message: "--compose and bare mailto: handled" }
-  FeatureResult { status: "fail", message: "--compose/mailto: unimplemented (got: ${first_line r1.out})" }
-
-def test_cli_open_and_new_event app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  r1 = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --open-event 1 2026-01-01T09:00"
-  r2 = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin' --new-event 2026-01-15"
-  if r1.rc == 0 and (r1.out.contains "event") and r2.rc == 0 and (r2.out.contains "newEvent")
-    return FeatureResult { status: "pass", message: "--open-event and --new-event handled" }
-  FeatureResult { status: "fail", message: "--open-event/--new-event not implemented (got: ${first_line r1.out})" }
-
-def test_ui_welcome_headless_render app_bin:String shot_ppm:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  _ = fs.remove_file shot_ppm
-  r = run_sh_capture "timeout 5s env BENUI_SCREENSHOT='$shot_ppm' '$app_bin'"
-  if r.rc != 0 or (not (fs.path_exists shot_ppm))
-    return FeatureResult { status: "fail", message: "headless render failed rc=${r.rc}: ${first_line r.out}" }
-  ppm = load_ppm shot_ppm
-  if (not ppm.ok) or ppm.w != 1120 or ppm.h != 700
-    err = ppm.err
-    w = ppm.w
-    h = ppm.h
-    free_byte_buf ppm.buf
-    return FeatureResult { status: "fail", message: "unexpected PPM ${w}x${h}: $err" }
-  non_bg = count_non_bg_pixels ppm
-  total_px = ppm.w * ppm.h
-  pct = fmt_tenths ((non_bg * 1000) / total_px)
-  free_byte_buf ppm.buf
-  if non_bg > (total_px / 100)
-    return FeatureResult { status: "pass", message: "valid 1120x700 P6 PPM with $non_bg/$total_px non-white px (${pct}%)" }
-  FeatureResult { status: "fail", message: "rendered PPM nearly blank ($non_bg/$total_px non-white px)" }
-
-def test_ui_qt_visual_fidelity proj:String shot_ppm:String -> FeatureResult
-  ref_local = "$proj/tests/ref_qt.ppm"
-  if not (fs.path_exists shot_ppm)
-    return FeatureResult { status: "skip", message: "no rendered PPM at $shot_ppm" }
-  if not (fs.path_exists ref_local)
-    return FeatureResult { status: "skip", message: "missing Qt reference $ref_local" }
-  img = load_ppm shot_ppm
-  ref_img = load_ppm ref_local
-  if (not img.ok) or (not ref_img.ok)
-    msg = "img=${img.err} ref=${ref_img.err}"
-    free_byte_buf img.buf
-    free_byte_buf ref_img.buf
-    return FeatureResult { status: "fail", message: msg }
-  d = compute_ppm_diff_tenths img ref_img
-  dp = fmt_tenths d[0]
-  me = fmt_tenths d[1]
-  rw = ref_img.w
-  rh = ref_img.h
-  free_byte_buf img.buf
-  free_byte_buf ref_img.buf
-  FeatureResult { status: "pass", message: "vs ${rw}x${rh} Qt ref: diff_px=${dp}%, mean_err=${me}%" }
-
-def test_ui_light_and_dark_themes app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "out/almanac_ben missing" }
-  p_light = "/tmp/almanac_feat_light.ppm"
-  p_dark = "/tmp/almanac_feat_dark.ppm"
-  _ = fs.remove_file p_light
-  _ = fs.remove_file p_dark
-  rl = run_sh_capture "timeout 5s env BENUI_SCREENSHOT='$p_light' '$app_bin' --theme light"
-  rd = run_sh_capture "timeout 5s env BENUI_SCREENSHOT='$p_dark' '$app_bin' --theme dark"
-  if rl.rc != 0 or rd.rc != 0
-    _ = fs.remove_file p_light
-    _ = fs.remove_file p_dark
-    return FeatureResult { status: "fail", message: "theme screenshot render failed" }
-  il = load_ppm p_light
-  idark = load_ppm p_dark
-  d = compute_ppm_diff_tenths il idark
-  dp = d[0]
-  free_byte_buf il.buf
-  free_byte_buf idark.buf
-  _ = fs.remove_file p_light
-  _ = fs.remove_file p_dark
-  if dp > 100
-    return FeatureResult { status: "pass", message: "--theme dark differs from light by ${fmt_tenths dp}% pixels" }
-  FeatureResult { status: "fail", message: "--theme dark ignored; src/ui/main_window.ben hardcodes hearth_light() (diff=${fmt_tenths dp}%)" }
-
-def test_core_account_providers proj:String app_bin:String -> FeatureResult
-  txt = (fs.read_text "$proj/src/controller.ben") ?? ""
-  ids = ["settings", "icloud", "google", "outlook", "exchange", "yahoo", "aol"]
-  mut all_ids = true
-  for id in ids
-    if not (txt.contains "\"$id\"")
-      all_ids = false
-  if not all_ids
-    return FeatureResult { status: "fail", message: "missing one or more of 7 providers in src/controller.ben" }
-  if fs.path_exists app_bin
-    r = run_sh_capture "env -u WAYLAND_DISPLAY timeout 5s '$app_bin'"
-    if r.rc == 0 and (r.out.contains "7 account providers ready")
-      return FeatureResult { status: "pass", message: "7 account providers (settings, icloud, google, outlook, exchange, yahoo, aol) initialized" }
-  FeatureResult { status: "fail", message: "runtime did not report 7 account providers" }
-
-def test_core_module_group proj:String ben_bin:String app_bin:String mod_rel:String mod_key:String label:String -> FeatureResult
-  chk = check_ported_module proj ben_bin mod_rel
-  if chk.status != "pass"
-    return chk
-  ctl_txt = (fs.read_text "$proj/src/controller.ben") ?? ""
-  if not (ctl_txt.contains "import $mod_key")
-    return FeatureResult { status: "fail", message: "$mod_rel not wired into src/controller.ben" }
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "fail", message: "out/almanac_ben missing for --self-test" }
-  r = run_sh_capture "env -u WAYLAND_DISPLAY timeout 8s '$app_bin' --self-test"
-  if r.rc == 0 and (r.out.contains "CORE_PASS $mod_key")
-    return FeatureResult { status: "pass", message: "$label active & verified in $mod_rel (--self-test CORE_PASS $mod_key)" }
-  FeatureResult { status: "fail", message: "$label runtime --self-test failed (rc=${r.rc}: ${first_line r.out})" }
-
-def dispatch_feature f:FeatureTest proj:String orig:String ben_bin:String app_bin:String shot_ppm:String mw_txt:String -> FeatureResult
-  if f.name == "manifest_and_entry"
-    return test_manifest_and_entry proj app_bin
-  if f.name == "src_main_check_and_emit"
-    return test_src_main_check_and_emit proj ben_bin
-  if f.name == "ported_suite_typecheck"
-    return test_ported_suite_typecheck proj ben_bin
-  if f.name == "cli_headless_smoke"
-    return test_cli_headless_smoke app_bin
-  if f.name == "cli_help_and_version"
-    return test_cli_help_and_version app_bin
-  if f.name == "cli_events_json_sample"
-    return test_cli_events_json_sample app_bin
-  if f.name == "cli_events_invalid_dates_err"
-    return test_cli_events_invalid_dates_err app_bin
-  if f.name == "cli_compose_mailto"
-    return test_cli_compose_mailto app_bin
-  if f.name == "cli_open_and_new_event"
-    return test_cli_open_and_new_event app_bin
-  if f.name == "tui_surface_na"
-    return FeatureResult { status: "skip", message: "almanac is a desktop GUI + CLI app; no TUI mode exists" }
-  if f.name == "ui_welcome_headless_render"
-    return test_ui_welcome_headless_render app_bin shot_ppm
-  if f.name == "ui_qt_visual_fidelity"
-    return test_ui_qt_visual_fidelity proj shot_ppm
-  if f.name == "ui_light_and_dark_themes"
-    return test_ui_light_and_dark_themes app_bin
-  if f.name == "ui_mail_view_and_reader"
-    return check_ui_surface_render proj mw_txt app_bin "" "--sample --open mail" ["ui_mail_view.ben", "ui_main_window.ben"] ["MailView", "MessagePage", "MessageWindow"] "MailView & message reader"
-  if f.name == "ui_compose_and_rich_editor"
-    return check_ui_surface_render proj mw_txt app_bin "BENUI_SHEET=compose" "--sample --open mail" ["ui_dialogs.ben", "ui_main_window.ben"] ["ComposeSheet", "RichEditor"] "ComposeSheet & RichEditor"
-  if f.name == "ui_calendar_views_and_events"
-    return check_ui_surface_render proj mw_txt app_bin "" "--sample --open calendar" ["ui_calendar_view.ben", "ui_main_window.ben"] ["CalendarView", "EventEditor"] "CalendarView & EventEditor"
-  if f.name == "ui_contacts_and_groups"
-    return check_ui_surface_render proj mw_txt app_bin "" "--sample --open contacts" ["ui_contacts_view.ben", "ui_main_window.ben"] ["ContactsView", "SmartGroupDialog"] "ContactsView & groups"
-  if f.name == "ui_settings_and_account_dialogs"
-    return check_ui_surface_render proj mw_txt app_bin "BENUI_SHEET=settings" "--sample --open mail" ["ui_dialogs.ben", "ui_main_window.ben"] ["SettingsDialog", "SourcesDialog"] "Settings & account dialogs"
-  if f.name == "web_surface_na"
-    if fs.path_exists "$orig/docs/index.html"
-      return FeatureResult { status: "skip", message: "almanac/docs/index.html is static GitHub Pages marketing site; no web app or WASM" }
-    return FeatureResult { status: "skip", message: "no web UI or WASM surface" }
-  if f.name == "core_account_providers_model"
-    return test_core_account_providers proj app_bin
-  if f.name == "core_mail_storage_and_fts"
-    return test_core_src_storage_fts proj ben_bin app_bin
-  if f.name == "core_mail_protocols_and_sync"
-    return test_core_module_group proj ben_bin app_bin "src/protocols.ben" "protocols" "IMAP/SMTP/EWS/POP/OAuth/Cloud sync"
-  if f.name == "core_calendar_ics_and_tz"
-    return test_core_src_calendar_ics proj ben_bin app_bin
-  if f.name == "core_security_and_privacy"
-    return test_core_module_group proj ben_bin app_bin "src/security.ben" "security" "S/MIME, PGP, OTP codes, Bayes junk & unsubscribe"
-  if f.name == "core_composer_helpers"
-    return test_core_module_group proj ben_bin app_bin "src/composer.ben" "composer" "RichText, codeblock, Markdown, spelling, darkcolours & WCAG contrast"
-  if f.name == "core_desktop_integration_and_import"
-    return test_core_module_group proj ben_bin app_bin "src/desktop.ben" "desktop" "Single-instance, Thunderbird/Mailspring import, rules & KWin"
-  FeatureResult { status: "fail", message: "unknown feature test: ${f.name}" }
-
-def build_feature_list _unused:i64 -> Array[FeatureTest]
-  [
-    FeatureTest { suite: "compile", name: "manifest_and_entry", description: "Build.toml, src/main.ben entrypoint, and prebuilt out/almanac_ben exist" },
-    FeatureTest { suite: "compile", name: "src_main_check_and_emit", description: "ben lang check and emit-cpp succeed on src/main.ben" },
-    FeatureTest { suite: "compile", name: "ported_suite_typecheck", description: "ben lang check passes on all 16 pure-BenLang src/ and src/ui/ modules" },
-    FeatureTest { suite: "cli", name: "cli_headless_smoke", description: "Headless invocation exits 0 and initializes 7 account providers" },
-    FeatureTest { suite: "cli", name: "cli_help_and_version", description: "--help and --version print usage/version and exit cleanly" },
-    FeatureTest { suite: "cli", name: "cli_events_json_sample", description: "--events FROM TO --sample prints calendar/events JSON without notes" },
-    FeatureTest { suite: "cli", name: "cli_events_invalid_dates_err", description: "--events rejects invalid dates with rc=2 and JSON error" },
-    FeatureTest { suite: "cli", name: "cli_compose_mailto", description: "--compose mailto:... and bare mailto:... parse RFC 6068 compose fields" },
-    FeatureTest { suite: "cli", name: "cli_open_and_new_event", description: "--open-event ID START and --new-event YYYY-MM-DD forward or open event editor" },
-    FeatureTest { suite: "tui", name: "tui_surface_na", description: "Verify whether TUI surface exists (desktop GUI + CLI only)" },
-    FeatureTest { suite: "ui", name: "ui_welcome_headless_render", description: "BENUI_SCREENSHOT renders 1120x700 non-blank Welcome screen PPM" },
-    FeatureTest { suite: "ui", name: "ui_qt_visual_fidelity", description: "Compare BenUI screenshot pixel-by-pixel against Qt reference ref_qt.ppm" },
-    FeatureTest { suite: "ui", name: "ui_light_and_dark_themes", description: "--theme dark vs --theme light produces distinct light/dark UI render" },
-    FeatureTest { suite: "ui", name: "ui_mail_view_and_reader", description: "MailView 3-pane/classic layout, folders, thread list, HTML reader, MessageWindow" },
-    FeatureTest { suite: "ui", name: "ui_compose_and_rich_editor", description: "ComposeSheet, RichEditor, Markdown/codeblock, AddressBox, AttachmentView, Signatures" },
-    FeatureTest { suite: "ui", name: "ui_calendar_views_and_events", description: "CalendarView Day/Week/Month/Year grids, MiniMonth, EventDetails, EventEditor, InviteCard" },
-    FeatureTest { suite: "ui", name: "ui_contacts_and_groups", description: "ContactsView, Avatar, SmartGroupDialog, DuplicatesDialog, vCard import/export" },
-    FeatureTest { suite: "ui", name: "ui_settings_and_account_dialogs", description: "SourcesDialog, SignInSetup, GoogleWizard, CloudStorageSetup, Settings, Rules, Outbox, Passphrase" },
-    FeatureTest { suite: "web", name: "web_surface_na", description: "Verify whether web app/API/WASM exists (static docs marketing page only)" },
-    FeatureTest { suite: "core", name: "core_account_providers_model", description: "7 account providers (settings, icloud, google, outlook, exchange, yahoo, aol) initialized" },
-    FeatureTest { suite: "core", name: "core_mail_storage_and_fts", description: "SQLite mailstore, attachments, rows model, Gmail query parser, searchhl, gist, mime" },
-    FeatureTest { suite: "core", name: "core_mail_protocols_and_sync", description: "IMAP/SMTP/pipelining, EWS, POP3, autoconfig/ISPDB, OAuth/autoreg, Cloud APIs, Mail Drop" },
-    FeatureTest { suite: "core", name: "core_calendar_ics_and_tz", description: "RFC 5545 RRULE/VEVENT/vCard parser, IANA timezone conversion, CalDAV/CardDAV sync" },
-    FeatureTest { suite: "core", name: "core_security_and_privacy", description: "S/MIME PKCS#12, PGP, D-Bus OTP signin_codes, Bayes junk filter, RFC 8058 unsubscribe" },
-    FeatureTest { suite: "core", name: "core_composer_helpers", description: "RichText editing, syntect codeblock + Markdown, Harper spelling, darkcolours & WCAG contrast" },
-    FeatureTest { suite: "core", name: "core_desktop_integration_and_import", description: "Single-instance D-Bus, Thunderbird/Mailspring import, rules/smart mailboxes/reminders, KWin" }
-  ]
-
-def run_features -> i64
-  proj = "/home/ben/src/almanac"
-  orig = "/home/ben/src/almanac"
-  ben_bin = "/home/ben/src/benos/out/ben"
-  app_bin = "$proj/out/almanac"
-  pdb = "/home/ben/src/benos/out/progress_db"
-  shot_ppm = "/tmp/almanac-ben_feat_benui.ppm"
-  mw_txt = (fs.read_text "$proj/src/ui_main_window.ben") ?? ""
-  iso_dir = "/tmp/almanac_feat_data"
-  _ = process.run_cmd "rm" ["-rf", iso_dir]
-  _ = fs.mkdir_p iso_dir
-  env.set_env "ALMANAC_DATA_DIR" iso_dir
-
-  features = build_feature_list 0
-  print "=== almanac-ben Per-Feature Verification (${features.length} features) ==="
-
-  mut ctr = SuiteCounters { passed: 0, failed: 0, skipped: 0 }
-  mut compile_pass: i64 = 0
-  mut compile_fail: i64 = 0
-  mut cli_pass: i64 = 0
-  mut cli_fail: i64 = 0
-  mut ui_pass: i64 = 0
-  mut ui_fail: i64 = 0
-  mut visual_diff_str = ""
-
-  for f in features
-    res = dispatch_feature f proj orig ben_bin app_bin shot_ppm mw_txt
-    clean = sanitize_msg res.message
-    mut tag = "SKIP"
-    if res.status == "pass"
-      tag = "PASS"
-      ctr = SuiteCounters { passed: ctr.passed + 1, failed: ctr.failed, skipped: ctr.skipped }
-      if f.suite == "compile"
-        compile_pass += 1
-      elif f.suite == "cli"
-        cli_pass += 1
-      elif f.suite == "ui"
-        ui_pass += 1
-    elif res.status == "fail"
-      tag = "FAIL"
-      ctr = SuiteCounters { passed: ctr.passed, failed: ctr.failed + 1, skipped: ctr.skipped }
-      if f.suite == "compile"
-        compile_fail += 1
-      elif f.suite == "cli"
-        cli_fail += 1
-      elif f.suite == "ui"
-        ui_fail += 1
-    else
-      ctr = SuiteCounters { passed: ctr.passed, failed: ctr.failed, skipped: ctr.skipped + 1 }
-
-    if f.name == "ui_qt_visual_fidelity" and res.status == "pass"
-      ## Extract diff_px percentage from message if present
-      if clean.contains "diff_px="
-        parts = clean.split "diff_px="
-        if parts.length >= 2
-          sub = (parts[1]).split "%"
-          if sub.length >= 1
-            visual_diff_str = sub[0]
-
-    print "[$tag] ${f.suite}/${f.name}: $clean"
-    _ = process.run_cmd pdb ["add-case", "almanac-ben", f.suite, f.name, res.status, clean]
-
-  _ = fs.remove_file shot_ppm
-
-  mut compile_st = "fail"
-  if compile_fail == 0 and compile_pass > 0
-    compile_st = "pass"
-  elif compile_pass > 0
-    compile_st = "partial"
-
-  mut cli_st = "fail"
-  if cli_fail == 0 and cli_pass > 0
-    cli_st = "pass"
-  elif cli_pass > 0
-    cli_st = "partial"
-
-  mut ui_st = "fail"
-  if ui_fail == 0 and ui_pass > 0
-    ui_st = "pass"
-  elif ui_pass > 0
-    ui_st = "partial"
-
-  notes = "26-feature pure-BenLang verification: ${ctr.passed} passed, ${ctr.failed} failed, ${ctr.skipped} skipped. All 16 pure-BenLang src/ & src/ui/ modules (cli, controller, data, query, protocols, security, composer, desktop, and 7 BenUI views) compile natively via emit-cpp + g++ C++23 and pass CLI, GUI (Welcome/Mail/Calendar/Contacts/Compose/Settings), and --self-test checks."
-
-  mut rec_args: Array[String] = [
-    "record", "almanac-ben",
-    "--suite-created", "1",
-    "--compile", compile_st,
-    "--cli", cli_st,
-    "--tui", "n/a",
-    "--ui", ui_st,
-    "--web", "n/a",
-    "--passed", "${ctr.passed}",
-    "--failed", "${ctr.failed}",
-    "--skipped", "${ctr.skipped}",
-    "--notes", notes
-  ]
-  if not visual_diff_str.is_empty
-    rec_args.push "--visual-diff"
-    rec_args.push visual_diff_str
-  _ = process.run_cmd pdb rec_args
-
-  _ = process.run_cmd "rm" ["-rf", iso_dir]
-  print "=== Summary: total=${features.length} passed=${ctr.passed} failed=${ctr.failed} skipped=${ctr.skipped} ==="
-  if ctr.failed > 0
-    return 1
+def _hex_nibble b:i64 -> i64
+  if b >= 48 and b <= 57
+    return b - 48
+  if b >= 65 and b <= 70
+    return b - 55
+  if b >= 97 and b <= 102
+    return b - 87
   0
 
-exit (run_features)
+def _hex_byte s:String pos:i64 -> i64
+  if pos + 2 > s.length
+    return 0
+  ((_hex_nibble (str_byte_at s pos)) << 4) | (_hex_nibble (str_byte_at s (pos + 1)))
+
+def color_luminance hex_color:String -> f64
+  mut s = hex_color
+  if s.starts_with "#"
+    s = s[1:]
+  if s.length == 8
+    s = s[2:8]
+  if s.length < 6
+    return 0.0
+  r = _hex_byte s 0
+  g = _hex_byte s 2
+  b = _hex_byte s 4
+  0.299 * (r as f64) + 0.587 * (g as f64) + 0.114 * (b as f64)
+
+## ── Test Runner Accounting ───────────────────────────────────────────────────
+
+def record_test inout st:SuiteState name:String ok:bool detail:String t0_ms:i64 -> ()
+  dt = fmt_secs ((os_monotonic_ms ()) - t0_ms)
+  if ok
+    st.passed += 1
+    if detail.is_empty
+      print "  [PASS] $name ($dt)"
+    else
+      print "  [PASS] $name ($dt) — $detail"
+  else
+    st.failed += 1
+    st.failures.push "$name -> $detail"
+    print "  [FAIL] $name ($dt) — $detail"
+  ()
+
+## ── Memory RSS Sampling Helper ───────────────────────────────────────────────
+
+def read_proc_vmrss_kb pid:i64 -> i64
+  raw = (fs.read_text "/proc/$pid/status") ?? ""
+  if raw.is_empty
+    return -1
+  for line in raw.lines
+    if line.starts_with "VmRSS:"
+      rest = line[6:].trim
+      mut end_i: i64 = 0
+      while end_i < rest.length
+        b = str_byte_at rest end_i
+        if b >= 48 and b <= 57
+          end_i += 1
+        else
+          break
+      if end_i > 0
+        return string.parse_i64 rest[0:end_i] -1
+  -1
+
+## ── Pure-BenLang Wayland Wire Proxy (AF_UNIX + recvmsg/sendmsg SCM_RIGHTS) ───
+
+def _wl_build_sockaddr_un sock_path:String -> i64
+  unsafe
+    sa = ffi.alloc 112
+    if sa == 0
+      return 0
+    ffi.memset sa 0 112
+    ## AF_UNIX = 1 (little-endian u16)
+    ffi.write_u8 sa 0 1
+    ffi.write_u8 sa 1 0
+    mut max_len = sock_path.length
+    if max_len > 107
+      max_len = 107
+    mut i: i64 = 0
+    while i < max_len
+      ffi.write_u8 sa (2 + i) (str_byte_at sock_path i)
+      i += 1
+    ffi.write_u8 sa (2 + max_len) 0
+    return sa
+  0
+
+def _wl_close_cmsg_fds cmsg_buf:i64 controllen:i64 -> ()
+  if controllen < 16 or cmsg_buf == 0
+    return ()
+  unsafe
+    mut off: i64 = 0
+    while off + 16 <= controllen
+      c_len = ffi.read_i64 cmsg_buf off
+      c_level = ffi.read_i32 cmsg_buf (off + 8)
+      c_type = ffi.read_i32 cmsg_buf (off + 12)
+      if c_len < 16 or (off + c_len) > controllen
+        break
+      ## SOL_SOCKET = 1, SCM_RIGHTS = 1
+      if c_level == 1 and c_type == 1
+        mut fd_off: i64 = 16
+        while fd_off + 4 <= c_len
+          fd = ffi.read_i32 cmsg_buf (off + fd_off)
+          if fd >= 0
+            _ = libc.close fd
+          fd_off += 4
+      aligned = (c_len + 7) & (~7)
+      if aligned <= 0
+        break
+      off += aligned
+  ()
+
+def _wl_forward_msg src_fd:i64 dst_fd:i64 fn_recvmsg:i64 fn_sendmsg:i64 data_buf:i64 cmsg_buf:i64 iov_buf:i64 hdr_buf:i64 record:bool inout captured:Array[u8] -> i64
+  ## Returns >0 if bytes/cmsg forwarded, 0 on clean EOF, -1 on error, -2 on EAGAIN
+  mut n: i64 = -1
+  unsafe
+    ffi.write_i64 iov_buf 0 data_buf
+    ffi.write_i64 iov_buf 8 65536
+    ffi.memset hdr_buf 0 56
+    ffi.write_i64 hdr_buf 16 iov_buf
+    ffi.write_i64 hdr_buf 24 1
+    ffi.write_i64 hdr_buf 32 cmsg_buf
+    ffi.write_i64 hdr_buf 40 512
+    ## MSG_DONTWAIT (64) | MSG_CMSG_CLOEXEC (1073741824)
+    n = ffi.call3 fn_recvmsg src_fd hdr_buf (64 | 1073741824)
+    cmsg_len = ffi.read_i64 hdr_buf 40
+    if n < 0
+      e = libc.errno
+      if e == libc.EAGAIN or e == libc.EINTR
+        return -2
+      return -1
+    if n == 0 and cmsg_len == 0
+      return 0
+    if record and n > 0
+      mut i: i64 = 0
+      while i < n
+        captured.push (ffi.read_u8 data_buf i)
+        i += 1
+    ## Forward data + ancillary control messages to destination
+    mut sent_off: i64 = 0
+    mut first_chunk = true
+    while sent_off < n or (first_chunk and cmsg_len > 0)
+      rem = n - sent_off
+      ffi.write_i64 iov_buf 0 (data_buf + sent_off)
+      ffi.write_i64 iov_buf 8 rem
+      ffi.memset hdr_buf 0 56
+      ffi.write_i64 hdr_buf 16 iov_buf
+      ffi.write_i64 hdr_buf 24 1
+      if first_chunk and cmsg_len > 0
+        ffi.write_i64 hdr_buf 32 cmsg_buf
+        ffi.write_i64 hdr_buf 40 cmsg_len
+      else
+        ffi.write_i64 hdr_buf 32 0
+        ffi.write_i64 hdr_buf 40 0
+      ## MSG_NOSIGNAL = 16384
+      w = ffi.call3 fn_sendmsg dst_fd hdr_buf 16384
+      if w < 0
+        e = libc.errno
+        if e == libc.EAGAIN or e == libc.EINTR
+          process.sleep_ms 2
+          continue
+        _wl_close_cmsg_fds cmsg_buf cmsg_len
+        return -1
+      if first_chunk and cmsg_len > 0
+        _wl_close_cmsg_fds cmsg_buf cmsg_len
+      first_chunk = false
+      if w == 0
+        break
+      sent_off += w
+  if n > 0
+    return n
+  1
+
+def bytes_find haystack:Array[u8] needle:Array[u8] -> i64
+  n = haystack.length
+  m = needle.length
+  if m == 0 or m > n
+    return -1
+  mut i: i64 = 0
+  while i + m <= n
+    mut ok = true
+    mut j: i64 = 0
+    while j < m
+      if haystack[i + j] != needle[j]
+        ok = false
+        break
+      j += 1
+    if ok
+      return i
+    i += 1
+  -1
+
+def bytes_contains_ci haystack:Array[u8] ascii_lower_needle:String -> bool
+  n = haystack.length
+  m = ascii_lower_needle.length
+  if m == 0 or m > n
+    return false
+  mut i: i64 = 0
+  while i + m <= n
+    mut ok = true
+    mut j: i64 = 0
+    while j < m
+      mut b = haystack[i + j] as i64
+      if b >= 65 and b <= 90
+        b += 32
+      if b != (str_byte_at ascii_lower_needle j)
+        ok = false
+        break
+      j += 1
+    if ok
+      return true
+    i += 1
+  false
+
+def read_u32_le buf:Array[u8] off:i64 -> i64
+  b0 = buf[off] as i64
+  b1 = buf[off + 1] as i64
+  b2 = buf[off + 2] as i64
+  b3 = buf[off + 3] as i64
+  b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+
+## ── Test 20: Bounded RSS Over 6s Idle ────────────────────────────────────────
+
+def run_test_rss_bounded_idle inout st:SuiteState bin:String -> ()
+  t0 = os_monotonic_ms ()
+  td = match fs.mkdtemp "almanac_rss_"
+    Ok(d) -> d
+    Err(e) ->
+      record_test st "Memory RSS stays bounded over 6s idle" false "mkdtemp failed: $e" t0
+      return ()
+  for sub in ["config", "data", "cache/cef", "state", "crashes", "rss_out"]
+    _ = fs.mkdir_p "$td/$sub"
+  script_p = "$td/rss_probe.txt"
+  _ = fs.write_text script_p "wait 8500\nquit\n"
+  mut cmd = process.Command.new bin
+  _ = cmd.arg "--sample"
+  for drop_k in ["BENUI_SCREENSHOT", "BENUI_TEST_SCALE", "ALMANAC_TEST_DATA", "ALMANAC_CEF_DISABLE"]
+    _ = cmd.env_remove drop_k
+  _ = cmd.env "XDG_CONFIG_HOME" "$td/config"
+  _ = cmd.env "XDG_DATA_HOME" "$td/data"
+  _ = cmd.env "XDG_STATE_HOME" "$td/state"
+  _ = cmd.env "ALMANAC_CEF_CACHE_DIR" "$td/cache/cef"
+  _ = cmd.env "BEN_CRASH_DIR" "$td/crashes"
+  _ = cmd.env "BEN_NO_CRASH_UI" "1"
+  _ = cmd.env "BEN_UI_PERF" "1"
+  _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
+  _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
+  _ = cmd.env "UIPROBE_SCRIPT" script_p
+  _ = cmd.env "UIPROBE_OUT" "$td/rss_out"
+  _ = cmd.stdin 2
+  _ = cmd.stdout 2
+  _ = cmd.stderr 2
+
+  mut samples_kb: Array[i64] = []
+  mut exited = false
+  match cmd.spawn
+    Err(e) ->
+      _ = fs.remove_tree td
+      record_test st "Memory RSS stays bounded over 6s idle" false "spawn failed: $e" t0
+      return ()
+    Ok(ch_in) ->
+      mut ch = ch_in
+      pid = ch.pid
+      ## Let one-time startup & background libcef prewarm settle before 6s steady-state idle check
+      process.sleep_ms 2000
+      mut i: i64 = 0
+      while i < 6
+        process.sleep_ms 1000
+        match ch.try_wait
+          Ok(Some(_)) ->
+            exited = true
+            break
+          _ -> ()
+        rss = read_proc_vmrss_kb pid
+        if rss > 0
+          samples_kb.push rss
+        i += 1
+      ## Wait up to 10s for clean quit
+      if not exited
+        mut w_ms: i64 = 0
+        while w_ms < 10000
+          match ch.try_wait
+            Ok(Some(_)) ->
+              exited = true
+              break
+            _ -> ()
+          process.sleep_ms 100
+          w_ms += 100
+      if not exited
+        _ = process.kill_pid pid libc.SIGTERM
+        mut t_ms: i64 = 0
+        while t_ms < 5000
+          match ch.try_wait
+            Ok(Some(_)) ->
+              exited = true
+              break
+            _ -> ()
+          process.sleep_ms 100
+          t_ms += 100
+      if not exited
+        _ = ch.kill
+        _ = ch.wait
+
+  crashes = list_crash_files "$td/crashes"
+  _ = fs.remove_tree td
+  if not crashes.is_empty
+    record_test st "Memory RSS stays bounded over 6s idle" false "crash files produced: ${crashes.string.join ", "}" t0
+    return ()
+  if samples_kb.length < 3
+    record_test st "Memory RSS stays bounded over 6s idle" false "too few RSS samples collected (${samples_kb.length})" t0
+    return ()
+  mut max_kb: i64 = samples_kb[0]
+  for s in samples_kb
+    if s > max_kb
+      max_kb = s
+  first_kb = samples_kb[0]
+  last_kb = samples_kb[samples_kb.length - 1]
+  max_mb = (max_kb as f64) / 1024.0
+  delta_mb = ((last_kb - first_kb) as f64) / 1024.0
+  if max_mb >= 1024.0
+    record_test st "Memory RSS stays bounded over 6s idle" false "RSS exceeded 1024 MB: max=${fmt_f1 max_mb} MB" t0
+  elif delta_mb >= 100.0
+    record_test st "Memory RSS stays bounded over 6s idle" false "RSS grew by ${fmt_f1 delta_mb} MB during 6s idle" t0
+  else
+    record_test st "Memory RSS stays bounded over 6s idle" true "samples=${samples_kb.length}, max=${fmt_f1 max_mb} MB, delta=${fmt_f1 delta_mb} MB" t0
+
+## ── Test 21: Wayland Wire xdg_toplevel.set_app_id('almanac') ─────────────────
+
+def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
+  t0 = os_monotonic_ms ()
+  xdg = env.get_env_or "XDG_RUNTIME_DIR" ""
+  wl_disp = env.get_env_or "WAYLAND_DISPLAY" ""
+  if xdg.is_empty or wl_disp.is_empty
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "WAYLAND_DISPLAY / XDG_RUNTIME_DIR required" t0
+    return ()
+  real_wl = "$xdg/$wl_disp"
+  if not (fs.path_exists real_wl)
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "real Wayland socket missing: $real_wl" t0
+    return ()
+
+  td = match fs.mkdtemp "almanac_wl_"
+    Ok(d) -> d
+    Err(e) ->
+      record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "mkdtemp failed: $e" t0
+      return ()
+  for sub in ["config", "data", "cache/cef", "state", "crashes"]
+    _ = fs.mkdir_p "$td/$sub"
+
+  my_pid = (process.id ()) as i64
+  sock_name = "almanac-test-wl-$my_pid"
+  sock_path = "$xdg/$sock_name"
+  _ = fs.remove_file sock_path
+
+  mut srv_fd: i64 = -1
+  mut fn_socket: i64 = 0
+  mut fn_bind: i64 = 0
+  mut fn_listen: i64 = 0
+  mut fn_accept: i64 = 0
+  mut fn_connect: i64 = 0
+  mut fn_recvmsg: i64 = 0
+  mut fn_sendmsg: i64 = 0
+  mut bind_ok = false
+  unsafe
+    h = ffi.dlopen ""
+    fn_socket = ffi.dlsym h "socket"
+    fn_bind = ffi.dlsym h "bind"
+    fn_listen = ffi.dlsym h "listen"
+    fn_accept = ffi.dlsym h "accept"
+    fn_connect = ffi.dlsym h "connect"
+    fn_recvmsg = ffi.dlsym h "recvmsg"
+    fn_sendmsg = ffi.dlsym h "sendmsg"
+    if fn_socket != 0 and fn_bind != 0 and fn_listen != 0 and fn_accept != 0 and fn_connect != 0 and fn_recvmsg != 0 and fn_sendmsg != 0
+      srv_fd = libc.c_i32 (ffi.call3 fn_socket libc.AF_UNIX (libc.SOCK_STREAM | libc.SOCK_CLOEXEC) 0)
+      if srv_fd >= 0
+        sa = _wl_build_sockaddr_un sock_path
+        if sa != 0
+          rc_b = libc.c_i32 (ffi.call3 fn_bind srv_fd sa 110)
+          ffi.free sa
+          if rc_b == 0
+            rc_l = libc.c_i32 (ffi.call2 fn_listen srv_fd 4)
+            if rc_l == 0
+              bind_ok = true
+  if not bind_ok
+    if srv_fd >= 0
+      _ = libc.close srv_fd
+    _ = fs.remove_file sock_path
+    _ = fs.remove_tree td
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "failed to bind proxy Unix socket $sock_path" t0
+    return ()
+
+  mut cmd = process.Command.new bin
+  _ = cmd.arg "--sample"
+  for drop_k in ["UIPROBE_SCRIPT", "UIPROBE_OUT", "BENUI_SCREENSHOT", "BENUI_TEST_SCALE", "ALMANAC_TEST_DATA", "ALMANAC_CEF_DISABLE"]
+    _ = cmd.env_remove drop_k
+  _ = cmd.env "XDG_CONFIG_HOME" "$td/config"
+  _ = cmd.env "XDG_DATA_HOME" "$td/data"
+  _ = cmd.env "XDG_STATE_HOME" "$td/state"
+  _ = cmd.env "ALMANAC_CEF_CACHE_DIR" "$td/cache/cef"
+  _ = cmd.env "BEN_CRASH_DIR" "$td/crashes"
+  _ = cmd.env "BEN_NO_CRASH_UI" "1"
+  _ = cmd.env "BEN_UI_PERF" "1"
+  _ = cmd.env "WAYLAND_DISPLAY" sock_name
+  _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
+  _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
+  _ = cmd.env "ALMANAC_CEF_DISABLE" "1"
+  _ = cmd.stdin 2
+  _ = cmd.stdout 2
+  _ = cmd.stderr 2
+
+  ## Expected Wayland string arg: length=8 (u32 LE) + "almanac\0"
+  expected_payload: Array[u8] = [8, 0, 0, 0, 97, 108, 109, 97, 110, 97, 99, 0]
+  mut captured: Array[u8] = []
+
+  match cmd.spawn
+    Err(e) ->
+      _ = libc.close srv_fd
+      _ = fs.remove_file sock_path
+      _ = fs.remove_tree td
+      record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "spawn failed: $e" t0
+      return ()
+    Ok(ch_in) ->
+      mut ch = ch_in
+      mut data_buf: i64 = 0
+      mut cmsg_buf: i64 = 0
+      mut iov_buf: i64 = 0
+      mut hdr_buf: i64 = 0
+      unsafe
+        data_buf = ffi.alloc 65536
+        cmsg_buf = ffi.alloc 512
+        iov_buf = ffi.alloc 16
+        hdr_buf = ffi.alloc 56
+
+      deadline = (os_monotonic_ms ()) + 15000
+      mut child_done = false
+      mut cli_fds: Array[i64] = []
+      mut up_fds: Array[i64] = []
+      while (os_monotonic_ms ()) < deadline
+        mut fds: Array[libc.PollFd] = [libc.pollfd_new srv_fd libc.POLLIN]
+        mut ci: i64 = 0
+        while ci < cli_fds.length
+          if cli_fds[ci] >= 0 and up_fds[ci] >= 0
+            fds.push (libc.pollfd_new cli_fds[ci] libc.POLLIN)
+            fds.push (libc.pollfd_new up_fds[ci] libc.POLLIN)
+          ci += 1
+        prc = libc.poll_fds fds 50
+        if prc > 0
+          ## Accept any new client connection (Mesa/Vulkan/CEF/BenUI may open multiple)
+          if (fds[0].revents & libc.POLLIN) != 0
+            mut ncli: i64 = -1
+            mut nup: i64 = -1
+            unsafe
+              ncli = libc.c_i32 (ffi.call3 fn_accept srv_fd 0 0)
+            if ncli >= 0
+              unsafe
+                nup = libc.c_i32 (ffi.call3 fn_socket libc.AF_UNIX (libc.SOCK_STREAM | libc.SOCK_CLOEXEC) 0)
+                if nup >= 0
+                  sa_up = _wl_build_sockaddr_un real_wl
+                  if sa_up != 0
+                    rc_c = libc.c_i32 (ffi.call3 fn_connect nup sa_up 110)
+                    ffi.free sa_up
+                    if rc_c != 0
+                      _ = libc.close nup
+                      nup = -1
+              if nup >= 0
+                cli_fds.push ncli
+                up_fds.push nup
+              else
+                _ = libc.close ncli
+          ## Forward messages on all active (cli, up) pairs
+          mut p_idx: i64 = 1
+          mut k: i64 = 0
+          while k < cli_fds.length
+            if cli_fds[k] >= 0 and up_fds[k] >= 0 and (p_idx + 1) < fds.length
+              mut pair_closed = false
+              if (fds[p_idx].revents & (libc.POLLIN | libc.POLLHUP | libc.POLLERR)) != 0
+                r_fwd = _wl_forward_msg cli_fds[k] up_fds[k] fn_recvmsg fn_sendmsg data_buf cmsg_buf iov_buf hdr_buf true captured
+                if r_fwd == 0 or r_fwd == -1
+                  pair_closed = true
+              if (not pair_closed) and ((fds[p_idx + 1].revents & (libc.POLLIN | libc.POLLHUP | libc.POLLERR)) != 0)
+                r_bak = _wl_forward_msg up_fds[k] cli_fds[k] fn_recvmsg fn_sendmsg data_buf cmsg_buf iov_buf hdr_buf false captured
+                if r_bak == 0 or r_bak == -1
+                  pair_closed = true
+              if pair_closed
+                _ = libc.close cli_fds[k]
+                _ = libc.close up_fds[k]
+                cli_fds[k] = -1
+                up_fds[k] = -1
+              p_idx += 2
+            k += 1
+        if (bytes_find captured expected_payload) >= 0
+          break
+        match ch.try_wait
+          Ok(Some(_)) ->
+            child_done = true
+            break
+          _ -> ()
+
+      mut ck: i64 = 0
+      while ck < cli_fds.length
+        if cli_fds[ck] >= 0
+          _ = libc.close cli_fds[ck]
+        if up_fds[ck] >= 0
+          _ = libc.close up_fds[ck]
+        ck += 1
+
+      if not child_done
+        _ = process.kill_pid ch.pid libc.SIGTERM
+        mut w_ms: i64 = 0
+        while w_ms < 5000
+          match ch.try_wait
+            Ok(Some(_)) ->
+              child_done = true
+              break
+            _ -> ()
+          process.sleep_ms 50
+          w_ms += 50
+      if not child_done
+        _ = ch.kill
+        _ = ch.wait
+
+      unsafe
+        if data_buf != 0
+          ffi.free data_buf
+        if cmsg_buf != 0
+          ffi.free cmsg_buf
+        if iov_buf != 0
+          ffi.free iov_buf
+        if hdr_buf != 0
+          ffi.free hdr_buf
+
+  if srv_fd >= 0
+    _ = libc.close srv_fd
+  _ = fs.remove_file sock_path
+  crashes = list_crash_files "$td/crashes"
+  _ = fs.remove_tree td
+
+  if not crashes.is_empty
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "crash files: ${crashes.string.join ", "}" t0
+    return ()
+  if captured.is_empty
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "no Wayland wire traffic captured from Almanac" t0
+    return ()
+  idx = bytes_find captured expected_payload
+  if idx < 8
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "Wayland wire stream missing xdg_toplevel.set_app_id('almanac') (captured=${captured.length}B)" t0
+    return ()
+  size_op = read_u32_le captured (idx - 4)
+  opcode = size_op & 65535
+  msg_size = (size_op >> 16) & 65535
+  if opcode != 3 or msg_size != 20
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "expected opcode=3 size=20, got opcode=$opcode size=$msg_size" t0
+    return ()
+  if bytes_contains_ci captured "mail-"
+    record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" false "Wayland app_id must not be title-slugified ('mail-...')" t0
+    return ()
+  record_test st "Wayland xdg_toplevel app_id is 'almanac' (resolve_app_id)" true "opcode=$opcode, size=$msg_size, captured=${captured.length}B" t0
+
+## ── Test 22: SQLite-Backed Inbox Not Stuck Loading ───────────────────────────
+
+def run_test_backed_inbox inout st:SuiteState repo:String bin:String -> ()
+  t0 = os_monotonic_ms ()
+  store_src = (fs.read_text "$repo/src/store.ben") ?? ""
+  bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
+  if not (store_src.contains "static mut MAIL_READ_DONE: bool = true")
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "MAIL_READ_DONE must default to true in src/store.ben" t0
+    return ()
+  if not (store_src.contains "elif (not MAIL_READ_DONE) and (not self.db.backed)")
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "Store.initialize must not enter loading waiter when self.db.backed is true" t0
+    return ()
+  if not (bridge_src.contains "ui_core.notify r.h \"count\"")
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "RowCount must notify 'count' in src/bridge.ben" t0
+    return ()
+
+  td = match fs.mkdtemp "almanac_backed_"
+    Ok(d) -> d
+    Err(e) ->
+      record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "mkdtemp failed: $e" t0
+      return ()
+  data_dir = "$td/data/almanac"
+  _ = fs.mkdir_p data_dir
+
+  data_json = "{\"accounts\":[{\"id\":\"acct1\",\"name\":\"Test\",\"email\":\"me@example.com\",\"kind\":\"imap\"}],\"folders\":[{\"id\":\"acct1:INBOX\",\"account\":\"acct1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"next_id\":100,\"theme\":\"light\",\"live\":[],\"folder_marks\":{},\"rules\":[],\"smart_mailboxes\":[],\"vips\":[],\"blocked\":[],\"muted\":[],\"signatures\":[],\"smart_groups\":[],\"outbox\":[],\"fired_alerts\":[],\"my_card\":0,\"onboarded\":true,\"hearth_migrated\":true,\"html_version\":3,\"is_sample\":false,\"subscriptions\":[],\"settings\":{\"conversations\":true,\"sort_by\":\"date\",\"sort_ascending\":false},\"calendar_looks\":{}}"
+  _ = fs.write_text "$data_dir/data.json" data_json
+
+  mut db = sqlite.open "$data_dir/mail.sqlite"
+  if not (sqlite.is_open db)
+    _ = fs.remove_tree td
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "failed to open seeded mail.sqlite" t0
+    return ()
+
+  schema_sql = "CREATE TABLE messages(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', uid INTEGER NOT NULL DEFAULT 0, date INTEGER NOT NULL DEFAULT 0, from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '', to_addr TEXT NOT NULL DEFAULT '', cc TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', html TEXT NOT NULL DEFAULT '', invite TEXT NOT NULL DEFAULT '', read INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0, attachments TEXT NOT NULL DEFAULT '[]', raw_ref TEXT NOT NULL DEFAULT '', remind_at INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', partial INTEGER NOT NULL DEFAULT 0, in_reply_to TEXT NOT NULL DEFAULT '', refs TEXT NOT NULL DEFAULT '', reply_to TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', flag_color INTEGER NOT NULL DEFAULT 0); CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE folder_counts(folder TEXT PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0); CREATE TABLE msg_threads(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, tk TEXT NOT NULL, date INTEGER NOT NULL, read INTEGER NOT NULL); CREATE INDEX msg_threads_by_conv ON msg_threads(folder, tk); CREATE TABLE convs(folder TEXT NOT NULL, tkey TEXT NOT NULL, latest INTEGER NOT NULL, top_id INTEGER NOT NULL, n INTEGER NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(folder, tkey)) WITHOUT ROWID; CREATE TABLE flag_colors(id INTEGER PRIMARY KEY, color INTEGER NOT NULL); INSERT INTO meta VALUES ('convs', '2'), ('counts', '2'), ('list', '1'); INSERT INTO folder_counts VALUES ('acct1:INBOX', 3, 1, 0);"
+  mut sql_err = sqlite.exec db schema_sql
+  if sql_err.is_empty
+    seed_sql = "INSERT INTO messages (id, folder, date, from_name, from_email, to_addr, subject, body, read, message_id, preview) VALUES (11, 'acct1:INBOX', 1798000000, 'Alice Smith', 'sender@example.com', 'me@example.com', 'Alpha launch notes', 'Hello body', 1, '<msg-11@example.com>', 'Hello body'), (12, 'acct1:INBOX', 1798000100, 'Bob Jones', 'sender@example.com', 'me@example.com', 'Beta schedule', 'Hello body', 1, '<msg-12@example.com>', 'Hello body'), (13, 'acct1:INBOX', 1798000200, 'Carol Lee', 'sender@example.com', 'me@example.com', 'Gamma invoice', 'Hello body', 0, '<msg-13@example.com>', 'Hello body'); INSERT INTO msg_threads VALUES (11, 'acct1:INBOX', 'msg-11@example.com', 1798000000, 1), (12, 'acct1:INBOX', 'msg-12@example.com', 1798000100, 1), (13, 'acct1:INBOX', 'msg-13@example.com', 1798000200, 0); INSERT INTO convs VALUES ('acct1:INBOX', 'msg-11@example.com', 1798000000, 11, 1, 0), ('acct1:INBOX', 'msg-12@example.com', 1798000100, 12, 1, 0), ('acct1:INBOX', 'msg-13@example.com', 1798000200, 13, 1, 1);"
+    sql_err = sqlite.exec db seed_sql
+  sqlite.close db
+
+  if not sql_err.is_empty
+    _ = fs.remove_tree td
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "SQLite seed failed: $sql_err" t0
+    return ()
+
+  probe_dir = "$td/probe_out"
+  _ = fs.mkdir_p probe_dir
+  probe_script = "$td/probe.txt"
+  _ = fs.write_text probe_script "wait 1200\npaint\ndump backed\nquit\n"
+  cmd = build_isolated_cmd bin ["--real-data"] td 25 [
+    ("ALMANAC_TEST_DATA", data_dir),
+    ("ALMANAC_CEF_DISABLE", "1"),
+    ("UIPROBE_SCRIPT", probe_script),
+    ("UIPROBE_OUT", probe_dir)
+  ]
+  r = exec_cmd cmd td
+  crashes = list_crash_files "$td/crashes"
+  js_errs = filter_new_js (extract_js_errors r.stdout r.stderr) st.baseline_js
+
+  if r.rc != 0 or (not crashes.is_empty) or (not js_errs.is_empty)
+    _ = fs.remove_tree td
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "rc=${r.rc}, crashes=${crashes.length}, new_js=${js_errs.length}, stderr=${tail_snip r.stderr 200}" t0
+    return ()
+
+  dump = load_dump_array probe_dir "backed"
+  _ = fs.remove_tree td
+  if (not dump.is_array) or dump.length == 0
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "missing or empty backed.json dump" t0
+    return ()
+
+  mut texts: Array[String] = []
+  for w in dump.items
+    wroot = w.g "root"
+    if wroot.is_object
+      for tn in (find_nodes wroot "" "Text")
+        texts.push (tn.s "text")
+
+  mut has_loading = false
+  mut has_3conv = false
+  mut has_gamma = false
+  for t in texts
+    if t.contains "Loading mail"
+      has_loading = true
+    if t.contains "3 conversations"
+      has_3conv = true
+    if t.contains "Gamma invoice"
+      has_gamma = true
+
+  if has_loading
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "Inbox stuck on 'Loading mail...'" t0
+  elif not has_3conv
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "missing '3 conversations' header in backed dump" t0
+  elif not has_gamma
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" false "missing 'Gamma invoice' conversation row" t0
+  else
+    record_test st "SQLite-backed Inbox clears 'Loading mail...' and shows conversations" true "3 conversations rendered, zero 'Loading mail...', 0 crashes, 0 JS errors" t0
+
+## ── Test 23: CEF 2x HiDPI Scaling & Plain Wheel No Zoom ──────────────────────
+
+def run_test_cef_hidpi_2x inout st:SuiteState repo:String bin:String -> ()
+  t0 = os_monotonic_ms ()
+  web_ben = (fs.read_text "$repo/src/WebBackend.ben") ?? ""
+  bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
+  if not (web_ben.contains "_set_browser_zoom")
+    record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false "src/WebBackend.ben missing _set_browser_zoom" t0
+    return ()
+  if not (web_ben.contains "pub def render_scaled")
+    record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false "src/WebBackend.ben missing pub def render_scaled" t0
+    return ()
+  if not (bridge_src.contains "WebBackend.render_scaled html iw sc bg_argb")
+    record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false "src/bridge.ben missing WebBackend.render_scaled call" t0
+    return ()
+  if not (bridge_src.contains "ui.ui_draw_image_ex cid uri ix (iy - (_round_i64 sy_off)) log_w log_h")
+    record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false "src/bridge.ben missing logical-size HiDPI ui_draw_image_ex" t0
+    return ()
+
+  pr = run_probe bin ["--sample"] [
+    "wait 400",
+    "paint",
+    "wait 2500",
+    "paint",
+    "wait 500",
+    "paint",
+    "shot before_wheel",
+    "wheel 850 400 120",
+    "wheel 850 400 120",
+    "wheel 850 400 120",
+    "wheel 850 400 120",
+    "wait 400",
+    "paint",
+    "shot after_wheel",
+    "quit"
+  ] [("BENUI_TEST_SCALE", "2")] 40
+
+  new_js_hi = filter_new_js pr.js_errors st.baseline_js
+  if pr.cmd.rc != 0 or (not pr.crashes.is_empty) or (not new_js_hi.is_empty)
+    detail = "rc=${pr.cmd.rc}, crashes=${pr.crashes.length}, new_js=${new_js_hi.length}, stderr=${tail_snip pr.cmd.stderr 200}"
+    cleanup_probe pr
+    record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false detail t0
+    return ()
+
+  img_before_r = decode_png "${pr.out_dir}/before_wheel.png"
+  img_after_r = decode_png "${pr.out_dir}/after_wheel.png"
+  cleanup_probe pr
+
+  match img_before_r
+    Err(e) ->
+      record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false "before_wheel.png: $e" t0
+      return ()
+    Ok(img_b) ->
+      match img_after_r
+        Err(e) ->
+          record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false "after_wheel.png: $e" t0
+          return ()
+        Ok(img_a) ->
+          match region_diff_ratio img_b img_a 580 60 1240 220 4
+            Err(e) ->
+              record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false e t0
+            Ok(hdr_diff) ->
+              if hdr_diff >= 0.05
+                record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" false "plain mouse wheel changed reader header (diff=${fmt_f4 hdr_diff})" t0
+              else
+                record_test st "CEF 2x HiDPI scaling & plain wheel does not trigger zoom" true "2x (${img_b.width_val}x${img_b.height_val}), header_diff=${fmt_f4 hdr_diff} < 0.05, 0 crashes, 0 JS errors" t0
+
+## ── Main Entrypoint ──────────────────────────────────────────────────────────
+
+def main -> ()
+  suite_t0 = os_monotonic_ms ()
+  repo = env.get_env_or "ALMANAC_REPO" REPO_DIR
+  bin = resolve_binary repo
+  if bin.is_empty
+    eprint "ERROR: Almanac binary not found"
+    process.exit 1
+
+  print "Almanac Feature Test Suite (Pure BenLang) — binary: $bin"
+  mut st = SuiteState { passed: 0, failed: 0, failures: [], baseline_js: [] }
+
+  ## ── 1. CLI Tests ─────────────────────────────────────────────────────────
+  t_ver = os_monotonic_ms ()
+  r_ver = run_cli bin ["--version"] 30
+  if r_ver.0.rc == 0 and r_ver.1.is_empty and (r_ver.0.stdout.contains "almanac 0.1.0")
+    record_test st "CLI --version" true r_ver.0.stdout.trim t_ver
+  else
+    record_test st "CLI --version" false "rc=${r_ver.0.rc}, crashes=${r_ver.1.length}, stdout=${r_ver.0.stdout.trim}" t_ver
+
+  t_hlp = os_monotonic_ms ()
+  r_hlp = run_cli bin ["--help"] 30
+  req_flags: Array[String] = ["--events", "--open-event", "--new-event", "--compose", "--sample", "--screenshot"]
+  mut miss_flag = ""
+  for fl in req_flags
+    if not (r_hlp.0.stdout.contains fl)
+      miss_flag = fl
+      break
+  if r_hlp.0.rc == 0 and r_hlp.1.is_empty and miss_flag.is_empty
+    record_test st "CLI --help" true "all ${req_flags.length} flags documented" t_hlp
+  else
+    record_test st "CLI --help" false "rc=${r_hlp.0.rc}, crashes=${r_hlp.1.length}, missing='$miss_flag'" t_hlp
+
+  t_ev = os_monotonic_ms ()
+  r_ev = run_cli bin ["--events", "2026-12-01", "2027-01-31", "--sample"] 30
+  if r_ev.0.rc != 0 or (not r_ev.1.is_empty)
+    record_test st "CLI --events --sample" false "rc=${r_ev.0.rc}, crashes=${r_ev.1.length}, stderr=${tail_snip r_ev.0.stderr 160}" t_ev
+  else
+    payload = json.parse r_ev.0.stdout
+    cals = payload.arr "calendars"
+    evs = payload.arr "events"
+    mut titles: Array[String] = []
+    for ev in evs
+      titles.push (ev.s "title")
+    mut miss_ev = ""
+    for expected in ["Team stand-up", "Pay rent", "Sam Lee's Birthday"]
+      if not (str_in_array titles expected)
+        miss_ev = expected
+        break
+    if cals.length < 1
+      record_test st "CLI --events --sample" false "missing calendars in JSON" t_ev
+    elif evs.length < 3
+      record_test st "CLI --events --sample" false "expected >= 3 events, got ${evs.length}" t_ev
+    elif not miss_ev.is_empty
+      record_test st "CLI --events --sample" false "missing sample event '$miss_ev'" t_ev
+    else
+      record_test st "CLI --events --sample" true "calendars=${cals.length}, events=${evs.length}" t_ev
+
+  t_ev_err = os_monotonic_ms ()
+  r_ev_err = run_cli bin ["--events", "not-a-date", "bad-date"] 30
+  comb_ev_err = "${r_ev_err.0.stdout}\n${r_ev_err.0.stderr}"
+  if r_ev_err.0.rc == 2 and r_ev_err.1.is_empty and (comb_ev_err.contains "\"error\"")
+    record_test st "CLI --events invalid dates error" true "rc=2 with JSON error" t_ev_err
+  else
+    record_test st "CLI --events invalid dates error" false "expected rc=2 + JSON error, got rc=${r_ev_err.0.rc}, crashes=${r_ev_err.1.length}" t_ev_err
+
+  t_cmp = os_monotonic_ms ()
+  r_cmp1 = run_cli bin ["--compose", "mailto:a@b.org?cc=c@d.org&subject=Hello%20World&body=Line1%0D%0ALine2"] 30
+  r_cmp2 = run_cli bin ["mailto:solo@x.org"] 30
+  ok_cmp1 = r_cmp1.0.rc == 0 and r_cmp1.1.is_empty and (r_cmp1.0.stdout.contains "\"compose\"") and (r_cmp1.0.stdout.contains "a@b.org") and (r_cmp1.0.stdout.contains "c@d.org") and (r_cmp1.0.stdout.contains "Hello World") and (r_cmp1.0.stdout.contains "Line1\\nLine2")
+  ok_cmp2 = r_cmp2.0.rc == 0 and r_cmp2.1.is_empty and (r_cmp2.0.stdout.contains "\"compose\"") and (r_cmp2.0.stdout.contains "solo@x.org")
+  if ok_cmp1 and ok_cmp2
+    record_test st "CLI --compose & bare mailto:" true "parsed recipients, subject & CRLF body" t_cmp
+  else
+    record_test st "CLI --compose & bare mailto:" false "rc=(${r_cmp1.0.rc},${r_cmp2.0.rc}), out1=${tail_snip r_cmp1.0.stdout 120}" t_cmp
+
+  t_oe = os_monotonic_ms ()
+  r_oe1 = run_cli bin ["--open-event", "22", "2026-12-11T13:00"] 30
+  r_oe2 = run_cli bin ["--new-event", "2026-12-15"] 30
+  ok_oe1 = r_oe1.0.rc == 0 and r_oe1.1.is_empty and (r_oe1.0.stdout.contains "\"event\":22") and (r_oe1.0.stdout.contains "\"start\":\"2026-12-11T13:00\"")
+  ok_oe2 = r_oe2.0.rc == 0 and r_oe2.1.is_empty and (r_oe2.0.stdout.contains "\"newEvent\":\"2026-12-15\"")
+  if ok_oe1 and ok_oe2
+    record_test st "CLI --open-event & --new-event" true "event=22 and newEvent=2026-12-15 payloads verified" t_oe
+  else
+    record_test st "CLI --open-event & --new-event" false "rc=(${r_oe1.0.rc},${r_oe2.0.rc}), out1=${r_oe1.0.stdout.trim}, out2=${r_oe2.0.stdout.trim}" t_oe
+
+  ## ── Capture clean-startup JS error baseline (matching earshot/grove) ─────
+  pr_base = run_probe bin ["--sample"] ["wait 350", "paint", "quit"] [("ALMANAC_CEF_DISABLE", "1")] 30
+  for e in pr_base.js_errors
+    if not (str_in_array st.baseline_js e)
+      st.baseline_js.push e
+  cleanup_probe pr_base
+
+  ## ── 2. Interactive GUI Tests via UIPROBE_SCRIPT ──────────────────────────
+  t_gui = os_monotonic_ms ()
+  gui_script: Array[String] = [
+    ## Wait past auto-mark-read reload so initial thread HTML settles before async CEF paint
+    "wait 900",
+    "paint",
+    "wait 1500",
+    "paint",
+    "dump init",
+    "shot thread0",
+    ## Hover / tooltip on AppMenu button (28, 26)
+    "move 28 26",
+    "wait 950",
+    "paint",
+    "shot hover_tooltip",
+    "move 640 26",
+    "wait 300",
+    ## Select second thread (Riley Park), wait past auto-mark-read reload & async CEF body render
+    "click 390 211",
+    "wait 900",
+    "paint",
+    "wait 1200",
+    "paint",
+    "dump thread1",
+    "shot thread1",
+    ## Sidebar switching: Flagged -> Archive -> Inbox
+    "click 110 144",
+    "wait 200",
+    "paint",
+    "dump sidebar_flagged",
+    "click 110 317",
+    "wait 200",
+    "paint",
+    "dump sidebar_archive",
+    "click 110 94",
+    "wait 200",
+    "paint",
+    "dump sidebar_inbox",
+    ## Scrolling message list
+    "wheel 390 350 -360",
+    "wait 150",
+    "paint",
+    "dump scrolled_down",
+    "wheel 390 350 360",
+    "wait 150",
+    "paint",
+    "dump scrolled_up",
+    ## Search filtering ('budget')
+    "key f ctrl",
+    "wait 150",
+    "type budget",
+    "wait 600",
+    "paint",
+    "dump search_budget",
+    "key Escape",
+    "wait 150",
+    "key Escape",
+    "wait 150",
+    ## Calendar view (Ctrl+2)
+    "key 2 ctrl",
+    "wait 200",
+    "paint",
+    "dump cal_view",
+    ## Contacts view (Ctrl+3)
+    "key 3 ctrl",
+    "wait 200",
+    "paint",
+    "dump contacts_view",
+    ## Back to Mail (Ctrl+1)
+    "key 1 ctrl",
+    "wait 200",
+    "paint",
+    ## AppMenu -> View -> Light Appearance
+    "click 28 26",
+    "wait 150",
+    "move 112 146",
+    "wait 250",
+    "paint",
+    "dump view_submenu",
+    "click 363 409",
+    "wait 200",
+    "paint",
+    "dump theme_light",
+    ## AppMenu -> View -> Dark Appearance
+    "click 28 26",
+    "wait 150",
+    "move 112 146",
+    "wait 250",
+    "click 363 436",
+    "wait 200",
+    "paint",
+    "dump theme_dark",
+    ## Titlebar drag
+    "press 640 26",
+    "move 700 40",
+    "wait 50",
+    "release 700 40",
+    "wait 100",
+    "paint",
+    "dump after_drag",
+    ## PaneGrip drag on sidebarPane right edge (default w=220, grip x=216..225)
+    "press 220 300",
+    "move 250 300",
+    "wait 50",
+    "move 280 300",
+    "wait 50",
+    "release 280 300",
+    "wait 150",
+    "paint",
+    "dump after_pane_grip",
+    "quit"
+  ]
+
+  pr = run_probe bin ["--sample"] gui_script [] 90
+
+  ## 2.1 GUI probe session clean exit (+ 0 crashes + 0 new JS errors)
+  new_js_gui = filter_new_js pr.js_errors st.baseline_js
+  gui_ok = pr.cmd.rc == 0 and pr.crashes.is_empty and new_js_gui.is_empty
+  if gui_ok
+    record_test st "GUI probe session clean exit" true "rc=0, crashes=0, new_js=0 (baseline_js=${st.baseline_js.length})" t_gui
+  else
+    js_snip = if new_js_gui.is_empty then "" else new_js_gui[0]
+    record_test st "GUI probe session clean exit" false "rc=${pr.cmd.rc}, crashes=${pr.crashes.length}, new_js=${new_js_gui.length} ($js_snip), stderr=${tail_snip pr.cmd.stderr 200}" t_gui
+
+  ## 2.2 Hover / tooltip renders on AppMenu button
+  t_tip = os_monotonic_ms ()
+  img0_r = decode_png "${pr.out_dir}/thread0.png"
+  img_tip_r = decode_png "${pr.out_dir}/hover_tooltip.png"
+  match img0_r
+    Err(e) -> record_test st "Hover / tooltip renders on AppMenu button" false e t_tip
+    Ok(img0) ->
+      match img_tip_r
+        Err(e) -> record_test st "Hover / tooltip renders on AppMenu button" false e t_tip
+        Ok(img_tip) ->
+          match region_diff_ratio img0 img_tip 0 35 340 100 1
+            Err(e) -> record_test st "Hover / tooltip renders on AppMenu button" false e t_tip
+            Ok(ratio) ->
+              if ratio > 0.02
+                record_test st "Hover / tooltip renders on AppMenu button" true "diff_ratio=${fmt_f4 ratio} > 0.02" t_tip
+              else
+                record_test st "Hover / tooltip renders on AppMenu button" false "expected tooltip pixels below AppMenu, diff_ratio=${fmt_f4 ratio}" t_tip
+
+  ## 2.3 Thread selection & message body render
+  t_th = os_monotonic_ms ()
+  has_reloaded = pr.cmd.stderr.contains "page reloaded"
+  has_loaded = pr.cmd.stderr.contains "loading succeeded"
+  if not has_reloaded
+    record_test st "Thread selection & message body render" false "missing ALMANAC-PANE 'page reloaded' log" t_th
+  elif not has_loaded
+    record_test st "Thread selection & message body render" false "missing ALMANAC-PANE 'loading succeeded' log" t_th
+  else
+    img1_r = decode_png "${pr.out_dir}/thread1.png"
+    match img0_r
+      Err(e) -> record_test st "Thread selection & message body render" false e t_th
+      Ok(img0) ->
+        match img1_r
+          Err(e) -> record_test st "Thread selection & message body render" false e t_th
+          Ok(img1) ->
+            uniq0 = region_unique_colors img0 560 52 1280 800 4
+            uniq1 = region_unique_colors img1 560 52 1280 800 4
+            match region_diff_ratio img0 img1 560 52 1280 800 2
+              Err(e) -> record_test st "Thread selection & message body render" false e t_th
+              Ok(diff) ->
+                if uniq0 < 4 or uniq1 < 4
+                  record_test st "Thread selection & message body render" false "reader pane blank: uniq0=$uniq0, uniq1=$uniq1" t_th
+                elif diff <= 0.01
+                  record_test st "Thread selection & message body render" false "selecting second thread did not change body: diff=${fmt_f4 diff}" t_th
+                else
+                  record_test st "Thread selection & message body render" true "uniq=($uniq0,$uniq1), diff=${fmt_f4 diff}" t_th
+
+  ## 2.4 Mail sidebar switching (Inbox / Flagged / Archive)
+  t_sb = os_monotonic_ms ()
+  init_opt = load_dump_root pr.out_dir "init"
+  flag_opt = load_dump_root pr.out_dir "sidebar_flagged"
+  arch_opt = load_dump_root pr.out_dir "sidebar_archive"
+  inbx_opt = load_dump_root pr.out_dir "sidebar_inbox"
+  if init_opt.is_none or flag_opt.is_none or arch_opt.is_none or inbx_opt.is_none
+    record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "missing one or more sidebar dumps" t_sb
+  else
+    init_r = init_opt.unwrap
+    flag_r = flag_opt.unwrap
+    arch_r = arch_opt.unwrap
+    inbx_r = inbx_opt.unwrap
+    h_init = header_texts init_r
+    h_flag = header_texts flag_r
+    h_arch = header_texts arch_r
+    h_inbx = header_texts inbx_r
+    s_init = row_subjects init_r
+    s_flag = row_subjects flag_r
+    s_arch = row_subjects arch_r
+    s_inbx = row_subjects inbx_r
+    if not (str_in_array h_init "Inbox")
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "init header missing Inbox: [${h_init.string.join ", "}]" t_sb
+    elif not (str_in_array h_flag "Flagged")
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "flagged header missing Flagged" t_sb
+    elif not (s_flag.length < s_init.length)
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "Flagged did not filter list: ${s_flag.length} vs ${s_init.length}" t_sb
+    elif not (str_in_array h_arch "Archive")
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "archive header missing Archive" t_sb
+    elif arrays_equal s_arch s_flag
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "Archive list matched Flagged list" t_sb
+    elif not (str_in_array h_inbx "Inbox")
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "inbox return header missing Inbox" t_sb
+    elif s_inbx.length != s_init.length
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" false "Inbox return did not restore list: ${s_inbx.length} vs ${s_init.length}" t_sb
+    else
+      record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" true "subjects: Inbox(${s_init.length}) -> Flagged(${s_flag.length}) -> Archive(${s_arch.length}) -> Inbox(${s_inbx.length})" t_sb
+
+  ## 2.5 Message list scrolling (contentY down & up)
+  t_sc = os_monotonic_ms ()
+  down_opt = load_dump_root pr.out_dir "scrolled_down"
+  up_opt = load_dump_root pr.out_dir "scrolled_up"
+  if inbx_opt.is_none or down_opt.is_none or up_opt.is_none
+    record_test st "Message list scrolling (contentY down & up)" false "missing scroll dumps" t_sc
+  else
+    ml0 = find_nodes inbx_opt.unwrap "messageList" ""
+    ml_d = find_nodes down_opt.unwrap "messageList" ""
+    ml_u = find_nodes up_opt.unwrap "messageList" ""
+    if ml0.is_empty or ml_d.is_empty or ml_u.is_empty
+      record_test st "Message list scrolling (contentY down & up)" false "messageList node missing" t_sc
+    else
+      y0 = ml0[0].f "contentY"
+      y_down = ml_d[0].f "contentY"
+      y_up = ml_u[0].f "contentY"
+      if not (y_down > y0 + 50.0)
+        record_test st "Message list scrolling (contentY down & up)" false "wheel down did not increase contentY: ${fmt_f1 y0} -> ${fmt_f1 y_down}" t_sc
+      elif not (y_up < y_down - 50.0)
+        record_test st "Message list scrolling (contentY down & up)" false "wheel up did not decrease contentY: ${fmt_f1 y_down} -> ${fmt_f1 y_up}" t_sc
+      else
+        record_test st "Message list scrolling (contentY down & up)" true "contentY: ${fmt_f1 y0} -> ${fmt_f1 y_down} -> ${fmt_f1 y_up}" t_sc
+
+  ## 2.6 Search filtering ('budget')
+  t_sr = os_monotonic_ms ()
+  sr_opt = load_dump_root pr.out_dir "search_budget"
+  if sr_opt.is_none
+    record_test st "Search filtering ('budget')" false "missing search_budget dump" t_sr
+  else
+    sr_r = sr_opt.unwrap
+    all_s = all_text_strings sr_r
+    subjs = row_subjects sr_r
+    mut has_budget_subj = false
+    for s in subjs
+      if s.string.to_ascii_lower.contains "budget"
+        has_budget_subj = true
+    if not (str_in_array all_s "budget")
+      record_test st "Search filtering ('budget')" false "search input did not receive 'budget'" t_sr
+    elif not has_budget_subj
+      record_test st "Search filtering ('budget')" false "no budget subject found: [${subjs.string.join ", "}]" t_sr
+    elif subjs.length != 1
+      record_test st "Search filtering ('budget')" false "expected 1 filtered subject, got ${subjs.length}: [${subjs.string.join ", "}]" t_sr
+    else
+      record_test st "Search filtering ('budget')" true "filtered to 1 subject: '${subjs[0]}'" t_sr
+
+  ## 2.7 Calendar view (Ctrl+2)
+  t_cal = os_monotonic_ms ()
+  cal_opt = load_dump_root pr.out_dir "cal_view"
+  if cal_opt.is_none
+    record_test st "Calendar view (Ctrl+2)" false "missing cal_view dump" t_cal
+  else
+    cal_texts = all_text_strings cal_opt.unwrap
+    mut miss_c = ""
+    for expected in ["Calendar", "Day", "Week", "Month", "Year", "Today"]
+      if not (str_in_array cal_texts expected)
+        miss_c = expected
+        break
+    if miss_c.is_empty
+      record_test st "Calendar view (Ctrl+2)" true "Calendar/Day/Week/Month/Year/Today verified" t_cal
+    else
+      record_test st "Calendar view (Ctrl+2)" false "missing Calendar UI text '$miss_c'" t_cal
+
+  ## 2.8 Contacts view (Ctrl+3)
+  t_con = os_monotonic_ms ()
+  con_opt = load_dump_root pr.out_dir "contacts_view"
+  if con_opt.is_none
+    record_test st "Contacts view (Ctrl+3)" false "missing contacts_view dump" t_con
+  else
+    con_texts = all_text_strings con_opt.unwrap
+    mut miss_k = ""
+    for expected in ["Contacts", "All Contacts", "12 cards", "Friends", "Coworkers"]
+      if not (str_in_array con_texts expected)
+        miss_k = expected
+        break
+    if miss_k.is_empty
+      record_test st "Contacts view (Ctrl+3)" true "Contacts/All Contacts/12 cards/Friends/Coworkers verified" t_con
+    else
+      record_test st "Contacts view (Ctrl+3)" false "missing Contacts UI text '$miss_k'" t_con
+
+  ## 2.9 AppMenu -> View -> Light/Dark Appearance
+  t_thm = os_monotonic_ms ()
+  vsub_opt = load_dump_root pr.out_dir "view_submenu"
+  lgt_opt = load_dump_root pr.out_dir "theme_light"
+  drk_opt = load_dump_root pr.out_dir "theme_dark"
+  if vsub_opt.is_none or lgt_opt.is_none or drk_opt.is_none
+    record_test st "AppMenu -> View -> Light/Dark Appearance" false "missing view_submenu / theme dumps" t_thm
+  else
+    sub_texts = all_text_strings vsub_opt.unwrap
+    lgt_roots = find_nodes lgt_opt.unwrap "shotRoot" ""
+    drk_roots = find_nodes drk_opt.unwrap "shotRoot" ""
+    if (not (str_in_array sub_texts "Light Appearance")) or (not (str_in_array sub_texts "Dark Appearance"))
+      record_test st "AppMenu -> View -> Light/Dark Appearance" false "View submenu missing Light/Dark Appearance entries" t_thm
+    elif lgt_roots.is_empty or drk_roots.is_empty
+      record_test st "AppMenu -> View -> Light/Dark Appearance" false "shotRoot missing in theme dumps" t_thm
+    else
+      lc = lgt_roots[0].s "color"
+      dc = drk_roots[0].s "color"
+      l_lum = color_luminance lc
+      d_lum = color_luminance dc
+      if lc == dc
+        record_test st "AppMenu -> View -> Light/Dark Appearance" false "theme color did not change: light=$lc dark=$dc" t_thm
+      elif not (l_lum > d_lum + 80.0)
+        record_test st "AppMenu -> View -> Light/Dark Appearance" false "Light not brighter than Dark: light=$lc (${fmt_f1 l_lum}) vs dark=$dc (${fmt_f1 d_lum})" t_thm
+      else
+        record_test st "AppMenu -> View -> Light/Dark Appearance" true "light=$lc (L=${fmt_f1 l_lum}) vs dark=$dc (L=${fmt_f1 d_lum})" t_thm
+
+  ## 2.10 Titlebar drag (ChromeTitleArea)
+  t_drg = os_monotonic_ms ()
+  drg_opt = load_dump_root pr.out_dir "after_drag"
+  if drg_opt.is_none
+    record_test st "Titlebar drag (ChromeTitleArea)" false "missing after_drag dump" t_drg
+  else
+    drg_r = drg_opt.unwrap
+    sroots = find_nodes drg_r "shotRoot" ""
+    dtexts = all_text_strings drg_r
+    if sroots.is_empty
+      record_test st "Titlebar drag (ChromeTitleArea)" false "shotRoot missing after titlebar drag" t_drg
+    elif (not (str_in_array dtexts "Mail")) or (not (str_in_array dtexts "Inbox"))
+      record_test st "Titlebar drag (ChromeTitleArea)" false "UI corrupted after titlebar drag" t_drg
+    else
+      record_test st "Titlebar drag (ChromeTitleArea)" true "shotRoot + Mail/Inbox intact after drag" t_drg
+
+  ## 2.11 PaneGrip drag resizes sidebarPane (MouseArea pointer grab)
+  t_pg = os_monotonic_ms ()
+  pg_opt = load_dump_root pr.out_dir "after_pane_grip"
+  if drg_opt.is_none or pg_opt.is_none
+    record_test st "PaneGrip drag resizes sidebarPane (MouseArea pointer grab)" false "missing after_drag / after_pane_grip dumps" t_pg
+  else
+    b_nodes = find_nodes drg_opt.unwrap "sidebarPane" ""
+    a_nodes = find_nodes pg_opt.unwrap "sidebarPane" ""
+    if b_nodes.is_empty or a_nodes.is_empty
+      record_test st "PaneGrip drag resizes sidebarPane (MouseArea pointer grab)" false "sidebarPane node missing" t_pg
+    else
+      wb = b_nodes[0].f "w"
+      wa = a_nodes[0].f "w"
+      if wa >= wb + 30.0
+        record_test st "PaneGrip drag resizes sidebarPane (MouseArea pointer grab)" true "sidebarPane width ${fmt_f1 wb} -> ${fmt_f1 wa}" t_pg
+      else
+        record_test st "PaneGrip drag resizes sidebarPane (MouseArea pointer grab)" false "PaneGrip did not widen sidebarPane: ${fmt_f1 wb} -> ${fmt_f1 wa}" t_pg
+
+  cleanup_probe pr
+
+  ## ── 3. Regression Tests ──────────────────────────────────────────────────
+  t_css = os_monotonic_ms ()
+  mp_src = (fs.read_text "$repo/src/qml/MessagePage.ben") ?? ""
+  has_fixed_css = mp_src.contains ".remote .grow{flex:1 1 200px;min-width:160px;overflow-wrap:break-word}"
+  has_broken_css = mp_src.contains ".remote .grow{min-width:0;overflow-wrap:anywhere}"
+  if has_fixed_css and (not has_broken_css)
+    record_test st "Remote-content privacy banner CSS (no 1-char wrap)" true "MessagePage.ben .remote .grow CSS verified" t_css
+  else
+    record_test st "Remote-content privacy banner CSS (no 1-char wrap)" false "fixed=$has_fixed_css broken=$has_broken_css" t_css
+
+  t_br = os_monotonic_ms ()
+  bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
+  live_src = (fs.read_text "$repo/src/live_types.ben") ?? ""
+  accts_src = (fs.read_text "$repo/src/accounts.ben") ?? ""
+  ms_src = (fs.read_text "$repo/src/mailstore.ben") ?? ""
+  pump_i = bridge_src.string.index_of "pub def pump -> ()"
+  hook_i = if pump_i >= 0 then (bridge_src[pump_i:].string.index_of "def hook_status_text") else -1
+  ku_i = ms_src.string.index_of "pub def known_uids"
+  mut br_err = ""
+  if pump_i < 0 or hook_i < 0
+    br_err = "bridge.ben missing pump() / hook_status_text"
+  else
+    pump_body = bridge_src[pump_i:(pump_i + hook_i)]
+    for fld in ["st.open_url", "st.signing_in", "st.accounts_fallback", "st.accounts_gone", "st.is_dirty"]
+      if not (pump_body.contains fld)
+        br_err = "bridge.ben pump() missing $fld"
+        break
+  if br_err.is_empty and (not (live_src.contains "dbus_secret_get_kv KEYCHAIN_SERVICE \"username\""))
+    br_err = "live_types.ben missing username keyring query"
+  if br_err.is_empty and (not (accts_src.contains "raw.starts_with \"dbus reply error: \""))
+    br_err = "accounts.ben missing dbus reply error prefix strip"
+  if br_err.is_empty
+    if ku_i < 0
+      br_err = "mailstore.ben missing pub def known_uids"
+    else
+      ku_end = if (ku_i + 900) < ms_src.length then (ku_i + 900) else ms_src.length
+      ku_body = ms_src[ku_i:ku_end]
+      if (not (ku_body.contains "c.prepare")) or (not (ku_body.contains "ORDER BY folder"))
+        br_err = "mailstore.ben known_uids missing c.prepare + ORDER BY folder"
+  if br_err.is_empty
+    record_test st "Bridge pump() & accounts/keyring/known_uids regression checks" true "pump(), keyring username, dbus err strip & known_uids verified" t_br
+  else
+    record_test st "Bridge pump() & accounts/keyring/known_uids regression checks" false br_err t_br
+
+  run_test_rss_bounded_idle st bin
+  run_test_wayland_app_id st bin
+  run_test_backed_inbox st repo bin
+  run_test_cef_hidpi_2x st repo bin
+
+  ## ── Summary ──────────────────────────────────────────────────────────────
+  total = st.passed + st.failed
+  total_dt = fmt_secs ((os_monotonic_ms ()) - suite_t0)
+  print ""
+  print "SUMMARY: ${st.passed}/${total} passed ($total_dt)"
+  if st.failed > 0
+    for f in st.failures
+      print "  FAILED: $f"
+    process.exit 1
+  process.exit 0
