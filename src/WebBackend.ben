@@ -10,7 +10,7 @@ import math
 const WB_GLOBAL_SLOT: i64 = 50
 const CEF_API_VERSION: i64 = 15800
 const RTLD_NOW_GLOBAL: i64 = 258
-const CEF_SCHEME_STANDARD_SECURE: i64 = 9
+const CEF_SCHEME_STANDARD_SECURE: i64 = 89
 const CEF_RUNTIME_STYLE_ALLOY: i64 = 2
 const LOGSEVERITY_DISABLE: i64 = 99
 const PET_VIEW: i64 = 0
@@ -27,10 +27,10 @@ const STAT_SIZE: i64 = 144
 const STAT_MODE_OFF: i64 = 24
 const SIGACTION_SIZE: i64 = 152
 
-const MAX_ACTIVE_BROWSERS: i64 = 2
-const MAX_CACHE_BYTES: i64 = 25165824
-const MAX_CACHE_ENTRIES: i64 = 16
-const WEB_IMAGE_SLOTS: i64 = 8
+const MAX_ACTIVE_BROWSERS: i64 = 1
+const MAX_CACHE_BYTES: i64 = 50331648
+const MAX_CACHE_ENTRIES: i64 = 32
+const WEB_IMAGE_SLOTS: i64 = 16
 
 ## CEF struct sizes
 const SZ_MAIN_ARGS: i64 = 16
@@ -134,6 +134,11 @@ const S_CACHE_BYTES: i64 = 68
 const S_FRAME: i64 = 69
 const S_NEXT_IMAGE_SLOT: i64 = 70
 const S_SLOT_OWNER_PTR: i64 = 71
+const S_WARM_BID: i64 = 72
+const S_WARM_CLIENT: i64 = 73
+const S_WARM_EID: i64 = 74
+const S_WARM_SCALE: i64 = 75
+const S_WARM_CREATING: i64 = 76
 
 ## Entry field indices (byte offset = idx * 8, total 33 fields = 264 bytes)
 const E_ID: i64 = 0
@@ -1080,12 +1085,26 @@ def _app_before_cmd _a:i64 process_type:i64 cmd:i64 -> ()
     fn_app = ffi.read_i64 cmd 152
   if fn_app == 0
     return ()
-  for sw in ["disable-gpu", "disable-gpu-compositing", "disable-dev-shm-usage", "disable-background-networking", "disable-component-update", "disable-default-apps", "disable-extensions", "disable-sync", "no-first-run"]
+  for sw in ["disable-gpu", "disable-gpu-compositing", "disable-dev-shm-usage", "disable-background-networking", "disable-component-update", "disable-default-apps", "disable-extensions", "disable-sync", "no-first-run", "allow-running-insecure-content"]
     cs = _cef_str_new sw
     if cs != 0
       unsafe
         _ = ffi.call2 fn_app cmd cs
         ffi.free cs
+  mut fn_app_v: i64 = 0
+  unsafe
+    fn_app_v = ffi.read_i64 cmd 160
+  if fn_app_v != 0
+    k_df = _cef_str_new "disable-features"
+    v_df = _cef_str_new "LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,AutoupgradeMixedContent,HttpsUpgrades"
+    if k_df != 0 and v_df != 0
+      unsafe
+        _ = ffi.call3 fn_app_v cmd k_df v_df
+    unsafe
+      if k_df != 0
+        ffi.free k_df
+      if v_df != 0
+        ffi.free v_df
 
 def _app_reg_schemes _a:i64 registrar:i64 -> ()
   if registrar == 0
@@ -1302,12 +1321,16 @@ def _evict_locked st:i64 -> ()
 
 def _measure_script -> String
   mut s = "(function(){try{"
+  s += "var u=String(location.href||'');var m0=u.match(/\\/(\\d+)$/);var mid=m0?m0[1]:'0';"
   s += "if(document.documentElement)document.documentElement.style.overflow='hidden';"
+  s += "var done=false;"
+  s += "function runMeasure(){"
+  s += "if(done)return;done=true;try{"
   s += "var ifs=document.querySelectorAll('iframe');"
   s += "for(var fi=0;fi<ifs.length;fi++){try{"
   s += "var f=ifs[fi],d=f.contentDocument;"
   s += "if(d&&d.documentElement)d.documentElement.style.overflow='hidden';"
-  s += "if(d&&d.body){var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
+  s += "if(d&&d.body){f.style.height='1px';var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
   s += "if(fh>1)f.style.height=fh+'px';}"
   s += "}catch(e){}}"
   s += "var b=document.body;var h=0;"
@@ -1327,7 +1350,7 @@ def _measure_script -> String
   s += "addLinks(f2.contentDocument,fr.left,fr.top+window.scrollY);"
   s += "}catch(e){}}"
   s += "var wbuf=[];var wtot=0;"
-  s += "function flushW(){if(wbuf.length){console.log('ALMTXT|'+wbuf.join('|'));wbuf=[];}}"
+  s += "function flushW(){if(wbuf.length){console.log('ALMTXT|'+mid+'|'+wbuf.join('|'));wbuf=[];}}"
   s += "function addWords(doc,ox,oy){if(!doc||!doc.body)return;"
   s += "var tw=doc.createTreeWalker(doc.body,4,{acceptNode:function(n){"
   s += "var p=n.parentNode&&n.parentNode.nodeName;if(/^(SCRIPT|STYLE|NOSCRIPT|HEAD|TITLE)$/.test(p))return 2;"
@@ -1347,18 +1370,31 @@ def _measure_script -> String
   s += "addWords(f3.contentDocument,fr3.left,fr3.top+window.scrollY);"
   s += "}catch(e){}}"
   s += "flushW();"
-  s += "document.title='ALM|'+h+'|'+out.join('|');"
+  s += "document.title='ALM|'+mid+'|'+h+'|'+out.join('|');"
+  s += "}catch(e){document.title='ALMERR|'+e;}}"
+  s += "var pending=0;"
+  s += "function watchImgs(doc){if(!doc)return;var ims=doc.querySelectorAll('img');for(var ii=0;ii<ims.length;ii++){var im=ims[ii];try{if(im.loading==='lazy')im.loading='eager';}catch(e){}if(im.getAttribute('src')&&!im.complete){pending++;var dec=function(){if(--pending<=0)runMeasure();};im.addEventListener('load',dec,{once:true});im.addEventListener('error',dec,{once:true});}}}"
+  s += "watchImgs(document);"
+  s += "var ifs0=document.querySelectorAll('iframe');"
+  s += "for(var f0=0;f0<ifs0.length;f0++){try{watchImgs(ifs0[f0].contentDocument);}catch(e){}}"
+  s += "if(pending<=0){runMeasure();}else{setTimeout(runMeasure,1500);}"
   s += "}catch(e){document.title='ALMERR|'+e;}})();"
   s
 
 def _parse_words_msg st:i64 e:i64 msg:String -> ()
   if not (msg.starts_with "ALMTXT|")
     return ()
+  p_id = _find_byte msg 124 7
+  if p_id < 0
+    return ()
+  mid = _parse_i64_prefix msg[7:p_id]
+  if mid != (_eget e E_ID)
+    return ()
   mut vec = _eget e E_METRIC_WORDS
   if vec == 0
     vec = _rtvec_new ()
     _eset e E_METRIC_WORDS vec
-  mut pos: i64 = 7
+  mut pos: i64 = p_id + 1
   n = msg.length
   while pos < n and (_rtvec_len vec) < 6000
     mut nxt = _find_byte msg 124 pos
@@ -1393,14 +1429,22 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
     _eset e E_STATE ST_FAILED
     _refbuf_release st (_eget e E_HTML_RB)
     _eset e E_HTML_RB 0
+    if (_sget st S_WARM_EID) == (_eget e E_ID)
+      _sset st S_WARM_EID 0
     _rev_inc st
     return ()
   if not (t.starts_with "ALM|")
     return ()
-  p = _find_byte t 124 4
+  p_id = _find_byte t 124 4
+  if p_id < 0
+    return ()
+  mid = _parse_i64_prefix t[4:p_id]
+  if mid != (_eget e E_ID)
+    return ()
+  p = _find_byte t 124 (p_id + 1)
   if p < 0
     return ()
-  mut h = _parse_i64_prefix t[4:p]
+  mut h = _parse_i64_prefix t[(p_id + 1):p]
   sc_raw = _eget e E_SCALE
   sc = if sc_raw > 0 then sc_raw else 1
   max_h = 6000 / sc
@@ -1437,6 +1481,8 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
     lh = _parse_i64_prefix item[(c3 + 1):c4]
     href = _percent_decode item[(c4 + 1):]
     if not href.is_empty
+      if _trace_on st
+        eprint "CEF_TRACE link id=${_eget e E_ID} rect=$lx,$ly,${lw}x$lh href=$href"
       _rtvec_push st links lx ly lw lh href
   if _trace_on st
     eprint "CEF_TRACE title id=${_eget e E_ID} h=$h max_h=$max_h sc=$sc links=${_rtvec_len links}"
@@ -1533,7 +1579,58 @@ def _rh_get_screen_point _self_p:i64 _b:i64 vx:i32 vy:i32 sx:i64 sy:i64 -> i32
       ffi.write_i32 sy 0 (vy as i64)
   1
 
-def _rh_on_paint self_p:i64 _b:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buffer:i64 width_i32:i32 height_i32:i32 -> ()
+def _resize_browser browser:i64 also_inv:bool -> ()
+  if browser == 0
+    return ()
+  mut host: i64 = 0
+  unsafe
+    fn_gh = ffi.read_i64 browser 48
+    if fn_gh != 0
+      host = ffi.call1 fn_gh browser
+  if host != 0
+    unsafe
+      fn_wr = ffi.read_i64 host 304
+      if fn_wr != 0
+        _ = ffi.call1 fn_wr host
+      if also_inv
+        fn_inv = ffi.read_i64 host 328
+        if fn_inv != 0
+          _ = ffi.call2 fn_inv host PET_VIEW
+    _cef_base_release host
+
+def _load_entry_in_browser st:i64 browser:i64 id:i64 sc:i64 -> ()
+  if browser == 0 or id <= 0
+    return ()
+  if sc != (_sget st S_WARM_SCALE)
+    _set_browser_zoom browser sc
+    _sset st S_WARM_SCALE sc
+  mut host: i64 = 0
+  unsafe
+    fn_gh = ffi.read_i64 browser 48
+    if fn_gh != 0
+      host = ffi.call1 fn_gh browser
+  if host != 0
+    unsafe
+      fn_wr = ffi.read_i64 host 304
+      if fn_wr != 0
+        _ = ffi.call1 fn_wr host
+    _cef_base_release host
+  mut frame: i64 = 0
+  unsafe
+    fn_mf = ffi.read_i64 browser 152
+    if fn_mf != 0
+      frame = ffi.call1 fn_mf browser
+  if frame != 0
+    cs_url = _cef_str_new "almanacmsg://msg/$id"
+    if cs_url != 0
+      unsafe
+        fn_lu = ffi.read_i64 frame 144
+        if fn_lu != 0
+          _ = ffi.call2 fn_lu frame cs_url
+        ffi.free cs_url
+    _cef_base_release frame
+
+def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buffer:i64 width_i32:i32 height_i32:i32 -> ()
   st = _state ()
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
@@ -1542,6 +1639,8 @@ def _rh_on_paint self_p:i64 _b:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buf
   if (ptype as i64) != PET_VIEW or buffer == 0 or w <= 0 or h <= 0
     return ()
   eid = _sub_entry_id self_p SZ_RENDER_H
+  mut next_id: i64 = 0
+  mut next_sc: i64 = 1
   _lock_mu st
   e = _find_entry_locked st eid
   if e == 0 or (_eget e E_STATE) != ST_LOADING
@@ -1556,7 +1655,7 @@ def _rh_on_paint self_p:i64 _b:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buf
   match_hi = (w == exp_w) and (h == exp_h)
   match_1x = (w == ew) and (h == th)
   if _trace_on st
-    eprint "CEF_TRACE paint id=$eid w=$w h=$h e->w=$ew target_h=$th sc=$sc exp=${exp_w}x$exp_h has_m=${_eget e E_HAS_METRICS}"
+    eprint "CEF_TRACE paint id=$eid w=$w h=$h e->w=$ew target_h=$th sc=$sc exp=${exp_w}x$exp_h has_m=${_eget e E_HAS_METRICS} rs=${_eget e E_RESIZE_SENT}"
   dh = if h >= exp_h then h - exp_h else exp_h - h
   match_hi_approx = (th > 0) and ((_eget e E_RESIZE_SENT) != 0) and (w == exp_w) and (dh <= 4)
   if th > 0 and (not match_hi) and (not match_1x) and (not match_hi_approx)
@@ -1579,14 +1678,41 @@ def _rh_on_paint self_p:i64 _b:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buf
   _eset e E_PAINT_W w
   _eset e E_PAINT_H h
   _eset e E_ACTUAL_SCALE (if (match_hi or match_hi_approx) then sc else 1)
-  if th > 0 and (match_hi or match_1x or match_hi_approx) and (_eget e E_HAS_METRICS) != 0
+  if th > 0 and (match_hi or match_1x or match_hi_approx) and (_eget e E_HAS_METRICS) != 0 and (_eget e E_RESIZE_SENT) != 0
     tp = _eget e E_TARGET_PAINTS
     if tp == 0
       _eset e E_FIRST_PAINT_MS (_now_ms st)
-    _eset e E_TARGET_PAINTS (tp + 1)
+    ntp = tp + 1
+    _eset e E_TARGET_PAINTS ntp
+    ## Without premature invalidate on resize, the first paint matching target_h IS the renderer's committed frame;
+    ## finalize on 2nd paint immediately, or after 35ms in _pump_impl.
+    if ntp >= 2 or th <= 240
+      _finalize_entry_locked st e
+      if (_sget st S_WARM_EID) == eid
+        _sset st S_WARM_EID 0
+        ## Immediately pipeline next queued render on the warm browser (0ms gap)
+        while (_sget st S_QUEUE_LEN) > 0
+          qid = _queue_pop_locked st
+          qe = _find_entry_locked st qid
+          if qe == 0 or (_eget qe E_STATE) != ST_QUEUED
+            continue
+          _eset qe E_STATE ST_LOADING
+          _eflag_set qe FL_STARTED true
+          _eset qe E_STARTED_MS (_now_ms st)
+          _sset st S_WARM_EID qid
+          wcl = _sget st S_WARM_CLIENT
+          if wcl != 0
+            unsafe
+              ffi.write_i64 wcl (SZ_CLIENT + 16) qid
+          next_id = qid
+          qsc = _eget qe E_SCALE
+          next_sc = if qsc > 1 then qsc else 1
+          break
   _unlock_mu st
+  if next_id != 0 and browser != 0
+    _load_entry_in_browser st browser next_id next_sc
 
-def _disp_on_title self_p:i64 _b:i64 title:i64 -> ()
+def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
   st = _state ()
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
@@ -1594,11 +1720,20 @@ def _disp_on_title self_p:i64 _b:i64 title:i64 -> ()
   if not (t.starts_with "ALM|") and not (t.starts_with "ALMERR|")
     return ()
   eid = _sub_entry_id self_p SZ_DISPLAY_H
+  mut do_resize = false
+  mut need_inv = false
   _lock_mu st
   e = _find_entry_locked st eid
   if e != 0 and (_eget e E_STATE) == ST_LOADING
     _parse_metric_title st e t
+    th = _eget e E_TARGET_H
+    if (_eget e E_STATE) == ST_LOADING and (_eget e E_HAS_METRICS) != 0 and th > 0 and (_eget e E_RESIZE_SENT) == 0
+      _eset e E_RESIZE_SENT 1
+      do_resize = true
+      need_inv = (th == 240)
   _unlock_mu st
+  if do_resize and browser != 0
+    _resize_browser browser need_inv
 
 def _disp_on_console self_p:i64 _b:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -> i32
   st = _state ()
@@ -1606,6 +1741,8 @@ def _disp_on_console self_p:i64 _b:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -
     return 1
   m = _cef_str_to_u8 message
   if not (m.starts_with "ALMTXT|")
+    if _trace_on st
+      eprint "CEF_TRACE console: $m"
     return 0
   eid = _sub_entry_id self_p SZ_DISPLAY_H
   _lock_mu st
@@ -1616,7 +1753,7 @@ def _disp_on_console self_p:i64 _b:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -
   1
 
 def _set_browser_zoom browser:i64 sc:i64 -> ()
-  if sc <= 1 or browser == 0
+  if browser == 0
     return ()
   mut host: i64 = 0
   unsafe
@@ -1624,7 +1761,7 @@ def _set_browser_zoom browser:i64 sc:i64 -> ()
     if fn_gh != 0
       host = ffi.call1 fn_gh browser
   if host != 0
-    zoom = (math_log (sc as f64)) / (math_log 1.2)
+    zoom = if sc <= 1 then 0.0 else (math_log (sc as f64)) / (math_log 1.2)
     zbits = math.to_bits zoom
     unsafe
       fn_sz = ffi.read_i64 host 160
@@ -1642,22 +1779,35 @@ def _life_after_created self_p:i64 browser:i64 -> ()
     if fn_id != 0
       bid = ffi.call1_i32 fn_id browser
   mut sc: i64 = 1
+  mut cl: i64 = 0
+  unsafe
+    cl = ffi.read_i64 self_p (SZ_LIFE_H + 16)
   eid = _sub_entry_id self_p SZ_LIFE_H
   _lock_mu st
+  if cl != 0 and cl == (_sget st S_WARM_CLIENT)
+    _sset st S_WARM_BID bid
+    _sset st S_WARM_CREATING 0
   e = _find_entry_locked st eid
   if e != 0
-    _eset e E_BROWSER_ID bid
-    _eflag_set e FL_BROWSER_ALIVE true
     esc = _eget e E_SCALE
     sc = if esc > 1 then esc else 1
+  _sset st S_WARM_SCALE sc
   _unlock_mu st
   if sc > 1
     _set_browser_zoom browser sc
 
 def _life_before_close self_p:i64 _browser:i64 -> ()
   st = _state ()
+  mut cl: i64 = 0
+  unsafe
+    cl = ffi.read_i64 self_p (SZ_LIFE_H + 16)
   eid = _sub_entry_id self_p SZ_LIFE_H
   _lock_mu st
+  if cl != 0 and cl == (_sget st S_WARM_CLIENT)
+    _sset st S_WARM_BID 0
+    _sset st S_WARM_EID 0
+    _sset st S_WARM_CREATING 0
+    _sset st S_WARM_CLIENT 0
   e = _find_entry_locked st eid
   if e != 0
     _eset e E_BROWSER_ID 0
@@ -1668,9 +1818,6 @@ def _life_before_close self_p:i64 _browser:i64 -> ()
       _eset e E_STATE ST_FAILED
       _refbuf_release st (_eget e E_HTML_RB)
       _eset e E_HTML_RB 0
-      ab = _sget st S_ACTIVE_BROWSERS
-      if ab > 0
-        _sset st S_ACTIVE_BROWSERS (ab - 1)
       _rev_inc st
   _unlock_mu st
 
@@ -1689,19 +1836,23 @@ def _load_on_end self_p:i64 browser:i64 frame:i64 _http_code:i32 -> ()
     return ()
   st = _state ()
   mut sc: i64 = 1
+  mut active = false
   eid = _sub_entry_id self_p SZ_LOAD_H
   _lock_mu st
   e = _find_entry_locked st eid
-  if e != 0
+  if e != 0 and (_eget e E_STATE) == ST_LOADING
+    active = true
     esc = _eget e E_SCALE
     if esc > 1
       sc = esc
   _unlock_mu st
+  if not active
+    return ()
   if sc > 1 and browser != 0
     _set_browser_zoom browser sc
   mut code = _measure_script ()
   if sc > 1
-    code = "setTimeout(function(){" + code + "}, 60);"
+    code = "requestAnimationFrame(function(){" + code + "});"
   cs_code = _cef_str_new code
   cs_url = _cef_str_new ""
   if cs_code != 0 and cs_url != 0
@@ -1735,6 +1886,8 @@ def _load_on_error self_p:i64 _browser:i64 frame:i64 code_i32:i32 _err_text:i64 
     _eset e E_STATE ST_FAILED
     _refbuf_release st (_eget e E_HTML_RB)
     _eset e E_HTML_RB 0
+    if (_sget st S_WARM_EID) == eid
+      _sset st S_WARM_EID 0
     _rev_inc st
   _unlock_mu st
 
@@ -1917,25 +2070,25 @@ def _factory_create _self_p:i64 _b:i64 _f:i64 _scheme:i64 request:i64 -> i64
 
 ## ── Browser Lifecycle & Pump ─────────────────────────────────────────────────
 
-def _start_browser st:i64 id:i64 -> ()
+def _start_warm_browser st:i64 id:i64 -> ()
   mut w: i64 = 600
   mut sc: i64 = 1
   mut bg: i64 = 4294967295
   _lock_mu st
   e0 = _find_entry_locked st id
-  if e0 == 0 or (_eget e0 E_STATE) != ST_QUEUED
+  if e0 == 0 or (_eget e0 E_STATE) != ST_LOADING
+    _sset st S_WARM_CREATING 0
+    if (_sget st S_WARM_EID) == id
+      _sset st S_WARM_EID 0
     _unlock_mu st
     return ()
-  _eset e0 E_STATE ST_LOADING
-  _eflag_set e0 FL_STARTED true
-  _eset e0 E_STARTED_MS (_now_ms st)
   w = _eget e0 E_WIDTH
   esc = _eget e0 E_SCALE
   sc = if esc > 1 then esc else 1
   bg = _eget e0 E_BG_ARGB
   _unlock_mu st
 
-  ## Allocate BrowserClient (200 + 56 = 256 B) + 4 sub-handlers
+  ## Allocate persistent warm BrowserClient (200 + 56 = 256 B) + 4 sub-handlers
   mut client: i64 = 0
   unsafe
     client = ffi.alloc (SZ_CLIENT + 56)
@@ -1984,9 +2137,8 @@ def _start_browser st:i64 id:i64 -> ()
     ffi.write_i64 client (SZ_CLIENT + 48) ld
 
   _lock_mu st
-  e1 = _find_entry_locked st id
-  if e1 != 0
-    _eset e1 E_CLIENT client
+  _sset st S_WARM_CLIENT client
+  _sset st S_WARM_SCALE sc
   _unlock_mu st
 
   cs_url = _cef_str_new "almanacmsg://msg/$id"
@@ -2007,7 +2159,7 @@ def _start_browser st:i64 id:i64 -> ()
     bs = ffi.alloc SZ_BROWSER_SETTINGS
     ffi.memset bs 0 SZ_BROWSER_SETTINGS
     ffi.write_i64 bs 0 SZ_BROWSER_SETTINGS
-    ffi.write_i32 bs 8 30
+    ffi.write_i32 bs 8 60
     bg32 = (-16777216) | (bg & 16777215)
     ffi.write_i32 bs 248 bg32
 
@@ -2019,19 +2171,40 @@ def _start_browser st:i64 id:i64 -> ()
 
   if ok == 0
     _lock_mu st
+    if (_sget st S_WARM_CLIENT) == client
+      _sset st S_WARM_CLIENT 0
+    _sset st S_WARM_CREATING 0
+    if (_sget st S_WARM_EID) == id
+      _sset st S_WARM_EID 0
     e2 = _find_entry_locked st id
     if e2 != 0
-      if (_eget e2 E_CLIENT) == client
-        _eset e2 E_CLIENT 0
       _eset e2 E_STATE ST_FAILED
       _refbuf_release st (_eget e2 E_HTML_RB)
       _eset e2 E_HTML_RB 0
       _rev_inc st
-    ab = _sget st S_ACTIVE_BROWSERS
-    if ab > 0
-      _sset st S_ACTIVE_BROWSERS (ab - 1)
     _unlock_mu st
     _cef_base_release client
+
+def _reuse_warm_by_id st:i64 browser_id:i64 id:i64 sc:i64 -> bool
+  fn_gb = _sget st S_CEF_GET_BROWSER
+  if fn_gb == 0 or browser_id == 0
+    return false
+  mut b: i64 = 0
+  unsafe
+    b = ffi.call1 fn_gb browser_id
+  if b == 0
+    return false
+  mut valid: i64 = 0
+  unsafe
+    fn_iv = ffi.read_i64 b 40
+    if fn_iv != 0
+      valid = ffi.call1_i32 fn_iv b
+  if valid == 0
+    _cef_base_release b
+    return false
+  _load_entry_in_browser st b id sc
+  _cef_base_release b
+  true
 
 def _finalize_entry_locked st:i64 e:i64 -> ()
   w = _eget e E_PAINT_W
@@ -2123,6 +2296,12 @@ def _with_browser_host st:i64 browser_id:i64 action:i64 -> ()
           fn_cl = ffi.read_i64 host 48
           if fn_cl != 0
             _ = ffi.call2 fn_cl host 1
+      elif action == 3
+        ## stop_load
+        unsafe
+          fn_sl = ffi.read_i64 b 112
+          if fn_sl != 0
+            _ = ffi.call1 fn_sl b
       _cef_base_release host
   _cef_base_release b
 
@@ -2130,74 +2309,89 @@ def _pump_impl st:i64 -> ()
   if (_flag_load st S_SHUTTING_DOWN) != 0 or (_flag_load st S_CEF_READY) == 0
     return ()
   _restore_app_signals st
-  mut resize_bids: Array[i64] = []
-  mut close_bids: Array[i64] = []
-  mut starts: Array[i64] = []
-  mut release_clients: Array[i64] = []
+  mut resize_bid: i64 = 0
+  mut stop_bid: i64 = 0
+  mut start_new_id: i64 = 0
+  mut reuse_bid: i64 = 0
+  mut reuse_id: i64 = 0
+  mut reuse_sc: i64 = 1
 
   _lock_mu st
   now = _now_ms st
-  ptr = _sget st S_ENTRIES_PTR
-  len = _sget st S_ENTRIES_LEN
-  mut i: i64 = 0
-  while i < len
-    mut e: i64 = 0
-    unsafe
-      e = ffi.read_i64 ptr (i * 8)
-    if e != 0
-      cl = _eget e E_CLIENT
-      if cl != 0 and (_eflag_get e FL_BROWSER_CLOSED)
-        release_clients.push cl
-        _eset e E_CLIENT 0
-      mut es = _eget e E_STATE
-      bid = _eget e E_BROWSER_ID
-      if es == ST_LOADING
-        if bid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_RESIZE_SENT) == 0
-          _eset e E_RESIZE_SENT 1
-          resize_bids.push bid
-        if bid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_TARGET_H) > 0 and (_eget e E_TARGET_PAINTS) >= 1
-          tp = _eget e E_TARGET_PAINTS
-          fp_ms = _eget e E_FIRST_PAINT_MS
-          if tp >= 2 or (now - fp_ms) >= 45
-            _finalize_entry_locked st e
-            es = _eget e E_STATE
-        if es == ST_LOADING and (_eflag_get e FL_STARTED) and (now - (_eget e E_STARTED_MS)) > 8000
-          _eset e E_STATE ST_FAILED
-          _refbuf_release st (_eget e E_HTML_RB)
-          _eset e E_HTML_RB 0
-          _rev_inc st
-          es = ST_FAILED
-        if es != ST_LOADING and bid != 0 and (not (_eflag_get e FL_CLOSING))
-          _eflag_set e FL_CLOSING true
-          close_bids.push bid
-          ab = _sget st S_ACTIVE_BROWSERS
-          if ab > 0
-            _sset st S_ACTIVE_BROWSERS (ab - 1)
-      elif (es == ST_READY or es == ST_FAILED) and bid != 0 and (not (_eflag_get e FL_CLOSING))
-        _eflag_set e FL_CLOSING true
-        close_bids.push bid
-        ab = _sget st S_ACTIVE_BROWSERS
-        if ab > 0
-          _sset st S_ACTIVE_BROWSERS (ab - 1)
-    i += 1
+  cur_eid = _sget st S_WARM_EID
+  wbid = _sget st S_WARM_BID
+  if cur_eid != 0
+    e = _find_entry_locked st cur_eid
+    if e == 0 or (_eget e E_STATE) != ST_LOADING
+      _sset st S_WARM_EID 0
+    else
+      ## If a newer render is queued and this loading entry is already stale
+      ## (e.g. initial w=400 layout before final w=480), preempt immediately!
+      if (_sget st S_QUEUE_LEN) > 0 and (_eget e E_FRAME) < (_sget st S_FRAME) and (now - (_eget e E_STARTED_MS)) > 80
+        _eset e E_STATE ST_FAILED
+        _refbuf_release st (_eget e E_HTML_RB)
+        _eset e E_HTML_RB 0
+        _sset st S_WARM_EID 0
+        if wbid != 0
+          stop_bid = wbid
+      elif wbid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_RESIZE_SENT) == 0
+        _eset e E_RESIZE_SENT 1
+        resize_bid = wbid
+      if (_sget st S_WARM_EID) == cur_eid and wbid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_TARGET_H) > 0 and (_eget e E_TARGET_PAINTS) >= 1
+        tp = _eget e E_TARGET_PAINTS
+        fp_ms = _eget e E_FIRST_PAINT_MS
+        if tp >= 2 or (now - fp_ms) >= 35
+          _finalize_entry_locked st e
+          _sset st S_WARM_EID 0
+      elif (_sget st S_WARM_EID) == cur_eid and (_eflag_get e FL_STARTED) and (now - (_eget e E_STARTED_MS)) > 15000
+        _eset e E_STATE ST_FAILED
+        _refbuf_release st (_eget e E_HTML_RB)
+        _eset e E_HTML_RB 0
+        _sset st S_WARM_EID 0
+        if wbid != 0
+          stop_bid = wbid
+        _rev_inc st
 
-  while (_sget st S_ACTIVE_BROWSERS) < MAX_ACTIVE_BROWSERS and (_sget st S_QUEUE_LEN) > 0
-    qid = _queue_pop_locked st
-    qe = _find_entry_locked st qid
-    if qe == 0 or (_eget qe E_STATE) != ST_QUEUED
-      continue
-    _sset st S_ACTIVE_BROWSERS ((_sget st S_ACTIVE_BROWSERS) + 1)
-    starts.push qid
+  if (_sget st S_WARM_EID) == 0 and (_sget st S_WARM_CREATING) == 0 and (_sget st S_QUEUE_LEN) > 0
+    while (_sget st S_QUEUE_LEN) > 0
+      qid = _queue_pop_locked st
+      qe = _find_entry_locked st qid
+      if qe == 0 or (_eget qe E_STATE) != ST_QUEUED
+        continue
+      _eset qe E_STATE ST_LOADING
+      _eflag_set qe FL_STARTED true
+      _eset qe E_STARTED_MS now
+      _sset st S_WARM_EID qid
+      wb = _sget st S_WARM_BID
+      wcl = _sget st S_WARM_CLIENT
+      if wb != 0 and wcl != 0
+        unsafe
+          ffi.write_i64 wcl (SZ_CLIENT + 16) qid
+        reuse_bid = wb
+        reuse_id = qid
+        qsc = _eget qe E_SCALE
+        reuse_sc = if qsc > 1 then qsc else 1
+      else
+        _sset st S_WARM_CREATING 1
+        start_new_id = qid
+      break
   _unlock_mu st
 
-  for bid in resize_bids
-    _with_browser_host st bid 1
-  for bid in close_bids
-    _with_browser_host st bid 2
-  for sid in starts
-    _start_browser st sid
-  for cl in release_clients
-    _cef_base_release cl
+  if resize_bid != 0
+    _with_browser_host st resize_bid 1
+  if stop_bid != 0
+    _with_browser_host st stop_bid 3
+  if reuse_id != 0
+    if not (_reuse_warm_by_id st reuse_bid reuse_id reuse_sc)
+      ## Warm browser died — recover transparently by spawning a fresh one
+      _lock_mu st
+      _sset st S_WARM_BID 0
+      _sset st S_WARM_CLIENT 0
+      _sset st S_WARM_CREATING 1
+      _unlock_mu st
+      _start_warm_browser st reuse_id
+  if start_new_id != 0
+    _start_warm_browser st start_new_id
 
 ## ── CEF Initialization (Sync & Async Thread) ─────────────────────────────────
 

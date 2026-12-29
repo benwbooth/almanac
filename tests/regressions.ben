@@ -6,8 +6,10 @@
 import env
 import fs
 import json
+import net
 import process
 import string
+import sync
 import time
 import ui_js
 
@@ -120,6 +122,215 @@ def test_ui_no_plaintext_flash_on_html_click bin:String inout passed:i64 inout f
   clicked_txt = (fs.read_text (Path "$out_dir/html_clicked_text.txt")) ?? ""
   assert_true (clicked_txt.length > 20) "Settled clicked HTML email rendered & selectable (len=${clicked_txt.length})" passed failed
 
+def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/rclick_menu.probe"
+  script = "wait 2200\npaint\nrclick 650 360\nwait 200\nshot rc_menu_open\nkey Escape\nwait 150\nshot rc_menu_esc\nrclick 650 360\nwait 200\nclick 700 400\nwait 200\nshot rc_select_all\nrclick 650 360\nwait 200\nshot rc_menu_with_sel\nclick 700 375\nwait 200\nclip_dump rc_copy_msg\nclick 330 430\nwait 450\nrclick 565 640\nwait 200\nshot rc_link_menu\nclick 620 680\nwait 200\nclip_dump rc_copy_link\nquit\n"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/rclick.err\"", "_", bin, probe, out_dir]
+  assert_true r.is_ok "Right-click context menu probe exited 0" passed failed
+  assert_true (fs.path_exists "$out_dir/rc_menu_open.png") "Right-click context menu screenshot captured" passed failed
+  assert_true (fs.path_exists "$out_dir/rc_link_menu.png") "Right-click link context menu screenshot captured" passed failed
+  msg_txt = (fs.read_text (Path "$out_dir/rc_copy_msg.txt")) ?? ""
+  link_txt = ((fs.read_text (Path "$out_dir/rc_copy_link.txt")) ?? "").trim
+  assert_true (msg_txt.contains "Weekend hike") "Right-click Select All + Copy copied message subject (len=${msg_txt.length})" passed failed
+  assert_true (msg_txt.contains "snacks and the trail map") "Right-click Select All + Copy copied message body" passed failed
+  assert_true (link_txt == "https://example.com/garden/signup") "Right-click Copy Link copied link URL (got '$link_txt')" passed failed
+
+def test_sample_bypasses_single_instance_lock bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  p1 = "$out_dir/lock_p1.probe"
+  p2 = "$out_dir/lock_p2.probe"
+  _ = fs.write_text (Path p1) "wait 1600\nquit\n"
+  _ = fs.write_text (Path p2) "wait 1600\nquit\n"
+  t0 = (time.now_millis ()).value
+  cmd = "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"\$2/lock_p1.probe\" UIPROBE_OUT=\"\$2\" \"\$1\" --sample >\"\$2/lock1.log\" 2>&1 & P1=\$!; sleep 0.3; BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"\$2/lock_p2.probe\" UIPROBE_OUT=\"\$2\" \"\$1\" --sample >\"\$2/lock2.log\" 2>&1 & P2=\$!; wait \$P1; E1=\$?; wait \$P2; E2=\$?; echo \"\$E1:\$E2\""
+  r = process.run_cmd "sh" ["-c", cmd, "_", bin, out_dir]
+  elapsed = (time.now_millis ()).value - t0
+  res = (r ?? "").trim
+  log1 = (fs.read_text (Path "$out_dir/lock1.log")) ?? ""
+  log2 = (fs.read_text (Path "$out_dir/lock2.log")) ?? ""
+  ok_exits = (res == "0:0") and elapsed >= 1500
+  assert_true ok_exits "Two concurrent --sample instances both stayed open (exits=$res elapsed=${elapsed}ms)" passed failed
+  assert_true (log1.contains "qml:" and log2.contains "qml:") "Both concurrent --sample instances initialized GUI cleanly" passed failed
+  assert_true (not (log1.contains "already running") and not (log2.contains "already running")) "--sample bypassed single-instance lock cleanly" passed failed
+
+def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  _ = fs.remove_file (Path "$out_dir/cmp_detached.w1.png")
+  probe = "$out_dir/compose_modes.probe"
+  script = "wait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 793 75\nwait 500\nshot cmp_detached\nquit\n"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/compose.err\"", "_", bin, probe, out_dir]
+  assert_true r.is_ok "Compose modes probe exited 0" passed failed
+  assert_true (fs.path_exists "$out_dir/cmp_sheet.png") "Compose sheet screenshot captured" passed failed
+  assert_true (fs.path_exists "$out_dir/cmp_reply.png") "Reply compose sheet screenshot captured" passed failed
+  det_path = "$out_dir/cmp_detached.w1.png"
+  assert_true (fs.path_exists det_path) "Detached Compose secondary window rendered" passed failed
+  det_sz = ((fs.read_bytes (Path det_path)).map (fn (bs:Array[u8]) = bs.length)) ?? 0
+  assert_true (det_sz > 15000) "Detached Compose window is populated (size=${det_sz}B > 15KB)" passed failed
+
+static mut REMOTE_IMG_HITS: sync.AtomicUsize = sync.AtomicUsize.new 0
+
+def _serve_remote_img listener:net.TcpListener hit_file:String -> ()
+  svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"24\"><rect width=\"80\" height=\"24\" fill=\"#2f7cf6\"/></svg>"
+  resp = "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: ${svg.length}\r\nConnection: close\r\n\r\n$svg"
+  mut served: i64 = 0
+  while served < 16
+    if let Ok(mut stream) = listener.accept
+      _ = REMOTE_IMG_HITS.fetch_add 1
+      mut rbuf: Array[u8] = [0; 1024]
+      _ = stream.read rbuf
+      _ = stream.write_all resp.as_bytes
+      served += 1
+      _ = fs.write_text (Path hit_file) "$served"
+    else
+      break
+
+def test_ui_always_load_remote_content bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  data_dir = "/tmp/almanac_reg_remote_data"
+  hit_file = "$out_dir/rem_hits.txt"
+  _ = fs.mkdir_p out_dir
+  _ = fs.remove_file (Path hit_file)
+  _ = process.run_cmd "rm" ["-rf", data_dir]
+  _ = fs.mkdir_p data_dir
+
+  REMOTE_IMG_HITS.store 0
+  mut port: i64 = 0
+  if let Ok(listener) = net.TcpListener.bind "127.0.0.1:0"
+    if let Ok(sa) = listener.local_addr
+      port = sa.port as i64
+    hf_cap = hit_file
+    spawn fn ()
+      _serve_remote_img listener hf_cap
+  assert_true (port > 0) "Local BenLang HTTP image server started on port $port" passed failed
+  if port <= 0
+    return ()
+
+  img_url = "http://127.0.0.1:$port/remote.svg"
+  seed_json = "{\"version\":1,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[{\"id\":1,\"folder\":\"local/inbox\",\"from_name\":\"Remote Tester\",\"from_email\":\"remote@example.org\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Remote Image Check\",\"body\":\"Hello remote content\",\"html\":\"<html><body><p>Remote test body</p><img data-remote-src=\\\"$img_url\\\" width=\\\"80\\\" height=\\\"24\\\" alt=\\\"RemotePic\\\"></body></html>\",\"date\":1798450000,\"read\":true,\"flagged\":false,\"flag_color\":0,\"source\":\"local\",\"attachments\":[],\"uid\":0,\"invite\":\"\",\"raw_ref\":\"\",\"remind_at\":0,\"message_id\":\"<rem1@example.org>\",\"partial\":false,\"in_reply_to\":\"\",\"references\":\"\",\"reply_to\":\"\",\"list_heads\":\"\"}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
+  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+
+  # Run 1: load_remote=false -> banner shown, 0 HTTP requests, then toggle ON in Settings -> Mail -> Viewing
+  probe1 = "$out_dir/remote_run1.probe"
+  script1 = "wait 2200\npaint\nwait 350\nshot rem_blocked\nrclick 650 220\nwait 150\nclick 700 260\nwait 150\nrclick 650 220\nwait 150\nclick 700 235\nwait 150\nclip_dump rem_txt_blocked\nclick 20 22\nwait 200\nclick 60 56\nwait 200\nclick 230 100\nwait 300\nclick 360 520\nwait 250\nshot rem_settings_before\nclick 420 683\nwait 250\nshot rem_settings_after\nkey Escape\nwait 900\npaint\nwait 350\nshot rem_live_unblocked\nquit\n"
+  _ = fs.write_text (Path probe1) script1
+  r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" 2>\"\$3/rem1.err\"", "_", bin, probe1, out_dir, data_dir]
+  assert_true r1.is_ok "Remote content run 1 exited 0" passed failed
+  txt_blocked = (fs.read_text (Path "$out_dir/rem_txt_blocked.txt")) ?? ""
+  assert_true (txt_blocked.contains "Remote pictures are hidden") "Remote-blocked banner shown when load_remote=false" passed failed
+  saved_json = (fs.read_text (Path "$data_dir/data.json")) ?? ""
+  assert_true (saved_json.contains "\"load_remote\":true" or saved_json.contains "\"load_remote\": true") "load_remote=true persisted to data.json" passed failed
+
+  # Run 2: fresh restart with persisted load_remote=true -> banner stays hidden & CEF fetches remote.svg!
+  hits_before_r2 = REMOTE_IMG_HITS.load
+  probe2 = "$out_dir/remote_run2.probe"
+  script2 = "wait 2200\npaint\nwait 450\nshot rem_persisted_loaded\nrclick 650 220\nwait 150\nclick 700 260\nwait 150\nrclick 650 220\nwait 150\nclick 700 235\nwait 150\nclip_dump rem_txt_persisted\nquit\n"
+  _ = fs.write_text (Path probe2) script2
+  r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" 2>\"\$3/rem2.err\"", "_", bin, probe2, out_dir, data_dir]
+  assert_true r2.is_ok "Remote content run 2 (restart) exited 0" passed failed
+  txt_persisted = (fs.read_text (Path "$out_dir/rem_txt_persisted.txt")) ?? ""
+  hits_file_n = (((fs.read_text (Path hit_file)) ?? "0").trim.parse_i64) ?? 0
+  hits_after = if hits_file_n > (REMOTE_IMG_HITS.load) then hits_file_n else (REMOTE_IMG_HITS.load)
+  assert_true (not (txt_persisted.contains "Remote pictures are hidden")) "Remote-blocked banner stays hidden after restart" passed failed
+  assert_true (txt_persisted.contains "Remote Image Check") "Message rendered after restart with load_remote=true" passed failed
+  assert_true (hits_after > 0) "CEF loaded remote http:// <img> when load_remote=true (hits=$hits_after, live_hits=$hits_before_r2)" passed failed
+
+def test_ui_fast_message_switch_latency bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/fast_switch.probe"
+  err_log = "$out_dir/fast_switch.err"
+  script = "wait 2200\nclick 330 430\nwait 350\nclick 330 330\nwait 350\nclick 330 430\nwait 200\nshot fast_cached_garden\nquit\n"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_CEF_TRACE=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$4\"", "_", bin, probe, out_dir, err_log]
+  assert_true r.is_ok "Fast message switch probe exited 0" passed failed
+  err = (fs.read_text (Path err_log)) ?? ""
+  assert_true (err.contains "CEF_TRACE title id=3") "Garden Club rendered on first click" passed failed
+  assert_true (err.contains "CEF_TRACE title id=4") "Second message rendered on click" passed failed
+  assert_true (not (err.contains "CEF_TRACE title id=5")) "Returning to Garden Club hit warm WebBackend cache (0 new CEF renders)" passed failed
+
+def test_ui_quoted_reply_strips_css_and_outlook_xml bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  data_dir = "/tmp/almanac_reg_quote_data"
+  _ = fs.mkdir_p out_dir
+  _ = process.run_cmd "rm" ["-rf", data_dir]
+  _ = fs.mkdir_p data_dir
+  costco_html = "<!doctype html><html><head><!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]--><style type=\\\"text/css\\\">@font-face { font-family: 'Costco Sans Web'; src: remote-url('https://gdx-assets.costco.com/f.woff2'); } .ReadMsgBody { width: 100%; } .ExternalClass { width: 100%; }</style><title>Costco</title></head><body><div style=\\\"display:none\\\">Hidden Preheader</div><p>Hello World</p><p>Second &amp; clean line</p></body></html>"
+  seed_json = "{\"version\":1,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[{\"id\":1,\"folder\":\"local/inbox\",\"from_name\":\"Costco Wholesale\",\"from_email\":\"costco@example.org\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Holiday Values\",\"body\":\"\",\"html\":\"$costco_html\",\"date\":1798450000,\"read\":true,\"flagged\":false,\"flag_color\":0,\"source\":\"local\",\"attachments\":[],\"uid\":0,\"invite\":\"\",\"raw_ref\":\"\",\"remind_at\":0,\"message_id\":\"<q1@example.org>\",\"partial\":false,\"in_reply_to\":\"\",\"references\":\"\",\"reply_to\":\"\",\"list_heads\":\"\"}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
+  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+  probe = "$out_dir/quote_clean.probe"
+  _ = fs.remove_file (Path "$out_dir/dump.json")
+  script = "wait 1800\nclick 674 22\nwait 600\ndump\nshot reg_quote_clean\nquit\n"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" >\"\$3/quote_clean.out\" 2>\"\$3/quote_clean.err\"", "_", bin, probe, out_dir, data_dir]
+  assert_true r.is_ok "Quoted reply clean HTML probe exited 0" passed failed
+  dump_txt = (fs.read_text (Path "$out_dir/dump.json")) ?? ""
+  err_txt = (fs.read_text (Path "$out_dir/quote_clean.err")) ?? ""
+  all_txt = dump_txt + "\n" + err_txt
+  assert_true (all_txt.contains "Hello World") "Reply quoted text contains real body 'Hello World'" passed failed
+  assert_true (all_txt.contains "Second & clean line") "Reply quoted text decodes HTML entities cleanly" passed failed
+  assert_true (not (all_txt.contains "@font-face")) "Reply quoted text has ZERO @font-face CSS" passed failed
+  assert_true (not (all_txt.contains "ReadMsgBody")) "Reply quoted text has ZERO .ReadMsgBody CSS" passed failed
+  assert_true (not (all_txt.contains "PixelsPerInch") and not (all_txt.contains "> 96")) "Reply quoted text has ZERO Outlook XML 96" passed failed
+  assert_true (not (all_txt.contains "Hidden Preheader")) "Reply quoted text strips display:none hidden elements" passed failed
+
+def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  data_dir = "/tmp/almanac_reg_pag250"
+  _ = fs.mkdir_p out_dir
+  _ = process.run_cmd "rm" ["-rf", data_dir]
+  _ = fs.mkdir_p data_dir
+  mut mparts: Array[String] = []
+  mut i: i64 = 1
+  while i <= 250
+    is_read = if i <= 5 then "false" else "true"
+    dt = 1798450000 + i * 60
+    mparts.push "{\"id\":$i,\"folder\":\"local/inbox\",\"from_name\":\"Sender $i\",\"from_email\":\"s$i@example.org\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Msg $i Pagination\",\"body\":\"Body $i\",\"html\":\"\",\"date\":$dt,\"read\":$is_read,\"flagged\":false,\"flag_color\":0,\"source\":\"local\",\"attachments\":[],\"uid\":0,\"invite\":\"\",\"raw_ref\":\"\",\"remind_at\":0,\"message_id\":\"<p$i@example.org>\",\"partial\":false,\"in_reply_to\":\"\",\"references\":\"\",\"reply_to\":\"\",\"list_heads\":\"\"}"
+    i += 1
+  seed_json = "{\"version\":1,\"next_id\":300,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[${mparts.join ","}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
+  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+  mut lines: Array[String] = [
+    "wait 1500",
+    "shot reg_pag_top",
+    "wheel 320 200 120",
+    "wait 40",
+    "wheel 320 200 120",
+    "wait 40",
+    "wheel 320 200 120",
+    "wait 40",
+    "wheel 320 200 120",
+    "wait 80",
+    "shot reg_pull_active",
+    "wait 3000",
+    "shot reg_pull_settled"
+  ]
+  mut w: i64 = 0
+  while w < 45
+    lines.push "wheel 320 400 -240"
+    lines.push "wait 15"
+    w += 1
+  lines.push "wait 500"
+  lines.push "dump"
+  lines.push "shot reg_pag_past100"
+  lines.push "quit"
+  probe = "$out_dir/pag250.probe"
+  _ = fs.remove_file (Path "$out_dir/dump.json")
+  _ = fs.write_text (Path probe) (lines.join "\n")
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" >\"\$3/pag250.out\" 2>\"\$3/pag250.err\"", "_", bin, probe, out_dir, data_dir]
+  assert_true r.is_ok "250-message pagination + pull-to-refresh probe exited 0" passed failed
+  dump_txt = (fs.read_text (Path "$out_dir/dump.json")) ?? ""
+  err_txt = (fs.read_text (Path "$out_dir/pag250.err")) ?? ""
+  all_txt = dump_txt + "\n" + err_txt
+  assert_true (all_txt.contains "\"5\"") "Inbox sidebar displays unread badge count (5)" passed failed
+  assert_true (all_txt.contains "Sender 1\"" or all_txt.contains "Sender 2\"" or all_txt.contains "Sender 10\"" or all_txt.contains "Sender 50\"") "Scrolling 250-message Inbox paginates well past 100 messages" passed failed
+  assert_true (not (all_txt.contains "Checking for new mail")) "Pull-to-refresh with no live accounts clears checking state cleanly (never stuck)" passed failed
+  assert_true (fs.path_exists "$out_dir/reg_pull_active.png" and fs.path_exists "$out_dir/reg_pag_past100.png") "Pull-to-refresh and scrolled pagination screenshots captured" passed failed
+
 def main -> ()
   home = env.get "HOME" ?? "/home/ben"
   bin = env.get "ALMANAC_TEST_BIN" ?? "$home/.local/bin/almanac"
@@ -131,6 +342,13 @@ def main -> ()
   test_ui_no_regression_warnings bin passed failed
   test_ui_message_select_copy bin passed failed
   test_ui_no_plaintext_flash_on_html_click bin passed failed
+  test_ui_rclick_context_menu_copy_and_link bin passed failed
+  test_sample_bypasses_single_instance_lock bin passed failed
+  test_ui_compose_loads_all_modes bin passed failed
+  test_ui_always_load_remote_content bin passed failed
+  test_ui_fast_message_switch_latency bin passed failed
+  test_ui_quoted_reply_strips_css_and_outlook_xml bin passed failed
+  test_ui_pagination_past100_inbox_badge_and_pull_refresh bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1

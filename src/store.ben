@@ -71,6 +71,9 @@ static mut REQ_PAGE_LATEST: AtomicUsize = AtomicUsize.new 0
 static mut SEARCH_SRV_LATEST: AtomicUsize = AtomicUsize.new 0
 static mut MSG_ID_SEQ: AtomicUsize = AtomicUsize.new 1
 static mut MAX_ATOMIC_LOCK: Mutex[i64] = Mutex.new 0
+static mut THREAD_CACHE_GEN: i64 = -1
+static mut THREAD_CACHE_KEYS: Array[String] = []
+static mut THREAD_CACHE_VALS: Array[String] = []
 
 def _atomic_fetch_max a:AtomicUsize v:i64 -> ()
   _ = MAX_ATOMIC_LOCK.raw_lock
@@ -182,21 +185,22 @@ impl StoreRust
     mut db = Db.default_val
     mut persist = true
     is_probe = not (env.get "UIPROBE_SCRIPT" ?? "").is_empty
-    if (shot.is_some or is_probe) and (args.contains "--real-data")
+    has_test_data = not (env.get "ALMANAC_TEST_DATA" ?? "").is_empty
+    if has_test_data
+      db = Db.load
+      persist = true
+    elif (shot.is_some or is_probe) and (args.contains "--real-data")
       db = (Db.load_without_mail.map (fn (p:(Db, Array[Message])) = p.0)) ?? Db.empty
       db.backed = mailstore.db_path.exists
       persist = false
-    elif shot.is_some or is_probe
-      if wants_sample
-        mut s = Db.sample
-        s.onboarded = true
-        db = s
-      else
-        db = Db.empty
-      persist = false
     elif wants_sample
-      db = Db.load
-      persist = true
+      mut s = Db.sample
+      s.onboarded = true
+      db = s
+      persist = false
+    elif shot.is_some or is_probe
+      db = Db.empty
+      persist = false
     else
       match Db.load_without_mail
         Some(pair) ->
@@ -712,6 +716,8 @@ impl Store
 
   pub def initialize inout self -> ()
     mut _timed = Timed.new "initialize"
+    if not (env.get "ALMANAC_TEST_DATA" ?? "").is_empty
+      return ()
     if not self.persist
       self.find_accounts_service false
       return ()
@@ -883,15 +889,36 @@ impl Store
 
   pub def thread self selection:String id:i64 -> String
     mut _timed = Timed.new "thread"
+    cur_gen = STORE_SLOTS[self.idx].inner.db.generation as i64
+    ckey = "${self.idx}|$selection|$id"
+    if THREAD_CACHE_GEN == cur_gen
+      mut ci: i64 = 0
+      while ci < THREAD_CACHE_KEYS.length
+        if THREAD_CACHE_KEYS[ci] == ckey
+          return THREAD_CACHE_VALS[ci]
+        ci += 1
+    else
+      THREAD_CACHE_GEN = cur_gen
+      THREAD_CACHE_KEYS = []
+      THREAD_CACHE_VALS = []
     t = self.db.thread selection id
+    mut has_partial = false
     if let Some(list) = t.as_array
       mut ids: Array[i64] = []
       for m in list
         if m["partial"].as_bool ?? false
+          has_partial = true
           if let Some(mid) = m["id"].as_i64
             ids.push mid
       self.fetch_texts_now ids
-    q t
+    res = q t
+    if not has_partial
+      if THREAD_CACHE_KEYS.length >= 64
+        _ = THREAD_CACHE_KEYS.remove 0
+        _ = THREAD_CACHE_VALS.remove 0
+      THREAD_CACHE_KEYS.push ckey
+      THREAD_CACHE_VALS.push res
+    res
 
   pub def mail_folders self -> String
     mut _timed = Timed.new "mail_folders"
@@ -1000,11 +1027,13 @@ impl Store
         store.set_busy false
         if fall_back and errors.is_empty
           STORE_SLOTS[store.idx].inner.check_waiting.extend tokens
+          store.refresh_all
         else
           err = if errors.is_empty then "" else "Couldn't check ${errors.join ", "}"
           store.answer_checks tokens err
           store.set_status_text (if err.is_empty then "Checked for new mail" else err)
-        store.refresh_all
+          if errors.is_empty
+            store.refresh_all
 
   pub def inbox_changed inout self account:String -> ()
     if lib.offline
@@ -1905,6 +1934,10 @@ impl Store
         failed: Array[String] = (store.db.live.filter (fn (a) = (checked.contains a.id) and (not a.last_error.is_empty))).map (fn (a) = a.name)
         err = if failed.is_empty then "" else "Couldn't check ${failed.join ", "}"
         store.answer_checks tokens err
+        if not err.is_empty
+          store.set_status_text err
+        elif (store.status_text.ends_with "checking for new mail…") or (store.status_text == "Checking for new mail…")
+          store.set_status_text "Checked for new mail"
         if STORE_SLOTS[store.idx].inner.check_again
           STORE_SLOTS[store.idx].inner.check_again = false
           store.refresh_all
@@ -3382,6 +3415,8 @@ impl Store
     v.set key val
     STORE_SLOTS[self.idx].inner.db.settings = data.settings_from_json v
     self.changed
+    if self.persist
+      self.flush_in_background
 
   pub def blocked_and_vips self -> String
     vips: Array[json.Json] = self.db.vips.map (fn (s:String) = json.from_str s)
@@ -3935,6 +3970,11 @@ def _pg_json t:Store msg:String -> ()
     store.set_progress_total (trunc_i32 total)
     store.set_status_text msg
 
+static mut SYNC_STAGE_LOCK: Mutex[i64] = Mutex.new 0
+static mut SYNC_STAGE_DONE: bool = false
+static mut SYNC_STAGE_PAIR: Option[(Array[Wanted], Known)] = None
+static mut SYNC_STAGE_BACKED: Option[(String, Array[Folder])] = None
+
 def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, FolderMark] everything:bool first:bool started:i64 -> Option[(Array[Wanted], Known)]
   prog = fn (msg:String) = _pg_json t msg
   (imp_in, errors) = if first
@@ -3975,10 +4015,11 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
       imp.failed = ["mail", "calendars", "contacts"]
     else
       imp.failed.push part
-  slot_lock = Mutex.new 0
-  mut done_flag = false
-  mut result_opt: Option[(Array[Wanted], Known)] = None
-  mut backed_info: Option[(String, Array[Folder])] = None
+  SYNC_STAGE_LOCK.raw_lock
+  SYNC_STAGE_DONE = false
+  SYNC_STAGE_PAIR = None
+  SYNC_STAGE_BACKED = None
+  SYNC_STAGE_LOCK.unlock
   id = acct.id
   name = acct.name
   had_errors = not errors.is_empty
@@ -4010,24 +4051,27 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
       if (not had_errors) or (not new_ids.is_empty)
         local_pair = Some (store.db.partial_messages src, store.db.known_uids src)
     store.changed
-    slot_lock.raw_lock
-    result_opt = local_pair
-    backed_info = local_backed
-    done_flag = true
-    slot_lock.unlock
-  # Note: if t.queue runs asynchronously, callers drain or poll slot
+    SYNC_STAGE_LOCK.raw_lock
+    SYNC_STAGE_PAIR = local_pair
+    SYNC_STAGE_BACKED = local_backed
+    SYNC_STAGE_DONE = true
+    SYNC_STAGE_LOCK.unlock
   mut waited: i64 = 0
-  while waited < 300000
-    slot_lock.raw_lock
-    d = done_flag
-    slot_lock.unlock
+  while waited < 30000
+    SYNC_STAGE_LOCK.raw_lock
+    d = SYNC_STAGE_DONE
+    SYNC_STAGE_LOCK.unlock
     if d
       break
-    sync.sleep_ms 20
-    waited += 20
-  if let Some(bi) = backed_info
+    sync.sleep_ms 10
+    waited += 10
+  SYNC_STAGE_LOCK.raw_lock
+  final_backed = SYNC_STAGE_BACKED
+  final_pair = SYNC_STAGE_PAIR
+  SYNC_STAGE_LOCK.unlock
+  if let Some(bi) = final_backed
     return Some (data.partial_wanted bi.0 bi.1, mailstore.known_uids bi.0)
-  result_opt
+  final_pair
 
 def _deliver_account_texts t:Store acct:LiveAccount wanted:Array[Wanted] lane:Lane backed:bool -> ()
   if wanted.is_empty

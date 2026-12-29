@@ -31,6 +31,8 @@ static mut G_LAST_WEB_REV: i64 = 0
 static mut G_WEB_SCROLL_Y: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_MAX_SCROLL: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_LAST_HANDLE: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_LAST_READY_HANDLE: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_LAST_SCALE: i64 = 1
 static mut G_WEB_SEL_DRAG: Dict[i64, bool] = Dict.new ()
 static mut G_WEB_SEL_MOVED: Dict[i64, bool] = Dict.new ()
 static mut G_WEB_SEL_ACTIVE: Dict[i64, bool] = Dict.new ()
@@ -128,6 +130,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   if cef_dis != "1"
     WebBackend.begin_frame ()
     sc = math.max_i64 1 (ui_canvas.canvas_scale cid)
+    G_WEB_LAST_SCALE = sc
     bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
     h_cef = WebBackend.render_scaled html iw sc bg_argb
     if h_cef > 0
@@ -150,6 +153,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
               _ = ui.register_image_rgba uri cw ch px_ptr false
               WebBackend.mark_image_registered h_cef
           prev_h = G_WEB_LAST_HANDLE.get item ?? -1
+          G_WEB_LAST_READY_HANDLE[item] = h_cef
           if prev_h != h_cef
             G_WEB_LAST_HANDLE[item] = h_cef
             G_WEB_SCROLL_Y[item] = 0.0
@@ -183,9 +187,30 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
           ui_canvas.canvas_clip_pop cid
           return ()
       if st_cef == 0
-        ## CEF is actively initializing or rendering this HTML message: keep the
-        ## message pane clean (surface background only) and swap atomically to the
-        ## rendered HTML bitmap when ready. Never flash plain-text fallback mode!
+        ## CEF is actively rendering this HTML message: if we already have a ready
+        ## bitmap from a prior width (e.g. layout settle), keep showing it smoothly
+        ## instead of flashing blank!
+        prev_ready = G_WEB_LAST_READY_HANDLE.get item ?? -1
+        if prev_ready > 0 and prev_ready != h_cef and (WebBackend.state prev_ready) == 1
+          pw = WebBackend.width prev_ready
+          ph = WebBackend.height prev_ready
+          psc = math.max_i64 1 (WebBackend.scale prev_ready)
+          plog_w = math.max_i64 1 ((pw + psc - 1) / psc)
+          plog_h = math.max_i64 1 ((ph + psc - 1) / psc)
+          pslot = WebBackend.image_slot prev_ready
+          if pw > 0 and ph > 0 and pslot >= 0
+            puri = "web://almanac-slot-${pslot}"
+            if (WebBackend.image_registered prev_ready) == 0
+              ppx = WebBackend.pixels prev_ready
+              if ppx != 0
+                _ = ui.register_image_rgba puri pw ph ppx false
+                WebBackend.mark_image_registered prev_ready
+            psy = G_WEB_SCROLL_Y.get item ?? 0.0
+            ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
+            ui_canvas.canvas_clip_push cid ix iy iw ih
+            ui.ui_draw_image_ex cid puri ix (iy - (_round_i64 psy)) plog_w plog_h 0 0 255 0 0
+            ui_canvas.canvas_clip_pop cid
+            return ()
         ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
         return ()
   if not (env.get "ALMANAC_TRACE_FALLBACK" ?? "").is_empty
@@ -230,6 +255,25 @@ def _web_copy_sel item:i64 -> bool
   true
 
 def pointer_almanac_web item:i64 kind:i64 lx:f64 ly:f64 btn:i64 -> bool
+  if btn == 2
+    if kind == 0
+      h_cef = G_WEB_LAST_HANDLE.get item ?? 0
+      sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
+      href = if h_cef > 0 then WebBackend.link_at h_cef (_round_i64 lx) (_round_i64 (ly + sy_off)) else ""
+      sel = G_WEB_SEL_TEXT.get item ?? ""
+      if (env.get "ALMANAC_CEF_TRACE" ?? "") == "1"
+        eprint "CEF_TRACE rclick item=$item h=$h_cef lx=$lx ly=$ly sy=$sy_off href='$href' sel_len=${sel.length}"
+      req = ui_js.new_obj ()
+      ui_js.obj_put req "accepted" (ui_js.bool false)
+      ui_js.obj_put req "linkUrl" (ui_js.str href)
+      ui_js.obj_put req "selectedText" (ui_js.str sel)
+      ui_js.obj_put req "mediaType" (ui_js.num 0.0)
+      ui_js.obj_put req "x" (ui_js.num lx)
+      ui_js.obj_put req "y" (ui_js.num ly)
+      ui_core.emit item "contextMenuRequested" [ui_js.Val.Obj req]
+      ui_core.mark_dirty ()
+      return true
+    return false
   if btn != 1
     return false
   h_cef = G_WEB_LAST_HANDLE.get item ?? 0
@@ -308,10 +352,48 @@ def key_almanac_web item:i64 key:i64 mods:i64 _text:String -> bool
 
 def web_trigger_action r:ui_js.HostReq -> ui_js.Val
   act = ui_js.to_i64 (ui_js.arg r.args 0)
+  if (env.get "ALMANAC_CEF_TRACE" ?? "") == "1"
+    eprint "CEF_TRACE triggerWebAction item=${r.h} act=$act sel_len=${(G_WEB_SEL_TEXT.get r.h ?? "").length}"
   if act == 1
     _ = _web_copy_sel r.h
   elif act == 6
     _ = _web_select_all r.h
+  ui_js.Val.Undef
+
+def web_load_html_almanac r:ui_js.HostReq -> ui_js.Val
+  html = ui_js.to_str (ui_js.arg r.args 0)
+  base_url = ui_js.to_str (ui_js.arg r.args 1)
+  ui_core.write_raw r.h "@html" (ui_js.str html)
+  ui_core.write_raw r.h "loading" (ui_js.bool false)
+  ui_core.write_raw r.h "loadProgress" (ui_js.num 100.0)
+  ui_core.mark_dirty ()
+  if not html.is_empty and (env.get "ALMANAC_CEF_DISABLE" ?? "") != "1"
+    iw = _round_i64 (ui_core.peek_num r.h "width")
+    ih_chk = _round_i64 (ui_core.peek_num r.h "height")
+    if iw >= 40 and ih_chk >= 40
+      bg = ui_js.to_argb (ui_core.peek r.h "backgroundColor")
+      bg_a = if ui_js.color_a bg > 0 then ui_js.color_a bg else 255
+      br = if ui_js.color_a bg > 0 then ui_js.color_r bg else 255
+      bg_g = if ui_js.color_a bg > 0 then ui_js.color_g bg else 255
+      bb = if ui_js.color_a bg > 0 then ui_js.color_b bg else 255
+      bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
+      sc = math.max_i64 1 G_WEB_LAST_SCALE
+      WebBackend.begin_frame ()
+      h_cef = WebBackend.render_scaled html iw sc bg_argb
+      if h_cef > 0
+        prev_h = G_WEB_LAST_HANDLE.get r.h ?? -1
+        if prev_h != h_cef
+          G_WEB_LAST_HANDLE[r.h] = h_cef
+          G_WEB_SCROLL_Y[r.h] = 0.0
+          G_WEB_SEL_ACTIVE[r.h] = false
+          G_WEB_SEL_DRAG[r.h] = false
+          G_WEB_SEL_TEXT[r.h] = ""
+          G_WEB_SEL_RECTS[r.h] = []
+  req = ui_js.new_obj ()
+  ui_js.obj_put req "status" (ui_js.num 2.0)
+  ui_js.obj_put req "url" (ui_js.str base_url)
+  ui_js.obj_put req "errorString" (ui_js.str "")
+  ui_core.emit r.h "loadingChanged" [ui_js.Val.Obj req]
   ui_js.Val.Undef
 
 def click_almanac_web item:i64 lx:f64 ly:f64 btn:i64 -> bool
@@ -582,9 +664,10 @@ def st_refreshAll r:ui_js.HostReq -> ui_js.Val
 def st_checkMail r:ui_js.HostReq -> ui_js.Val
   a0 = ui_js.to_str (ui_js.arg r.args 0)
   res = QmlStore.checkMail a0
-  mut st = ensure_store ()
-  st.drain_queue
-  sync_store_obj r.h
+  ## Do NOT call sync_store_obj synchronously here: MailView assigns
+  ## `pullToken = store.checkMail(...)`, so emitting mailCheckDoneChanged
+  ## before returning would compare against the stale pullToken (-1)!
+  ## bridge.pump() delivers mailCheckDoneChanged on the very next tick.
   ui_js.num (res as f64)
 
 def st_loadOlder r:ui_js.HostReq -> ui_js.Val
@@ -1702,6 +1785,10 @@ def st_settings r:ui_js.HostReq -> ui_js.Val
   res = QmlStore.settings ()
   ui_js.str res
 
+def st_htmlToPlainText r:ui_js.HostReq -> ui_js.Val
+  a0 = ui_js.to_str (ui_js.arg r.args 0)
+  ui_js.str (QmlStore.htmlToPlainText a0)
+
 def st_setSetting r:ui_js.HostReq -> ui_js.Val
   a0 = ui_js.to_str (ui_js.arg r.args 0)
   a1 = ui_js.to_str (ui_js.arg r.args 1)
@@ -2059,6 +2146,7 @@ pub def register_almanac -> ()
   ui_core.native_method "Store" "refreshCodeBlocks" st_refreshCodeBlocks
   ui_core.native_method "Store" "codeLanguages" st_codeLanguages
   ui_core.native_method "Store" "codeBlocksForEditing" st_codeBlocksForEditing
+  ui_core.native_method "Store" "htmlToPlainText" st_htmlToPlainText
   ui_core.native_method "Store" "markdownHtml" st_markdownHtml
   ui_core.native_method "Store" "flush" st_flush
   ui_core.native_method "Store" "desktopName" st_desktopName
@@ -2189,3 +2277,4 @@ pub def register_almanac -> ()
   ui_scene.register_pointer_handler "MessagePage" pointer_almanac_web
   ui_scene.register_key_handler "MessagePage" key_almanac_web
   ui_core.native_method "MessagePage" "triggerWebAction" web_trigger_action
+  ui_core.native_method "MessagePage" "loadHtml" web_load_html_almanac

@@ -480,8 +480,115 @@ def hidden_element_end lower:String at:i64 -> Option[i64]
       j = next_close + close.length
   Some (((_str_find_from lower ">" j).map (fn (e) = e + 1)) ?? lower.length)
 
+def _is_tag_boundary lower:String pos:i64 -> bool
+  if pos >= lower.length
+    return true
+  b = str_byte_at lower pos
+  not ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 95)
+
+def _skip_nonvisual_block lower:String i:i64 -> Option[i64]
+  nlen = lower.length
+  for skip in ["<style", "<script", "<head", "<xml", "<title", "<noscript", "<template"]
+    if (_str_starts_at lower skip i) and (_is_tag_boundary lower (i + skip.length))
+      close = "</${skip[1:]}"
+      if let Some(e) = _str_find_from lower close (i + skip.length)
+        end_gt = ((_str_find_from lower ">" (e + close.length)).map (fn (g) = g + 1)) ?? nlen
+        return Some end_gt
+      return Some nlen
+  None
+
 pub def html_to_text html:String -> String
   html_text html true
+
+## Clean plain-text conversion for Reply/Forward quoting in Compose:
+## strips HTML comments (including Outlook `<!--[if gte mso 9]><xml>...</xml><![endif]-->`),
+## `<style>`, `<script>`, `<head>`, `<xml>`, `<title>`, `<noscript>`, `<template>`, and
+## hidden (`display:none` / `visibility:hidden`) elements while preserving `> ` quote lines
+## for `<blockquote>` blocks and clean paragraph breaks.
+def _decode_entities s:String -> String
+  mut out = s.replace "&nbsp;" " "
+  out = out.replace "&amp;" "&"
+  out = out.replace "&lt;" "<"
+  out = out.replace "&gt;" ">"
+  out = out.replace "&quot;" "\""
+  out = out.replace "&#39;" "'"
+  out = out.replace "&apos;" "'"
+  out = out.replace "&rsquo;" "'"
+  out = out.replace "&zwnj;" ""
+  out = out.replace "\u00a0" " "
+  decode_numeric out
+
+def _flush_quoted_line inout cleaned:Array[String] inout cur_buf:Array[String] inout blank:i64 qd:i64 -> ()
+  mut raw = _decode_entities (cur_buf.join "")
+  cur_buf = []
+  mut l = raw.trim
+  if l.is_empty
+    blank += 1
+    if blank <= 1 and not cleaned.is_empty
+      cleaned.push ""
+    return ()
+  blank = 0
+  if qd > 0
+    mut pfx = ""
+    mut qi: i64 = 0
+    lim = if qd > 3 then 3 else qd
+    while qi < lim
+      pfx += "> "
+      qi += 1
+    cleaned.push "$pfx$l"
+  else
+    cleaned.push l
+
+pub def html_to_quoted_plain html:String -> String
+  mut cleaned: Array[String] = []
+  mut cur_buf: Array[String] = []
+  mut blank: i64 = 0
+  mut lower = html.to_lower
+  mut i: i64 = 0
+  nlen = html.length
+  mut quote_depth: i64 = 0
+  while i < nlen
+    if (str_byte_at html i) == 60
+      if _str_starts_at lower "<!--" i
+        i = ((_str_find_from lower "-->" (i + 4)).map (fn (e) = e + 3)) ?? nlen
+        continue
+      if let Some(skip_end) = _skip_nonvisual_block lower i
+        i = skip_end
+        continue
+      if let Some(hid_end) = hidden_element_end lower i
+        if hid_end > i
+          i = hid_end
+          continue
+      tag_end = ((_str_find_from lower ">" i).map (fn (e) = e + 1)) ?? nlen
+      tag = lower[i:tag_end]
+      if (_str_starts_at tag "<blockquote" 0) and (_is_tag_boundary tag 11)
+        _flush_quoted_line cleaned cur_buf blank quote_depth
+        quote_depth += 1
+      elif (_str_starts_at tag "</blockquote" 0) and (_is_tag_boundary tag 12)
+        _flush_quoted_line cleaned cur_buf blank quote_depth
+        if quote_depth > 0
+          quote_depth -= 1
+      elif (tag.starts_with "<br") or (tag.starts_with "<p") or (tag.starts_with "</p") or (tag.starts_with "<div") or (tag.starts_with "</div") or (tag.starts_with "<tr") or (tag.starts_with "<li") or (tag.starts_with "</h") or (tag.starts_with "<hr")
+        _flush_quoted_line cleaned cur_buf blank quote_depth
+      i = if tag_end > i then tag_end else (i + 1)
+    else
+      next = (_str_find_from html "<" i) ?? nlen
+      if next > i
+        chunk = html[i:next]
+        mut cpos: i64 = 0
+        clen = chunk.length
+        while cpos < clen
+          nl = (_str_find_from chunk "\n" cpos) ?? clen
+          if nl > cpos
+            cur_buf.push chunk[cpos:nl]
+          if nl < clen
+            _flush_quoted_line cleaned cur_buf blank quote_depth
+            cpos = nl + 1
+          else
+            cpos = clen
+      i = if next > i then next else (i + 1)
+  _flush_quoted_line cleaned cur_buf blank quote_depth
+  (cleaned.join "\n").trim
 
 ## The text of HTML (`shown_only`: without comments and hidden parts; false:
 ## as it was taken before, to tell which stored texts came from their HTML).
@@ -492,27 +599,26 @@ pub def html_text html:String shown_only:bool -> String
   nlen = html.length
   while i < nlen
     if (str_byte_at html i) == 60
-      if shown_only and (_str_starts_at lower "<!--" i)
+      if _str_starts_at lower "<!--" i
         i = ((_str_find_from lower "-->" (i + 4)).map (fn (e) = e + 3)) ?? nlen
         continue
-      if let Some(_ifb32) = (if (shown_only) == true then Some (hidden_element_end lower i) else None).flatten
-        i = _ifb32
+      if let Some(skip_end) = _skip_nonvisual_block lower i
+        i = skip_end
         continue
-      for skip in ["<style", "<script", "<head"]
-        if _str_starts_at lower skip i
-          mut close = "</${skip[1:]}"
-          if let Some(e) = _str_find_from lower close (i + skip.length)
-            i = e
+      if let Some(_ifb32) = (if (shown_only) == true then Some (hidden_element_end lower i) else None).flatten
+        if _ifb32 > i
+          i = _ifb32
+          continue
       mut tag_end = ((_str_find_from lower ">" i).map (fn (e) = e + 1)) ?? nlen
       mut tag = lower[i:tag_end]
       if (((((((tag.starts_with "<br") or (tag.starts_with "<p")) or (tag.starts_with "</p")) or (tag.starts_with "<div")) or (tag.starts_with "</div")) or (tag.starts_with "<tr")) or (tag.starts_with "<li")) or (tag.starts_with "</h")
         parts.push "\n"
-      i = tag_end
+      i = if tag_end > i then tag_end else (i + 1)
     else
       mut next = (_str_find_from html "<" i) ?? nlen
       if next > i
         parts.push html[i:next]
-      i = next
+      i = if next > i then next else (i + 1)
   mut out = parts.join ""
   out = (((((((out.replace "&nbsp;" " ").replace "&amp;" "&").replace "&lt;" "<").replace "&gt;" ">").replace "&quot;" "\"").replace "&#39;" "'").replace "&rsquo;" "'").replace "&zwnj;" ""
   out = decode_numeric out
