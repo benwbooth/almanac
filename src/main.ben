@@ -7,6 +7,8 @@ import lib
 import data
 import app_cli as cli
 import instance
+import accounts
+import live_types
 import mailstore
 import store
 from store import Store
@@ -77,7 +79,7 @@ def install_icons -> ()
 static mut G_PUMP_TIMER: i64 = -1
 
 def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
-  if (env.get "ALMANAC_CEF_DISABLE" ?? "") != "1"
+  if (env.get "ALMANAC_CEF_DISABLE" ?? "") != "1" and (bridge.should_prewarm_cef ())
     WebBackend.init_async ()
   bridge.pump ()
   if G_PUMP_TIMER >= 0 and ui_core.alive G_PUMP_TIMER
@@ -111,6 +113,12 @@ def main -> ()
   multi_inst = (env.get "BENUI_MULTI_INSTANCE" ?? "") == "1"
   bypass_lock = is_sample or (not shot_abs.is_empty) or is_probe or multi_inst
 
+  instance.init_locks ()
+  accounts.init_locks ()
+  live_types.init_locks ()
+  mailstore.init_locks ()
+  store.init_locks ()
+
   if let Some(req) = cli.launch_request
     print req.raw
     if (not bypass_lock) and (instance.forward "${req.raw}")
@@ -120,6 +128,8 @@ def main -> ()
 
   if (not bypass_lock) and (not instance.claim)
     return ()
+  if instance.has_bus_lock ()
+    env.set_env "BENUI_MULTI_INSTANCE" "1"
 
   mailstore.mark_main_thread ()
   install_icons

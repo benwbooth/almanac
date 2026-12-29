@@ -43,7 +43,132 @@ def _fnv1a64 s:String -> i64
 
 static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
 static mut CONN_BUS_OK: bool = false
+static mut INSTANCE_CONN: i64 = 0
 static mut SERVING: bool = false
+
+## Eagerly initializes D-Bus threading & static mutexes on the main thread before spawns.
+pub def init_locks -> ()
+  _ = dbus.dbus_probe
+  _ = CONN_LOCK.raw_lock
+  CONN_LOCK.unlock
+
+def _libdbus_handle -> i64
+  mut h: i64 = 0
+  unsafe
+    h = ffi.dlopen "libdbus-1.so.3"
+    if h == 0
+      h = ffi.dlopen "libdbus-1.so"
+  h
+
+## Opens a dedicated private session D-Bus connection so instance serving and
+## forwarding never share or contend on libdbus's process-wide shared bus I/O path.
+def _dbus_private_session -> i64
+  _ = dbus.dbus_probe
+  h = _libdbus_handle ()
+  if h == 0
+    return 0
+  mut conn: i64 = 0
+  unsafe
+    fn_priv = ffi.dlsym h "dbus_bus_get_private"
+    fn_exit = ffi.dlsym h "dbus_connection_set_exit_on_disconnect"
+    fn_ei = ffi.dlsym h "dbus_error_init"
+    fn_ef = ffi.dlsym h "dbus_error_free"
+    fn_es = ffi.dlsym h "dbus_error_is_set"
+    if fn_priv != 0
+      ep = ffi.alloc 64
+      ffi.memset ep 0 64
+      if fn_ei != 0
+        _ = ffi.call1 fn_ei ep
+      conn = ffi.call2 fn_priv dbus.BUS_SESSION ep
+      if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
+        conn = 0
+      if fn_ef != 0
+        _ = ffi.call1 fn_ef ep
+      ffi.free ep
+      if conn != 0 and fn_exit != 0
+        _ = ffi.call2 fn_exit conn 0
+  conn
+
+def _dbus_close_private conn:i64 -> ()
+  if conn == 0
+    return ()
+  h = _libdbus_handle ()
+  if h == 0
+    return ()
+  unsafe
+    fn_close = ffi.dlsym h "dbus_connection_close"
+    fn_unref = ffi.dlsym h "dbus_connection_unref"
+    if fn_close != 0
+      _ = ffi.call1 fn_close conn
+    if fn_unref != 0
+      _ = ffi.call1 fn_unref conn
+
+def _dbus_request_name_on conn:i64 name:String raw_flags:i64 -> Result[RequestNameReply, String]
+  if conn == 0 or name.is_empty
+    return Err "D-Bus unavailable"
+  h = _libdbus_handle ()
+  if h == 0
+    return Err "libdbus-1.so not available"
+  mut rc: i64 = 0
+  mut err_txt = ""
+  unsafe
+    fn_rn = ffi.dlsym h "dbus_bus_request_name"
+    fn_ei = ffi.dlsym h "dbus_error_init"
+    fn_ef = ffi.dlsym h "dbus_error_free"
+    fn_es = ffi.dlsym h "dbus_error_is_set"
+    if fn_rn == 0
+      return Err "missing dbus_bus_request_name"
+    ep = ffi.alloc 64
+    ffi.memset ep 0 64
+    if fn_ei != 0
+      _ = ffi.call1 fn_ei ep
+    cs = ffi.cstr name
+    rc = libc.c_i32 (ffi.call4 fn_rn conn cs raw_flags ep)
+    ffi.free cs
+    if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
+      mp = ffi.read_i64 ep 8
+      if mp != 0
+        err_txt = ffi.read_cstr mp
+      else
+        err_txt = "dbus_bus_request_name failed"
+    if fn_ef != 0
+      _ = ffi.call1 fn_ef ep
+    ffi.free ep
+  if not err_txt.is_empty
+    return Err err_txt
+  if rc == 1
+    return Ok RequestNameReply.PrimaryOwner
+  if rc == 2
+    return Ok RequestNameReply.InQueue
+  if rc == 3
+    return Err "NameTaken"
+  if rc == 4
+    return Ok RequestNameReply.AlreadyOwner
+  Err "request_name failed ($rc)"
+
+def _dbus_call_private dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
+  pconn = _dbus_private_session ()
+  if pconn == 0
+    return Err "unable to connect to session dbus"
+  mut msg = dbus.new_method_call dest path iface member
+  if msg.ptr == 0
+    _dbus_close_private pconn
+    return Err "dbus_message_new_method_call failed"
+  if not str_args.is_empty
+    mut it = dbus.iter_init_append msg
+    for a in str_args
+      _ = it.append_string a
+    it.free
+  rep_res = dbus.send_and_block pconn msg timeout_ms
+  dbus.msg_unref msg
+  if let Err(e) = rep_res
+    _dbus_close_private pconn
+    return Err e
+  mut rep = rep_res.unwrap
+  vals = dbus.extract_reply_strings rep
+  dbus.msg_unref rep
+  _dbus_close_private pconn
+  Ok vals
 
 ## The bus name of Almanac for this data folder (test copies with their own
 ## folders don't count as "already running").
@@ -53,40 +178,44 @@ pub def bus_name -> String
 
 def _notify_existing name:String req:Option[String] -> ()
   mut i: i64 = 0
-  while i < 20
+  while i < 2
     mut empty: Array[String] = []
     mut call: Result[Array[String], String] = Err "not sent"
     if let Some(r) = req
-      call = dbus.call_method dbus.BUS_SESSION name "/Instance" "org.craft.Almanac.Instance" "Open" [r] 3000
+      call = _dbus_call_private name "/Instance" "org.craft.Almanac.Instance" "Open" [r] 1000
     else
-      call = dbus.call_method dbus.BUS_SESSION name "/Instance" "org.craft.Almanac.Instance" "Show" empty 3000
+      call = _dbus_call_private name "/Instance" "org.craft.Almanac.Instance" "Show" empty 1000
     if call.is_ok
       break
     if let Err(e) = call
       eprint "  (not answering yet: $e)"
-    sync.sleep_ms 250
+      if (e.contains "ServiceUnknown") or (e.contains "NameHasNoOwner")
+        break
+    sync.sleep_ms 150
     i += 1
 
 ## Takes the name for this run. False when another Almanac already has it:
 ## that one has been asked to show its window, and this one should stop.
 pub def claim_req req:Option[String] -> bool
-  conn = dbus.connect dbus.BUS_SESSION
-  if conn == 0
+  pconn = _dbus_private_session ()
+  if pconn == 0
     return true
-  zc = dbus.ZbusConn { bus_type: dbus.BUS_SESSION }
   name = bus_name ()
-  res = dbus.request_name_with_flags zc name RequestNameFlags.DoNotQueue
+  res = _dbus_request_name_on pconn name 4
   match res
     Ok(reply) ->
       if (reply == RequestNameReply.PrimaryOwner) or (reply == RequestNameReply.AlreadyOwner)
         CONN_LOCK.raw_lock
+        INSTANCE_CONN = pconn
         CONN_BUS_OK = true
         CONN_LOCK.unlock
         return true
+      _dbus_close_private pconn
       eprint "Almanac is already running: bringing its window forward."
       _notify_existing name req
       return false
     Err(e) ->
+      _dbus_close_private pconn
       if e == "NameTaken"
         eprint "Almanac is already running: bringing its window forward."
         _notify_existing name req
@@ -97,12 +226,16 @@ pub def claim_req req:Option[String] -> bool
 pub def claim -> bool
   claim_req None
 
+pub def has_bus_lock -> bool
+  CONN_LOCK.raw_lock
+  ok = CONN_BUS_OK
+  CONN_LOCK.unlock
+  ok
+
 ## Hands an open request (`openRequest` JSON) to the Almanac already running
 ## for this data folder. False when none is (start one with it instead).
 pub def forward req:String -> bool
-  if (dbus.connect dbus.BUS_SESSION) == 0
-    return false
-  (dbus.call_method dbus.BUS_SESSION (bus_name ()) "/Instance" "org.craft.Almanac.Instance" "Open" [req] 3000).is_ok
+  (_dbus_call_private (bus_name ()) "/Instance" "org.craft.Almanac.Instance" "Open" [req] 1500).is_ok
 
 ## Sign-in codes for Latch (`signin_codes`): a well-known name, since Latch
 ## doesn't know this data folder's instance name.
@@ -144,25 +277,20 @@ def _reply_string conn:i64 fn_mr:i64 msg_ptr:i64 val:String -> ()
 pub def serve show:fn () -> () open:fn (String) -> () -> ()
   CONN_LOCK.raw_lock
   ok = CONN_BUS_OK
+  conn = INSTANCE_CONN
   already = SERVING
-  if ok and not already
+  if ok and conn != 0 and not already
     SERVING = true
   CONN_LOCK.unlock
-  if not ok or already
+  if not ok or conn == 0 or already
     return ()
   _srv = fn ()
-    zc = dbus.ZbusConn { bus_type: dbus.BUS_SESSION }
-    _ = dbus.request_name_with_flags zc "org.craft.Almanac.Codes" RequestNameFlags.DoNotQueue
-    conn = dbus.connect dbus.BUS_SESSION
-    if conn == 0
-      return ()
+    _ = _dbus_request_name_on conn "org.craft.Almanac.Codes" 4
     mut fn_rw: i64 = 0
     mut fn_pop: i64 = 0
     mut fn_mr: i64 = 0
+    h = _libdbus_handle ()
     unsafe
-      mut h = ffi.dlopen "libdbus-1.so.3"
-      if h == 0
-        h = ffi.dlopen "libdbus-1.so"
       if h != 0
         fn_rw = ffi.dlsym h "dbus_connection_read_write"
         fn_pop = ffi.dlsym h "dbus_connection_pop_message"
@@ -170,8 +298,9 @@ pub def serve show:fn () -> () open:fn (String) -> () -> ()
     if fn_rw == 0 or fn_pop == 0
       return ()
     while true
+      mut rw_ok: i64 = 0
       unsafe
-        _ = ffi.call2 fn_rw conn 200
+        rw_ok = libc.c_i32 (ffi.call2 fn_rw conn 200)
       while true
         mut mp: i64 = 0
         unsafe
@@ -205,6 +334,8 @@ pub def serve show:fn () -> () open:fn (String) -> () -> ()
             ans = _recent_code host since
             _reply_string conn fn_mr mp ans
         dbus.msg_unref m
+      if rw_ok == 0
+        break
   _ = spawn _srv
   ()
 

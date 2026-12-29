@@ -71,9 +71,37 @@ static mut REQ_PAGE_LATEST: AtomicUsize = AtomicUsize.new 0
 static mut SEARCH_SRV_LATEST: AtomicUsize = AtomicUsize.new 0
 static mut MSG_ID_SEQ: AtomicUsize = AtomicUsize.new 1
 static mut MAX_ATOMIC_LOCK: Mutex[i64] = Mutex.new 0
+static mut CLOUD_LOCK: Mutex[i64] = Mutex.new 0
+static mut CLOUD_PROBED: bool = false
+static mut CLOUD_PROBING: bool = false
+static mut CLOUD_HAS_DBX: bool = false
+static mut CLOUD_HAS_BOX: bool = false
+static mut CLOUD_HAS_NC: bool = false
 static mut THREAD_CACHE_GEN: i64 = -1
 static mut THREAD_CACHE_KEYS: Array[String] = []
 static mut THREAD_CACHE_VALS: Array[String] = []
+
+## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
+pub def init_locks -> ()
+  _ = UI_Q_LOCK.raw_lock
+  UI_Q_LOCK.unlock
+  _ = MAIL_READ_LOCK.raw_lock
+  MAIL_READ_LOCK.unlock
+  _ = MAX_ATOMIC_LOCK.raw_lock
+  MAX_ATOMIC_LOCK.unlock
+  _ = CLOUD_LOCK.raw_lock
+  CLOUD_LOCK.unlock
+  _ = SYNC_STAGE_LOCK.raw_lock
+  SYNC_STAGE_LOCK.unlock
+  _ = SAVE_SOON.load 0
+  _ = PENDING_SOON.load 0
+  _ = FLUSH_RUNNING.load 0
+  _ = FLUSH_AGAIN.load 0
+  _ = DEEP_RUNNING.load 0
+  _ = JUNK_STARTED.load 0
+  _ = REQ_PAGE_LATEST.load 0
+  _ = SEARCH_SRV_LATEST.load 0
+  _ = MSG_ID_SEQ.load 0
 
 def _atomic_fetch_max a:AtomicUsize v:i64 -> ()
   _ = MAX_ATOMIC_LOCK.raw_lock
@@ -3206,9 +3234,41 @@ impl Store
         "port": json.from_i64 (oauth.STORAGE_PORT as i64),
         "service": json.from_bool true
       })
-    has_dbx = (live.password "storage-dropbox:refresh").is_some_and (fn (p:String) = not p.is_empty)
-    has_box = (live.password "storage-box:refresh").is_some_and (fn (p:String) = not p.is_empty)
-    has_nc = (live.password "storage-nextcloud:password").is_some_and (fn (p:String) = not p.is_empty)
+    mut has_dbx = false
+    mut has_box = false
+    mut has_nc = false
+    if (env.get "ALMANAC_TEST_DATA").is_some
+      has_dbx = (live.password "storage-dropbox:refresh").is_some_and (fn (p:String) = not p.is_empty)
+      has_box = (live.password "storage-box:refresh").is_some_and (fn (p:String) = not p.is_empty)
+      has_nc = (live.password "storage-nextcloud:password").is_some_and (fn (p:String) = not p.is_empty)
+    else
+      ## Never run synchronous D-Bus keyring RPCs on the UI thread during startup/render:
+      ## return cached state immediately and probe SecretService once on a background thread.
+      _ = CLOUD_LOCK.raw_lock
+      has_dbx = CLOUD_HAS_DBX
+      has_box = CLOUD_HAS_BOX
+      has_nc = CLOUD_HAS_NC
+      need_probe = (not CLOUD_PROBED) and (not CLOUD_PROBING)
+      if need_probe
+        CLOUD_PROBING = true
+      CLOUD_LOCK.unlock
+      if need_probe
+        t = self.qt_thread
+        spawn fn ()
+          p_dbx = (live.password "storage-dropbox:refresh").is_some_and (fn (p:String) = not p.is_empty)
+          p_box = (live.password "storage-box:refresh").is_some_and (fn (p:String) = not p.is_empty)
+          p_nc = (live.password "storage-nextcloud:password").is_some_and (fn (p:String) = not p.is_empty)
+          _ = CLOUD_LOCK.raw_lock
+          CLOUD_HAS_DBX = p_dbx
+          CLOUD_HAS_BOX = p_box
+          CLOUD_HAS_NC = p_nc
+          CLOUD_PROBED = true
+          CLOUD_PROBING = false
+          CLOUD_LOCK.unlock
+          if p_dbx or p_box or p_nc
+            t.queue fn (st)
+              mut store = st
+              store.set_revision (store.revision + 1)
     cid_dbx = ((oauth.builtin_client oauth.DROPBOX).map (fn (p:(String, String)) = p.0)) ?? ""
     cid_box = ((oauth.builtin_client oauth.BOX).map (fn (p:(String, String)) = p.0)) ?? ""
     q (Dict {
@@ -3238,11 +3298,22 @@ impl Store
       res: Result[Option[(String, String)], String] = if provider == "nextcloud"
         (cloudfiles.nextcloud_login a open).map fn (tup:(String, String, String))
           _ = live.save_password "storage-nextcloud:password" tup.2
+          _ = CLOUD_LOCK.raw_lock
+          CLOUD_HAS_NC = not tup.2.is_empty
+          CLOUD_PROBED = true
+          CLOUD_LOCK.unlock
           Some (tup.0, tup.1)
       else
         _ = oauth.save_client provider a b
         (oauth.sign_in provider a b "" open).map fn (si:SignIn)
           _ = live.save_password "storage-$provider:refresh" si.refresh_token
+          _ = CLOUD_LOCK.raw_lock
+          if provider == "dropbox"
+            CLOUD_HAS_DBX = not si.refresh_token.is_empty
+          elif provider == "box"
+            CLOUD_HAS_BOX = not si.refresh_token.is_empty
+          CLOUD_PROBED = true
+          CLOUD_LOCK.unlock
           oauth.forget_tokens "storage-$provider"
           None
       t.queue fn (st)
@@ -3266,6 +3337,14 @@ impl Store
       return ()
     key = if provider == "nextcloud" then "storage-nextcloud:password" else "storage-$provider:refresh"
     live.forget_password key
+    _ = CLOUD_LOCK.raw_lock
+    if provider == "dropbox"
+      CLOUD_HAS_DBX = false
+    elif provider == "box"
+      CLOUD_HAS_BOX = false
+    elif provider == "nextcloud"
+      CLOUD_HAS_NC = false
+    CLOUD_LOCK.unlock
     oauth.forget_tokens "storage-$provider"
     if self.db.settings.cloud_store == provider
       STORE_SLOTS[self.idx].inner.db.settings.cloud_store = "account"

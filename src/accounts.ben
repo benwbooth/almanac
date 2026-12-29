@@ -213,16 +213,158 @@ def _call_on conn:i64 dest:String path:String iface:String member:String str_arg
   dbus.msg_unref rep
   Ok vals
 
+def _dbus_lib -> i64
+  mut h: i64 = 0
+  unsafe
+    h = ffi.dlopen "libdbus-1.so.3"
+    if h == 0
+      h = ffi.dlopen "libdbus-1.so"
+  h
+
+def _dbus_private_session -> i64
+  _ = dbus.dbus_probe
+  h = _dbus_lib ()
+  if h == 0
+    return 0
+  mut conn: i64 = 0
+  unsafe
+    fn_priv = ffi.dlsym h "dbus_bus_get_private"
+    fn_exit = ffi.dlsym h "dbus_connection_set_exit_on_disconnect"
+    fn_ei = ffi.dlsym h "dbus_error_init"
+    fn_ef = ffi.dlsym h "dbus_error_free"
+    fn_es = ffi.dlsym h "dbus_error_is_set"
+    if fn_priv != 0
+      ep = ffi.alloc 64
+      ffi.memset ep 0 64
+      if fn_ei != 0
+        _ = ffi.call1 fn_ei ep
+      conn = ffi.call2 fn_priv dbus.BUS_SESSION ep
+      if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
+        conn = 0
+      if fn_ef != 0
+        _ = ffi.call1 fn_ef ep
+      ffi.free ep
+      if conn != 0 and fn_exit != 0
+        _ = ffi.call2 fn_exit conn 0
+  conn
+
+def _dbus_close_private conn:i64 -> ()
+  if conn == 0
+    return ()
+  h = _dbus_lib ()
+  if h == 0
+    return ()
+  unsafe
+    fn_close = ffi.dlsym h "dbus_connection_close"
+    fn_unref = ffi.dlsym h "dbus_connection_unref"
+    if fn_close != 0
+      _ = ffi.call1 fn_close conn
+    if fn_unref != 0
+      _ = ffi.call1 fn_unref conn
+
+def _dbus_add_match_on conn:i64 rule:String -> bool
+  if conn == 0 or rule.is_empty
+    return false
+  h = _dbus_lib ()
+  if h == 0
+    return false
+  mut ok = true
+  unsafe
+    fn_am = ffi.dlsym h "dbus_bus_add_match"
+    fn_fl = ffi.dlsym h "dbus_connection_flush"
+    fn_ei = ffi.dlsym h "dbus_error_init"
+    fn_ef = ffi.dlsym h "dbus_error_free"
+    fn_es = ffi.dlsym h "dbus_error_is_set"
+    if fn_am == 0
+      return false
+    ep = ffi.alloc 64
+    ffi.memset ep 0 64
+    if fn_ei != 0
+      _ = ffi.call1 fn_ei ep
+    cs = ffi.cstr rule
+    _ = ffi.call3 fn_am conn cs ep
+    ffi.free cs
+    if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
+      ok = false
+    if fn_ef != 0
+      _ = ffi.call1 fn_ef ep
+    ffi.free ep
+    if ok and fn_fl != 0
+      _ = ffi.call1 fn_fl conn
+  ok
+
+def _dbus_remove_match_on conn:i64 rule:String -> ()
+  if conn == 0 or rule.is_empty
+    return ()
+  h = _dbus_lib ()
+  if h == 0
+    return ()
+  unsafe
+    fn_rm = ffi.dlsym h "dbus_bus_remove_match"
+    fn_ei = ffi.dlsym h "dbus_error_init"
+    fn_ef = ffi.dlsym h "dbus_error_free"
+    if fn_rm == 0
+      return ()
+    ep = ffi.alloc 64
+    ffi.memset ep 0 64
+    if fn_ei != 0
+      _ = ffi.call1 fn_ei ep
+    cs = ffi.cstr rule
+    _ = ffi.call3 fn_rm conn cs ep
+    ffi.free cs
+    if fn_ef != 0
+      _ = ffi.call1 fn_ef ep
+    ffi.free ep
+
+def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bool)
+  if conn == 0
+    return (None, false)
+  h = _dbus_lib ()
+  if h == 0
+    return (None, false)
+  mut fn_rw: i64 = 0
+  mut fn_pop: i64 = 0
+  unsafe
+    fn_rw = ffi.dlsym h "dbus_connection_read_write"
+    fn_pop = ffi.dlsym h "dbus_connection_pop_message"
+  if fn_rw == 0 or fn_pop == 0
+    return (None, false)
+  mut rw_ok: i64 = 0
+  unsafe
+    rw_ok = libc.c_i32 (ffi.call2 fn_rw conn timeout_ms)
+  while true
+    mut mp: i64 = 0
+    unsafe
+      mp = ffi.call1 fn_pop conn
+    if mp == 0
+      return (None, rw_ok != 0)
+    mut m = dbus.DbusMessage { ptr: mp }
+    if (dbus.msg_type m) == (dbus.MSG_SIGNAL)
+      mut empty_ja: Array[json.Json] = []
+      sig = dbus.DbusSignal {
+        path: dbus.msg_path m,
+        iface: dbus.msg_interface m,
+        member: dbus.msg_member m,
+        sender: dbus.msg_sender m,
+        args: dbus.extract_reply_strings m,
+        json_args: empty_ja
+      }
+      dbus.msg_unref m
+      return (Some sig, true)
+    dbus.msg_unref m
+  (None, rw_ok != 0)
+
 static mut SESS_LOCK: Mutex[i64] = Mutex.new 0
 static mut SESS_CONN: i64 = 0
 
 impl Client
-  ## On the session bus (one connection, shared).
+  ## On the session bus (dedicated private connection for accounts RPC, never
+  ## sharing libdbus's process-wide shared bus I/O path with signal/server loops).
   pub def session -> Result[Client, Error]
     _ = SESS_LOCK.raw_lock
     mut c = SESS_CONN
     if c == 0
-      c = dbus.connect dbus.BUS_SESSION
+      c = _dbus_private_session ()
       SESS_CONN = c
     SESS_LOCK.unlock
     if c == 0
@@ -305,16 +447,29 @@ impl Client
   ## Nextcloud: `id` is its server). Waits for it to finish: {ok, id, email} or {ok: false, error}.
   pub def sign_in self provider:String id:String -> Result[json.Json, Error]
     rule = "type='signal',interface='$IFACE',member='SignInDone',path='$PATH'"
-    _ = dbus.add_match dbus.BUS_SESSION rule
-    mut session = (self.call_s "SignIn" [provider, id])?
+    sconn = _dbus_private_session ()
+    if sconn != 0
+      _ = _dbus_add_match_on sconn rule
+    mut session_res = self.call_s "SignIn" [provider, id]
+    if let Err(e) = session_res
+      if sconn != 0
+        _dbus_remove_match_on sconn rule
+        _dbus_close_private sconn
+      return Err e
+    mut session = session_res.unwrap
     deadline = (os_monotonic_ms ()) + ((11 * 60) * 1000)
     mut out: Option[json.Json] = None
-    while (os_monotonic_ms ()) < deadline
-      if let Some(sig) = dbus.poll_signal dbus.BUS_SESSION 500
+    while sconn != 0 and (os_monotonic_ms ()) < deadline
+      polled = _dbus_poll_signal_on sconn 500
+      if let Some(sig) = polled.0
         if sig.member == "SignInDone" and sig.path == PATH and sig.args.length >= 2 and sig.args[0] == session
           out = Some ((json.try_parse sig.args[1]) ?? json.null_val)
           break
-    _ = dbus.remove_match dbus.BUS_SESSION rule
+      if not polled.1
+        break
+    if sconn != 0
+      _dbus_remove_match_on sconn rule
+      _dbus_close_private sconn
     if let Some(v) = out
       return Ok v
     Err (Error.Failed "Sign-in timed out.")
@@ -324,11 +479,15 @@ impl Client
   pub def watch self changed:fn (bool) -> () -> ()
     r1 = "type='signal',interface='$IFACE',member='Changed'"
     r2 = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='$BUS_NAME'"
-    _ = dbus.add_match dbus.BUS_SESSION r1
-    _ = dbus.add_match dbus.BUS_SESSION r2
     spawn fn ()
+      wconn = _dbus_private_session ()
+      if wconn == 0
+        return ()
+      _ = _dbus_add_match_on wconn r1
+      _ = _dbus_add_match_on wconn r2
       while true
-        if let Some(sig) = dbus.poll_signal dbus.BUS_SESSION 1000
+        polled = _dbus_poll_signal_on wconn 1000
+        if let Some(sig) = polled.0
           if sig.iface == IFACE and sig.member == "Changed"
             forget_tokens
             changed true
@@ -336,6 +495,9 @@ impl Client
             running = not sig.args[2].is_empty
             forget_tokens
             changed running
+        if not polled.1
+          break
+      _dbus_close_private wconn
 
 ## Whether the service is there (on the session bus). Blocks: background threads only.
 pub def detect -> bool
@@ -350,8 +512,10 @@ static mut TOKENS_KEYS: Array[String] = []
 static mut TOKENS_VALS: Array[String] = []
 static mut TOKENS_EXP: Array[i64] = []
 
-## Eagerly initializes static mutexes on the main thread before background spawns.
+## Eagerly initializes D-Bus threading & static mutexes on the main thread before background spawns.
 pub def init_locks -> ()
+  _ = dbus.dbus_probe
+  _ = STATE_NUM.load 0
   _ = SESS_LOCK.raw_lock
   SESS_LOCK.unlock
   _ = TOKENS_LOCK.raw_lock

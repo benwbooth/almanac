@@ -3,6 +3,7 @@
 ## - Calendar event expansion & non-duplication
 ## - apply_import failure preservation for both calendars and contacts
 ## - CLI + UI end-to-end verification (HTML email 1x/2x CEF, Calendar views, Contacts 0-cards & populated)
+import dbus
 import env
 import fs
 import json
@@ -12,6 +13,7 @@ import string
 import sync
 import time
 import ui_js
+from dbus import RequestNameFlags
 
 def assert_true cond:bool msg:String inout passed:i64 inout failed:i64 -> ()
   if cond
@@ -126,7 +128,7 @@ def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 inout 
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/rclick_menu.probe"
-  script = "wait 2200\npaint\nrclick 650 360\nwait 200\nshot rc_menu_open\nkey Escape\nwait 150\nshot rc_menu_esc\nrclick 650 360\nwait 200\nclick 700 400\nwait 200\nshot rc_select_all\nrclick 650 360\nwait 200\nshot rc_menu_with_sel\nclick 700 375\nwait 200\nclip_dump rc_copy_msg\nclick 330 430\nwait 450\nrclick 565 640\nwait 200\nshot rc_link_menu\nclick 620 680\nwait 200\nclip_dump rc_copy_link\nquit\n"
+  script = "wait 2200\npaint\nrclick 650 360\nwait 200\nshot rc_menu_open\nkey Escape\nwait 150\nshot rc_menu_esc\nrclick 650 360\nwait 200\nclick 700 400\nwait 200\nshot rc_select_all\nrclick 650 360\nwait 200\nshot rc_menu_with_sel\nclick 700 375\nwait 200\nclip_dump rc_copy_msg\nclick 330 430\nwait 450\nrclick 645 670\nwait 200\nshot rc_link_menu\nclick 700 710\nwait 200\nclip_dump rc_copy_link\nquit\n"
   _ = fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/rclick.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Right-click context menu probe exited 0" passed failed
@@ -331,24 +333,120 @@ def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout pas
   assert_true (not (all_txt.contains "Checking for new mail")) "Pull-to-refresh with no live accounts clears checking state cleanly (never stuck)" passed failed
   assert_true (fs.path_exists "$out_dir/reg_pull_active.png" and fs.path_exists "$out_dir/reg_pag_past100.png") "Pull-to-refresh and scrolled pagination screenshots captured" passed failed
 
+def _reg_fnv1a64 s:String -> i64
+  mut h: i64 = -3750763034362895579
+  prime: i64 = 1099511628211
+  mut i: i64 = 0
+  while i < s.length
+    h = (h ^ (str_byte_at s i)) * prime
+    i += 1
+  h
+
+def _reg_fmt_hex16 val:i64 -> String
+  digits = "0123456789abcdef"
+  if val == 0
+    return "0000000000000000"
+  mut u = val
+  mut out = ""
+  mut steps: i64 = 0
+  while u != 0 and steps < 16
+    nib = u & 15
+    out = digits[nib:(nib + 1)] + out
+    u = (u >> 4) & 0x0fffffffffffffff
+    steps += 1
+  while out.length < 16
+    out = "0$out"
+  out
+
+def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  seed_json = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
+
+  # 1) Five consecutive production-path cold starts (instance.claim + instance.serve +
+  #    accounts.watch + accounts.detect + Store.cloud_stores): zero startup deadlock.
+  mut ok_boots: i64 = 0
+  mut iter: i64 = 1
+  while iter <= 5
+    ddir = "/tmp/almanac_reg_boot_$iter"
+    _ = process.run_cmd "rm" ["-rf", ddir]
+    _ = fs.mkdir_p ddir
+    _ = fs.write_text (Path "$ddir/data.json") seed_json
+    logp = "$out_dir/reg_boot_$iter.log"
+    _ = fs.remove_file (Path logp)
+    boot_cmd = "BEN_NO_CRASH_UI=1 ALMANAC_TIMING=1 ALMANAC_DATA_DIR=\"\$2\" \"\$1\" >\"\$3\" 2>&1 & P=\$!; OK=0; for i in \$(seq 1 35); do if grep -q 'window set up' \"\$3\" 2>/dev/null; then OK=1; break; fi; sleep 0.1; done; if [ \"\$OK\" = 1 ] && [ \"\$4\" = 1 ]; then T0=\$(date +%s%3N); BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 4 \"\$1\" >\"\$3.show\" 2>&1; RC2=\$?; T1=\$(date +%s%3N); echo \"SHOW:\$RC2:\$((T1-T0))\"; T0=\$(date +%s%3N); BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 4 \"\$1\" --open mail >\"\$3.open\" 2>&1; RC3=\$?; T1=\$(date +%s%3N); echo \"OPEN:\$RC3:\$((T1-T0))\"; fi; kill -TERM \$P 2>/dev/null || true; for k in \$(seq 1 20); do kill -0 \$P 2>/dev/null || break; sleep 0.1; done; kill -9 \$P 2>/dev/null || true; wait \$P 2>/dev/null || true; echo \"BOOT:\$OK\""
+    res = (process.run_cmd "sh" ["-c", boot_cmd, "_", bin, ddir, logp, "$iter"]) ?? ""
+    if res.contains "BOOT:1"
+      ok_boots += 1
+    if iter == 1
+      show_ok = res.contains "SHOW:0:"
+      open_ok = res.contains "OPEN:0:"
+      show_log = (fs.read_text (Path "$logp.show")) ?? ""
+      assert_true show_ok "Second instance Show forwards and exits 0 cleanly ($res)" passed failed
+      assert_true open_ok "Second instance --open mail forwards and exits 0 cleanly ($res)" passed failed
+      assert_true (show_log.contains "already running") "Second instance reports forwarding to running Almanac" passed failed
+    _ = process.run_cmd "rm" ["-rf", ddir]
+    iter += 1
+  assert_true (ok_boots == 5) "5/5 consecutive production-path cold starts reached window set up with zero D-Bus deadlock (ok=$ok_boots/5)" passed failed
+
+  # 2) Bounded timeout test: hold the instance bus name WITHOUT answering /Instance
+  #    and verify both plain launch (_notify_existing) and --open mail (forward) exit
+  #    promptly (< 4000ms) instead of hanging indefinitely.
+  wdir = "/tmp/almanac_reg_wedged_bus"
+  _ = process.run_cmd "rm" ["-rf", wdir]
+  _ = fs.mkdir_p wdir
+  wname = "org.craft.Almanac.Instance.d${_reg_fmt_hex16 (_reg_fnv1a64 wdir)}"
+  zc = dbus.ZbusConn { bus_type: dbus.BUS_SESSION }
+  claimed = dbus.request_name_with_flags zc wname RequestNameFlags.DoNotQueue
+  if claimed.is_ok
+    t0 = (time.now_millis ()).value
+    r_show = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 6 \"\$1\" >\"\$3/wedged_show.log\" 2>&1", "_", bin, wdir, out_dir]
+    dt_show = (time.now_millis ()).value - t0
+    assert_true (r_show.is_ok and dt_show < 4000) "Second instance exits cleanly within bounded timeout when owner is unresponsive (dt=${dt_show}ms)" passed failed
+    t1 = (time.now_millis ()).value
+    r_open = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 6 \"\$1\" --open mail >\"\$3/wedged_open.log\" 2>&1", "_", bin, wdir, out_dir]
+    dt_open = (time.now_millis ()).value - t1
+    assert_true (r_open.is_ok and dt_open < 3500) "instance.forward exits cleanly within bounded timeout when owner is unresponsive (dt=${dt_open}ms)" passed failed
+  _ = process.run_cmd "rm" ["-rf", wdir]
+
+def _reset_reg_cfg -> ()
+  reg_cfg = "/tmp/almanac_reg_test/cfg"
+  _ = fs.mkdir_p "$reg_cfg/benui"
+  ws = "{\n  \"ui\": \"{\\\"window\\\":{\\\"x\\\":0,\\\"y\\\":0,\\\"w\\\":960,\\\"h\\\":1593,\\\"onWayland\\\":true,\\\"mode\\\":\\\"normal\\\"},\\\"section\\\":0,\\\"mail\\\":{\\\"sidebar\\\":true,\\\"selection\\\":\\\"kind:inbox\\\",\\\"selectionName\\\":\\\"Inbox\\\",\\\"selectedId\\\":-1,\\\"threaded\\\":true,\\\"unreadOnly\\\":false,\\\"formatted\\\":true,\\\"zoom\\\":1,\\\"listY\\\":0,\\\"folded\\\":{},\\\"tabs\\\":[],\\\"tabIndex\\\":0},\\\"calendar\\\":{\\\"sidebar\\\":true,\\\"view\\\":\\\"week\\\",\\\"cursor\\\":1798528239827,\\\"sideW\\\":220},\\\"contacts\\\":{\\\"sidebar\\\":true,\\\"group\\\":\\\"\\\",\\\"selectedId\\\":-1}}\"\n}\n"
+  _ = fs.write_text (Path "$reg_cfg/benui/WindowState.json") ws
+  env.set_env "XDG_CONFIG_HOME" reg_cfg
+
 def main -> ()
   home = env.get "HOME" ?? "/home/ben"
   bin = env.get "ALMANAC_TEST_BIN" ?? "$home/.local/bin/almanac"
+  _reset_reg_cfg ()
   mut passed: i64 = 0
   mut failed: i64 = 0
   test_ui_js_date_compare passed failed
   test_ui_js_linear_string_perf passed failed
   test_cli_calendar_events bin passed failed
+  _reset_reg_cfg ()
   test_ui_no_regression_warnings bin passed failed
+  _reset_reg_cfg ()
   test_ui_message_select_copy bin passed failed
+  _reset_reg_cfg ()
   test_ui_no_plaintext_flash_on_html_click bin passed failed
+  _reset_reg_cfg ()
   test_ui_rclick_context_menu_copy_and_link bin passed failed
+  _reset_reg_cfg ()
   test_sample_bypasses_single_instance_lock bin passed failed
+  _reset_reg_cfg ()
   test_ui_compose_loads_all_modes bin passed failed
+  _reset_reg_cfg ()
   test_ui_always_load_remote_content bin passed failed
+  _reset_reg_cfg ()
   test_ui_fast_message_switch_latency bin passed failed
+  _reset_reg_cfg ()
   test_ui_quoted_reply_strips_css_and_outlook_xml bin passed failed
+  _reset_reg_cfg ()
   test_ui_pagination_past100_inbox_badge_and_pull_refresh bin passed failed
+  _reset_reg_cfg ()
+  test_startup_no_dbus_deadlock_and_forward_timeout bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1

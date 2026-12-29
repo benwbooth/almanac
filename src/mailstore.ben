@@ -128,6 +128,7 @@ pub static mut SAVES: sync.AtomicUsize = sync.AtomicUsize.new 0
 ## Raised when the search index must be built again from the stored mail.
 const SEARCH_VERSION: String = "2"
 static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
+static mut SCHEMA_LOCK: Mutex[i64] = Mutex.new 0
 static mut MAIN_TID: i64 = 0
 static mut MAIN_CONN_PATH: String = ""
 static mut MAIN_CONN_HANDLE: i64 = 0
@@ -135,6 +136,22 @@ static mut BG_CONN_PATH: String = ""
 static mut BG_CONN_HANDLE: i64 = 0
 static mut SCHEMA_READY_PATH: String = ""
 static mut READY_CONV_CACHE: sync.AtomicBool = sync.AtomicBool.new false
+
+## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
+pub def init_locks -> ()
+  _ = CONN_LOCK.raw_lock
+  CONN_LOCK.unlock
+  _ = SCHEMA_LOCK.raw_lock
+  SCHEMA_LOCK.unlock
+  _ = SAVED_LOCK.raw_lock
+  SAVED_LOCK.unlock
+  _ = STATE_LOCK.raw_lock
+  STATE_LOCK.unlock
+  _ = SAVES.load 0
+  _ = SAVING_PENDING.load 0
+  _ = SAVING_WRITING.load 0
+  _ = READY_CONV_CACHE.load 0
+  _ = THREAD_KEYS.load 0
 
 extern "C"
   def pthread_self -> i64
@@ -175,15 +192,17 @@ def _conn_for path:Path -> Result[Connection, String]
       old_c.close
       MAIN_CONN_HANDLE = 0
       MAIN_CONN_PATH = ""
-    need_schema = SCHEMA_READY_PATH != pstr
     CONN_LOCK.unlock
+    _ = SCHEMA_LOCK.raw_lock
+    need_schema = SCHEMA_READY_PATH != pstr
     res = if need_schema then open_at path else _open_fast_at path
+    if need_schema and res.is_ok
+      SCHEMA_READY_PATH = pstr
+    SCHEMA_LOCK.unlock
     _ = CONN_LOCK.raw_lock
     if let Ok(c) = res
       MAIN_CONN_PATH = pstr
       MAIN_CONN_HANDLE = c.handle
-      if need_schema
-        SCHEMA_READY_PATH = pstr
     CONN_LOCK.unlock
     return res
   if BG_CONN_PATH == pstr and BG_CONN_HANDLE != 0
@@ -195,15 +214,17 @@ def _conn_for path:Path -> Result[Connection, String]
     old_c.close
     BG_CONN_HANDLE = 0
     BG_CONN_PATH = ""
-  need_schema = SCHEMA_READY_PATH != pstr
   CONN_LOCK.unlock
+  _ = SCHEMA_LOCK.raw_lock
+  need_schema = SCHEMA_READY_PATH != pstr
   res = if need_schema then open_at path else _open_fast_at path
+  if need_schema and res.is_ok
+    SCHEMA_READY_PATH = pstr
+  SCHEMA_LOCK.unlock
   _ = CONN_LOCK.raw_lock
   if let Ok(c) = res
     BG_CONN_PATH = pstr
     BG_CONN_HANDLE = c.handle
-    if need_schema
-      SCHEMA_READY_PATH = pstr
   CONN_LOCK.unlock
   res
 

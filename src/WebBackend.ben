@@ -121,6 +121,7 @@ const S_CEF_INIT_DONE: i64 = 53
 const S_SHUTTING_DOWN: i64 = 54
 const S_REVISION: i64 = 55
 const S_HAVE_SAVED_SIGS: i64 = 56
+const S_REPLAYED_SIG: i64 = 57
 
 const S_ENTRIES_PTR: i64 = 60
 const S_ENTRIES_LEN: i64 = 61
@@ -1063,13 +1064,42 @@ def _init_base obj:i64 sz:i64 init_refs:i64 kind:i64 -> ()
 
 ## ── Signal Preservation (BenUI SIGTERM/SIGINT) ───────────────────────────────
 
+def _save_app_signals st:i64 -> ()
+  if (_flag_load st S_HAVE_SAVED_SIGS) != 0
+    return ()
+  unsafe
+    fn_sa = _sget st S_SIGACTION
+    r1 = ffi.call3_i32 fn_sa SIGTERM_NUM 0 (_sget st S_SAVED_TERM)
+    r2 = ffi.call3_i32 fn_sa SIGINT_NUM 0 (_sget st S_SAVED_INT)
+    if r1 == 0 and r2 == 0
+      _flag_store st S_HAVE_SAVED_SIGS 1
+
 def _restore_app_signals st:i64 -> ()
   if (_flag_load st S_HAVE_SAVED_SIGS) == 0
     return ()
   unsafe
     fn_sa = _sget st S_SIGACTION
-    _ = ffi.call3_i32 fn_sa SIGTERM_NUM (_sget st S_SAVED_TERM) 0
-    _ = ffi.call3_i32 fn_sa SIGINT_NUM (_sget st S_SAVED_INT) 0
+    saved_term = _sget st S_SAVED_TERM
+    saved_int = _sget st S_SAVED_INT
+    cur_buf = ffi.alloc SIGACTION_SIZE
+    mut missed_term = false
+    mut missed_int = false
+    if cur_buf != 0
+      ffi.memset cur_buf 0 SIGACTION_SIZE
+      if (ffi.call3_i32 fn_sa SIGTERM_NUM 0 cur_buf) == 0
+        if (ffi.read_i64 saved_term 0) > 1 and (ffi.read_i64 cur_buf 0) == 0
+          missed_term = true
+      ffi.memset cur_buf 0 SIGACTION_SIZE
+      if (ffi.call3_i32 fn_sa SIGINT_NUM 0 cur_buf) == 0
+        if (ffi.read_i64 saved_int 0) > 1 and (ffi.read_i64 cur_buf 0) == 0
+          missed_int = true
+      ffi.free cur_buf
+    _ = ffi.call3_i32 fn_sa SIGTERM_NUM saved_term 0
+    _ = ffi.call3_i32 fn_sa SIGINT_NUM saved_int 0
+    if (missed_term or missed_int) and (_flag_exchange st S_REPLAYED_SIG 1) == 0
+      pid = ffi.call0_i32 (_sget st S_GETPID)
+      if pid > 0
+        _ = ffi.call2_i32 (_sget st S_KILL) pid (if missed_term then SIGTERM_NUM else SIGINT_NUM)
 
 ## ── App + BrowserProcessHandler Callbacks ────────────────────────────────────
 
@@ -2306,9 +2336,11 @@ def _with_browser_host st:i64 browser_id:i64 action:i64 -> ()
   _cef_base_release b
 
 def _pump_impl st:i64 -> ()
-  if (_flag_load st S_SHUTTING_DOWN) != 0 or (_flag_load st S_CEF_READY) == 0
+  if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
   _restore_app_signals st
+  if (_flag_load st S_CEF_READY) == 0
+    return ()
   mut resize_bid: i64 = 0
   mut stop_bid: i64 = 0
   mut start_new_id: i64 = 0
@@ -2443,13 +2475,7 @@ def _ensure_cef_ready st:i64 -> bool
   app = _sget st S_APP
   _cef_base_add_ref app
 
-  if (_flag_load st S_HAVE_SAVED_SIGS) == 0
-    unsafe
-      fn_sa = _sget st S_SIGACTION
-      r1 = ffi.call3_i32 fn_sa SIGTERM_NUM 0 (_sget st S_SAVED_TERM)
-      r2 = ffi.call3_i32 fn_sa SIGINT_NUM 0 (_sget st S_SAVED_INT)
-      if r1 == 0 and r2 == 0
-        _flag_store st S_HAVE_SAVED_SIGS 1
+  _save_app_signals st
 
   mut ok: i64 = 0
   unsafe
@@ -2507,6 +2533,7 @@ def _start_cef_init_async st:i64 -> ()
     return ()
   if (_flag_exchange st S_CEF_INIT_STARTED 1) != 0
     return ()
+  _save_app_signals st
   unsafe
     tid_buf = ffi.alloc 8
     if tid_buf != 0
