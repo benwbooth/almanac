@@ -61,6 +61,7 @@ static mut MAIL_READ_LOCK: Mutex[i64] = Mutex.new 0
 static mut MAIL_READ_DONE: bool = true
 static mut MAIL_READ_VAL: Option[MailRead] = None
 
+static mut STORE_DIRTY_FLAG: AtomicBool = AtomicBool.new true
 static mut SAVE_SOON: AtomicBool = AtomicBool.new false
 static mut PENDING_SOON: AtomicBool = AtomicBool.new false
 static mut FLUSH_RUNNING: AtomicBool = AtomicBool.new false
@@ -93,6 +94,7 @@ pub def init_locks -> ()
   CLOUD_LOCK.unlock
   _ = SYNC_STAGE_LOCK.raw_lock
   SYNC_STAGE_LOCK.unlock
+  _ = STORE_DIRTY_FLAG.load 0
   _ = SAVE_SOON.load 0
   _ = PENDING_SOON.load 0
   _ = FLUSH_RUNNING.load 0
@@ -359,7 +361,8 @@ impl Store
   pub def from_rust inner:StoreRust -> Store
     UI_Q_LOCK.raw_lock
     i = STORE_SLOTS.length
-    STORE_SLOTS.push (StoreSlot { inner, dirty: false })
+    STORE_SLOTS.push (StoreSlot { inner, dirty: true })
+    STORE_DIRTY_FLAG.store true 0
     UI_Q_LOCK.unlock
     Store { idx: i }
 
@@ -373,9 +376,12 @@ impl Store
 
   pub def inner self -> StoreRust = STORE_SLOTS[self.idx].inner
   pub def rust self -> StoreRust = STORE_SLOTS[self.idx].inner
-  pub def is_dirty self -> bool = STORE_SLOTS[self.idx].dirty
+  pub def is_dirty self -> bool = STORE_DIRTY_FLAG.load 0
   pub def clear_dirty self -> ()
     STORE_SLOTS[self.idx].dirty = false
+    STORE_DIRTY_FLAG.store false 0
+  pub def has_mail_to_prewarm self -> bool
+    STORE_SLOTS[self.idx].inner.onboarded and (STORE_SLOTS[self.idx].inner.db.backed or (not STORE_SLOTS[self.idx].inner.db.messages.is_empty))
   pub def qt_thread self -> Store = self
 
   pub def queue self cb:fn (Store) -> () -> ()
@@ -415,230 +421,270 @@ impl Store
   pub def revision self -> i32 = STORE_SLOTS[self.idx].inner.revision
   pub def revision_changed inout self -> ()
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
   pub def set_revision inout self val:i32 -> ()
     STORE_SLOTS[self.idx].inner.revision = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def screenshot_path self -> String = STORE_SLOTS[self.idx].inner.screenshot_path
   pub def screenshotPath self -> String = STORE_SLOTS[self.idx].inner.screenshot_path
   pub def set_screenshot_path inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.screenshot_path = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def start_section self -> i32 = STORE_SLOTS[self.idx].inner.start_section
   pub def startSection self -> i32 = STORE_SLOTS[self.idx].inner.start_section
   pub def set_start_section inout self val:i32 -> ()
     STORE_SLOTS[self.idx].inner.start_section = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def theme self -> String = STORE_SLOTS[self.idx].inner.theme
   pub def set_theme inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.theme = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def start_panel self -> String = STORE_SLOTS[self.idx].inner.start_panel
   pub def startPanel self -> String = STORE_SLOTS[self.idx].inner.start_panel
   pub def set_start_panel inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.start_panel = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def open_url self -> String = STORE_SLOTS[self.idx].inner.open_url
   pub def openUrl self -> String = STORE_SLOTS[self.idx].inner.open_url
   pub def set_open_url inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.open_url = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def undo_id self -> i64 = STORE_SLOTS[self.idx].inner.undo_id
   pub def undoId self -> i64 = STORE_SLOTS[self.idx].inner.undo_id
   pub def set_undo_id inout self val:i64 -> ()
     STORE_SLOTS[self.idx].inner.undo_id = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def mail_undo_text self -> String = STORE_SLOTS[self.idx].inner.mail_undo_text
   pub def mailUndoText self -> String = STORE_SLOTS[self.idx].inner.mail_undo_text
   pub def set_mail_undo_text inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.mail_undo_text = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def window_json self -> String = STORE_SLOTS[self.idx].inner.window_json
   pub def windowJson self -> String = STORE_SLOTS[self.idx].inner.window_json
   pub def set_window_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.window_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def page_json self -> String = STORE_SLOTS[self.idx].inner.page_json
   pub def pageJson self -> String = STORE_SLOTS[self.idx].inner.page_json
   pub def set_page_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.page_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def server_searching self -> bool = STORE_SLOTS[self.idx].inner.server_searching
   pub def serverSearching self -> bool = STORE_SLOTS[self.idx].inner.server_searching
   pub def set_server_searching inout self val:bool -> ()
     STORE_SLOTS[self.idx].inner.server_searching = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def mail_check_done self -> String = STORE_SLOTS[self.idx].inner.mail_check_done
   pub def mailCheckDone self -> String = STORE_SLOTS[self.idx].inner.mail_check_done
   pub def set_mail_check_done inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.mail_check_done = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def list_json self -> String = STORE_SLOTS[self.idx].inner.list_json
   pub def listJson self -> String = STORE_SLOTS[self.idx].inner.list_json
   pub def set_list_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.list_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def image_stats_json self -> String = STORE_SLOTS[self.idx].inner.image_stats_json
   pub def imageStatsJson self -> String = STORE_SLOTS[self.idx].inner.image_stats_json
   pub def set_image_stats_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.image_stats_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def junk_json self -> String = STORE_SLOTS[self.idx].inner.junk_json
   pub def junkJson self -> String = STORE_SLOTS[self.idx].inner.junk_json
   pub def set_junk_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.junk_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def junk_suspects_json self -> String = STORE_SLOTS[self.idx].inner.junk_suspects_json
   pub def junkSuspectsJson self -> String = STORE_SLOTS[self.idx].inner.junk_suspects_json
   pub def set_junk_suspects_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.junk_suspects_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def onboarded self -> bool = STORE_SLOTS[self.idx].inner.onboarded
   pub def set_onboarded inout self val:bool -> ()
     STORE_SLOTS[self.idx].inner.onboarded = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def signing_in self -> String = STORE_SLOTS[self.idx].inner.signing_in
   pub def signingIn self -> String = STORE_SLOTS[self.idx].inner.signing_in
   pub def set_signing_in inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.signing_in = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def registering self -> String = STORE_SLOTS[self.idx].inner.registering
   pub def set_registering inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.registering = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def google_project self -> String = STORE_SLOTS[self.idx].inner.google_project
   pub def googleProject self -> String = STORE_SLOTS[self.idx].inner.google_project
   pub def set_google_project inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.google_project = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def attachments_ready self -> String = STORE_SLOTS[self.idx].inner.attachments_ready
   pub def attachmentsReady self -> String = STORE_SLOTS[self.idx].inner.attachments_ready
   pub def set_attachments_ready inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.attachments_ready = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def busy self -> bool = STORE_SLOTS[self.idx].inner.busy
   pub def set_busy inout self val:bool -> ()
     STORE_SLOTS[self.idx].inner.busy = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def loading self -> bool = STORE_SLOTS[self.idx].inner.loading
   pub def set_loading inout self val:bool -> ()
     STORE_SLOTS[self.idx].inner.loading = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def status_text self -> String = STORE_SLOTS[self.idx].inner.status_text
   pub def statusText self -> String = STORE_SLOTS[self.idx].inner.status_text
   pub def set_status_text inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.status_text = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def new_mail self -> i32 = STORE_SLOTS[self.idx].inner.new_mail
   pub def newMail self -> i32 = STORE_SLOTS[self.idx].inner.new_mail
   pub def set_new_mail inout self val:i32 -> ()
     STORE_SLOTS[self.idx].inner.new_mail = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def show_requests self -> i32 = STORE_SLOTS[self.idx].inner.show_requests
   pub def showRequests self -> i32 = STORE_SLOTS[self.idx].inner.show_requests
   pub def set_show_requests inout self val:i32 -> ()
     STORE_SLOTS[self.idx].inner.show_requests = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def open_request self -> String = STORE_SLOTS[self.idx].inner.open_request
   pub def openRequest self -> String = STORE_SLOTS[self.idx].inner.open_request
   pub def set_open_request inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.open_request = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def discovered self -> String = STORE_SLOTS[self.idx].inner.discovered
   pub def set_discovered inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.discovered = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def spelling self -> String = STORE_SLOTS[self.idx].inner.spelling
   pub def set_spelling inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.spelling = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def progress_done self -> i32 = STORE_SLOTS[self.idx].inner.progress_done
   pub def progressDone self -> i32 = STORE_SLOTS[self.idx].inner.progress_done
   pub def set_progress_done inout self val:i32 -> ()
     STORE_SLOTS[self.idx].inner.progress_done = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def progress_total self -> i32 = STORE_SLOTS[self.idx].inner.progress_total
   pub def progressTotal self -> i32 = STORE_SLOTS[self.idx].inner.progress_total
   pub def set_progress_total inout self val:i32 -> ()
     STORE_SLOTS[self.idx].inner.progress_total = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def alerts_json self -> String = STORE_SLOTS[self.idx].inner.alerts_json
   pub def alertsJson self -> String = STORE_SLOTS[self.idx].inner.alerts_json
   pub def set_alerts_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.alerts_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def signature_json self -> String = STORE_SLOTS[self.idx].inner.signature_json
   pub def signatureJson self -> String = STORE_SLOTS[self.idx].inner.signature_json
   pub def set_signature_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.signature_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def decrypted_json self -> String = STORE_SLOTS[self.idx].inner.decrypted_json
   pub def decryptedJson self -> String = STORE_SLOTS[self.idx].inner.decrypted_json
   pub def set_decrypted_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.decrypted_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def pgp_status_json self -> String = STORE_SLOTS[self.idx].inner.pgp_status_json
   pub def pgpStatusJson self -> String = STORE_SLOTS[self.idx].inner.pgp_status_json
   pub def set_pgp_status_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.pgp_status_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def cloud_uploads_json self -> String = STORE_SLOTS[self.idx].inner.cloud_uploads_json
   pub def cloudUploadsJson self -> String = STORE_SLOTS[self.idx].inner.cloud_uploads_json
   pub def set_cloud_uploads_json inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.cloud_uploads_json = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def accounts_service self -> bool = STORE_SLOTS[self.idx].inner.accounts_service
   pub def accountsService self -> bool = STORE_SLOTS[self.idx].inner.accounts_service
   pub def set_accounts_service inout self val:bool -> ()
     STORE_SLOTS[self.idx].inner.accounts_service = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def accounts_fallback self -> String = STORE_SLOTS[self.idx].inner.accounts_fallback
   pub def accountsFallback self -> String = STORE_SLOTS[self.idx].inner.accounts_fallback
   pub def set_accounts_fallback inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.accounts_fallback = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
   pub def accounts_gone self -> String = STORE_SLOTS[self.idx].inner.accounts_gone
   pub def accountsGone self -> String = STORE_SLOTS[self.idx].inner.accounts_gone
   pub def set_accounts_gone inout self val:String -> ()
     STORE_SLOTS[self.idx].inner.accounts_gone = val
     STORE_SLOTS[self.idx].dirty = true
+    STORE_DIRTY_FLAG.store true 0
 
 def kind_name kind:String -> String
   match kind
@@ -1565,11 +1611,11 @@ impl Store
     q self.db.live_json
 
   pub def signed_out_accounts self -> String
-    mut list: Array[json.Json] = []
+    mut parts: Array[String] = []
     for a in self.db.live
       if (not a.provider.is_empty) and (oauth.is_signed_out a.last_error)
-        list.push (Dict { "id": a.id, "email": a.email, "provider": a.provider, "hearth": a.hearth, "clientId": a.client_id, "clientSecret": a.client_secret, "tenant": a.tenant })
-    q (json.from_array list)
+        parts.push "{\"id\":${json.quote a.id},\"email\":${json.quote a.email},\"provider\":${json.quote a.provider},\"hearth\":${json.quote a.hearth},\"clientId\":${json.quote a.client_id},\"clientSecret\":${json.quote a.client_secret},\"tenant\":${json.quote a.tenant}}"
+    "[${parts.join ","}]"
 
   pub def discover_account self email:String -> ()
     mut _timed = Timed.new "discover_account"
@@ -2174,12 +2220,12 @@ impl Store
           for lk in links
             _ = c.save (Dict { "id": json.from_str lk.0, "app_ids": Dict { "almanac": json.from_str lk.1 } })
     asked = self.accounts_asked
-    mut gone: Array[json.Json] = []
+    mut gone_parts: Array[String] = []
     for id in plan.gone
       if not (asked.contains id)
         if let Some(a) = self.db.live_account id
-          gone.push (Dict { "id": a.id, "name": a.name, "email": a.email })
-    gone_text = q (json.from_array gone)
+          gone_parts.push "{\"id\":${json.quote a.id},\"name\":${json.quote a.name},\"email\":${json.quote a.email}}"
+    gone_text = "[${gone_parts.join ","}]"
     if gone_text != self.accounts_gone
       self.set_accounts_gone gone_text
     if ch

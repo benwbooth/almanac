@@ -122,6 +122,7 @@ const S_SHUTTING_DOWN: i64 = 54
 const S_REVISION: i64 = 55
 const S_HAVE_SAVED_SIGS: i64 = 56
 const S_REPLAYED_SIG: i64 = 57
+const S_SIGS_RESTORED_FINAL: i64 = 58
 
 const S_ENTRIES_PTR: i64 = 60
 const S_ENTRIES_LEN: i64 = 61
@@ -1135,6 +1136,19 @@ def _app_before_cmd _a:i64 process_type:i64 cmd:i64 -> ()
         ffi.free k_df
       if v_df != 0
         ffi.free v_df
+    ## Guard against upstream Chromium's MallocDumpProvider::OnMemoryDump calling
+    ## legacy 32-bit glibc mallinfo() and hitting checked_cast<size_t> ud2 (SIGILL)
+    ## if glibc arena + hblkhd ever crosses 2 GiB during long multi-day sessions.
+    k_ml = _cef_str_new "test-memory-log-delay-in-minutes"
+    v_ml = _cef_str_new "525600"
+    if k_ml != 0 and v_ml != 0
+      unsafe
+        _ = ffi.call3 fn_app_v cmd k_ml v_ml
+    unsafe
+      if k_ml != 0
+        ffi.free k_ml
+      if v_ml != 0
+        ffi.free v_ml
 
 def _app_reg_schemes _a:i64 registrar:i64 -> ()
   if registrar == 0
@@ -1352,10 +1366,12 @@ def _evict_locked st:i64 -> ()
 def _measure_script -> String
   mut s = "(function(){try{"
   s += "var u=String(location.href||'');var m0=u.match(/\\/(\\d+)$/);var mid=m0?m0[1]:'0';"
-  s += "if(document.documentElement)document.documentElement.style.overflow='hidden';"
+  s += "try{window.scrollTo(0,0);if(document.documentElement)document.documentElement.scrollTop=0;if(document.body)document.body.scrollTop=0;window.scrollTo=function(){};window.addEventListener('resize',function(){if(document.documentElement)document.documentElement.scrollTop=0;if(document.body)document.body.scrollTop=0;});}catch(e){}"
   s += "var done=false;"
   s += "function runMeasure(){"
   s += "if(done)return;done=true;try{"
+  s += "if(document.documentElement){document.documentElement.scrollTop=0;document.documentElement.style.overflow='hidden';}"
+  s += "if(document.body)document.body.scrollTop=0;"
   s += "var ifs=document.querySelectorAll('iframe');"
   s += "for(var fi=0;fi<ifs.length;fi++){try{"
   s += "var f=ifs[fi],d=f.contentDocument;"
@@ -2338,7 +2354,10 @@ def _with_browser_host st:i64 browser_id:i64 action:i64 -> ()
 def _pump_impl st:i64 -> ()
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
-  _restore_app_signals st
+  if (_flag_load st S_SIGS_RESTORED_FINAL) == 0
+    _restore_app_signals st
+    if (_flag_load st S_CEF_INIT_DONE) != 0
+      _flag_store st S_SIGS_RESTORED_FINAL 1
   if (_flag_load st S_CEF_READY) == 0
     return ()
   mut resize_bid: i64 = 0
@@ -2349,8 +2368,11 @@ def _pump_impl st:i64 -> ()
   mut reuse_sc: i64 = 1
 
   _lock_mu st
-  now = _now_ms st
   cur_eid = _sget st S_WARM_EID
+  if cur_eid == 0 and (_sget st S_QUEUE_LEN) == 0
+    _unlock_mu st
+    return ()
+  now = _now_ms st
   wbid = _sget st S_WARM_BID
   if cur_eid != 0
     e = _find_entry_locked st cur_eid
@@ -2756,11 +2778,23 @@ pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   cur_frame = _sget st S_FRAME
   existing = _find_entry_by_key_locked st key
   if existing != 0
-    _eset existing E_FRAME cur_frame
-    handle = _eget existing E_ID
     if (_eget existing E_STATE) == ST_FAILED
-      _unlock_mu st
-      return handle
+      ## Never poison a width permanently with a preempted/failed entry: evict it and re-queue cleanly.
+      if (not (_eflag_get existing FL_BROWSER_ALIVE)) and (_eget existing E_BROWSER_ID) == 0
+        mut ridx: i64 = (_sget st S_ENTRIES_LEN) - 1
+        while ridx >= 0
+          ptr0 = _sget st S_ENTRIES_PTR
+          mut x0: i64 = 0
+          unsafe
+            x0 = ffi.read_i64 ptr0 (ridx * 8)
+          if x0 == existing
+            rem0 = _entries_remove_idx_locked st ridx
+            _entry_free st rem0
+            break
+          ridx -= 1
+    else
+      _eset existing E_FRAME cur_frame
+      handle = _eget existing E_ID
   if handle == 0
     ## Drop older queued renders for the same document (e.g. while dragging a split)
     mut idx: i64 = (_sget st S_ENTRIES_LEN) - 1
@@ -2793,6 +2827,84 @@ pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   _unlock_mu st
   _pump_impl st
   handle
+
+pub def base_key_of html:String bg_argb:i64 -> i64
+  if html.is_empty
+    return 0
+  bg = if bg_argb == 0 then 4294967295 else bg_argb
+  _hash_render_base html bg
+
+pub def touch handle:i64 -> ()
+  if handle <= 0
+    return ()
+  st = _state ()
+  _lock_mu st
+  e = _find_entry_locked st handle
+  if e != 0
+    _eset e E_FRAME (_sget st S_FRAME)
+  _unlock_mu st
+
+pub def find_ready_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
+  if html.is_empty or width <= 0
+    return 0
+  st = _state ()
+  if (_flag_load st S_CEF_FAILED) != 0
+    return 0
+  mut w = width
+  if w < 40
+    w = 40
+  if w > 4000
+    w = 4000
+  mut sc = scale
+  if sc < 1
+    sc = 1
+  if sc > 4
+    sc = 4
+  bg = if bg_argb == 0 then 4294967295 else bg_argb
+  base_key = _hash_render_base html bg
+  key = _hash_render_key base_key w sc
+  mut res: i64 = 0
+  _lock_mu st
+  e = _find_entry_by_key_locked st key
+  if e != 0 and (_eget e E_STATE) == ST_READY
+    _eset e E_FRAME (_sget st S_FRAME)
+    res = _eget e E_ID
+  _unlock_mu st
+  res
+
+pub def best_ready_for_base html:String bg_argb:i64 scale:i64 -> i64
+  if html.is_empty
+    return 0
+  st = _state ()
+  if (_flag_load st S_CEF_FAILED) != 0
+    return 0
+  mut sc = scale
+  if sc < 1
+    sc = 1
+  if sc > 4
+    sc = 4
+  bg = if bg_argb == 0 then 4294967295 else bg_argb
+  base_key = _hash_render_base html bg
+  mut best_id: i64 = 0
+  mut best_e: i64 = 0
+  _lock_mu st
+  ptr = _sget st S_ENTRIES_PTR
+  len = _sget st S_ENTRIES_LEN
+  mut i: i64 = 0
+  while i < len
+    mut e: i64 = 0
+    unsafe
+      e = ffi.read_i64 ptr (i * 8)
+    if e != 0 and (_eget e E_BASE_KEY) == base_key and (_eget e E_SCALE) == sc and (_eget e E_STATE) == ST_READY
+      eid = _eget e E_ID
+      if eid > best_id
+        best_id = eid
+        best_e = e
+    i += 1
+  if best_e != 0
+    _eset best_e E_FRAME (_sget st S_FRAME)
+  _unlock_mu st
+  best_id
 
 pub def state handle:i64 -> i64
   st = _state ()

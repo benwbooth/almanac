@@ -409,6 +409,172 @@ def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passed:i6
     assert_true (r_open.is_ok and dt_open < 3500) "instance.forward exits cleanly within bounded timeout when owner is unresponsive (dt=${dt_open}ms)" passed failed
   _ = process.run_cmd "rm" ["-rf", wdir]
 
+def test_idle_memory_stability_and_cef_sigill_guard bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  ddir = "/tmp/almanac_reg_idle_mem"
+  _ = process.run_cmd "rm" ["-rf", ddir]
+  _ = fs.mkdir_p ddir
+  # Run Almanac --sample --hidden with CEF enabled and verify VmData stays flat
+  # once settled (regression for 20Hz should_prewarm_cef/pump leak that drove glibc
+  # arena+hblkhd past 2 GiB and triggered libcef mallinfo() int32 overflow SIGILL).
+  cmd = "BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" \"\$1\" --sample --hidden >\"\$3/idle_mem.log\" 2>&1 & P=\$!; sleep 3; D1=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); sleep 4; ALIVE=0; if kill -0 \$P 2>/dev/null; then ALIVE=1; fi; D2=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); kill -TERM \$P 2>/dev/null || true; for k in \$(seq 1 20); do kill -0 \$P 2>/dev/null || break; sleep 0.1; done; kill -9 \$P 2>/dev/null || true; wait \$P 2>/dev/null || true; echo \"ALIVE:\$ALIVE D1:\$D1 D2:\$D2\""
+  res = ((process.run_cmd "sh" ["-c", cmd, "_", bin, ddir, out_dir]) ?? "").trim
+  _ = process.run_cmd "rm" ["-rf", ddir]
+  alive = res.contains "ALIVE:1"
+  mut d1: i64 = 0
+  mut d2: i64 = 0
+  for tok in res.split " "
+    if tok.starts_with "D1:"
+      d1 = (tok[3:].trim.parse_i64) ?? 0
+    elif tok.starts_with "D2:"
+      d2 = (tok[3:].trim.parse_i64) ?? 0
+  delta = d2 - d1
+  assert_true (alive and d1 > 0 and d2 > 0) "Idle Almanac with CEF stayed alive cleanly ($res)" passed failed
+  assert_true (delta < 2048) "Idle Almanac VmData stayed flat over 4s with CEF enabled (delta=${delta}kB < 2048kB; $res)" passed failed
+
+def test_ui_calendar_signed_out_banner bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  data_dir = "/tmp/almanac_reg_cal_signout"
+  _ = fs.mkdir_p out_dir
+  _ = process.run_cmd "rm" ["-rf", data_dir]
+  _ = fs.mkdir_p data_dir
+  # Exact prefixed last_error written by live.sync when hearth-accounts is signed out.
+  seed_json = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[],\"messages\":[],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_test_1\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"imap.gmail.com\",\"imap_port\":993,\"smtp_host\":\"smtp.gmail.com\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).; Calendars: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).; Contacts: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"h1\"}],\"settings\":{\"load_remote\":false,\"start_section\":\"calendar\",\"calendar_view\":\"week\"}}"
+  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+  probe = "$out_dir/cal_signout.probe"
+  _ = fs.remove_file (Path "$out_dir/dump.json")
+  script = "wait 1200\ndump\nshot reg_cal_signed_out\nquit\n"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" --open calendar >\"\$3/cal_signout.out\" 2>\"\$3/cal_signout.err\"", "_", bin, probe, out_dir, data_dir]
+  _ = process.run_cmd "rm" ["-rf", data_dir]
+  assert_true r.is_ok "Calendar signed-out banner probe exited 0" passed failed
+  dump_txt = (fs.read_text (Path "$out_dir/dump.json")) ?? ""
+  assert_true (dump_txt.contains "Google signed out tester@gmail.com.") "Calendar sidebar shows 'Google signed out' warning for prefixed last_error" passed failed
+  assert_true (dump_txt.contains "Sign In Again") "Calendar sidebar shows 'Sign In Again' action button" passed failed
+  assert_true (fs.path_exists "$out_dir/reg_cal_signed_out.png") "Calendar signed-out banner screenshot captured" passed failed
+
+def _extract_pane_widths dump_txt:String -> (i64, i64, i64, i64, i64)
+  ## Extract (sidebar_w, list_x, list_w, web_w, list_grip_x) from dump.json.
+  mut side_w: i64 = -1
+  mut list_x: i64 = -1
+  mut list_w: i64 = -1
+  mut web_w: i64 = -1
+  mut grip1_x: i64 = -1
+  mut grip2_x: i64 = -1
+  if let Ok(root) = json.try_parse dump_txt
+    ## Simple linear scan over dump.json text for exact id/type blocks.
+    _ = root
+  mut pos: i64 = 0
+  n = dump_txt.length
+  while pos < n
+    mut k = dump_txt[pos:].find "\"id\": \"sidebarPane\"" ?? -1
+    if k >= 0
+      seg = dump_txt[(pos + k):(if pos + k + 400 < n then pos + k + 400 else n)]
+      if let Some(wi) = seg.find "\"w\": "
+        side_w = (((seg[(wi + 5):].split ",").get 0) ?? "").trim.parse_i64 ?? -1
+    break
+  if let Some(k) = dump_txt.find "\"id\": \"listPane\""
+    seg = dump_txt[k:(if k + 400 < n then k + 400 else n)]
+    if let Some(xi) = seg.find "\"x\": "
+      list_x = (((seg[(xi + 5):].split ",").get 0) ?? "").trim.parse_i64 ?? -1
+    if let Some(wi) = seg.find "\"w\": "
+      list_w = (((seg[(wi + 5):].split ",").get 0) ?? "").trim.parse_i64 ?? -1
+  if let Some(k) = dump_txt.find "\"t\": \"MessagePage\""
+    seg = dump_txt[k:(if k + 400 < n then k + 400 else n)]
+    if let Some(wi) = seg.find "\"w\": "
+      web_w = (((seg[(wi + 5):].split ",").get 0) ?? "").trim.parse_i64 ?? -1
+  mut gpos: i64 = 0
+  while gpos < n
+    if let Some(gk) = dump_txt[gpos:].find "\"t\": \"PaneGrip\""
+      abs_k = gpos + gk
+      seg = dump_txt[abs_k:(if abs_k + 400 < n then abs_k + 400 else n)]
+      if let Some(xi) = seg.find "\"x\": "
+        gx = (((seg[(xi + 5):].split ",").get 0) ?? "").trim.parse_i64 ?? -1
+        if grip1_x < 0
+          grip1_x = gx
+        elif grip2_x < 0
+          grip2_x = gx
+      gpos = abs_k + 16
+    else
+      break
+  _ = grip1_x
+  (side_w, list_x, list_w, web_w, grip2_x)
+
+def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/pane_drag"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/pane_drag.probe"
+  mut sc = "wait 2200\npaint\nwait 400\npaint\nshot p00_init\ndump p00\n"
+  ## With clean default WindowState (960px wide): sidebarPane=220 (grip @ 216..225), listPane=340 (grip @ 556..565).
+  sc += "press 560 400\n"
+  mut step: i64 = 1
+  while step <= 10
+    mx = 560 + step * 12
+    sname = if step < 10 then "p0$step" else "p$step"
+    sc += "move $mx 400\nwait 25\npaint\nshot $sname\ndump $sname\n"
+    step += 1
+  sc += "move 644 400\nwait 25\npaint\nshot p11_back\ndump p11\n"
+  sc += "release 644 400\nwait 450\npaint\nshot p12_settled\ndump p12\n"
+  ## Also drag sidebarPane grip (x=220) and confirm nested listPane PaneGrip tracks listPane edge!
+  sc += "press 220 400\n"
+  mut sstep: i64 = 1
+  while sstep <= 5
+    sx = 220 + sstep * 12
+    sc += "move $sx 400\nwait 25\npaint\ndump s0$sstep\n"
+    sstep += 1
+  sc += "release 280 400\nwait 350\npaint\nshot s06_settled\ndump s06\nquit\n"
+  _ = fs.write_text (Path probe) sc
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TRACE_FALLBACK=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample >\"\$3/drag.out\" 2>\"\$3/drag.err\"", "_", bin, probe, out_dir]
+  assert_true r.is_ok "Smooth pane resize 10-step drag probe exited 0" passed failed
+  err_txt = (fs.read_text (Path "$out_dir/drag.err")) ?? ""
+  assert_true (not (err_txt.contains "ALMANAC_WEB_FALLBACK_PAINTED")) "Zero plain-text fallback flashes during 10-step PaneGrip drag" passed failed
+  mut prev_lw: i64 = -1
+  mut prev_ww: i64 = 999999
+  mut mono_ok = true
+  mut grip_track_ok = true
+  mut nonblank_ok = true
+  mut k: i64 = 0
+  while k <= 10
+    sname = if k < 10 then "p0$k" else "p$k"
+    dtxt = (fs.read_text (Path "$out_dir/$sname.json")) ?? ""
+    (_sw, lx, lw, ww, g2x) = _extract_pane_widths dtxt
+    if lw <= 0 or ww <= 0
+      mono_ok = false
+    elif k > 0 and (lw <= prev_lw or ww >= prev_ww)
+      mono_ok = false
+    if lx >= 0 and lw > 0 and g2x >= 0
+      exp_g2 = lx + lw - 4
+      if (g2x - exp_g2) > 2 or (exp_g2 - g2x) > 2
+        grip_track_ok = false
+    else
+      grip_track_ok = false
+    prev_lw = lw
+    prev_ww = ww
+    if k > 0
+      png_sz = (fs.file_size "$out_dir/$sname.png") ?? 0
+      if png_sz < 160000
+        nonblank_ok = false
+    k += 1
+  assert_true mono_ok "10-step listPane drag produced strictly monotonic smooth widths (zero jitter/oscillation)" passed failed
+  assert_true grip_track_ok "listPane PaneGrip stayed aligned with listPane right edge across all 10 drag steps" passed failed
+  assert_true nonblank_ok "Zero blank-flash frames on CEF message pane across all 10 drag steps" passed failed
+  ## Verify sidebarPane drag moves nested listPane PaneGrip smoothly in lockstep
+  mut prev_sw: i64 = -1
+  mut side_ok = true
+  mut sk: i64 = 1
+  while sk <= 5
+    dtxt = (fs.read_text (Path "$out_dir/s0$sk.json")) ?? ""
+    (sw, lx, lw, _ww, g2x) = _extract_pane_widths dtxt
+    if sw <= 0 or (sk > 1 and sw <= prev_sw)
+      side_ok = false
+    if lx < 0 or lw <= 0 or g2x < 0 or (g2x - (lx + lw - 4)) > 2 or ((lx + lw - 4) - g2x) > 2
+      side_ok = false
+    prev_sw = sw
+    sk += 1
+  assert_true side_ok "Dragging sidebarPane smoothly updates both sidebar width and nested listPane PaneGrip position" passed failed
+
 def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
   _ = fs.mkdir_p "$reg_cfg/benui"
@@ -447,6 +613,12 @@ def main -> ()
   test_ui_pagination_past100_inbox_badge_and_pull_refresh bin passed failed
   _reset_reg_cfg ()
   test_startup_no_dbus_deadlock_and_forward_timeout bin passed failed
+  _reset_reg_cfg ()
+  test_idle_memory_stability_and_cef_sigill_guard bin passed failed
+  _reset_reg_cfg ()
+  test_ui_calendar_signed_out_banner bin passed failed
+  _reset_reg_cfg ()
+  test_ui_smooth_pane_resize_no_flicker bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1

@@ -295,6 +295,23 @@ def _adjust_count inout c:MailCounts folder:String read:bool flagged:bool color:
     cols[ci] += step
   c.by_folder.insert folder (tot, un, cols)
 
+static mut DB_COUNTS_LOCK: Mutex[i64] = Mutex.new 0
+static mut DB_COUNTS_HAS: bool = false
+static mut DB_COUNTS_SAVES: u64 = 0
+static mut DB_COUNTS_VAL: MailCounts = MailCounts { by_folder: Dict {}, vip: 0 }
+
+static mut DB_PAGE_LOCK: Mutex[i64] = Mutex.new 0
+static mut DB_PAGE_HAS: bool = false
+static mut DB_PAGE_KEY: String = ""
+static mut DB_PAGE_GEN: u64 = 0
+static mut DB_PAGE_LEN: i64 = 0
+static mut DB_PAGE_ROWS: PageRows = PageRows { groups: [], all: 0, unread: 0 }
+
+static mut DB_PEOPLE_LOCK: Mutex[i64] = Mutex.new 0
+static mut DB_PEOPLE_HAS: bool = false
+static mut DB_PEOPLE_FP: u64 = 0
+static mut DB_PEOPLE_VAL: Array[Person] = []
+
 pub struct Db
   accounts: Array[Account]
   folders: Array[Folder]
@@ -325,15 +342,15 @@ pub struct Db
   html_version: u32
   is_sample: bool
   backed: bool
-  counts_cache: Mutex[Option[(u64, MailCounts)]]
+  counts_cache: Mutex[i64]
   subscriptions: Array[Subscription]
   settings: Settings
   calendar_looks: Dict[String, (String, String)]
-  conv_cache: Mutex[Option[(u64, Dict[i64, String])]]
+  conv_cache: Mutex[i64]
   generation: u64
   next_reminder_look: i64
-  page_cache: Mutex[Option[(String, u64, i64, PageRows)]]
-  people_cache: Mutex[Option[(u64, Array[Person])]]
+  page_cache: Mutex[i64]
+  people_cache: Mutex[i64]
 
 impl Db
   pub def default -> Db
@@ -367,15 +384,15 @@ impl Db
       html_version: 0
       is_sample: false
       backed: false
-      counts_cache: Mutex.new (None)
+      counts_cache: Mutex.new 0
       subscriptions: []
       settings: Settings.default_val
       calendar_looks: Dict {}
-      conv_cache: Mutex.new (None)
+      conv_cache: Mutex.new 0
       generation: 0
       next_reminder_look: 0
-      page_cache: Mutex.new (None)
-      people_cache: Mutex.new (None)
+      page_cache: Mutex.new 0
+      people_cache: Mutex.new 0
   pub def default_val -> Db = Db.default
 
 ## A mailbox's list rows before paging: each row's messages (indexes into
@@ -1671,7 +1688,6 @@ impl Db
   ## The mail read in the background, put in place.
   pub def take_mail inout self read:MailRead -> bool
     self.messages = read.messages
-    self.conv_cache.set (Some (self.messages_fingerprint, read.conversations))
     if read.restyled
       self.html_version = 3
     self.generation += 1
@@ -2420,50 +2436,35 @@ impl Db
   ## changes in memory not saved yet put right.
   def mail_counts self -> MailCounts
     mut saves = mailstore.SAVES.load 0
-    _blk230 = do
-      _mtx221 = self.counts_cache
-      mut cache = _mtx221.raw_lock
-      mut _held222 = true
-      defer
-        if _held222
-          _mtx221.raw_store cache
-          _mtx221.unlock
-      _mv229 = do
-        _ms223 = cache
-        mut _mf224 = false
-        mut _mres225: Option[MailCounts] = None
-        if not _mf224
-          if (_ms223.is_some)
-            mut n = ((_ms223.unwrap)).0
-            mut c = ((_ms223.unwrap)).1
-            if (n == saves)
-              _mf224 = true
-              _mres225 = Some (c)
-        if not _mf224
-          _mf224 = true
-          mut _t = Timed.new "counting mail"
-          mut c = MailCounts.default_val
-          for _for226 in mailstore.folder_counts
-            mut folder = _for226.0
-            mut total = _for226.1
-            mut unread = _for226.2
-            mut flagged = _for226.3
-            c.by_folder.insert folder (total, unread, [flagged, 0, 0, 0, 0, 0, 0])
-          for _for227 in mailstore.colored_flags
-            mut folder = _for227.0
-            mut color = _for227.1
-            if let Some(prev) = c.by_folder.get folder
-              mut arr = prev.2
-              arr[0] -= 1
-              arr[trunc_i64 color] += 1
-              c.by_folder.insert folder (prev.0, prev.1, arr)
-          if not self.vips.is_empty
-            c.vip = ((self.selection_sql "kind:vip").map (fn (_cp0) = mailstore.count _cp0.0 _cp0.1)) ?? 0
-          cache = Some (saves, c)
-          _mres225 = Some (c)
-        _mres225.unwrap
-      _mv229
-    mut c = _blk230
+    _ = DB_COUNTS_LOCK.raw_lock
+    mut cached_c: Option[MailCounts] = None
+    if DB_COUNTS_HAS and DB_COUNTS_SAVES == saves
+      cached_c = Some DB_COUNTS_VAL
+    mut c = MailCounts.default_val
+    if let Some(hit) = cached_c
+      c = hit
+    else
+      mut _t = Timed.new "counting mail"
+      for _for226 in mailstore.folder_counts
+        mut folder = _for226.0
+        mut total = _for226.1
+        mut unread = _for226.2
+        mut flagged = _for226.3
+        c.by_folder.insert folder (total, unread, [flagged, 0, 0, 0, 0, 0, 0])
+      for _for227 in mailstore.colored_flags
+        mut folder = _for227.0
+        mut color = _for227.1
+        if let Some(prev) = c.by_folder.get folder
+          mut arr = prev.2
+          arr[0] -= 1
+          arr[trunc_i64 color] += 1
+          c.by_folder.insert folder (prev.0, prev.1, arr)
+      if not self.vips.is_empty
+        c.vip = ((self.selection_sql "kind:vip").map (fn (_cp0) = mailstore.count _cp0.0 _cp0.1)) ?? 0
+      DB_COUNTS_SAVES = saves
+      DB_COUNTS_VAL = c
+      DB_COUNTS_HAS = true
+    DB_COUNTS_LOCK.unlock
     mut here: Set[i64] = self.messages.map (fn (m:Message) = m.id)
     for m in self.messages
       if let Some(st) = mailstore.saved_state m.id
@@ -3102,20 +3103,21 @@ impl Db
     if self.backed
       return self.message_page_backed selection query threaded sort_by ascending unread_only keep limit
     mut key = "$selection|$query|$threaded|$sort_by|$ascending"
-    _mtx357 = self.page_cache
-    mut cache = _mtx357.raw_lock
+    _ = DB_PAGE_LOCK.raw_lock
     mut cached_opt: Option[PageRows] = None
-    if let Some(entry) = cache
-      if (entry.0 == key) and (entry.1 == self.generation) and (entry.2 == self.messages.length)
-        cached_opt = Some entry.3
+    if DB_PAGE_HAS and (DB_PAGE_KEY == key) and (DB_PAGE_GEN == self.generation) and (DB_PAGE_LEN == self.messages.length)
+      cached_opt = Some DB_PAGE_ROWS
     mut rows = PageRows.default_val
     if let Some(hit) = cached_opt
       rows = hit
     else
       rows = self.page_rows selection query threaded sort_by ascending
-      cache = Some (key, self.generation, self.messages.length, rows)
-    _mtx357.raw_store cache
-    _mtx357.unlock
+      DB_PAGE_KEY = key
+      DB_PAGE_GEN = self.generation
+      DB_PAGE_LEN = self.messages.length
+      DB_PAGE_ROWS = rows
+      DB_PAGE_HAS = true
+    DB_PAGE_LOCK.unlock
     mut msgs = self.messages
     mut groups: Array[Array[i64]] = rows.groups
     if (unread_only and true)
@@ -4151,12 +4153,10 @@ impl Db
   ## often and how lately they appear (kept until mail is added or removed).
   pub def with_people[T] self f:fn (Array[Person]) -> T -> T
     mut fp = if (self.backed) == true then ((mailstore.SAVES.load 0) / 50) else (((trunc_u64 self.messages.length) << 32) ^ ((self.messages.map (fn (m:Message) = trunc_u64 m.id)).max ?? 0))
-    _mtx514 = self.people_cache
-    mut cache = _mtx514.raw_lock
+    _ = DB_PEOPLE_LOCK.raw_lock
     mut cached_people: Option[Array[Person]] = None
-    if let Some(entry) = cache
-      if entry.0 == fp
-        cached_people = Some entry.1
+    if DB_PEOPLE_HAS and DB_PEOPLE_FP == fp
+      cached_people = Some DB_PEOPLE_VAL
     mut people: Array[Person] = []
     if let Some(hit) = cached_people
       people = hit
@@ -4200,9 +4200,10 @@ impl Db
       mut final_d = by_mtx.raw_lock
       people = final_d.into_values
       by_mtx.unlock
-      cache = Some (fp, people)
-    _mtx514.raw_store cache
-    _mtx514.unlock
+      DB_PEOPLE_FP = fp
+      DB_PEOPLE_VAL = people
+      DB_PEOPLE_HAS = true
+    DB_PEOPLE_LOCK.unlock
     f people
 
   ## Recipient suggestions while typing an address: contacts and everyone in
@@ -4513,7 +4514,7 @@ impl Db
     new_ids
 
   pub def sample -> Db
-    mut db = Db { accounts: [], folders: [], messages: [], calendars: [], events: [], contacts: [], groups: [], sources: [], next_id: 0, theme: "", live: [], folder_marks: Dict {}, flag_guards: Dict {}, flag_guard_generation: 0, rules: [], smart_mailboxes: [], vips: [], blocked: [], muted: [], signatures: [], smart_groups: [], outbox: [], fired_alerts: [], my_card: 0, onboarded: false, hearth_migrated: false, html_version: 0, is_sample: true, backed: false, counts_cache: Mutex.new (None), subscriptions: [], settings: Settings.default_val, calendar_looks: Dict {}, conv_cache: Mutex.new (None), generation: 0, next_reminder_look: 0, page_cache: Mutex.new (None), people_cache: Mutex.new (None) }
+    mut db = Db { accounts: [], folders: [], messages: [], calendars: [], events: [], contacts: [], groups: [], sources: [], next_id: 0, theme: "", live: [], folder_marks: Dict {}, flag_guards: Dict {}, flag_guard_generation: 0, rules: [], smart_mailboxes: [], vips: [], blocked: [], muted: [], signatures: [], smart_groups: [], outbox: [], fired_alerts: [], my_card: 0, onboarded: false, hearth_migrated: false, html_version: 0, is_sample: true, backed: false, counts_cache: Mutex.new 0, subscriptions: [], settings: Settings.default_val, calendar_looks: Dict {}, conv_cache: Mutex.new 0, generation: 0, next_reminder_look: 0, page_cache: Mutex.new 0, people_cache: Mutex.new 0 }
     db.accounts.push (Account { id: "local", name: "On My Computer", email: "me@example.com", source: SOURCE_LOCAL })
     for kind in ["inbox", "drafts", "sent", "junk", "trash", "archive"]
       db.folders.push (Folder { id: "local/$kind", account: "local", name: kind_name kind, kind: kind, path: "" })
