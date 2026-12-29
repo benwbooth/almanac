@@ -7,6 +7,7 @@ import lib
 import data
 import app_cli as cli
 import instance
+import mailstore
 import store
 from store import Store
 import bridge
@@ -58,6 +59,10 @@ def install_icons -> ()
   home = env.get "HOME" ?? ""
   if not home.is_empty
     icon_dir = (Path "$home/.local/share/icons/hicolor/symbolic/apps")
+    stamp = icon_dir.join ".almanac-icons-stamp"
+    want_stamp = "${IconsData.ACTION_ICONS.length}:${IconsData.WINDOW_ICONS.length}"
+    if ((fs.read_text stamp).map (fn (old) = old == want_stamp)) ?? false
+      return ()
     _ = fs.mkdir_p icon_dir
     for pair in IconsData.ACTION_ICONS
       p = icon_dir.join "almanac-${pair.0}-symbolic.svg"
@@ -67,6 +72,7 @@ def install_icons -> ()
       p = icon_dir.join "almanac-${pair.0}-symbolic.svg"
       if ((fs.read_text p).map (fn (old) = old != pair.1)) ?? true
         _ = fs.write_text p pair.1
+    _ = fs.write_text stamp want_stamp
 
 def main -> ()
   wpc = WebBackend.process_check ()
@@ -99,6 +105,7 @@ def main -> ()
   if shot_abs.is_empty and (not is_probe) and (not multi_inst) and (not instance.claim)
     return ()
 
+  mailstore.mark_main_thread ()
   install_icons
   mut st = Store.default
   st.initialize
@@ -125,4 +132,4 @@ def main -> ()
     ui_core.set_value win "visible" (ui_js.bool true)
 
   code = ui_scene.run win
-  process.exit code
+  WebBackend.exit_clean code

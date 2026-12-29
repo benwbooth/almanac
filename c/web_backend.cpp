@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -36,8 +37,10 @@
 #include <dlfcn.h>
 #include <memory>
 #include <mutex>
+#include <signal.h>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <unordered_map>
 #include <vector>
@@ -353,7 +356,19 @@ cef_browser_process_handler_t* CEF_CALLBACK AppGetBph(cef_app_t* a) {
     return &app->bph->h;
 }
 
-void CEF_CALLBACK BphContextInitialized(cef_browser_process_handler_t*) {}
+struct sigaction g_saved_term;
+struct sigaction g_saved_int;
+std::atomic<bool> g_have_saved_sigs{false};
+
+void RestoreAppSignals() {
+    if (!g_have_saved_sigs.load(std::memory_order_acquire)) return;
+    sigaction(SIGTERM, &g_saved_term, nullptr);
+    sigaction(SIGINT, &g_saved_int, nullptr);
+}
+
+void CEF_CALLBACK BphContextInitialized(cef_browser_process_handler_t*) {
+    RestoreAppSignals();
+}
 
 void EnsureApp() {
     if (g_app) return;
@@ -381,6 +396,11 @@ struct LinkRect {
     std::string href;
 };
 
+struct WordRect {
+    int x = 0, y = 0, w = 0, h = 0;
+    std::string text;
+};
+
 struct BrowserClient;
 
 struct Entry {
@@ -389,6 +409,7 @@ struct Entry {
     uint64_t base_key = 0;
     int width = 600;
     int scale = 1;
+    int actual_scale = 1;
     int64_t bg_argb = 0xffffffffLL;
     std::shared_ptr<std::string> html;
     uint64_t frame = 0;
@@ -398,6 +419,7 @@ struct Entry {
     bool has_metrics = false;
     bool resize_sent = false;
     std::vector<LinkRect> metric_links;
+    std::vector<WordRect> metric_words;
 
     // Paint accumulator (BGRA).
     std::vector<uint8_t> paint_bgra;
@@ -409,6 +431,7 @@ struct Entry {
     int snap_w = 0, snap_h = 0;
     std::vector<uint8_t> snap_bgra;
     std::vector<LinkRect> links;
+    std::vector<WordRect> words;
 
     int browser_id = 0;
     bool browser_alive = false;
@@ -431,16 +454,21 @@ std::deque<int64_t> g_queue;
 int64_t g_next_id = 1;
 int64_t g_active_browsers = 0;
 constexpr int MAX_ACTIVE_BROWSERS = 2;
-constexpr size_t MAX_CACHE_BYTES = 32u * 1024u * 1024u;
-constexpr size_t MAX_CACHE_ENTRIES = 48;
+constexpr size_t MAX_CACHE_BYTES = 24u * 1024u * 1024u;
+constexpr size_t MAX_CACHE_ENTRIES = 16;
 constexpr int WEB_IMAGE_SLOTS = 8;
 int g_slot_owner[WEB_IMAGE_SLOTS] = {0};
 int g_next_image_slot = 0;
 size_t g_cache_bytes = 0;
 std::atomic<uint64_t> g_revision{0};
 uint64_t g_frame = 0;
-bool g_cef_ready = false;
-bool g_cef_failed = false;
+std::atomic<bool> g_cef_ready{false};
+std::atomic<bool> g_cef_failed{false};
+std::atomic<bool> g_cef_init_started{false};
+std::atomic<bool> g_cef_init_done{false};
+std::atomic<bool> g_shutting_down{false};
+std::mutex g_init_mu;
+thread_local std::string g_ret_str;
 
 uint64_t HashRenderBase(const char* html, size_t len, int64_t bg) {
     uint64_t h = 1469598103934665603ull;
@@ -546,18 +574,76 @@ Entry* FindEntryLocked(int64_t id) {
 std::string MeasureScript() {
     return
         "(function(){try{"
+        "if(document.documentElement)document.documentElement.style.overflow='hidden';"
+        "var ifs=document.querySelectorAll('iframe');"
+        "for(var fi=0;fi<ifs.length;fi++){try{"
+        "var f=ifs[fi],d=f.contentDocument;"
+        "if(d&&d.documentElement)d.documentElement.style.overflow='hidden';"
+        "if(d&&d.body){var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
+        "if(fh>1)f.style.height=fh+'px';}"
+        "}catch(e){}}"
         "var b=document.body;var h=0;"
         "if(b){var r=b.getBoundingClientRect();h=Math.ceil(r.height);if(b.scrollHeight>h)h=b.scrollHeight;}"
         "if(h<1)h=1;"
-        "var out=[];var as=document.querySelectorAll('a[href]');"
+        "var out=[];"
+        "function addLinks(doc,ox,oy){if(!doc)return;var as=doc.querySelectorAll('a[href]');"
         "for(var i=0;i<as.length&&out.length<256;i++){"
         "var a=as[i],q=a.getBoundingClientRect();"
         "if(q.width>1&&q.height>1){"
         "var href=a.getAttribute('href')||'';"
-        "out.push(Math.round(q.left)+','+Math.round(q.top+window.scrollY)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(href));"
-        "}}"
+        "out.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(href));"
+        "}}}"
+        "addLinks(document,0,window.scrollY);"
+        "for(var fi2=0;fi2<ifs.length&&out.length<256;fi2++){try{"
+        "var f2=ifs[fi2],fr=f2.getBoundingClientRect();"
+        "addLinks(f2.contentDocument,fr.left,fr.top+window.scrollY);"
+        "}catch(e){}}"
+        "var wbuf=[];var wtot=0;"
+        "function flushW(){if(wbuf.length){console.log('ALMTXT|'+wbuf.join('|'));wbuf=[];}}"
+        "function addWords(doc,ox,oy){if(!doc||!doc.body)return;"
+        "var tw=doc.createTreeWalker(doc.body,4,{acceptNode:function(n){"
+        "var p=n.parentNode&&n.parentNode.nodeName;if(/^(SCRIPT|STYLE|NOSCRIPT|HEAD|TITLE)$/.test(p))return 2;"
+        "if(!n.nodeValue||!/\\S/.test(n.nodeValue))return 2;return 1;}});"
+        "var rng=doc.createRange();var node;"
+        "while((node=tw.nextNode())&&wtot<6000){"
+        "var s=node.nodeValue;var re=/\\S+/g;var m;"
+        "while((m=re.exec(s))!==null&&wtot<6000){"
+        "try{rng.setStart(node,m.index);rng.setEnd(node,m.index+m[0].length);"
+        "var q=rng.getBoundingClientRect();"
+        "if(q.width>0.5&&q.height>0.5){"
+        "wbuf.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(m[0]));"
+        "wtot++;if(wbuf.length>=250)flushW();}}catch(e){}}}}"
+        "addWords(document,0,window.scrollY);"
+        "for(var fi3=0;fi3<ifs.length&&wtot<6000;fi3++){try{"
+        "var f3=ifs[fi3],fr3=f3.getBoundingClientRect();"
+        "addWords(f3.contentDocument,fr3.left,fr3.top+window.scrollY);"
+        "}catch(e){}}"
+        "flushW();"
         "document.title='ALM|'+h+'|'+out.join('|');"
         "}catch(e){document.title='ALMERR|'+e;}})();";
+}
+
+void ParseWordsMessage(Entry* e, const std::string& msg) {
+    if (msg.rfind("ALMTXT|", 0) != 0) return;
+    size_t pos = 7;
+    while (pos < msg.size() && e->metric_words.size() < 6000) {
+        size_t next = msg.find('|', pos);
+        if (next == std::string::npos) next = msg.size();
+        std::string item = msg.substr(pos, next - pos);
+        pos = next + 1;
+        if (item.empty()) continue;
+        size_t c1 = item.find(','); if (c1 == std::string::npos) continue;
+        size_t c2 = item.find(',', c1 + 1); if (c2 == std::string::npos) continue;
+        size_t c3 = item.find(',', c2 + 1); if (c3 == std::string::npos) continue;
+        size_t c4 = item.find(',', c3 + 1); if (c4 == std::string::npos) continue;
+        WordRect wr;
+        wr.x = std::atoi(item.substr(0, c1).c_str());
+        wr.y = std::atoi(item.substr(c1 + 1, c2 - c1 - 1).c_str());
+        wr.w = std::atoi(item.substr(c2 + 1, c3 - c2 - 1).c_str());
+        wr.h = std::atoi(item.substr(c3 + 1, c4 - c3 - 1).c_str());
+        wr.text = PercentDecode(item.substr(c4 + 1));
+        if (!wr.text.empty()) e->metric_words.push_back(std::move(wr));
+    }
 }
 
 void ParseMetricTitle(Entry* e, const std::string& t) {
@@ -572,7 +658,7 @@ void ParseMetricTitle(Entry* e, const std::string& t) {
     if (p == std::string::npos) return;
     int h = std::atoi(t.substr(4, p - 4).c_str());
     int sc = e->scale > 0 ? e->scale : 1;
-    int max_h = 8000 / sc;
+    int max_h = 6000 / sc;
     if (h < 1) h = 1;
     if (h > max_h) h = max_h;
     std::vector<LinkRect> links;
@@ -596,13 +682,17 @@ void ParseMetricTitle(Entry* e, const std::string& t) {
         lr.href = PercentDecode(item.substr(c4 + 1));
         if (!lr.href.empty()) links.push_back(std::move(lr));
     }
+    if (getenv("ALMANAC_CEF_TRACE")) {
+        fprintf(stderr, "CEF_TRACE title id=%lld h=%d max_h=%d sc=%d links=%zu\n", (long long)e->id, h, max_h, sc, links.size());
+    }
     e->target_h = h;
     e->metric_links = std::move(links);
     e->has_metrics = true;
 }
 
 void CEF_CALLBACK RhGetViewRect(cef_render_handler_t* self, cef_browser_t*, cef_rect_t* r) {
-    int w = 600, h = 240;
+    if (g_shutting_down.load(std::memory_order_acquire)) { r->x=0; r->y=0; r->width=1; r->height=1; return; }
+    int w = 600, h = 240, sc = 1;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         BrowserClient* c = reinterpret_cast<RenderH*>(self)->owner;
@@ -610,12 +700,13 @@ void CEF_CALLBACK RhGetViewRect(cef_render_handler_t* self, cef_browser_t*, cef_
         if (e) {
             w = e->width;
             h = e->target_h > 0 ? e->target_h : 240;
+            sc = e->scale > 1 ? e->scale : 1;
         }
     }
     r->x = 0;
     r->y = 0;
-    r->width = w > 0 ? w : 1;
-    r->height = h > 0 ? h : 1;
+    r->width = (w > 0 ? w : 1) * sc;
+    r->height = (h > 0 ? h : 1) * sc;
 }
 
 int CEF_CALLBACK RhGetScreenInfo(cef_render_handler_t* self, cef_browser_t*, cef_screen_info_t* si) {
@@ -627,17 +718,18 @@ int CEF_CALLBACK RhGetScreenInfo(cef_render_handler_t* self, cef_browser_t*, cef
         if (e) {
             w = e->width;
             h = e->target_h > 0 ? e->target_h : 240;
-            sc = e->scale > 0 ? e->scale : 1;
+            sc = e->scale > 1 ? e->scale : 1;
         }
     }
-    si->device_scale_factor = (float)sc;
+    si->size = sizeof(cef_screen_info_t);
+    si->device_scale_factor = 1.0f;
     si->depth = 32;
     si->depth_per_component = 8;
     si->is_monochrome = 0;
     si->rect.x = 0;
     si->rect.y = 0;
-    si->rect.width = w;
-    si->rect.height = h;
+    si->rect.width = (w > 0 ? w : 1) * sc;
+    si->rect.height = (h > 0 ? h : 1) * sc;
     si->available_rect = si->rect;
     return 1;
 }
@@ -653,6 +745,7 @@ void CEF_CALLBACK RhOnPaint(cef_render_handler_t* self, cef_browser_t*, cef_pain
                             int width, int height) {
     (void)dirty_count;
     (void)dirty_rects;
+    if (g_shutting_down.load(std::memory_order_acquire)) return;
     if (type != PET_VIEW || !buffer || width <= 0 || height <= 0) return;
     std::lock_guard<std::mutex> lk(g_mu);
     BrowserClient* c = reinterpret_cast<RenderH*>(self)->owner;
@@ -661,19 +754,30 @@ void CEF_CALLBACK RhOnPaint(cef_render_handler_t* self, cef_browser_t*, cef_pain
     int sc = e->scale > 0 ? e->scale : 1;
     int exp_w = e->width * sc;
     int exp_h = e->target_h * sc;
-    if (e->target_h > 0 && (height != exp_h || width != exp_w)) return;
+    bool match_hi = (width == exp_w && height == exp_h);
+    bool match_1x = (width == e->width && height == e->target_h);
+    if (getenv("ALMANAC_CEF_TRACE")) {
+        fprintf(stderr, "CEF_TRACE paint id=%lld w=%d h=%d e->w=%d target_h=%d sc=%d exp=%dx%d has_m=%d\n",
+                (long long)e->id, width, height, e->width, e->target_h, sc, exp_w, exp_h, (int)e->has_metrics);
+    }
+    // Accept exact scaled match, exact 1x match, OR any post-resize paint matching width
+    // (within ±4px of target height in case of subpixel/zoom rounding on HiDPI).
+    bool match_hi_approx = (e->target_h > 0 && e->resize_sent && width == exp_w && std::abs(height - exp_h) <= 4);
+    if (e->target_h > 0 && !match_hi && !match_1x && !match_hi_approx) return;
     size_t bytes = (size_t)width * (size_t)height * 4u;
     e->paint_bgra.resize(bytes);
     std::memcpy(e->paint_bgra.data(), buffer, bytes);
     e->paint_w = width;
     e->paint_h = height;
-    if (e->target_h > 0 && height == exp_h && e->has_metrics) {
+    e->actual_scale = (match_hi || match_hi_approx) ? sc : 1;
+    if (e->target_h > 0 && (match_hi || match_1x || match_hi_approx) && e->has_metrics) {
         if (e->target_paints == 0) e->first_target_paint_ms = NowMs();
         e->target_paints++;
     }
 }
 
 void CEF_CALLBACK DisplayOnTitle(cef_display_handler_t* self, cef_browser_t*, const cef_string_t* title) {
+    if (g_shutting_down.load(std::memory_order_acquire)) return;
     std::string t = U8(title);
     if (t.rfind("ALM|", 0) != 0 && t.rfind("ALMERR|", 0) != 0) return;
     std::lock_guard<std::mutex> lk(g_mu);
@@ -683,13 +787,37 @@ void CEF_CALLBACK DisplayOnTitle(cef_display_handler_t* self, cef_browser_t*, co
     ParseMetricTitle(e, t);
 }
 
-void CEF_CALLBACK LifeAfterCreated(cef_life_span_handler_t* self, cef_browser_t* browser) {
+int CEF_CALLBACK DisplayOnConsole(cef_display_handler_t* self, cef_browser_t*, cef_log_severity_t,
+                                  const cef_string_t* message, const cef_string_t*, int) {
+    if (g_shutting_down.load(std::memory_order_acquire)) return 1;
+    std::string m = U8(message);
+    if (m.rfind("ALMTXT|", 0) != 0) return 0;
     std::lock_guard<std::mutex> lk(g_mu);
-    BrowserClient* c = reinterpret_cast<LifeH*>(self)->owner;
+    BrowserClient* c = reinterpret_cast<DisplayH*>(self)->owner;
     Entry* e = c ? FindEntryLocked(c->entry_id) : nullptr;
-    if (!e) return;
-    e->browser_id = browser->get_identifier(browser);
-    e->browser_alive = true;
+    if (!e || e->state != Entry::LOADING) return 1;
+    ParseWordsMessage(e, m);
+    return 1;
+}
+
+void CEF_CALLBACK LifeAfterCreated(cef_life_span_handler_t* self, cef_browser_t* browser) {
+    int sc = 1;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        BrowserClient* c = reinterpret_cast<LifeH*>(self)->owner;
+        Entry* e = c ? FindEntryLocked(c->entry_id) : nullptr;
+        if (!e) return;
+        e->browser_id = browser->get_identifier(browser);
+        e->browser_alive = true;
+        sc = e->scale > 1 ? e->scale : 1;
+    }
+    if (sc > 1) {
+        cef_browser_host_t* host = browser->get_host(browser);
+        if (host) {
+            host->set_zoom_level(host, std::log((double)sc) / std::log(1.2));
+            host->base.release(&host->base);
+        }
+    }
 }
 
 void CEF_CALLBACK LifeBeforeClose(cef_life_span_handler_t* self, cef_browser_t* browser) {
@@ -713,11 +841,29 @@ void CEF_CALLBACK LifeBeforeClose(cef_life_span_handler_t* self, cef_browser_t* 
 
 int CEF_CALLBACK LifeDoClose(cef_life_span_handler_t*, cef_browser_t*) { return 0; }
 
-void CEF_CALLBACK LoadOnEnd(cef_load_handler_t* self, cef_browser_t*, cef_frame_t* frame, int http_code) {
+void CEF_CALLBACK LoadOnEnd(cef_load_handler_t* self, cef_browser_t* browser, cef_frame_t* frame, int http_code) {
     (void)http_code;
     if (!frame) return;
     if (!frame->is_main(frame)) return;
+    int sc = 1;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        BrowserClient* c = reinterpret_cast<LoadH*>(self)->owner;
+        Entry* e = c ? FindEntryLocked(c->entry_id) : nullptr;
+        if (e && e->scale > 1) sc = e->scale;
+    }
+    if (sc > 1 && browser) {
+        cef_browser_host_t* host = browser->get_host(browser);
+        if (host) {
+            host->set_zoom_level(host, std::log((double)sc) / std::log(1.2));
+            host->base.release(&host->base);
+        }
+    }
     std::string code = MeasureScript();
+    if (sc > 1) {
+        // Wait briefly for Chromium to reflow under the new zoom level before measuring height.
+        code = "setTimeout(function(){" + code + "}, 60);";
+    }
     std::u16string ucode = U16(code);
     std::u16string empty;
     cef_string_t cs_code = CS(ucode);
@@ -858,6 +1004,7 @@ cef_resource_handler_t* CEF_CALLBACK FactoryCreate(cef_scheme_handler_factory_t*
 
 void StartBrowser(int64_t id) {
     int width = 600;
+    int scale = 1;
     int64_t bg = 0xffffffffLL;
     std::shared_ptr<std::string> html;
     {
@@ -868,6 +1015,7 @@ void StartBrowser(int64_t id) {
         e->started = true;
         e->started_ms = NowMs();
         width = e->width;
+        scale = e->scale > 1 ? e->scale : 1;
         bg = e->bg_argb;
         html = e->html;
     }
@@ -897,6 +1045,7 @@ void StartBrowser(int64_t id) {
     client->display->owner = client;
     InitBase<DisplayH>(client->display->h.base, sizeof(cef_display_handler_t));
     client->display->h.on_title_change = &DisplayOnTitle;
+    client->display->h.on_console_message = &DisplayOnConsole;
 
     client->life = new LifeH();
     std::memset(&client->life->h, 0, sizeof(cef_life_span_handler_t));
@@ -920,8 +1069,8 @@ void StartBrowser(int64_t id) {
     wi.size = sizeof(wi);
     wi.bounds.x = 0;
     wi.bounds.y = 0;
-    wi.bounds.width = width;
-    wi.bounds.height = 240;
+    wi.bounds.width = width * scale;
+    wi.bounds.height = 240 * scale;
     wi.windowless_rendering_enabled = 1;
     wi.shared_texture_enabled = 0;
     wi.external_begin_frame_enabled = 0;
@@ -973,6 +1122,8 @@ void FinalizeEntryLocked(Entry* e) {
     e->paint_bgra.clear();
     e->links = std::move(e->metric_links);
     e->metric_links.clear();
+    e->words = std::move(e->metric_words);
+    e->metric_words.clear();
     e->state = Entry::READY;
     e->html.reset();
     int slot = g_next_image_slot;
@@ -990,7 +1141,7 @@ void FinalizeEntryLocked(Entry* e) {
 }
 
 void PumpImpl() {
-    if (!g_cef_ready) return;
+    if (g_shutting_down.load(std::memory_order_acquire) || !g_cef_ready.load(std::memory_order_acquire)) return;
     struct Req { int64_t id; int browser_id; };
     std::vector<Req> resize_reqs;
     std::vector<Req> close_reqs;
@@ -1075,11 +1226,60 @@ void PumpImpl() {
 // ---------------------------------------------------------------------------
 // CEF initialization
 
+void RemoveDirRecursive(const std::string& dir_path) {
+    DIR* d = opendir(dir_path.c_str());
+    if (!d) {
+        unlink(dir_path.c_str());
+        return;
+    }
+    while (dirent* de = readdir(d)) {
+        std::string nm = de->d_name;
+        if (nm == "." || nm == "..") continue;
+        std::string full = dir_path + "/" + nm;
+        struct stat st;
+        if (lstat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            RemoveDirRecursive(full);
+        } else {
+            unlink(full.c_str());
+        }
+    }
+    closedir(d);
+    rmdir(dir_path.c_str());
+}
+
+void PruneStaleCefRunDirs(const std::string& base_dir) {
+    DIR* d = opendir(base_dir.c_str());
+    if (!d) return;
+    while (dirent* de = readdir(d)) {
+        std::string nm = de->d_name;
+        if (nm.rfind("run-", 0) != 0) continue;
+        long pid = std::atol(nm.c_str() + 4);
+        if (pid <= 0 || pid == (long)getpid()) continue;
+        // If process is no longer alive (ESRCH), prune its stale CEF cache dir.
+        if (kill((pid_t)pid, 0) != 0 && errno == ESRCH) {
+            RemoveDirRecursive(base_dir + "/" + nm);
+        }
+    }
+    closedir(d);
+}
+
+std::string g_run_cache_dir;
+
+void CleanupRunCacheDir() {
+    if (!g_run_cache_dir.empty()) {
+        RemoveDirRecursive(g_run_cache_dir);
+    }
+}
+
 bool EnsureCefReady() {
-    if (g_cef_ready) return true;
-    if (g_cef_failed) return false;
+    if (g_cef_ready.load(std::memory_order_acquire)) return true;
+    if (g_cef_failed.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> init_lk(g_init_mu);
+    if (g_cef_ready.load(std::memory_order_acquire)) return true;
+    if (g_cef_failed.load(std::memory_order_acquire)) return false;
     if (!LoadCef()) {
-        g_cef_failed = true;
+        g_cef_failed.store(true, std::memory_order_release);
+        g_cef_init_done.store(true, std::memory_order_release);
         return false;
     }
     EnsureApp();
@@ -1091,21 +1291,43 @@ bool EnsureCefReady() {
     st.windowless_rendering_enabled = 1;
     st.background_color = 0xffffffffu;
     st.log_severity = LOGSEVERITY_DISABLE;
-    std::string cache_dir;
+    std::string base_dir;
     const char* cenv = getenv("ALMANAC_CEF_CACHE_DIR");
     const char* xdg = getenv("XDG_CACHE_HOME");
     const char* home = getenv("HOME");
-    if (cenv && *cenv) cache_dir = cenv;
-    else if (xdg && *xdg) cache_dir = std::string(xdg) + "/almanac/cef";
-    else if (home && *home) cache_dir = std::string(home) + "/.cache/almanac/cef";
-    else cache_dir = "/tmp/almanac-cef";
+    if (cenv && *cenv) base_dir = cenv;
+    else if (xdg && *xdg) base_dir = std::string(xdg) + "/almanac/cef";
+    else if (home && *home) base_dir = std::string(home) + "/.cache/almanac/cef";
+    else base_dir = "/tmp/almanac-cef";
+    auto mkdir_p = [](const std::string& p) {
+        std::string cur;
+        for (size_t i = 0; i < p.size(); ++i) {
+            cur.push_back(p[i]);
+            if (p[i] == '/' && cur.size() > 1) mkdir(cur.c_str(), 0700);
+        }
+        if (!cur.empty()) mkdir(cur.c_str(), 0700);
+    };
+    mkdir_p(base_dir);
+    PruneStaleCefRunDirs(base_dir);
+    std::string cache_dir = base_dir + "/run-" + std::to_string((long)getpid());
+    mkdir_p(cache_dir);
+    g_run_cache_dir = cache_dir;
     std::u16string ucache = U16(cache_dir);
     st.root_cache_path = CS(ucache);
     g_app->h.base.add_ref(&g_app->h.base);
+    if (!g_have_saved_sigs.load(std::memory_order_acquire)) {
+        if (sigaction(SIGTERM, nullptr, &g_saved_term) == 0 &&
+            sigaction(SIGINT, nullptr, &g_saved_int) == 0) {
+            g_have_saved_sigs.store(true, std::memory_order_release);
+        }
+    }
     if (!g_initialize(&g_main_args, &st, &g_app->h, nullptr)) {
-        g_cef_failed = true;
+        RestoreAppSignals();
+        g_cef_failed.store(true, std::memory_order_release);
+        g_cef_init_done.store(true, std::memory_order_release);
         return false;
     }
+    RestoreAppSignals();
     g_factory = new SchemeFactory();
     g_factory->refs.store(1000000);
     InitBase<SchemeFactory>(g_factory->h.base, sizeof(cef_scheme_handler_factory_t));
@@ -1113,8 +1335,91 @@ bool EnsureCefReady() {
     std::u16string scheme = U16("almanacmsg");
     cef_string_t cs_scheme = CS(scheme);
     g_register_scheme(&cs_scheme, nullptr, &g_factory->h);
-    g_cef_ready = true;
+    g_cef_ready.store(true, std::memory_order_release);
+    g_cef_init_done.store(true, std::memory_order_release);
     return true;
+}
+
+void StartCefInitAsync() {
+    if (g_cef_ready.load(std::memory_order_acquire) || g_cef_failed.load(std::memory_order_acquire)) return;
+    if (g_cef_init_started.exchange(true, std::memory_order_acq_rel)) return;
+    std::thread([]() {
+        EnsureCefReady();
+        g_cef_init_done.store(true, std::memory_order_release);
+        PumpImpl();
+        g_revision.fetch_add(1);
+    }).detach();
+}
+
+// Selection helpers (logical CSS coordinates, matching lx / ly + scrollY).
+struct SelRect { int x, y, w, h; };
+
+std::vector<const WordRect*> CollectSelectedWordsLocked(const Entry* e, int x0, int y0, int x1, int y1) {
+    std::vector<const WordRect*> sel;
+    if (!e || e->state != Entry::READY || e->words.empty()) return sel;
+    if (y1 < y0 - 8 || (std::abs(y1 - y0) <= 8 && x1 < x0)) {
+        std::swap(x0, x1);
+        std::swap(y0, y1);
+    }
+    bool single_line = (y1 - y0) <= 12;
+    for (const auto& w : e->words) {
+        int wy_mid = w.y + w.h / 2;
+        if (single_line) {
+            int y_lo = std::min(y0, y1) - 6;
+            int y_hi = std::max(y0, y1) + 6;
+            if ((wy_mid >= y_lo && wy_mid <= y_hi) || (w.y <= y0 && w.y + w.h >= y0)) {
+                if (w.x + w.w > x0 && w.x < x1) sel.push_back(&w);
+            }
+        } else {
+            bool on_start = (w.y <= y0 && w.y + w.h >= y0) || (std::abs(wy_mid - y0) <= std::max(8, w.h / 2));
+            bool on_end = (w.y <= y1 && w.y + w.h >= y1) || (std::abs(wy_mid - y1) <= std::max(8, w.h / 2));
+            if (on_start && on_end) {
+                if (w.x + w.w > x0 && w.x < x1) sel.push_back(&w);
+            } else if (on_start) {
+                if (w.x + w.w > x0) sel.push_back(&w);
+            } else if (on_end) {
+                if (w.x < x1) sel.push_back(&w);
+            } else if (wy_mid > y0 && wy_mid < y1) {
+                sel.push_back(&w);
+            }
+        }
+    }
+    return sel;
+}
+
+std::string JoinWordsText(const std::vector<const WordRect*>& ws) {
+    std::string out;
+    const WordRect* prev = nullptr;
+    for (const WordRect* w : ws) {
+        if (prev) {
+            int tol = std::max(6, std::max(prev->h, w->h) / 2);
+            if (std::abs(w->y - prev->y) > tol) out.push_back('\n');
+            else out.push_back(' ');
+        }
+        out += w->text;
+        prev = w;
+    }
+    return out;
+}
+
+std::vector<SelRect> MergeWordRects(const std::vector<const WordRect*>& ws) {
+    std::vector<SelRect> out;
+    for (const WordRect* w : ws) {
+        if (!out.empty()) {
+            SelRect& last = out.back();
+            int tol = std::max(6, std::max(last.h, w->h) / 2);
+            if (std::abs(w->y - last.y) <= tol && w->x >= last.x - 4) {
+                int x1 = std::min(last.x, w->x);
+                int y1 = std::min(last.y, w->y);
+                int x2 = std::max(last.x + last.w, w->x + w->w);
+                int y2 = std::max(last.y + last.h, w->y + w->h);
+                last = {x1, y1, x2 - x1, y2 - y1};
+                continue;
+            }
+        }
+        out.push_back({w->x, w->y, w->w, w->h});
+    }
+    return out;
 }
 
 } // namespace
@@ -1139,6 +1444,10 @@ int32_t almanac_web_init() {
     return EnsureCefReady() ? 1 : 0;
 }
 
+void almanac_web_init_async() {
+    StartCefInitAsync();
+}
+
 void almanac_web_begin_frame() {
     std::lock_guard<std::mutex> lk(g_mu);
     g_frame++;
@@ -1147,7 +1456,8 @@ void almanac_web_begin_frame() {
 
 int64_t almanac_web_render_scaled(const char* html, int64_t width, int64_t scale, int64_t bg_argb) {
     if (!html || width <= 0) return 0;
-    if (!EnsureCefReady()) return -1;
+    if (g_cef_failed.load(std::memory_order_acquire)) return -1;
+    StartCefInitAsync();
     int w = (int)width;
     if (w < 40) w = 40;
     if (w > 4000) w = 4000;
@@ -1237,7 +1547,7 @@ int64_t almanac_web_height(int64_t handle) {
 int64_t almanac_web_scale(int64_t handle) {
     std::lock_guard<std::mutex> lk(g_mu);
     Entry* e = FindEntryLocked(handle);
-    return (e && e->scale > 0) ? (int64_t)e->scale : 1;
+    return (e && e->actual_scale > 0) ? (int64_t)e->actual_scale : 1;
 }
 
 int64_t almanac_web_pixels(int64_t handle) {
@@ -1308,14 +1618,113 @@ int64_t almanac_web_pending_current() {
     return n;
 }
 
+int64_t almanac_web_select_text(int64_t handle, int64_t x0, int64_t y0, int64_t x1, int64_t y1) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Entry* e = FindEntryLocked(handle);
+    auto ws = CollectSelectedWordsLocked(e, (int)x0, (int)y0, (int)x1, (int)y1);
+    g_ret_str = JoinWordsText(ws);
+    return g_ret_str.empty() ? 0 : (int64_t)(uintptr_t)g_ret_str.c_str();
+}
+
+int64_t almanac_web_select_rects(int64_t handle, int64_t x0, int64_t y0, int64_t x1, int64_t y1,
+                                 int64_t* out_buf, int64_t max_rects) {
+    if (!out_buf || max_rects <= 0) return 0;
+    std::lock_guard<std::mutex> lk(g_mu);
+    Entry* e = FindEntryLocked(handle);
+    auto ws = CollectSelectedWordsLocked(e, (int)x0, (int)y0, (int)x1, (int)y1);
+    auto rs = MergeWordRects(ws);
+    int64_t n = std::min<int64_t>((int64_t)rs.size(), max_rects);
+    for (int64_t i = 0; i < n; ++i) {
+        out_buf[i * 4 + 0] = rs[i].x;
+        out_buf[i * 4 + 1] = rs[i].y;
+        out_buf[i * 4 + 2] = rs[i].w;
+        out_buf[i * 4 + 3] = rs[i].h;
+    }
+    return n;
+}
+
+int64_t almanac_web_word_at(int64_t handle, int64_t x, int64_t y, int64_t* out_rect) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Entry* e = FindEntryLocked(handle);
+    if (!e || e->state != Entry::READY || e->words.empty()) return 0;
+    const WordRect* best = nullptr;
+    int best_dist = 1000000;
+    for (const auto& w : e->words) {
+        if (x >= w.x - 4 && x <= w.x + w.w + 4 && y >= w.y - 4 && y <= w.y + w.h + 4) {
+            best = &w;
+            break;
+        }
+        int cx = w.x + w.w / 2;
+        int cy = w.y + w.h / 2;
+        if (std::abs(cy - (int)y) <= std::max(10, w.h)) {
+            int dx = std::abs(cx - (int)x);
+            if (dx < best_dist && dx < 40) {
+                best_dist = dx;
+                best = &w;
+            }
+        }
+    }
+    if (!best) return 0;
+    if (out_rect) {
+        out_rect[0] = best->x;
+        out_rect[1] = best->y;
+        out_rect[2] = best->w;
+        out_rect[3] = best->h;
+    }
+    g_ret_str = best->text;
+    return (int64_t)(uintptr_t)g_ret_str.c_str();
+}
+
+int64_t almanac_web_all_text(int64_t handle) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    Entry* e = FindEntryLocked(handle);
+    if (!e || e->state != Entry::READY || e->words.empty()) return 0;
+    std::vector<const WordRect*> ws;
+    ws.reserve(e->words.size());
+    for (const auto& w : e->words) ws.push_back(&w);
+    g_ret_str = JoinWordsText(ws);
+    return g_ret_str.empty() ? 0 : (int64_t)(uintptr_t)g_ret_str.c_str();
+}
+
+int64_t almanac_web_all_rects(int64_t handle, int64_t* out_buf, int64_t max_rects) {
+    if (!out_buf || max_rects <= 0) return 0;
+    std::lock_guard<std::mutex> lk(g_mu);
+    Entry* e = FindEntryLocked(handle);
+    if (!e || e->state != Entry::READY || e->words.empty()) return 0;
+    std::vector<const WordRect*> ws;
+    ws.reserve(e->words.size());
+    for (const auto& w : e->words) ws.push_back(&w);
+    auto rs = MergeWordRects(ws);
+    int64_t n = std::min<int64_t>((int64_t)rs.size(), max_rects);
+    for (int64_t i = 0; i < n; ++i) {
+        out_buf[i * 4 + 0] = rs[i].x;
+        out_buf[i * 4 + 1] = rs[i].y;
+        out_buf[i * 4 + 2] = rs[i].w;
+        out_buf[i * 4 + 3] = rs[i].h;
+    }
+    return n;
+}
+
 void almanac_web_wait_current(int64_t timeout_ms) {
     int64_t start = NowMs();
+    StartCefInitAsync();
     for (;;) {
-        PumpImpl();
-        if (almanac_web_pending_current() == 0) return;
+        if (g_cef_init_done.load(std::memory_order_acquire)) {
+            if (g_cef_failed.load(std::memory_order_acquire)) return;
+            PumpImpl();
+            if (almanac_web_pending_current() == 0) return;
+        }
         if (NowMs() - start >= timeout_ms) return;
         usleep(10000);
     }
+}
+
+void almanac_web_exit(int32_t code) {
+    g_shutting_down.store(true, std::memory_order_release);
+    CleanupRunCacheDir();
+    fflush(stdout);
+    fflush(stderr);
+    _exit((int)code);
 }
 
 } // extern "C"

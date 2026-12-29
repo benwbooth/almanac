@@ -409,15 +409,17 @@ def background_colour c:Rgb page:Rgb -> Option[Rgb]
   Some (from_hsl h (s * 0.6) (page_l + ((1.0 - l) * 0.35)))
 
 def _replace_caps re:regex.Regex text:String cb:fn (regex.Captures) -> String -> String
-  mut out = ""
+  mut parts: Array[String] = []
   mut pos: i64 = 0
   for c in re.captures_iter text
     if let Some(m) = c.get 0
-      out += text[pos:m.start]
-      out += cb c
+      if m.start > pos
+        parts.push text[pos:m.start]
+      parts.push (cb c)
       pos = m.end
-  out += text[pos:]
-  out
+  if pos < text.length
+    parts.push text[pos:]
+  parts.join ""
 
 ## The HTML with its colours adapted for a dark page (`page`, e.g. "#1e1e1e"),
 ## and what each adapted colour was (adapted hex → original hex) for `restore`.

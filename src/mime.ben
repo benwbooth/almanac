@@ -341,20 +341,64 @@ pub def looks_like_html s:String -> bool
   mut start: String = (first_chars t 200).to_lower
   ((start.starts_with "<!doctype html") or (start.starts_with "<html")) or ((start.starts_with "<") and (start.contains "<body"))
 
+def _str_find_from s:String pat:String start:i64 -> Option[i64]
+  plen = pat.length
+  slen = s.length
+  if plen == 0
+    return Some start
+  if start < 0 or start + plen > slen
+    return None
+  b0 = str_byte_at pat 0
+  mut i = start
+  limit = slen - plen
+  while i <= limit
+    if (str_byte_at s i) == b0
+      mut ok = true
+      mut j: i64 = 1
+      while j < plen
+        if (str_byte_at s (i + j)) != (str_byte_at pat j)
+          ok = false
+          break
+        j += 1
+      if ok
+        return Some i
+    i += 1
+  None
+
+def _str_starts_at s:String pat:String at:i64 -> bool
+  plen = pat.length
+  if at < 0 or at + plen > s.length
+    return false
+  mut j: i64 = 0
+  while j < plen
+    if (str_byte_at s (at + j)) != (str_byte_at pat j)
+      return false
+    j += 1
+  true
+
 ## `&#128205;` / `&#x1F4CD;` → the character (📍); anything else left as it is.
 pub def decode_numeric s:String -> String
-  mut out = ""
-  mut rest = s
-  while let Some(i) = rest.find "&#"
-    out += rest[:i]
-    mut after = rest[i + 2:]
-    mut r_end_opt = (after.find ";").filter (fn (e:i64) = (e > 0) and (e <= 8))
-    if r_end_opt.is_none
-      out += "&#"
-      rest = after
+  if not (s.contains "&#")
+    return s
+  mut parts: Array[String] = []
+  mut pos: i64 = 0
+  while let Some(i) = _str_find_from s "&#" pos
+    if i > pos
+      parts.push s[pos:i]
+    after_pos = i + 2
+    mut r_end: i64 = -1
+    mut scan = after_pos
+    scan_lim = if after_pos + 9 < s.length then after_pos + 9 else s.length
+    while scan < scan_lim
+      if (str_byte_at s scan) == 59
+        r_end = scan - after_pos
+        break
+      scan += 1
+    if r_end <= 0 or r_end > 8
+      parts.push "&#"
+      pos = after_pos
       continue
-    mut e = r_end_opt.unwrap
-    mut n = after[:e]
+    mut n = s[after_pos:(after_pos + r_end)]
     mut ch: Option[String] = if (n.starts_with "x") or (n.starts_with "X")
       match _ben_from_str_radix_i64 n[1:] 16
         Ok(v) -> _char_u32_str v
@@ -365,18 +409,19 @@ pub def decode_numeric s:String -> String
         None -> None
     match ch
       Some(c) ->
-        out += c
-        rest = after[(e + 1):]
+        parts.push c
+        pos = after_pos + r_end + 1
       None ->
-        out += "&#"
-        rest = after
-  out += rest
-  out
+        parts.push "&#"
+        pos = after_pos
+  if pos < s.length
+    parts.push s[pos:]
+  parts.join ""
 
 ## Where an element that isn't shown (display: none, hidden, no size, see
 ## through) ends, when the tag at `at` opens one (`lower`: the HTML in lower case).
 def hidden_element_end lower:String at:i64 -> Option[i64]
-  mut tag_end = ((lower[at:].find ">").map (fn (e:i64) = (at + e) + 1))?
+  mut tag_end = ((_str_find_from lower ">" at).map (fn (e:i64) = e + 1))?
   mut tag = lower[at:tag_end]
   if (tag.starts_with "</") or (tag.starts_with "<!")
     return None
@@ -413,21 +458,18 @@ def hidden_element_end lower:String at:i64 -> Option[i64]
   mut depth = 1
   mut j = tag_end
   while depth > 0
-    mut next_open = (lower[j:].find open).map (fn (e) = j + e)
-    mut next_close = ((lower[j:].find close).map (fn (e) = j + e))?
+    mut next_open = _str_find_from lower open j
+    mut next_close = (_str_find_from lower close j)?
     mut _mf22 = false
     if not _mf22
       if (next_open.is_some)
         mut o = (next_open.unwrap)
         mut _sc26 = (o < next_close)
         if _sc26
-          _tmp24 = fn (c:String)
-            _asc23 = c
-            not ((((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 48) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 57)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 65) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 90)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 97) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 122)))
-          _call25 = lower[o + open.length:].starts_with fn (c:String)
-            _asc23 = c
-            not ((((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 48) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 57)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 65) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 90)) or (((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) >= 97) and ((if (_asc23.is_empty) == true then -1 else (str_byte_at _asc23 0)) <= 122)))
-          _sc26 = _call25
+          nxt_pos = o + open.length
+          nb = if nxt_pos < lower.length then str_byte_at lower nxt_pos else -1
+          is_alnum = (nb >= 48 and nb <= 57) or (nb >= 65 and nb <= 90) or (nb >= 97 and nb <= 122)
+          _sc26 = not is_alnum
         if (_sc26)
           _mf22 = true
           depth += 1
@@ -436,7 +478,7 @@ def hidden_element_end lower:String at:i64 -> Option[i64]
       _mf22 = true
       depth -= 1
       j = next_close + close.length
-  Some (((lower[j:].find ">").map (fn (e) = (j + e) + 1)) ?? lower.length)
+  Some (((_str_find_from lower ">" j).map (fn (e) = e + 1)) ?? lower.length)
 
 pub def html_to_text html:String -> String
   html_text html true
@@ -444,38 +486,37 @@ pub def html_to_text html:String -> String
 ## The text of HTML (`shown_only`: without comments and hidden parts; false:
 ## as it was taken before, to tell which stored texts came from their HTML).
 pub def html_text html:String shown_only:bool -> String
-  mut out = ""
+  mut parts: Array[String] = []
   mut lower = html.to_lower
-  mut i = 0
-  mut bytes = html.bytes
-  while i < bytes.length
-    if bytes[i] == 60
-      mut rest = lower[i:]
-      if shown_only and (rest.starts_with "<!--")
-        i += ((rest.find "-->").map (fn (e) = e + 3)) ?? rest.length
+  mut i: i64 = 0
+  nlen = html.length
+  while i < nlen
+    if (str_byte_at html i) == 60
+      if shown_only and (_str_starts_at lower "<!--" i)
+        i = ((_str_find_from lower "-->" (i + 4)).map (fn (e) = e + 3)) ?? nlen
         continue
       if let Some(_ifb32) = (if (shown_only) == true then Some (hidden_element_end lower i) else None).flatten
-        mut r_end = _ifb32
-        i = r_end
+        i = _ifb32
         continue
       for skip in ["<style", "<script", "<head"]
-        if rest.starts_with skip
+        if _str_starts_at lower skip i
           mut close = "</${skip[1:]}"
-          if let Some(_ifb33) = rest.find close
-            mut e = _ifb33
-            i += e
-      mut tag_end = ((lower[i:].find ">").map (fn (e) = (i + e) + 1)) ?? bytes.length
+          if let Some(e) = _str_find_from lower close (i + skip.length)
+            i = e
+      mut tag_end = ((_str_find_from lower ">" i).map (fn (e) = e + 1)) ?? nlen
       mut tag = lower[i:tag_end]
       if (((((((tag.starts_with "<br") or (tag.starts_with "<p")) or (tag.starts_with "</p")) or (tag.starts_with "<div")) or (tag.starts_with "</div")) or (tag.starts_with "<tr")) or (tag.starts_with "<li")) or (tag.starts_with "</h")
-        out += "\n"
+        parts.push "\n"
       i = tag_end
     else
-      mut next = ((html[i:].find "<").map (fn (e) = i + e)) ?? bytes.length
-      out += html[i:next]
+      mut next = (_str_find_from html "<" i) ?? nlen
+      if next > i
+        parts.push html[i:next]
       i = next
-  mut out = (((((((out.replace "&nbsp;" " ").replace "&amp;" "&").replace "&lt;" "<").replace "&gt;" ">").replace "&quot;" "\"").replace "&#39;" "'").replace "&rsquo;" "'").replace "&zwnj;" ""
-  mut out = decode_numeric out
-  mut cleaned = ""
+  mut out = parts.join ""
+  out = (((((((out.replace "&nbsp;" " ").replace "&amp;" "&").replace "&lt;" "<").replace "&gt;" ">").replace "&quot;" "\"").replace "&#39;" "'").replace "&rsquo;" "'").replace "&zwnj;" ""
+  out = decode_numeric out
+  mut cleaned_parts: Array[String] = []
   mut blank = 0
   for line in str_lines out
     mut l = line.trim
@@ -485,9 +526,8 @@ pub def html_text html:String shown_only:bool -> String
         continue
     else
       blank = 0
-    cleaned += l
-    cleaned += "\n"
-  cleaned.trim
+    cleaned_parts.push l
+  (cleaned_parts.join "\n").trim
 
 def _find_bytes hay:Array[u8] needle:Array[u8] start:i64 -> Option[i64]
   if needle.is_empty or start + needle.length > hay.length
@@ -732,37 +772,48 @@ pub def clean_html html:String -> String
       mut b = _call50 ?? s.length
       s = s[:a] + s[b:]
   mut s = block_remote s
-  mut out = ""
-  mut rest = s
-  while let Some(i) = rest.find "<"
-    out += rest[:i]
-    mut r_end = ((rest[i:].find ">").map (fn (e:i64) = (i + e) + 1)) ?? rest.length
-    mut tag = rest[i:r_end]
+  mut parts: Array[String] = []
+  mut pos: i64 = 0
+  mut re_on: Option[regex.Regex] = None
+  while let Some(i) = _str_find_from s "<" pos
+    if i > pos
+      parts.push s[pos:i]
+    mut r_end = ((_str_find_from s ">" i).map (fn (e:i64) = e + 1)) ?? s.length
+    mut tag = s[i:r_end]
     mut low = tag.to_lower
     if (low.contains " on") and (low.contains "=")
-      mut re = (regex.Regex.new "(?i)\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)").unwrap
-      out += re.replace_all tag ""
+      re = match re_on
+        Some(r) -> r
+        None ->
+          r = (regex.Regex.new "(?i)\\son[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)").unwrap
+          re_on = Some r
+          r
+      parts.push (re.replace_all tag "")
     else
-      out += tag
-    rest = rest[r_end:]
-  out += rest
-  out
+      parts.push tag
+    pos = r_end
+  if pos < s.length
+    parts.push s[pos:]
+  parts.join ""
 
 ## Turns remote picture addresses into inert ones (`data-remote-src`,
 ## `data-remote-background`, `remote-url(...)`) that nothing loads.
 pub def block_remote html:String -> String
   mut tidy = (regex.Regex.new "(?i)([\\s\"'/])(src|background)\\s*=\\s*").unwrap
-  mut s = ""
+  mut sparts: Array[String] = []
   mut pos: i64 = 0
   for c in tidy.captures_iter html
     if let Some(m) = c.get 0
-      s += html[pos:m.start]
+      if m.start > pos
+        sparts.push html[pos:m.start]
       c1 = c.get_str 1
       c2 = c.get_str 2
       pfx = if c1.trim.is_empty then "" else c1
-      s += "$pfx $c2="
+      sparts.push "$pfx $c2="
       pos = m.end
-  s += html[pos:]
+  if pos < html.length
+    sparts.push html[pos:]
+  mut s = sparts.join ""
   mut quotes = ["", "'", "\"", "&#39;", "&quot;", "&#34;"]
   mut pairs: Array[(String, String)] = []
   for scheme in ["http", "//"]
@@ -775,26 +826,28 @@ pub def block_remote html:String -> String
     for q in quotes
       for gap in ["", " "]
         pairs.push ("url($gap$q$scheme", "remote-url($gap$q$scheme")
+  mut low = s.to_lower
   for _for53 in pairs
     mut r_from = _for53.0
     mut to = _for53.1
-    mut low = s.to_lower
     if not (low.contains r_from)
       continue
-    mut out = ""
-    mut at = 0
-    mut scan = 0
-    while let Some(off) = low[scan:].find r_from
-      mut i = scan + off
-      if (r_from.starts_with "url(") and (low[:i].ends_with "remote-")
+    mut out_parts: Array[String] = []
+    mut at: i64 = 0
+    mut scan: i64 = 0
+    while let Some(i) = _str_find_from low r_from scan
+      if (r_from.starts_with "url(") and i >= 7 and (_str_starts_at low "remote-" (i - 7))
         scan = i + r_from.length
         continue
-      out += s[at:i]
-      out += to
+      if i > at
+        out_parts.push s[at:i]
+      out_parts.push to
       at = i + r_from.length
       scan = at
-    out += s[at:]
-    s = out
+    if at < s.length
+      out_parts.push s[at:]
+    s = out_parts.join ""
+    low = s.to_lower
   s
 
 @test

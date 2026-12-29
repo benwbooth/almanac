@@ -1,5 +1,6 @@
 ## BenUI QObject bridge for Almanac: Store (39 props + 182 invokables), RowCount, and CraftText.
 import env
+import fs
 import math
 import store
 from store import Store
@@ -30,6 +31,15 @@ static mut G_LAST_WEB_REV: i64 = 0
 static mut G_WEB_SCROLL_Y: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_MAX_SCROLL: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_LAST_HANDLE: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_SEL_DRAG: Dict[i64, bool] = Dict.new ()
+static mut G_WEB_SEL_MOVED: Dict[i64, bool] = Dict.new ()
+static mut G_WEB_SEL_ACTIVE: Dict[i64, bool] = Dict.new ()
+static mut G_WEB_SEL_X0: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_SEL_Y0: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_SEL_X1: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_SEL_Y1: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_SEL_TEXT: Dict[i64, String] = Dict.new ()
+static mut G_WEB_SEL_RECTS: Dict[i64, Array[i64]] = Dict.new ()
 static mut G_LAST_SYNC_REV: i64 = -1
 static mut G_LAST_SYNC_BUSY: bool = false
 static mut G_LAST_SYNC_LOADING: bool = false
@@ -98,7 +108,19 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   br = if ui_js.color_a bg > 0 then ui_js.color_r bg else 255
   bg_g = if ui_js.color_a bg > 0 then ui_js.color_g bg else 255
   bb = if ui_js.color_a bg > 0 then ui_js.color_b bg else 255
-  html = ui_core.peek_str item "@html"
+  mut html = ui_core.peek_str item "@html"
+  if html.is_empty
+    u = ui_core.peek_str item "url"
+    if u.starts_with "file://"
+      mut fpath = u[7:]
+      qpos = fpath.find "?" ?? -1
+      if qpos >= 0
+        fpath = fpath[0:qpos]
+      hpos = fpath.find "#" ?? -1
+      if hpos >= 0
+        fpath = fpath[0:hpos]
+      if let Ok(content) = fs.read_text (Path fpath)
+        html = content
   if html.is_empty
     ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
     return ()
@@ -131,6 +153,10 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
           if prev_h != h_cef
             G_WEB_LAST_HANDLE[item] = h_cef
             G_WEB_SCROLL_Y[item] = 0.0
+            G_WEB_SEL_ACTIVE[item] = false
+            G_WEB_SEL_DRAG[item] = false
+            G_WEB_SEL_TEXT[item] = ""
+            G_WEB_SEL_RECTS[item] = []
           max_s = if (log_h as f64) > h then (log_h as f64) - h else 0.0
           G_WEB_MAX_SCROLL[item] = max_s
           mut sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
@@ -142,6 +168,18 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
           ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
           ui_canvas.canvas_clip_push cid ix iy iw ih
           ui.ui_draw_image_ex cid uri ix (iy - (_round_i64 sy_off)) log_w log_h 0 0 255 0 0
+          if G_WEB_SEL_ACTIVE.get item ?? false
+            srects = G_WEB_SEL_RECTS.get item ?? []
+            sy_i = _round_i64 sy_off
+            mut ri: i64 = 0
+            while ri + 3 < srects.length
+              rx = ix + srects[ri]
+              ry = iy + srects[ri + 1] - sy_i
+              rw = srects[ri + 2]
+              rh = srects[ri + 3]
+              if rw > 0 and rh > 0 and ry + rh >= iy and ry <= iy + ih
+                ui.ui_fill_rect cid rx ry rw rh 2 51 144 255 88
+              ri += 4
           ui_canvas.canvas_clip_pop cid
           return ()
   ui_scene.paint_web_engine_fallback item cid sx sy w h 1.0
@@ -161,6 +199,112 @@ def wheel_almanac_web item:i64 _lx:f64 _ly:f64 dy:f64 -> bool
   G_WEB_SCROLL_Y[item] = nxt
   ui_core.mark_dirty ()
   true
+
+def _web_select_all item:i64 -> bool
+  h_cef = G_WEB_LAST_HANDLE.get item ?? 0
+  if h_cef <= 0
+    return false
+  txt = WebBackend.all_text h_cef
+  rects = WebBackend.all_rects h_cef
+  if txt.is_empty
+    return false
+  G_WEB_SEL_ACTIVE[item] = true
+  G_WEB_SEL_TEXT[item] = txt
+  G_WEB_SEL_RECTS[item] = rects
+  ui_core.mark_dirty ()
+  true
+
+def _web_copy_sel item:i64 -> bool
+  txt = G_WEB_SEL_TEXT.get item ?? ""
+  if txt.is_empty
+    return false
+  _ = ui.clipboard_set txt
+  true
+
+def pointer_almanac_web item:i64 kind:i64 lx:f64 ly:f64 btn:i64 -> bool
+  if btn != 1
+    return false
+  h_cef = G_WEB_LAST_HANDLE.get item ?? 0
+  sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
+  doc_y = ly + sy_off
+  if kind == 0
+    ## Press: start potential drag-selection
+    G_WEB_SEL_DRAG[item] = true
+    G_WEB_SEL_MOVED[item] = false
+    G_WEB_SEL_X0[item] = lx
+    G_WEB_SEL_Y0[item] = doc_y
+    G_WEB_SEL_X1[item] = lx
+    G_WEB_SEL_Y1[item] = doc_y
+    if G_WEB_SEL_ACTIVE.get item ?? false
+      G_WEB_SEL_ACTIVE[item] = false
+      G_WEB_SEL_TEXT[item] = ""
+      G_WEB_SEL_RECTS[item] = []
+      ui_core.mark_dirty ()
+    return true
+  if kind == 1
+    ## Drag move
+    if not (G_WEB_SEL_DRAG.get item ?? false) or h_cef <= 0
+      return false
+    x0 = G_WEB_SEL_X0.get item ?? lx
+    y0 = G_WEB_SEL_Y0.get item ?? doc_y
+    G_WEB_SEL_X1[item] = lx
+    G_WEB_SEL_Y1[item] = doc_y
+    dx = math.abs (lx - x0)
+    dy = math.abs (doc_y - y0)
+    if dx >= 4.0 or dy >= 4.0
+      G_WEB_SEL_MOVED[item] = true
+      ix0 = _round_i64 x0
+      iy0 = _round_i64 y0
+      ix1 = _round_i64 lx
+      iy1 = _round_i64 doc_y
+      txt = WebBackend.select_text h_cef ix0 iy0 ix1 iy1
+      rects = WebBackend.select_rects h_cef ix0 iy0 ix1 iy1
+      G_WEB_SEL_TEXT[item] = txt
+      G_WEB_SEL_RECTS[item] = rects
+      G_WEB_SEL_ACTIVE[item] = not txt.is_empty
+      ui_core.mark_dirty ()
+    return true
+  if kind == 2
+    ## Release
+    G_WEB_SEL_DRAG[item] = false
+    moved = G_WEB_SEL_MOVED.get item ?? false
+    G_WEB_SEL_MOVED[item] = false
+    return moved
+  if kind == 3
+    ## Double-click: select word under cursor
+    if h_cef <= 0
+      return false
+    res = WebBackend.word_at h_cef (_round_i64 lx) (_round_i64 doc_y)
+    if not res.0.is_empty
+      G_WEB_SEL_ACTIVE[item] = true
+      G_WEB_SEL_TEXT[item] = res.0
+      G_WEB_SEL_RECTS[item] = res.1
+      ui_core.mark_dirty ()
+      return true
+  false
+
+def key_almanac_web item:i64 key:i64 mods:i64 _text:String -> bool
+  is_ctrl = (mods & 67108864) != 0
+  if is_ctrl and (key == 65 or key == 97)
+    return _web_select_all item
+  if is_ctrl and (key == 67 or key == 99)
+    return _web_copy_sel item
+  if key == 16777216
+    if G_WEB_SEL_ACTIVE.get item ?? false
+      G_WEB_SEL_ACTIVE[item] = false
+      G_WEB_SEL_TEXT[item] = ""
+      G_WEB_SEL_RECTS[item] = []
+      ui_core.mark_dirty ()
+      return true
+  false
+
+def web_trigger_action r:ui_js.HostReq -> ui_js.Val
+  act = ui_js.to_i64 (ui_js.arg r.args 0)
+  if act == 1
+    _ = _web_copy_sel r.h
+  elif act == 6
+    _ = _web_select_all r.h
+  ui_js.Val.Undef
 
 def click_almanac_web item:i64 lx:f64 ly:f64 btn:i64 -> bool
   if btn != 1
@@ -2034,3 +2178,6 @@ pub def register_almanac -> ()
   ui_scene.register_painter "MessagePage" paint_almanac_web
   ui_scene.register_wheel_handler "MessagePage" wheel_almanac_web
   ui_scene.register_click_handler "MessagePage" click_almanac_web
+  ui_scene.register_pointer_handler "MessagePage" pointer_almanac_web
+  ui_scene.register_key_handler "MessagePage" key_almanac_web
+  ui_core.native_method "MessagePage" "triggerWebAction" web_trigger_action

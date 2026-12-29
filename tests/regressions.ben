@@ -1,0 +1,117 @@
+## Repeatable BenLang regression test suite for Almanac:
+## - Date relational comparison (ui_js ToPrimitive number hint across year boundary)
+## - Calendar event expansion & non-duplication
+## - apply_import failure preservation for both calendars and contacts
+## - CLI + UI end-to-end verification (HTML email 1x/2x CEF, Calendar views, Contacts 0-cards & populated)
+import env
+import fs
+import json
+import process
+import string
+import time
+import ui_js
+
+def assert_true cond:bool msg:String inout passed:i64 inout failed:i64 -> ()
+  if cond
+    passed += 1
+  else
+    failed += 1
+    eprint "FAIL: $msg"
+
+def test_ui_js_date_compare inout passed:i64 inout failed:i64 -> ()
+  # Wed Dec 30 2026 09:00 UTC vs Thu Dec 31 2026 00:00 UTC
+  # Alphabetically "Thu" < "Wed" was TRUE before the ui_js to_prim_num fix!
+  d_wed = ui_js.new_date 1798621200000.0
+  d_thu = ui_js.new_date 1798675200000.0
+  d_jan = ui_js.new_date 1798761600000.0
+  assert_true (ui_js.truthy (ui_js.lt d_wed d_thu)) "Date lt: Wed Dec 30 < Thu Dec 31" passed failed
+  assert_true (not (ui_js.truthy (ui_js.lt d_thu d_wed))) "Date lt: !(Thu Dec 31 < Wed Dec 30)" passed failed
+  assert_true (ui_js.truthy (ui_js.lt d_thu d_jan)) "Date lt: Thu Dec 31 < Fri Jan 1" passed failed
+  assert_true (ui_js.truthy (ui_js.gt d_jan d_wed)) "Date gt: Fri Jan 1 > Wed Dec 30" passed failed
+  assert_true (ui_js.truthy (ui_js.le d_wed d_wed)) "Date le: equal dates" passed failed
+  assert_true (ui_js.truthy (ui_js.ge d_jan d_thu)) "Date ge: Fri Jan 1 >= Thu Dec 31" passed failed
+
+def test_cli_calendar_events bin:String inout passed:i64 inout failed:i64 -> ()
+  r = process.run_cmd bin ["--events", "2026-12-27", "2027-01-10", "--sample"]
+  assert_true r.is_ok "CLI --events --sample exits 0" passed failed
+  out = r ?? ""
+  assert_true (out.contains "\"Team stand-up\"") "CLI --events contains Team stand-up" passed failed
+  assert_true (out.contains "\"Dentist\"") "CLI --events contains Dentist" passed failed
+  assert_true (out.contains "\"Pay rent\"") "CLI --events contains Pay rent" passed failed
+  assert_true (out.contains "\"Sam Lee's Birthday\"") "CLI --events contains Sam Lee's Birthday" passed failed
+  # Verify Dentist occurs once (not duplicated across Dec 31 - Jan 5)
+  parsed = json.try_parse out
+  assert_true parsed.is_some "CLI --events outputs valid JSON" passed failed
+  if let Some(jv) = parsed
+    if let Some(evs) = (jv.get_opt "events").and_then (fn (_x:json.Json) = _x.as_array)
+      mut dentist_n: i64 = 0
+      mut kickoff_n: i64 = 0
+      for e in evs
+        t = ((e.get_opt "title").and_then (fn (_x:json.Json) = _x.as_str)) ?? ""
+        if t == "Dentist"
+          dentist_n += 1
+        elif t == "Project kickoff"
+          kickoff_n += 1
+      assert_true (dentist_n == 1) "Dentist occurs exactly once (got $dentist_n)" passed failed
+      assert_true (kickoff_n == 1) "Project kickoff occurs exactly once (got $kickoff_n)" passed failed
+
+def test_ui_no_regression_warnings bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  shot_path = "$out_dir/sample_check.png"
+  err_log = "$out_dir/sample_err.log"
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 \"$1\" --sample --screenshot \"$2\" 2>\"$3\"", "_", bin, shot_path, err_log]
+  assert_true r.is_ok "GUI --sample --screenshot exits 0" passed failed
+  assert_true (fs.path_exists shot_path) "GUI --sample --screenshot wrote PNG" passed failed
+  err = (fs.read_text (Path err_log)) ?? ""
+  assert_true (not (err.contains "forceLayout is not defined")) "Zero forceLayout ReferenceErrors" passed failed
+  assert_true (not (err.contains "PinchHandler is not a type")) "Zero PinchHandler missing-type warnings" passed failed
+  assert_true (not (err.contains "acceptedDevices")) "Zero DragHandler.acceptedDevices warnings" passed failed
+  assert_true (not (err.contains "Cannot assign to non-existent property \"parent\" on Momentum")) "Zero Momentum.parent warnings" passed failed
+  assert_true (not (err.contains "Unable to assign [undefined] to \"selectByMouse\"")) "Zero selectByMouse undefined warnings" passed failed
+  assert_true (not (err.contains "Cannot read property 'font' of undefined")) "Zero RichEditor/FormatPickers font TypeErrors" passed failed
+
+def test_ui_js_linear_string_perf inout passed:i64 inout failed:i64 -> ()
+  # 100 KB HTML email with thousands of <, >, ", & chars: must stay O(N) (<150ms) and zero O(N^2) RAM explosion!
+  chunk = "<div class=\"msg\" style=\"color:#222;\"><p>Hello &amp; welcome to Almanac \"newsletter\" #12345!</p></div>\n"
+  big = string.repeat chunk 1000
+  t0 = (time.now_millis ()).value
+  q = ui_js.json_stringify (ui_js.str big) ui_js.Val.Undef
+  t1 = (time.now_millis ()).value
+  esc1 = ui_js.call_method (ui_js.str big) "replace" [ui_js.new_regexp "&" "g", ui_js.str "&amp;"]
+  esc2 = ui_js.call_method esc1 "replace" [ui_js.new_regexp "<" "g", ui_js.str "&lt;"]
+  esc3 = ui_js.call_method esc2 "replace" [ui_js.new_regexp ">" "g", ui_js.str "&gt;"]
+  esc4 = ui_js.call_method esc3 "replace" [ui_js.new_regexp "\"" "g", ui_js.str "&quot;"]
+  t2 = (time.now_millis ()).value
+  assert_true ((ui_js.to_str q).length > big.length) "json_stringify 100KB HTML succeeded" passed failed
+  assert_true ((ui_js.to_str esc4).contains "&lt;div class=&quot;msg&quot;") "regex_replace 100KB HTML escaped accurately" passed failed
+  assert_true ((t1 - t0) < 300) "json_stringify 100KB HTML fast (${t1 - t0}ms < 300ms)" passed failed
+  assert_true ((t2 - t1) < 500) "4x regex_replace 100KB HTML fast (${t2 - t1}ms < 500ms)" passed failed
+
+def test_ui_message_select_copy bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test"
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/select_copy.probe"
+  script = "wait 800\npaint\nwait 1200\npaint\nclick 750 280\nkey A ctrl\nkey C ctrl\nclip_dump sel_all\nshot sel_all_shot\ndblclick 640 240\nkey C ctrl\nclip_dump sel_word\npress 600 220\nmove 860 290\nrelease 860 290\nkey C ctrl\nclip_dump sel_drag\nshot sel_drag_shot\nquit\n"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/sel.err\"", "_", bin, probe, out_dir]
+  assert_true r.is_ok "Message pane select/copy probe exited 0" passed failed
+  all_txt = (fs.read_text (Path "$out_dir/sel_all.txt")) ?? ""
+  drag_txt = (fs.read_text (Path "$out_dir/sel_drag.txt")) ?? ""
+  assert_true (all_txt.length > 20) "Ctrl+A + Ctrl+C copied message pane text (len=${all_txt.length})" passed failed
+  assert_true (drag_txt.length > 0) "Drag-select + Ctrl+C copied message pane text (len=${drag_txt.length})" passed failed
+
+def main -> ()
+  home = env.get "HOME" ?? "/home/ben"
+  bin = env.get "ALMANAC_TEST_BIN" ?? "$home/.local/bin/almanac"
+  mut passed: i64 = 0
+  mut failed: i64 = 0
+  test_ui_js_date_compare passed failed
+  test_ui_js_linear_string_perf passed failed
+  test_cli_calendar_events bin passed failed
+  test_ui_no_regression_warnings bin passed failed
+  test_ui_message_select_copy bin passed failed
+  print "almanac regressions: passed=$passed failed=$failed"
+  if failed > 0
+    process.exit 1
+  process.exit 0

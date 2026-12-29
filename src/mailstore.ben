@@ -3,6 +3,7 @@ import string
 import json
 import fs
 import env
+import ffi
 import path
 import sync
 import sqlite
@@ -127,26 +128,82 @@ pub static mut SAVES: sync.AtomicUsize = sync.AtomicUsize.new 0
 ## Raised when the search index must be built again from the stored mail.
 const SEARCH_VERSION: String = "2"
 static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
-static mut CONN_PATH: String = ""
-static mut CONN_HANDLE: i64 = 0
+static mut MAIN_TID: i64 = 0
+static mut MAIN_CONN_PATH: String = ""
+static mut MAIN_CONN_HANDLE: i64 = 0
+static mut BG_CONN_PATH: String = ""
+static mut BG_CONN_HANDLE: i64 = 0
+static mut SCHEMA_READY_PATH: String = ""
 static mut READY_CONV_CACHE: sync.AtomicBool = sync.AtomicBool.new false
+
+extern "C"
+  def pthread_self -> i64
+
+def _cur_tid -> i64
+  mut t: i64 = 0
+  unsafe
+    t = pthread_self ()
+  t
+
+pub def mark_main_thread -> ()
+  _ = CONN_LOCK.raw_lock
+  MAIN_TID = _cur_tid ()
+  CONN_LOCK.unlock
+
+def _open_fast_at path:Path -> Result[Connection, String]
+  d = path.parent
+  _ = fs.mkdir_p d
+  mut c = (Connection.open path.display)?
+  _ = c.busy_timeout (15 * 1000)
+  _ = c.execute_batch "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA recursive_triggers=ON;"
+  Ok c
 
 def _conn_for path:Path -> Result[Connection, String]
   pstr = "${path.display}"
+  tid = _cur_tid ()
   _ = CONN_LOCK.raw_lock
-  if CONN_PATH == pstr and CONN_HANDLE != 0
-    h = CONN_HANDLE
+  if MAIN_TID == 0
+    MAIN_TID = tid
+  is_main = tid == MAIN_TID
+  if is_main
+    if MAIN_CONN_PATH == pstr and MAIN_CONN_HANDLE != 0
+      h = MAIN_CONN_HANDLE
+      CONN_LOCK.unlock
+      return Ok (Connection { handle: h })
+    if MAIN_CONN_HANDLE != 0
+      mut old_c = Connection { handle: MAIN_CONN_HANDLE }
+      old_c.close
+      MAIN_CONN_HANDLE = 0
+      MAIN_CONN_PATH = ""
+    need_schema = SCHEMA_READY_PATH != pstr
+    CONN_LOCK.unlock
+    res = if need_schema then open_at path else _open_fast_at path
+    _ = CONN_LOCK.raw_lock
+    if let Ok(c) = res
+      MAIN_CONN_PATH = pstr
+      MAIN_CONN_HANDLE = c.handle
+      if need_schema
+        SCHEMA_READY_PATH = pstr
+    CONN_LOCK.unlock
+    return res
+  if BG_CONN_PATH == pstr and BG_CONN_HANDLE != 0
+    h = BG_CONN_HANDLE
     CONN_LOCK.unlock
     return Ok (Connection { handle: h })
-  if CONN_HANDLE != 0
-    mut old_c = Connection { handle: CONN_HANDLE }
+  if BG_CONN_HANDLE != 0
+    mut old_c = Connection { handle: BG_CONN_HANDLE }
     old_c.close
-    CONN_HANDLE = 0
-    CONN_PATH = ""
-  res = open_at path
+    BG_CONN_HANDLE = 0
+    BG_CONN_PATH = ""
+  need_schema = SCHEMA_READY_PATH != pstr
+  CONN_LOCK.unlock
+  res = if need_schema then open_at path else _open_fast_at path
+  _ = CONN_LOCK.raw_lock
   if let Ok(c) = res
-    CONN_PATH = pstr
-    CONN_HANDLE = c.handle
+    BG_CONN_PATH = pstr
+    BG_CONN_HANDLE = c.handle
+    if need_schema
+      SCHEMA_READY_PATH = pstr
   CONN_LOCK.unlock
   res
 

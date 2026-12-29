@@ -82,6 +82,30 @@ pub def gist body:String html:String -> String
 
 ## HTML without what it quotes: blockquotes (all of each, however nested) and
 ## Gmail's / Outlook's quoted part (from where it starts to the end).
+def _find_str_from s:String pat:String start:i64 -> Option[i64]
+  plen = pat.length
+  slen = s.length
+  if plen == 0
+    return Some start
+  if start < 0 or start + plen > slen
+    return None
+  b0 = str_byte_at pat 0
+  mut i = start
+  limit = slen - plen
+  while i <= limit
+    if (str_byte_at s i) == b0
+      mut ok = true
+      mut j: i64 = 1
+      while j < plen
+        if (str_byte_at s (i + j)) != (str_byte_at pat j)
+          ok = false
+          break
+        j += 1
+      if ok
+        return Some i
+    i += 1
+  None
+
 def without_html_quotes html:String -> String
   mut lower = html.to_lower
   mut r_end = html.length
@@ -93,16 +117,16 @@ def without_html_quotes html:String -> String
       r_end = if (r_end < start) == true then r_end else start
   mut html = html[:r_end]
   mut lower = lower[:r_end]
-  mut out = ""
-  mut i = 0
-  while let Some(rel) = lower[i:].find "<blockquote"
-    mut start = i + rel
-    out += html[i:start]
+  mut parts: Array[String] = []
+  mut i: i64 = 0
+  while let Some(start) = _find_str_from lower "<blockquote" i
+    if start > i
+      parts.push html[i:start]
     mut depth = 0
     mut j = start
     while true
-      mut open = (lower[j:].find "<blockquote").map (fn (x) = j + x)
-      mut close = (lower[j:].find "</blockquote").map (fn (x) = j + x)
+      mut open = _find_str_from lower "<blockquote" j
+      mut close = _find_str_from lower "</blockquote" j
       _m3 = (open, close)
       mut _mf4 = false
       if not _mf4
@@ -119,7 +143,7 @@ def without_html_quotes html:String -> String
           _mf4 = true
           _ss5 = 1
           depth = if (depth > _ss5) == true then (depth - _ss5) else 0
-          j = ((lower[c:].find ">").map (fn (x) = (c + x) + 1)) ?? lower.length
+          j = ((_find_str_from lower ">" c).map (fn (x) = x + 1)) ?? lower.length
           if depth == 0
             break
       if not _mf4
@@ -127,8 +151,9 @@ def without_html_quotes html:String -> String
         j = lower.length
         break
     i = j
-  out += html[i:]
-  out
+  if i < html.length
+    parts.push html[i:]
+  parts.join ""
 
 ## Where what follows is no longer the person's own words.
 def ends_here line:String next:String -> bool
@@ -196,7 +221,7 @@ def heart_lines text:String -> Array[String]
 
 ## Markdown links to their words, markup marks dropped, spaces collapsed.
 def tidy s:String -> String
-  mut out = ""
+  mut parts: Array[String] = []
   mut chars: Array[String] = _ben_utf8_chars s
   mut i = 0
   while i < chars.length
@@ -217,12 +242,13 @@ def tidy s:String -> String
             break
           k += 1
         if r_end >= 0
-          out += chars[(i + 1):close].join ""
+          parts.push (chars[(i + 1):close].join "")
           i = r_end + 1
           continue
     if (chars[i] != "*") and (chars[i] != "`")
-      out += chars[i]
+      parts.push chars[i]
     i += 1
+  out = parts.join ""
   ((out.split " ").filter (fn (w:String) = not w.trim.is_empty)).join " "
 
 ## The first few sentences, cut at a word if they run long.

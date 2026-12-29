@@ -1074,17 +1074,21 @@ impl Store
       return ()
     if not self.db.backed
       return ()
-    m = match (mailstore.by_id id).filter (fn (x) = x.read != read)
-      Some(x) -> x
-      None -> return ()
-    if m.uid > (trunc_u32 0)
-      mailstore.update_flags m.source [(m.folder, m.uid, read, m.flagged, data_types.NO_COLOR)]
-    else
-      mailstore.set_read_by_id id read
-    if let Some(target) = self.db.live_target m
-      if let Some(gen_n) = STORE_SLOTS[self.idx].inner.db.guard_message m
-        self.send_flags gen_n target (MailOp.Seen read)
-    self.changed
+    t = self.qt_thread
+    spawn fn ()
+      m = match (mailstore.by_id id).filter (fn (x) = x.read != read)
+        Some(x) -> x
+        None -> return ()
+      if m.uid > (trunc_u32 0)
+        mailstore.update_flags m.source [(m.folder, m.uid, read, m.flagged, data_types.NO_COLOR)]
+      else
+        mailstore.set_read_by_id id read
+      t.queue fn (st)
+        mut store = st
+        if let Some(target) = store.db.live_target m
+          if let Some(gen_n) = STORE_SLOTS[store.idx].inner.db.guard_message m
+            store.send_flags gen_n target (MailOp.Seen read)
+        store.changed
 
   pub def toggle_flag inout self id:i64 -> ()
     mut _timed = Timed.new "toggle_flag"
@@ -1639,9 +1643,9 @@ impl Store
   pub def build_conversations self -> ()
     if not self.db.backed
       return ()
-    was_ready = mailstore.conversations_ready
     t = self.qt_thread
     spawn fn ()
+      was_ready = mailstore.conversations_ready
       mailstore.build_conversations
       mailstore.index_thread_keys
       mailstore.drop_hidden_text
@@ -2805,12 +2809,17 @@ impl Store
     m = match self.db.get id
       Some(x) -> x
       None -> return ()
-    (body, html, _) = self.db.text_of id
-    if (not (pgp.looks_signed m.attachments body html)) and (not (smime.looks_signed m.attachments))
-      return ()
+    mem_text = if mailstore.has_text m then Some (m.body, m.html) else None
     lv = self.db.live_message id
     t = self.qt_thread
     spawn fn ()
+      (body, html) = match mem_text
+        Some(p) -> p
+        None ->
+          tx = (mailstore.text id) ?? ("", "", "")
+          (tx.0, tx.1)
+      if (not (pgp.looks_signed m.attachments body html)) and (not (smime.looks_signed m.attachments))
+        return ()
       kept = (mailstore.attachment_dir id).join "original.eml"
       raw_res = match fs.read_bytes kept
         Ok(r) -> Ok r
@@ -2836,12 +2845,17 @@ impl Store
     m = match self.db.get id
       Some(x) -> x
       None -> return ()
-    (body, html, _) = self.db.text_of id
-    if (not (pgp.looks_encrypted m.attachments body html)) and (not (smime.looks_encrypted m.attachments))
-      return ()
+    mem_text = if mailstore.has_text m then Some (m.body, m.html) else None
     lv = self.db.live_message id
     t = self.qt_thread
     spawn fn ()
+      (body, html) = match mem_text
+        Some(p) -> p
+        None ->
+          tx = (mailstore.text id) ?? ("", "", "")
+          (tx.0, tx.1)
+      if (not (pgp.looks_encrypted m.attachments body html)) and (not (smime.looks_encrypted m.attachments))
+        return ()
       kept = (mailstore.attachment_dir id).join "original.eml"
       raw_res = match fs.read_bytes kept
         Ok(r) -> Ok r
@@ -2992,10 +3006,15 @@ impl Store
       Some(x) -> x
       None -> return ()
     lv = self.db.live_message id
-    (body, html, _) = self.db.text_of id
+    mem_text = if mailstore.has_text m then Some (m.body, m.html) else None
     unsub = self.db.settings.unsubscribed
     t = self.qt_thread
     spawn fn ()
+      (body, html) = match mem_text
+        Some(p) -> p
+        None ->
+          tx = (mailstore.text id) ?? ("", "", "")
+          (tx.0, tx.1)
       pending = body.is_empty and html.is_empty
       v = match store_more.list_of m lv body html
         Some(i) -> Dict { "id": id, "list": i.list, "key": i.key, "oneClick": i.one_click.is_some, "mailto": i.mailto.is_some, "https": i.https.is_some, "unsubscribed": unsub.contains i.key }

@@ -2552,12 +2552,18 @@ pub def sync a:LiveAccount known:Dict[String, Array[u32]] marks:Dict[String, Fol
   mail_ms = (os_monotonic_ms ()) - started
   if (a.provider == oauth.GOOGLE) or (a.provider == oauth.MICROSOFT)
     match token a Resource.Data
-      Err(e) -> errors.push "Calendars: $e"
+      Err(e) ->
+        errors.push "Calendars: $e"
+        errors.push "Contacts: $e"
       Ok(tok) ->
-        (cal, cards) = if a.provider == oauth.GOOGLE
-          (cloud.google_sync_calendars a tok imp progress, cloud.google_sync_contacts a tok imp progress)
+        mut cal: Result[(), String] = Ok ()
+        mut cards: Result[(), String] = Ok ()
+        if a.provider == oauth.GOOGLE
+          cal = cloud.google_sync_calendars a tok imp progress
+          cards = cloud.google_sync_contacts a tok imp progress
         else
-          (cloud.graph_sync_calendars a tok imp progress, cloud.graph_sync_contacts a tok imp progress)
+          cal = cloud.graph_sync_calendars a tok imp progress
+          cards = cloud.graph_sync_contacts a tok imp progress
         if let Err(e) = cal
           errors.push "Calendars: $e"
         if let Err(e) = cards
