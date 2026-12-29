@@ -457,6 +457,14 @@ impl Store
   pub def open_url self -> String = STORE_SLOTS[self.idx].inner.open_url
   pub def openUrl self -> String = STORE_SLOTS[self.idx].inner.open_url
   pub def set_open_url inout self val:String -> ()
+    if not val.is_empty
+      if let Some(log_path) = env.get "ALMANAC_TEST_OPEN_URL_LOG"
+        if not log_path.is_empty
+          mut prev = (fs.read_text log_path) ?? ""
+          _ = fs.write_text log_path "$prev$val\n"
+          return ()
+      if (env.get "ALMANAC_NO_BROWSER" ?? "") == "1"
+        return ()
     STORE_SLOTS[self.idx].inner.open_url = val
     STORE_SLOTS[self.idx].dirty = true
     STORE_DIRTY_FLAG.store true 0

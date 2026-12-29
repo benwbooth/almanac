@@ -548,10 +548,25 @@ pub struct SignIn
   ## The permissions granted (Google lets each be unticked on its page).
   scope: String
 
+## Checks that a client ID is non-empty and well-formed before
+## opening a provider's live OAuth page (prevents Google `Error 401: invalid_client`).
+pub def is_valid_client_id provider:String client_id:String -> bool
+  cid = client_id.trim
+  if cid.is_empty
+    return false
+  if (not (test_base ()).is_empty) or (provider == TEST)
+    return true
+  if provider == GOOGLE
+    return (cid.ends_with ".apps.googleusercontent.com") and (cid.length > 30)
+  cid.length >= 8
+
 ## Runs the browser sign-in. `open_url` is called with the page to show.
 pub def sign_in provider:String client_id:String client_secret:String tenant:String open_url:fn (String) -> () -> Result[SignIn, String]
-  if client_id.trim.is_empty
+  cid = client_id.trim
+  if cid.is_empty
     return Err "Enter the app (client) ID first."
+  if not (is_valid_client_id provider cid)
+    return Err "Invalid $provider OAuth client ID — open Settings › Accounts (or Sign-in Setup) to configure a valid app registration."
   mut storage = (provider == DROPBOX) or (provider == BOX)
   mut listener = if storage then (((TcpListener.bind "127.0.0.1:${STORAGE_PORT}").map_err (fn (e:String) = "Port $STORAGE_PORT is busy ($e): close what's using it and try again."))?) else ((TcpListener.bind "127.0.0.1:0")?)
   mut port = (listener.local_addr?).port

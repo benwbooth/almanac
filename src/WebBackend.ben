@@ -176,7 +176,9 @@ const E_FLAGS: i64 = 29
 const E_STARTED_MS: i64 = 30
 const E_IMAGE_SLOT: i64 = 31
 const E_CLIENT: i64 = 32
-const ENTRY_BYTES: i64 = 264
+const E_PAINT_COMMITTED: i64 = 33
+const E_RESIZE_MS: i64 = 34
+const ENTRY_BYTES: i64 = 280
 
 ## ── Low-level State Table & Synchronization Helpers ──────────────────────────
 
@@ -1376,8 +1378,9 @@ def _measure_script -> String
   s += "for(var fi=0;fi<ifs.length;fi++){try{"
   s += "var f=ifs[fi],d=f.contentDocument;"
   s += "if(d&&d.documentElement)d.documentElement.style.overflow='hidden';"
-  s += "if(d&&d.body){f.style.height='1px';var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
-  s += "if(fh>1)f.style.height=fh+'px';}"
+  s += "if(d&&d.body){var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
+  s += "if(fh<240){f.style.height='1px';fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);}"
+  s += "if(fh>1){f.style.height=fh+'px';f.__h=fh;}}"
   s += "}catch(e){}}"
   s += "var b=document.body;var h=0;"
   s += "if(b){var r=b.getBoundingClientRect();h=Math.ceil(r.height);if(b.scrollHeight>h)h=b.scrollHeight;}"
@@ -1422,10 +1425,53 @@ def _measure_script -> String
   s += "function watchImgs(doc){if(!doc)return;var ims=doc.querySelectorAll('img');for(var ii=0;ii<ims.length;ii++){var im=ims[ii];try{if(im.loading==='lazy')im.loading='eager';}catch(e){}if(im.getAttribute('src')&&!im.complete){pending++;var dec=function(){if(--pending<=0)runMeasure();};im.addEventListener('load',dec,{once:true});im.addEventListener('error',dec,{once:true});}}}"
   s += "watchImgs(document);"
   s += "var ifs0=document.querySelectorAll('iframe');"
-  s += "for(var f0=0;f0<ifs0.length;f0++){try{watchImgs(ifs0[f0].contentDocument);}catch(e){}}"
-  s += "if(pending<=0){runMeasure();}else{setTimeout(runMeasure,1500);}"
+  s += "for(var f0=0;f0<ifs0.length;f0++){(function(fr){try{"
+  s += "var fd=fr.contentDocument;"
+  s += "if(fd&&fd.readyState==='complete'&&fd.body){watchImgs(fd);}"
+  s += "else{pending++;var df=false;var onf=function(){if(df)return;df=true;try{watchImgs(fr.contentDocument);}catch(e){}if(--pending<=0)runMeasure();};"
+  s += "fr.addEventListener('load',onf,{once:true});setTimeout(onf,1500);}"
+  s += "}catch(e){}})(ifs0[f0]);}"
+  s += "if(pending<=0){runMeasure();}else{setTimeout(runMeasure,3500);}"
   s += "}catch(e){document.title='ALMERR|'+e;}})();"
   s
+
+def _post_resize_commit_script mid:i64 -> String
+  mut s = "(function(){try{"
+  s += "var ifs=document.querySelectorAll('iframe');"
+  s += "for(var fi=0;fi<ifs.length;fi++){try{"
+  s += "var f=ifs[fi],d=f.contentDocument;"
+  s += "if(d&&d.documentElement)d.documentElement.style.overflow='hidden';"
+  s += "if(d&&d.body){var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
+  s += "if(fh>1){f.style.height=fh+'px';f.__h=fh;}}"
+  s += "}catch(e){}}"
+  s += "requestAnimationFrame(function(){requestAnimationFrame(function(){requestAnimationFrame(function(){"
+  s += "document.title='ALMPAINT|$mid';"
+  s += "});});});"
+  s += "}catch(e){document.title='ALMPAINT|$mid';}})();"
+  s
+
+def _exec_main_frame_js browser:i64 code:String -> ()
+  if browser == 0 or code.is_empty
+    return ()
+  mut frame: i64 = 0
+  unsafe
+    fn_mf = ffi.read_i64 browser 152
+    if fn_mf != 0
+      frame = ffi.call1 fn_mf browser
+  if frame != 0
+    cs_code = _cef_str_new code
+    cs_url = _cef_str_new ""
+    if cs_code != 0 and cs_url != 0
+      unsafe
+        fn_js = ffi.read_i64 frame 152
+        if fn_js != 0
+          _ = ffi.call4 fn_js frame cs_code cs_url 0
+    unsafe
+      if cs_code != 0
+        ffi.free cs_code
+      if cs_url != 0
+        ffi.free cs_url
+    _cef_base_release frame
 
 def _parse_words_msg st:i64 e:i64 msg:String -> ()
   if not (msg.starts_with "ALMTXT|")
@@ -1493,7 +1539,9 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
   mut h = _parse_i64_prefix t[(p_id + 1):p]
   sc_raw = _eget e E_SCALE
   sc = if sc_raw > 0 then sc_raw else 1
-  max_h = 6000 / sc
+  mut max_h = 8000 / sc
+  if max_h > 6000
+    max_h = 6000
   if h < 1
     h = 1
   if h > max_h
@@ -1725,35 +1773,38 @@ def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i6
   _eset e E_PAINT_H h
   _eset e E_ACTUAL_SCALE (if (match_hi or match_hi_approx) then sc else 1)
   if th > 0 and (match_hi or match_1x or match_hi_approx) and (_eget e E_HAS_METRICS) != 0 and (_eget e E_RESIZE_SENT) != 0
-    tp = _eget e E_TARGET_PAINTS
-    if tp == 0
-      _eset e E_FIRST_PAINT_MS (_now_ms st)
-    ntp = tp + 1
-    _eset e E_TARGET_PAINTS ntp
-    ## Without premature invalidate on resize, the first paint matching target_h IS the renderer's committed frame;
-    ## finalize on 2nd paint immediately, or after 35ms in _pump_impl.
-    if ntp >= 2 or th <= 240
-      _finalize_entry_locked st e
-      if (_sget st S_WARM_EID) == eid
-        _sset st S_WARM_EID 0
-        ## Immediately pipeline next queued render on the warm browser (0ms gap)
-        while (_sget st S_QUEUE_LEN) > 0
-          qid = _queue_pop_locked st
-          qe = _find_entry_locked st qid
-          if qe == 0 or (_eget qe E_STATE) != ST_QUEUED
-            continue
-          _eset qe E_STATE ST_LOADING
-          _eflag_set qe FL_STARTED true
-          _eset qe E_STARTED_MS (_now_ms st)
-          _sset st S_WARM_EID qid
-          wcl = _sget st S_WARM_CLIENT
-          if wcl != 0
-            unsafe
-              ffi.write_i64 wcl (SZ_CLIENT + 16) qid
-          next_id = qid
-          qsc = _eget qe E_SCALE
-          next_sc = if qsc > 1 then qsc else 1
-          break
+    rm = _eget e E_RESIZE_MS
+    committed = (_eget e E_PAINT_COMMITTED) != 0 or (rm > 0 and ((_now_ms st) - rm) >= 900)
+    if committed
+      tp = _eget e E_TARGET_PAINTS
+      if tp == 0
+        _eset e E_FIRST_PAINT_MS (_now_ms st)
+      ntp = tp + 1
+      _eset e E_TARGET_PAINTS ntp
+      ## Post-commit paint matching target_h IS the renderer's full-height rasterized frame
+      ## (including nested srcdoc iframes); finalize on 2nd paint immediately or after 35ms in _pump_impl.
+      if ntp >= 2 or th <= 240
+        _finalize_entry_locked st e
+        if (_sget st S_WARM_EID) == eid
+          _sset st S_WARM_EID 0
+          ## Immediately pipeline next queued render on the warm browser (0ms gap)
+          while (_sget st S_QUEUE_LEN) > 0
+            qid = _queue_pop_locked st
+            qe = _find_entry_locked st qid
+            if qe == 0 or (_eget qe E_STATE) != ST_QUEUED
+              continue
+            _eset qe E_STATE ST_LOADING
+            _eflag_set qe FL_STARTED true
+            _eset qe E_STARTED_MS (_now_ms st)
+            _sset st S_WARM_EID qid
+            wcl = _sget st S_WARM_CLIENT
+            if wcl != 0
+              unsafe
+                ffi.write_i64 wcl (SZ_CLIENT + 16) qid
+            next_id = qid
+            qsc = _eget qe E_SCALE
+            next_sc = if qsc > 1 then qsc else 1
+            break
   _unlock_mu st
   if next_id != 0 and browser != 0
     _load_entry_in_browser st browser next_id next_sc
@@ -1763,11 +1814,28 @@ def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
   t = _cef_str_to_u8 title
+  if t.starts_with "ALMPAINT|"
+    pmid = _parse_i64_prefix t[9:]
+    eid = _sub_entry_id self_p SZ_DISPLAY_H
+    mut do_inv = false
+    _lock_mu st
+    e = _find_entry_locked st eid
+    if e != 0 and (_eget e E_STATE) == ST_LOADING and (_eget e E_ID) == pmid and (_eget e E_RESIZE_SENT) != 0
+      _eset e E_PAINT_COMMITTED 1
+      _eset e E_TARGET_PAINTS 0
+      do_inv = true
+      if _trace_on st
+        eprint "CEF_TRACE paint_commit id=$eid target_h=${_eget e E_TARGET_H}"
+    _unlock_mu st
+    if do_inv and browser != 0
+      _resize_browser browser true
+    return ()
   if not (t.starts_with "ALM|") and not (t.starts_with "ALMERR|")
     return ()
   eid = _sub_entry_id self_p SZ_DISPLAY_H
   mut do_resize = false
   mut need_inv = false
+  mut do_commit_js = false
   _lock_mu st
   e = _find_entry_locked st eid
   if e != 0 and (_eget e E_STATE) == ST_LOADING
@@ -1775,11 +1843,20 @@ def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
     th = _eget e E_TARGET_H
     if (_eget e E_STATE) == ST_LOADING and (_eget e E_HAS_METRICS) != 0 and th > 0 and (_eget e E_RESIZE_SENT) == 0
       _eset e E_RESIZE_SENT 1
+      _eset e E_RESIZE_MS (_now_ms st)
+      _eset e E_TARGET_PAINTS 0
       do_resize = true
-      need_inv = (th == 240)
+      if th <= 240
+        _eset e E_PAINT_COMMITTED 1
+        need_inv = (th == 240)
+      else
+        _eset e E_PAINT_COMMITTED 0
+        do_commit_js = true
   _unlock_mu st
   if do_resize and browser != 0
     _resize_browser browser need_inv
+    if do_commit_js
+      _exec_main_frame_js browser (_post_resize_commit_script eid)
 
 def _disp_on_console self_p:i64 _b:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -> i32
   st = _state ()
@@ -2390,6 +2467,8 @@ def _pump_impl st:i64 -> ()
           stop_bid = wbid
       elif wbid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_RESIZE_SENT) == 0
         _eset e E_RESIZE_SENT 1
+        _eset e E_RESIZE_MS now
+        _eset e E_PAINT_COMMITTED 1
         resize_bid = wbid
       if (_sget st S_WARM_EID) == cur_eid and wbid != 0 and (_eget e E_HAS_METRICS) != 0 and (_eget e E_TARGET_H) > 0 and (_eget e E_TARGET_PAINTS) >= 1
         tp = _eget e E_TARGET_PAINTS

@@ -354,19 +354,57 @@ def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bo
     dbus.msg_unref m
   (None, rw_ok != 0)
 
+def _dbus_is_connected conn:i64 -> bool
+  if conn == 0
+    return false
+  h = _dbus_lib ()
+  if h == 0
+    return false
+  mut ok = false
+  unsafe
+    fn_conn = ffi.dlsym h "dbus_connection_get_is_connected"
+    if fn_conn != 0
+      ok = (libc.c_i32 (ffi.call1 fn_conn conn)) != 0
+  ok
+
 static mut SESS_LOCK: Mutex[i64] = Mutex.new 0
+static mut SESS_CALL_LOCK: Mutex[i64] = Mutex.new 0
 static mut SESS_CONN: i64 = 0
+
+def _session_conn_get -> i64
+  _ = SESS_LOCK.raw_lock
+  mut c = SESS_CONN
+  if c != 0 and (not (_dbus_is_connected c))
+    _dbus_close_private c
+    SESS_CONN = 0
+    c = 0
+  if c == 0
+    c = _dbus_private_session ()
+    SESS_CONN = c
+  SESS_LOCK.unlock
+  c
+
+def _session_call dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
+  _ = SESS_CALL_LOCK.raw_lock
+  c = _session_conn_get ()
+  if c == 0
+    SESS_CALL_LOCK.unlock
+    return Err "No session bus"
+  res = _call_on c dest path iface member str_args timeout_ms
+  if res.is_err and (not (_dbus_is_connected c))
+    _ = SESS_LOCK.raw_lock
+    if SESS_CONN == c
+      _dbus_close_private c
+      SESS_CONN = 0
+    SESS_LOCK.unlock
+  SESS_CALL_LOCK.unlock
+  res
 
 impl Client
   ## On the session bus (dedicated private connection for accounts RPC, never
   ## sharing libdbus's process-wide shared bus I/O path with signal/server loops).
   pub def session -> Result[Client, Error]
-    _ = SESS_LOCK.raw_lock
-    mut c = SESS_CONN
-    if c == 0
-      c = _dbus_private_session ()
-      SESS_CONN = c
-    SESS_LOCK.unlock
+    c = _session_conn_get ()
     if c == 0
       return Err (Error.Failed "No session bus")
     Ok (Client { raw_conn: c, address: "" })
@@ -378,26 +416,31 @@ impl Client
       Ok(c) -> Ok (Client { raw_conn: c, address: address })
       Err(e) -> Err (Error.Failed "No bus at $address: $e")
 
+  def _rpc self dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
+    if self.address.is_empty
+      return _session_call dest path iface member str_args timeout_ms
+    _call_on self.raw_conn dest path iface member str_args timeout_ms
+
   ## Whether the service is running or can be started.
   pub def available self -> bool
-    if let Ok(has) = _call_on self.raw_conn "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" [BUS_NAME] 1500
+    if let Ok(has) = self._rpc "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "NameHasOwner" [BUS_NAME] 1500
       if not has.is_empty and (has[0] == "true" or has[0] == "1")
         return true
     mut empty: Array[String] = []
-    if let Ok(names) = _call_on self.raw_conn "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "ListActivatableNames" empty 1500
+    if let Ok(names) = self._rpc "org.freedesktop.DBus" "/org/freedesktop/DBus" "org.freedesktop.DBus" "ListActivatableNames" empty 1500
       for n in names
         if n == BUS_NAME
           return true
     false
 
   def call_s self method:String args:Array[String] -> Result[String, Error]
-    res = _call_on self.raw_conn BUS_NAME PATH IFACE method args (120 * 1000)
+    res = self._rpc BUS_NAME PATH IFACE method args (120 * 1000)
     match res
       Ok(vals) -> Ok (if vals.is_empty then "" else vals[0])
       Err(e) -> Err (map_err e)
 
   def call_unit self method:String args:Array[String] -> Result[(), Error]
-    res = _call_on self.raw_conn BUS_NAME PATH IFACE method args (120 * 1000)
+    res = self._rpc BUS_NAME PATH IFACE method args (120 * 1000)
     match res
       Ok(_) -> Ok ()
       Err(e) -> Err (map_err e)
@@ -447,28 +490,54 @@ impl Client
   ## Nextcloud: `id` is its server). Waits for it to finish: {ok, id, email} or {ok: false, error}.
   pub def sign_in self provider:String id:String -> Result[json.Json, Error]
     rule = "type='signal',interface='$IFACE',member='SignInDone',path='$PATH'"
-    sconn = _dbus_private_session ()
+    rule_open = "type='signal',interface='$IFACE',member='SignInOpened',path='$PATH'"
+    sconn = if self.address.is_empty then _dbus_private_session () else 0
     if sconn != 0
       _ = _dbus_add_match_on sconn rule
-    mut session_res = self.call_s "SignIn" [provider, id]
+      _ = _dbus_add_match_on sconn rule_open
+    ## Use a dedicated private connection for the SignIn RPC on the session bus so
+    ## clicking "Sign In Again" never blocks behind concurrent AccessToken calls on SESS_CONN.
+    mut session_res: Result[String, Error] = Err (Error.Failed "No session bus")
+    if self.address.is_empty
+      rconn = _dbus_private_session ()
+      if rconn != 0
+        raw_res = _call_on rconn BUS_NAME PATH IFACE "SignIn" [provider, id] (30 * 1000)
+        _dbus_close_private rconn
+        session_res = match raw_res
+          Ok(vals) -> Ok (if vals.is_empty then "" else vals[0])
+          Err(e) -> Err (map_err e)
+      else
+        session_res = self.call_s "SignIn" [provider, id]
+    else
+      session_res = self.call_s "SignIn" [provider, id]
     if let Err(e) = session_res
+      eprint "accounts: SignIn($provider) RPC failed: ${e.text}"
       if sconn != 0
         _dbus_remove_match_on sconn rule
+        _dbus_remove_match_on sconn rule_open
         _dbus_close_private sconn
       return Err e
     mut session = session_res.unwrap
+    eprint "accounts: SignIn($provider) started (session=$session)"
     deadline = (os_monotonic_ms ()) + ((11 * 60) * 1000)
     mut out: Option[json.Json] = None
     while sconn != 0 and (os_monotonic_ms ()) < deadline
       polled = _dbus_poll_signal_on sconn 500
       if let Some(sig) = polled.0
-        if sig.member == "SignInDone" and sig.path == PATH and sig.args.length >= 2 and sig.args[0] == session
+        if sig.member == "SignInOpened" and sig.path == PATH and sig.args.length >= 2 and sig.args[0] == session
+          u_raw = sig.args[1]
+          mut u_base = u_raw
+          if let Some(qpos) = u_raw.find "?"
+            u_base = u_raw[:qpos]
+          eprint "accounts: SignInOpened(session=$session, url=$u_base)"
+        elif sig.member == "SignInDone" and sig.path == PATH and sig.args.length >= 2 and sig.args[0] == session
           out = Some ((json.try_parse sig.args[1]) ?? json.null_val)
           break
       if not polled.1
         break
     if sconn != 0
       _dbus_remove_match_on sconn rule
+      _dbus_remove_match_on sconn rule_open
       _dbus_close_private sconn
     if let Some(v) = out
       return Ok v
@@ -518,6 +587,8 @@ pub def init_locks -> ()
   _ = STATE_NUM.load 0
   _ = SESS_LOCK.raw_lock
   SESS_LOCK.unlock
+  _ = SESS_CALL_LOCK.raw_lock
+  SESS_CALL_LOCK.unlock
   _ = TOKENS_LOCK.raw_lock
   TOKENS_LOCK.unlock
 

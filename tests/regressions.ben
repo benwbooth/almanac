@@ -446,7 +446,7 @@ def test_ui_calendar_signed_out_banner bin:String inout passed:i64 inout failed:
   _ = fs.remove_file (Path "$out_dir/dump.json")
   script = "wait 1200\ndump\nshot reg_cal_signed_out\nquit\n"
   _ = fs.write_text (Path probe) script
-  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" --open calendar >\"\$3/cal_signout.out\" 2>\"\$3/cal_signout.err\"", "_", bin, probe, out_dir, data_dir]
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" --open calendar >\"\$3/cal_signout.out\" 2>\"\$3/cal_signout.err\"", "_", bin, probe, out_dir, data_dir]
   _ = process.run_cmd "rm" ["-rf", data_dir]
   assert_true r.is_ok "Calendar signed-out banner probe exited 0" passed failed
   dump_txt = (fs.read_text (Path "$out_dir/dump.json")) ?? ""
@@ -507,7 +507,7 @@ def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout fail
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/pane_drag.probe"
   mut sc = "wait 2200\npaint\nwait 400\npaint\nshot p00_init\ndump p00\n"
-  ## With clean default WindowState (960px wide): sidebarPane=220 (grip @ 216..225), listPane=340 (grip @ 556..565).
+  ## With clean default WindowState (960px wide): sidebarPane=220 (grip @ 214..227), listPane=340 (grip @ 554..567).
   sc += "press 560 400\n"
   mut step: i64 = 1
   while step <= 10
@@ -515,8 +515,16 @@ def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout fail
     sname = if step < 10 then "p0$step" else "p$step"
     sc += "move $mx 400\nwait 25\npaint\nshot $sname\ndump $sname\n"
     step += 1
+  ## Drag back left (growing messagePane), then release FAR away over messagePane (x=820)
+  sc += "move 520 400\nwait 25\npaint\ndump p11_left\n"
   sc += "move 644 400\nwait 25\npaint\nshot p11_back\ndump p11\n"
-  sc += "release 644 400\nwait 450\npaint\nshot p12_settled\ndump p12\n"
+  sc += "release 820 400\nwait 100\npaint\nshot p12_settled\ndump p12\n"
+  ## Move cursor widely WITHOUT button held (across listPane, divider, and messagePane):
+  ## width must NOT move a single pixel (no sticky drag!).
+  sc += "move 420 400\nwait 30\npaint\ndump p13_post1\n"
+  sc += "move 560 400\nwait 30\npaint\ndump p13_post2\n"
+  sc += "move 760 400\nwait 30\npaint\ndump p13_post3\n"
+  sc += "move 320 400\nwait 30\npaint\ndump p13_post4\n"
   ## Also drag sidebarPane grip (x=220) and confirm nested listPane PaneGrip tracks listPane edge!
   sc += "press 220 400\n"
   mut sstep: i64 = 1
@@ -524,9 +532,10 @@ def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout fail
     sx = 220 + sstep * 12
     sc += "move $sx 400\nwait 25\npaint\ndump s0$sstep\n"
     sstep += 1
-  sc += "release 280 400\nwait 350\npaint\nshot s06_settled\ndump s06\nquit\n"
+  sc += "release 820 400\nwait 200\npaint\nshot s06_settled\ndump s06\n"
+  sc += "move 400 400\nwait 30\npaint\ndump s07_post\nquit\n"
   _ = fs.write_text (Path probe) sc
-  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TRACE_FALLBACK=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample >\"\$3/drag.out\" 2>\"\$3/drag.err\"", "_", bin, probe, out_dir]
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TRACE_FALLBACK=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample >\"\$3/drag.out\" 2>\"\$3/drag.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Smooth pane resize 10-step drag probe exited 0" passed failed
   err_txt = (fs.read_text (Path "$out_dir/drag.err")) ?? ""
   assert_true (not (err_txt.contains "ALMANAC_WEB_FALLBACK_PAINTED")) "Zero plain-text fallback flashes during 10-step PaneGrip drag" passed failed
@@ -545,7 +554,7 @@ def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout fail
     elif k > 0 and (lw <= prev_lw or ww >= prev_ww)
       mono_ok = false
     if lx >= 0 and lw > 0 and g2x >= 0
-      exp_g2 = lx + lw - 4
+      exp_g2 = lx + lw - 6
       if (g2x - exp_g2) > 2 or (exp_g2 - g2x) > 2
         grip_track_ok = false
     else
@@ -560,7 +569,17 @@ def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout fail
   assert_true mono_ok "10-step listPane drag produced strictly monotonic smooth widths (zero jitter/oscillation)" passed failed
   assert_true grip_track_ok "listPane PaneGrip stayed aligned with listPane right edge across all 10 drag steps" passed failed
   assert_true nonblank_ok "Zero blank-flash frames on CEF message pane across all 10 drag steps" passed failed
-  ## Verify sidebarPane drag moves nested listPane PaneGrip smoothly in lockstep
+  ## Verify dragging left actually grew messagePane and releasing far over messagePane stops dragging completely
+  (_, _, lw_left, ww_left, _) = _extract_pane_widths ((fs.read_text (Path "$out_dir/p11_left.json")) ?? "")
+  (_, _, lw_rel, ww_rel, _) = _extract_pane_widths ((fs.read_text (Path "$out_dir/p12.json")) ?? "")
+  assert_true (lw_left > 0 and ww_left > ww_rel and ww_rel >= 260) "listPane divider drags both left and right cleanly while keeping messagePane >= 260px (left_w=$ww_left rel_w=$ww_rel)" passed failed
+  mut sticky_ok = true
+  for pname in ["p13_post1", "p13_post2", "p13_post3", "p13_post4"]
+    (_, _, lwp, wwp, _) = _extract_pane_widths ((fs.read_text (Path "$out_dir/$pname.json")) ?? "")
+    if lwp != lw_rel or wwp != ww_rel
+      sticky_ok = false
+  assert_true sticky_ok "Zero sticky pane movement when moving mouse without button held after releasing far over messagePane" passed failed
+  ## Verify sidebarPane drag moves nested listPane PaneGrip smoothly in lockstep and releases cleanly
   mut prev_sw: i64 = -1
   mut side_ok = true
   mut sk: i64 = 1
@@ -569,11 +588,100 @@ def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout fail
     (sw, lx, lw, _ww, g2x) = _extract_pane_widths dtxt
     if sw <= 0 or (sk > 1 and sw <= prev_sw)
       side_ok = false
-    if lx < 0 or lw <= 0 or g2x < 0 or (g2x - (lx + lw - 4)) > 2 or ((lx + lw - 4) - g2x) > 2
+    if lx < 0 or lw <= 0 or g2x < 0 or (g2x - (lx + lw - 6)) > 2 or ((lx + lw - 6) - g2x) > 2
       side_ok = false
     prev_sw = sw
     sk += 1
-  assert_true side_ok "Dragging sidebarPane smoothly updates both sidebar width and nested listPane PaneGrip position" passed failed
+  (sw_rel, _, _, _, _) = _extract_pane_widths ((fs.read_text (Path "$out_dir/s06.json")) ?? "")
+  (sw_post, _, _, _, _) = _extract_pane_widths ((fs.read_text (Path "$out_dir/s07_post.json")) ?? "")
+  assert_true (side_ok and sw_rel > 0 and sw_post == sw_rel) "Dragging sidebarPane smoothly updates both sidebar width and nested listPane PaneGrip, with zero post-release drift" passed failed
+
+def test_ui_sign_in_again_and_oauth_client_validation bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/sign_in_again"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+  ## Part A: Placeholder client_id ("cid") must be rejected BEFORE opening browser (prevents Google 401 invalid_client)
+  bad_dir = "$out_dir/bad_data"
+  _ = fs.mkdir_p bad_dir
+  bad_log = "$out_dir/bad_opened.log"
+  bad_seed = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_bad\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"imap.gmail.com\",\"imap_port\":993,\"smtp_host\":\"smtp.gmail.com\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"\"}],\"settings\":{\"load_remote\":false}}"
+  _ = fs.write_text (Path "$bad_dir/data.json") bad_seed
+  bad_probe = "$out_dir/bad.probe"
+  _ = fs.write_text (Path bad_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 600\ndump bad_after\nquit\n"
+  r_bad = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TEST_OPEN_URL_LOG=\"\$5\" ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/bad.out\" 2>\"\$3/bad.err\"", "_", bin, bad_probe, out_dir, bad_dir, bad_log]
+  assert_true r_bad.is_ok "Placeholder client_id Sign In Again probe exited 0" passed failed
+  bad_urls = (fs.read_text (Path bad_log)) ?? ""
+  bad_dump = (fs.read_text (Path "$out_dir/bad_after.json")) ?? ""
+  assert_true bad_urls.trim.is_empty "Placeholder client_id ('cid') NEVER opens browser URL" passed failed
+  assert_true (bad_dump.contains "Invalid google OAuth client ID") "Placeholder client_id shows clear invalid client ID error in statusText" passed failed
+
+  ## Part B: Valid Google client_id in MailView Sign In Again opens real Google OAuth URL cleanly
+  good_dir = "$out_dir/good_data"
+  _ = fs.mkdir_p good_dir
+  good_log = "$out_dir/good_opened.log"
+  valid_cid = "258756238659-testvalidclientid12345.apps.googleusercontent.com"
+  good_seed = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_good\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"imap.gmail.com\",\"imap_port\":993,\"smtp_host\":\"smtp.gmail.com\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"$valid_cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"\"}],\"settings\":{\"load_remote\":false}}"
+  _ = fs.write_text (Path "$good_dir/data.json") good_seed
+  good_probe = "$out_dir/good_mail.probe"
+  _ = fs.write_text (Path good_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 800\ndump good_mail_after\nquit\n"
+  r_good = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TEST_OPEN_URL_LOG=\"\$5\" ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/good_mail.out\" 2>\"\$3/good_mail.err\"", "_", bin, good_probe, out_dir, good_dir, good_log]
+  assert_true r_good.is_ok "MailView Sign In Again probe exited 0" passed failed
+  good_urls = (fs.read_text (Path good_log)) ?? ""
+  good_dump = (fs.read_text (Path "$out_dir/good_mail_after.json")) ?? ""
+  assert_true (good_dump.contains "Opening the sign-in page in your browser") "MailView Sign In Again updates statusText to opening sign-in page" passed failed
+  assert_true ((good_urls.contains "https://accounts.google.com/o/oauth2/v2/auth?") and (good_urls.contains "client_id=$valid_cid")) "MailView Sign In Again emits Google OAuth URL with valid non-placeholder client_id" passed failed
+
+  ## Part C: CalendarView Sign In Again also fires cleanly and emits valid Google OAuth URL
+  cal_log = "$out_dir/good_cal_opened.log"
+  cal_probe = "$out_dir/good_cal.probe"
+  _ = fs.write_text (Path cal_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 800\ndump good_cal_after\nquit\n"
+  r_cal = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TEST_OPEN_URL_LOG=\"\$5\" ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --open calendar >\"\$3/good_cal.out\" 2>\"\$3/good_cal.err\"", "_", bin, cal_probe, out_dir, good_dir, cal_log]
+  assert_true r_cal.is_ok "CalendarView Sign In Again probe exited 0" passed failed
+  cal_urls = (fs.read_text (Path cal_log)) ?? ""
+  assert_true ((cal_urls.contains "https://accounts.google.com/o/oauth2/v2/auth?") and (cal_urls.contains "client_id=$valid_cid")) "CalendarView Sign In Again emits Google OAuth URL with valid non-placeholder client_id" passed failed
+  _ = process.run_cmd "rm" ["-rf", bad_dir, good_dir]
+
+def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/tall_iframe"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p "$out_dir/data"
+  _ = fs.mkdir_p "$out_dir/cef_cold"
+  ## Build a realistic tall HTML newsletter (like Costco: white paper bg, View in browser header,
+  ## then tall product cards extending well past CEF's initial 240px viewport height).
+  mut cards = "<div style='text-align:center;padding:8px'><a href='https://example.invalid/web'>View in browser.</a></div>"
+  mut ci: i64 = 0
+  while ci < 12
+    bg = if (ci % 2) == 0 then "#ffffff" else "#f4e8f8"
+    cards += "<div style='background:$bg;border:2px solid #cc1122;margin:12px;padding:24px;height:140px;color:#111;font-size:20px;font-weight:bold'>Deal Card #$ci — Special Offer <a href='https://example.invalid/deal/$ci'>Shop Now $ci</a></div>"
+    ci += 1
+  html_body = "<!doctype html><html><body style='margin:0;padding:0;background:#ffffff'>$cards</body></html>"
+  ## Escape for JSON string
+  esc_html = (html_body.replace "\\" "\\\\").replace "\"" "\\\""
+  seed = "{\"version\":1,\"html_version\":3,\"next_id\":100,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[{\"id\":\"acc1\",\"name\":\"Tester\",\"email\":\"tester@example.com\",\"source\":\"\"}],\"folders\":[{\"id\":\"inbox\",\"account\":\"acc1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[{\"id\":42,\"folder\":\"inbox\",\"source\":\"\",\"uid\":42,\"date\":1797176176,\"from_name\":\"Costco Wholesale\",\"from_email\":\"Costco@digital.costco.com\",\"to\":\"tester@example.com\",\"cc\":\"\",\"subject\":\"Shop Member Only Values on Holiday Gifts and Decor\",\"body\":\"\",\"html\":\"$esc_html\",\"read\":true,\"flagged\":false,\"attachments\":[],\"partial\":false}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":true,\"show_formatted\":true,\"dark_messages\":true,\"conversations\":true}}"
+  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+  probe = "$out_dir/tall.probe"
+  _ = fs.write_text (Path probe) "size 960 1593\nwait 1500\npaint\nwait 500\nshot tall_initial\nwait 1500\nshot tall_settled\nquit\n"
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_CEF_TRACE=1 ALMANAC_CEF_CACHE_DIR=\"\$5\" ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" >\"\$3/tall.out\" 2>\"\$3/tall.err\"", "_", bin, probe, out_dir, "$out_dir/data", "$out_dir/cef_cold"]
+  assert_true r.is_ok "Tall iframe newsletter probe exited 0" passed failed
+  err_txt = (fs.read_text (Path "$out_dir/tall.err")) ?? ""
+  assert_true (err_txt.contains "CEF_TRACE paint_commit id=1") "CEF executed post-resize 3-rAF paint_commit handshake on first render (id=1)" passed failed
+  ## Check measured height > 1500 (not collapsed to ~40px or ~240px!)
+  mut got_tall_h = false
+  for line in err_txt.split "\n"
+    if line.contains "CEF_TRACE title id=1 h="
+      if let Some(hp) = line.find " h="
+        hstr = (((line[(hp + 3):].split " ").get 0) ?? "").trim
+        hval = hstr.parse_i64 ?? 0
+        if hval > 1500
+          got_tall_h = true
+  assert_true got_tall_h "Tall iframe newsletter measured full height > 1500px on id=1" passed failed
+  ## Check that a link well below y=240 (deal #8+) was extracted inside the iframe
+  assert_true (err_txt.contains "href=https://example.invalid/deal/8") "Tall iframe extracted links well below y=240px (deal #8)" passed failed
+  ## Check tall_initial.png is genuinely rich/populated (large compressed PNG size; 240px-clipped dark void is ~45KB, full cards PNG is >120KB)
+  sz_init = (fs.file_size "$out_dir/tall_initial.png") ?? 0
+  sz_set = (fs.file_size "$out_dir/tall_settled.png") ?? 0
+  assert_true (sz_init > 90000 and sz_set > 90000) "Tall iframe initial & settled screenshots both render full content below y=240px (init=$sz_init B settled=$sz_set B)" passed failed
+  _ = process.run_cmd "rm" ["-rf", "$out_dir/data", "$out_dir/cef_cold"]
 
 def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
@@ -619,6 +727,10 @@ def main -> ()
   test_ui_calendar_signed_out_banner bin passed failed
   _reset_reg_cfg ()
   test_ui_smooth_pane_resize_no_flicker bin passed failed
+  _reset_reg_cfg ()
+  test_ui_sign_in_again_and_oauth_client_validation bin passed failed
+  _reset_reg_cfg ()
+  test_ui_tall_iframe_message_no_240px_clip bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1

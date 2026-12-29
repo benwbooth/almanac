@@ -225,8 +225,8 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
     in_shot = not ((env.get "BENUI_SCREENSHOT" ?? "").is_empty)
     ## Smooth pane-resize throttling: while dragging a pane width on the same document,
     ## keep painting the last valid CEF bitmap clipped cleanly to (ix, iy, iw, ih) at full
-    ## frame rate, throttling CEF re-renders to ~180ms during motion and settling 90ms after
-    ## the drag pauses/stops so there is zero blank flash and zero CEF churn.
+    ## frame rate with zero CEF churn during active motion, then re-render crisply once the
+    ## drag pauses or finishes (~110ms settle).
     if same_doc and (not in_shot)
       now_ms = (time.now_millis ()).value
       prev_w = G_WEB_LAST_WIDTH.get item ?? iw
@@ -234,18 +234,14 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
         G_WEB_LAST_WIDTH[item] = iw
         G_WEB_WIDTH_CHANGE_MS[item] = now_ms
       change_ms = G_WEB_WIDTH_CHANGE_MS.get item ?? 0
-      last_q_ms = G_WEB_LAST_QUEUE_MS.get item ?? 0
       since_change = now_ms - change_ms
-      since_q = now_ms - last_q_ms
-      if change_ms > 0 and since_change < 90
+      if change_ms > 0 and since_change < 110
         G_WEB_HAS_PENDING_RESIZE = true
-        due = change_ms + 95
+        due = change_ms + 115
         if G_WEB_RESIZE_DUE_MS < due
           G_WEB_RESIZE_DUE_MS = due
-        if since_q < 180
-          if _paint_cef_ready item prev_ready prev_ready_bk cid ix iy iw ih h br bg_g bb bg_a true
-            return ()
-        G_WEB_LAST_QUEUE_MS[item] = now_ms
+        if _paint_cef_ready item prev_ready prev_ready_bk cid ix iy iw ih h br bg_g bb bg_a true
+          return ()
     else
       G_WEB_LAST_WIDTH[item] = iw
     h_cef = WebBackend.render_scaled html iw sc bg_argb
