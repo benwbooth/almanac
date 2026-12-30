@@ -915,19 +915,23 @@ def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passed:i6
 def test_ui_message_pane_zero_side_padding bin:String inout passed:i64 inout failed:i64 -> ()
   mp_src = (fs.read_text (Path "/home/ben/src/almanac/src/qml/MessagePage.ben")) ?? ""
   mv_src = (fs.read_text (Path "/home/ben/src/almanac/src/qml/MailView.ben")) ?? ""
-  assert_true (mp_src.contains "body{margin:0;padding:16px 0 40px;background:") "MessagePage body CSS has 0 side padding" passed failed
-  assert_true (mp_src.contains ".msg.col{padding:8px 0;") "MessagePage collapsed card CSS has 0 side padding" passed failed
-  assert_true (mp_src.contains ";border-radius:0;padding:14px 0;") "MessagePage boxed card CSS has 0 side padding" passed failed
+  assert_true (mp_src.contains "body{margin:0;padding:20px 0 40px;background:") "MessagePage body CSS keeps 0 side padding for full-bleed HTML bodies and 20px top padding" passed failed
+  assert_true (mp_src.contains "h1{font-size:19px;margin:0 0 14px;padding:0 18px;overflow-wrap:break-word}") "MessagePage subject h1 has 18px horizontal padding" passed failed
+  assert_true (mp_src.contains ".hdr{display:flex;gap:12px;align-items:flex-start;padding:0 18px}") "MessagePage header row (.hdr) has 18px horizontal padding" passed failed
+  assert_true (mp_src.contains ".convbar{display:flex;gap:14px;align-items:center;margin:-8px 0 12px;padding:0 18px;") "MessagePage conversation bar has 18px horizontal padding" passed failed
+  assert_true (mp_src.contains ".msg.col{padding:10px 18px;") "MessagePage collapsed card CSS has 18px horizontal padding" passed failed
+  assert_true (mp_src.contains ";border-radius:0;padding:14px 0;") "MessagePage boxed card container keeps 0 side padding for full-bleed HTML bodies" passed failed
   assert_true (mp_src.contains ".paper{background:#fff;border-radius:0}") "MessagePage .paper container has 0 border-radius flush edges" passed failed
-  assert_true (mp_src.contains "_q_t114 = (ui_js.str \"12px 0\")") "MessagePage emailDoc paper has 0 side padding" passed failed
-  assert_true (not (mv_src.contains "ui_core.set_value _q_t727 \"leftMargin\" (ui_js.num 18.0)")) "MailView message pane InviteCard has 0 side margin" passed failed
+  assert_true (mp_src.contains "_q_t114 = (ui_js.str \"12px 0\")") "MessagePage emailDoc paper keeps 0 side padding" passed failed
+  assert_true (mp_src.contains "white-space:pre-wrap;padding:4px 18px") "MessagePage plain-text body has 18px horizontal padding" passed failed
+  assert_true (mv_src.contains "ui_core.set_value _q_t727 \"leftMargin\" (ui_js.num 18.0)") "MailView message pane top InviteCard banner aligns with 18px header padding" passed failed
   out_dir = "/tmp/almanac_reg_test/zero_side_pad"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/p.probe"
   _ = fs.write_text (Path probe) "size 960 1593\nwait 700\ndump mail\nshot mail\nquit\n"
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
-  assert_true (r.is_ok and (fs.path_exists "$out_dir/mail.png")) "MailView zero side padding screenshot captured cleanly" passed failed
+  assert_true (r.is_ok and (fs.path_exists "$out_dir/mail.png")) "MailView message pane header padding screenshot captured cleanly" passed failed
 
 def test_ui_contacts_sorted_sections_and_clean_empty_layout bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/contacts_layout"
