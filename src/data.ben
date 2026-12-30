@@ -1671,6 +1671,7 @@ impl Db
     mut legacy = db.messages
     db.messages = []
     db.ensure_birthdays_calendar
+    _ = db.repair_zero_ids
     Some (db, legacy)
 
   ## The mail (the slow part of starting, done in the background): the
@@ -1724,6 +1725,7 @@ impl Db
           fs.copy data_file (data_dir.join "data.json.before-sqlite")
           db.messages = from_json
         db.ensure_birthdays_calendar
+        mut repaired_ids = db.repair_zero_ids
         mut restyle = db.html_version < 3
         if (restyle and true)
           mut ri: i64 = 0
@@ -1734,12 +1736,42 @@ impl Db
                 db.messages[ri].partial = true
             ri += 1
           db.html_version = 3
-        if (db.strip_sample or moved) or restyle
+        if (db.strip_sample or moved) or restyle or repaired_ids
           db.save
         return db
     mut db = Db.empty
     db.save
     db
+
+  ## Repairs any legacy contacts/events stored with id <= 0 or duplicate IDs
+  ## (which previously caused every contact row to match selectedId == 0).
+  pub def repair_zero_ids inout self -> bool
+    mut changed = false
+    mut seen_c: Dict[i64, bool] = Dict {}
+    mut ci: i64 = 0
+    while ci < self.contacts.length
+      cid = self.contacts[ci].id
+      if cid <= 0 or (seen_c.contains_key cid)
+        nid = self.new_id
+        self.contacts[ci].id = nid
+        seen_c.insert nid true
+        changed = true
+      else
+        seen_c.insert cid true
+      ci += 1
+    mut seen_e: Dict[i64, bool] = Dict {}
+    mut ei: i64 = 0
+    while ei < self.events.length
+      eid = self.events[ei].id
+      if eid <= 0 or (seen_e.contains_key eid)
+        nid = self.new_id
+        self.events[ei].id = nid
+        seen_e.insert nid true
+        changed = true
+      else
+        seen_e.insert eid true
+      ei += 1
+    changed
 
   ## A fresh start: "On My Computer" with empty mailboxes and calendars.
   pub def empty -> Db
@@ -4425,92 +4457,79 @@ impl Db
     if not keep_cards
       self.contacts.retain (fn (c) = c.source != src)
       self.groups.retain (fn (g) = g.source != src)
-    for _m in imp.messages
-      mut m = _m
+    mut mi_idx: i64 = 0
+    while mi_idx < imp.messages.length
+      mut m = imp.messages[mi_idx]
       m.source = src
+      m_key = if (m.uid > 0) == true then "${m.folder}#${m.uid}" else "${m.folder}#${m.date}#${m.subject}"
       if m.partial
-        _ca569 = do
-          mut m: Message = m
-          if (m.uid > 0) == true then "${m.folder}#${m.uid}" else "${m.folder}#${m.date}#${m.subject}"
-        _ifl570 = old_text.get _ca569
-        if (_ifl570.is_some)
-          mut o = (_ifl570.unwrap)
+        if let Some(o) = old_text.get m_key
           m.body = o.body
           m.html = o.html
           m.invite = o.invite
           m.attachments = o.attachments
           m.raw_ref = o.raw_ref
           m.partial = false
-      _ca571 = do
-        mut m: Message = m
-        if (m.uid > 0) == true then "${m.folder}#${m.uid}" else "${m.folder}#${m.date}#${m.subject}"
-      _ifl572 = old_remind.get _ca571
-      if (_ifl572.is_some)
-        mut at = (_ifl572.unwrap)
+      if let Some(at) = old_remind.get m_key
         m.remind_at = at
-      _ca573 = do
-        mut m: Message = m
-        if (m.uid > 0) == true then "${m.folder}#${m.uid}" else "${m.folder}#${m.date}#${m.subject}"
-      _m574 = old_msgs.get _ca573
-      mut _mf575 = false
-      if not _mf575
-        if (_m574.is_some)
-          mut id = ((_m574.unwrap)).0
-          mut r = ((_m574.unwrap)).1
-          mut f = ((_m574.unwrap)).2
-          _mf575 = true
-          m.id = id
-          if not imp.server_truth
-            m.read = r
-            m.flagged = f
-      if not _mf575
-        if (_m574.is_none)
-          _mf575 = true
+      if let Some(om) = old_msgs.get m_key
+        if om.0 > 0
+          m.id = om.0
+        else
           m.id = self.new_id
-          new_ids.push m.id
-    for _e in imp.events
-      mut e = _e
+        if not imp.server_truth
+          m.read = om.1
+          m.flagged = om.2
+      else
+        m.id = self.new_id
+        new_ids.push m.id
+      imp.messages[mi_idx] = m
+      mi_idx += 1
+    mut ev_idx: i64 = 0
+    while ev_idx < imp.events.length
+      mut e = imp.events[ev_idx]
       e.source = src
-      _ca576 = do
-        mut e: Event = e
-        "${e.calendar}#${e.uid}#${e.start}#${e.title}"
-      _tmp577 = fn ()
-        self.next_id += 1
-        self.next_id
-      _opt578 = old_events.get _ca576
-      _blk579 = do
-        self.next_id += 1
-        self.next_id
-      e.id = _opt578 ?? _blk579
-    for _c in imp.contacts
-      mut c = _c
+      e_key = "${e.calendar}#${e.uid}#${e.start}#${e.title}"
+      if let Some(oid) = old_events.get e_key
+        if oid > 0
+          e.id = oid
+        else
+          e.id = self.new_id
+      else
+        e.id = self.new_id
+      imp.events[ev_idx] = e
+      ev_idx += 1
+    mut ct_idx: i64 = 0
+    while ct_idx < imp.contacts.length
+      mut c = imp.contacts[ct_idx]
       c.source = src
-      _ca580 = do
-        mut c: Contact = c
-        if (not c.href.is_empty) == true then c.href else "${c.uid}#${c.first}#${c.last}"
-      _tmp581 = fn ()
-        self.next_id += 1
-        self.next_id
-      _opt582 = old_cards.get _ca580
-      _blk583 = do
-        self.next_id += 1
-        self.next_id
-      c.id = _opt582 ?? _blk583
-    for _c in imp.calendars
-      mut c = _c
+      c_key = if (not c.href.is_empty) == true then c.href else "${c.uid}#${c.first}#${c.last}"
+      if let Some(oid) = old_cards.get c_key
+        if oid > 0
+          c.id = oid
+        else
+          c.id = self.new_id
+      else
+        c.id = self.new_id
+      imp.contacts[ct_idx] = c
+      ct_idx += 1
+    mut cal_idx: i64 = 0
+    while cal_idx < imp.calendars.length
+      mut c = imp.calendars[cal_idx]
       c.source = src
-      if let Some(_ifb584) = old_vis.get c.id
-        mut v = _ifb584
+      if let Some(v) = old_vis.get c.id
         c.visible = v
-      _ifl585 = self.calendar_looks.get c.id
-      if (_ifl585.is_some)
-        mut name = ((_ifl585.unwrap)).0
-        mut color = ((_ifl585.unwrap)).1
-        c.name = name
-        c.color = color
-    for _g in imp.groups
-      mut g = _g
+      if let Some(lk) = self.calendar_looks.get c.id
+        c.name = lk.0
+        c.color = lk.1
+      imp.calendars[cal_idx] = c
+      cal_idx += 1
+    mut grp_idx: i64 = 0
+    while grp_idx < imp.groups.length
+      mut g = imp.groups[grp_idx]
       g.source = src
+      imp.groups[grp_idx] = g
+      grp_idx += 1
     self.accounts.extend imp.accounts
     self.folders.extend imp.folders
     self.messages.extend imp.messages

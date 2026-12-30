@@ -1,10 +1,12 @@
 ## Repeatable BenLang unit tests for Almanac sign-in recovery, in-place Db mutations,
 ## and mail count cache invalidation / non-drift.
 import env
+import ffi
 import fs
 import json
 import path
 import sync
+import WebBackend
 import data
 import data_types
 import live_types
@@ -13,7 +15,7 @@ import store
 import store_accounts
 from path import Path
 from sync import AtomicUsize
-from data_types import Account, Calendar, Folder, Message, NO_COLOR
+from data_types import Account, Calendar, Contact, Event, Folder, Group, Imported, Message, NO_COLOR
 from live_types import LiveAccount
 from mailstore import Gone
 from store import Store, StoreRust
@@ -315,3 +317,131 @@ test "sync_stage_handoff_consecutive_and_concurrent"
 
   _ = mailstore.remove src Gone.All
   _ = fs.remove_dir_all (Path tmp_dir)
+
+static mut TEST_SIG_HITS: AtomicUsize = AtomicUsize.new 0
+
+def _test_sigterm_handler _sig:i32 -> ()
+  _ = TEST_SIG_HITS.fetch_add 1 0
+
+test "webbackend_signal_restore_never_self_kills_on_cef_sig_dfl_and_preserves_handler"
+  ## Verify CEF browser switches run software GPU in-process to prevent out-of-process
+  ## GPU SIGTRAP crashes during zygote/SIGTERM shutdown.
+  switches = WebBackend.cef_browser_switches ()
+  assert (switches.contains "disable-gpu")
+  assert (switches.contains "disable-gpu-compositing")
+  assert (switches.contains "in-process-gpu")
+
+  TEST_SIG_HITS.store 0 0
+  WebBackend.reset_saved_signals_for_test ()
+  mut cur_after_dfl_save: i64 = 0
+  mut cur_after_restore: i64 = 0
+  mut handler_ptr: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_sa = ffi.dlsym h "sigaction"
+    sigterm: i64 = 15
+    sa_size: i64 = 160
+    orig = ffi.alloc sa_size
+    act_dfl = ffi.alloc sa_size
+    act_custom = ffi.alloc sa_size
+    cur = ffi.alloc sa_size
+    ffi.memset orig 0 sa_size
+    ffi.memset act_dfl 0 sa_size
+    ffi.memset act_custom 0 sa_size
+    ffi.memset cur 0 sa_size
+    _ = ffi.call3_i32 fn_sa sigterm 0 orig
+
+    ## 1) Saving while SIGTERM is SIG_DFL must NOT cache SIG_DFL or overwrite a later app handler.
+    _ = ffi.call3_i32 fn_sa sigterm act_dfl 0
+    WebBackend.save_app_signals_for_test ()
+
+    handler_ptr = ffi.fn_ptr _test_sigterm_handler
+    ffi.write_i64 act_custom 0 handler_ptr
+    _ = ffi.call3_i32 fn_sa sigterm act_custom 0
+    WebBackend.restore_app_signals_for_test ()
+    _ = ffi.call3_i32 fn_sa sigterm 0 cur
+    cur_after_dfl_save = ffi.read_i64 cur 0
+
+    ## 2) Save the real custom handler, simulate CEF resetting SIGTERM to SIG_DFL (0),
+    ## then restore: must restore the handler WITHOUT sending kill(getpid(), SIGTERM).
+    WebBackend.save_app_signals_for_test ()
+    _ = ffi.call3_i32 fn_sa sigterm act_dfl 0
+    WebBackend.restore_app_signals_for_test ()
+    _ = ffi.call3_i32 fn_sa sigterm 0 cur
+    cur_after_restore = ffi.read_i64 cur 0
+
+    ## Restore original SIGTERM disposition and clean up.
+    _ = ffi.call3_i32 fn_sa sigterm orig 0
+    ffi.free orig
+    ffi.free act_dfl
+    ffi.free act_custom
+    ffi.free cur
+
+  assert (handler_ptr > 1)
+  assert_eq cur_after_dfl_save handler_ptr
+  assert_eq cur_after_restore handler_ptr
+  assert_eq (TEST_SIG_HITS.load 0) 0
+  WebBackend.reset_saved_signals_for_test ()
+
+test "apply_import_assigns_unique_ids_and_repair_zero_ids_fixes_legacy"
+  mut db = data.Db.empty
+  mut c1 = Contact.default_val
+  c1.first = "Alice"
+  c1.last = "Anderson"
+  c1.uid = "u1"
+  mut c2 = Contact.default_val
+  c2.first = "Bob"
+  c2.last = "Brown"
+  c2.uid = "u2"
+  mut ev = Event.default_val
+  ev.calendar = "cal1"
+  ev.uid = "e1"
+  ev.title = "Standup"
+  mut cal = Calendar { id: "cal1", name: "Work", color: "#112233", visible: true, source: "", url: "", account: "a1" }
+  mut grp = Group { id: "g1", name: "Team", source: "" }
+  mut imp = Imported.default_val
+  imp.source = "live:test"
+  imp.contacts = [c1, c2]
+  imp.events = [ev]
+  imp.calendars = [cal]
+  imp.groups = [grp]
+  _ = db.apply_import imp
+
+  assert_eq db.contacts.length 2
+  assert (db.contacts[0].id > 0)
+  assert (db.contacts[1].id > 0)
+  assert (db.contacts[0].id != db.contacts[1].id)
+  assert_eq db.contacts[0].source "live:test"
+  assert_eq db.contacts[1].source "live:test"
+  assert_eq db.events.length 1
+  assert (db.events[0].id > 0)
+  assert_eq db.events[0].source "live:test"
+  assert_eq db.groups.length 1
+  assert_eq db.groups[0].source "live:test"
+
+  ## Calendar visibility preserved on re-import
+  db.set_calendar_visible "cal1" false
+  mut imp2 = Imported.default_val
+  imp2.source = "live:test"
+  imp2.contacts = [c1, c2]
+  imp2.events = [ev]
+  imp2.calendars = [cal]
+  imp2.groups = [grp]
+  id0_before = db.contacts[0].id
+  id1_before = db.contacts[1].id
+  _ = db.apply_import imp2
+  assert_eq db.contacts[0].id id0_before
+  assert_eq db.contacts[1].id id1_before
+  cal_after = (db.calendars.find (fn (x:Calendar) = x.id == "cal1")).unwrap
+  assert (not cal_after.visible)
+
+  ## Legacy zero/duplicate IDs repaired cleanly
+  db.contacts[0].id = 0
+  db.contacts[1].id = 0
+  db.events[0].id = 0
+  assert db.repair_zero_ids
+  assert (db.contacts[0].id > 0)
+  assert (db.contacts[1].id > 0)
+  assert (db.contacts[0].id != db.contacts[1].id)
+  assert (db.events[0].id > 0)
+  assert (not db.repair_zero_ids)
