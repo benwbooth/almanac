@@ -130,10 +130,6 @@ const SEARCH_VERSION: String = "2"
 static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
 static mut SCHEMA_LOCK: Mutex[i64] = Mutex.new 0
 static mut MAIN_TID: i64 = 0
-static mut MAIN_CONN_PATH: String = ""
-static mut MAIN_CONN_HANDLE: i64 = 0
-static mut BG_CONN_PATH: String = ""
-static mut BG_CONN_HANDLE: i64 = 0
 static mut SCHEMA_READY_PATH: String = ""
 static mut READY_CONV_CACHE: sync.AtomicBool = sync.AtomicBool.new false
 
@@ -175,58 +171,42 @@ def _open_fast_at path:Path -> Result[Connection, String]
   _ = c.execute_batch "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA recursive_triggers=ON;"
   Ok c
 
-def _conn_for path:Path -> Result[Connection, String]
+## Ensures tables, indexes, and triggers exist for `path` once per path (and
+## whenever a path was recreated). Resets conversation/thread-key caches on switch.
+def _ensure_schema path:Path -> ()
   pstr = "${path.display}"
-  tid = _cur_tid ()
-  _ = CONN_LOCK.raw_lock
-  if MAIN_TID == 0
-    MAIN_TID = tid
-  is_main = tid == MAIN_TID
-  if is_main
-    if MAIN_CONN_PATH == pstr and MAIN_CONN_HANDLE != 0
-      h = MAIN_CONN_HANDLE
-      CONN_LOCK.unlock
-      return Ok (Connection { handle: h })
-    if MAIN_CONN_HANDLE != 0
-      mut old_c = Connection { handle: MAIN_CONN_HANDLE }
-      old_c.close
-      MAIN_CONN_HANDLE = 0
-      MAIN_CONN_PATH = ""
-    CONN_LOCK.unlock
-    _ = SCHEMA_LOCK.raw_lock
-    need_schema = SCHEMA_READY_PATH != pstr
-    res = if need_schema then open_at path else _open_fast_at path
-    if need_schema and res.is_ok
-      SCHEMA_READY_PATH = pstr
-    SCHEMA_LOCK.unlock
-    _ = CONN_LOCK.raw_lock
-    if let Ok(c) = res
-      MAIN_CONN_PATH = pstr
-      MAIN_CONN_HANDLE = c.handle
-    CONN_LOCK.unlock
-    return res
-  if BG_CONN_PATH == pstr and BG_CONN_HANDLE != 0
-    h = BG_CONN_HANDLE
-    CONN_LOCK.unlock
-    return Ok (Connection { handle: h })
-  if BG_CONN_HANDLE != 0
-    mut old_c = Connection { handle: BG_CONN_HANDLE }
-    old_c.close
-    BG_CONN_HANDLE = 0
-    BG_CONN_PATH = ""
-  CONN_LOCK.unlock
+  existed = path.exists
   _ = SCHEMA_LOCK.raw_lock
-  need_schema = SCHEMA_READY_PATH != pstr
-  res = if need_schema then open_at path else _open_fast_at path
-  if need_schema and res.is_ok
+  if SCHEMA_READY_PATH == pstr and existed
+    SCHEMA_LOCK.unlock
+    return ()
+  if SCHEMA_READY_PATH != pstr or (not existed)
+    READY_CONV_CACHE.store false 0
+    THREAD_KEYS.store false 0
+  if let Ok(mut c) = open_at path
     SCHEMA_READY_PATH = pstr
+    c.close
   SCHEMA_LOCK.unlock
-  _ = CONN_LOCK.raw_lock
-  if let Ok(c) = res
-    BG_CONN_PATH = pstr
-    BG_CONN_HANDLE = c.handle
-  CONN_LOCK.unlock
+
+## Opens a dedicated read-only SQLite connection (WAL allows lock-free parallel
+## readers across threads with zero contention against each other or writers).
+## Caller MUST call `c.close` when done.
+def _open_ro_at path:Path -> Result[Connection, String]
+  _ensure_schema path
+  mut res = sqlite.open_with_flags path.display sqlite.SQLITE_OPEN_READONLY
+  if res.is_err
+    ## Fallback to RW if WAL -shm file is missing and SQLite needs to create it.
+    res = Connection.open path.display
+  if let Ok(mut c) = res
+    _ = c.busy_timeout 5000
+    return Ok c
   res
+
+## Opens a dedicated read-write SQLite connection with WAL + 15s busy_timeout.
+## Caller MUST call `c.close` when done.
+def _open_rw_at path:Path -> Result[Connection, String]
+  _ensure_schema path
+  _open_fast_at path
 
 ## Sender, recipients and copies, for searching.
 def people m:Message -> String
@@ -373,14 +353,17 @@ const THREADS_TRIGGERS: String = "\n         DROP TRIGGER IF EXISTS threads_add;
 
 ## Whether each folder's conversations are all worked out.
 pub def conversations_ready -> bool
-  if READY_CONV_CACHE.load 0
-    return true
   mut path = db_path
   if not path.exists
+    READY_CONV_CACHE.store false 0
     return false
+  _ensure_schema path
+  if READY_CONV_CACHE.load 0
+    return true
   mut ok = false
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     ok = (_meta_text c "convs") == (Some "2")
+    c.close
   if ok
     READY_CONV_CACHE.store true 0
   ok
@@ -390,8 +373,9 @@ pub def drop_hidden_text -> ()
   if not path.exists
     return ()
   mut state: Option[String] = None
-  if let Ok(c0) = _conn_for path
+  if let Ok(mut c0) = _open_ro_at path
     state = _meta_text c0 "hidden_text_2"
+    c0.close
   if state == (Some "done")
     return ()
   _t = Timed.new "taking hidden text out of the search (once, in the background)"
@@ -402,7 +386,7 @@ pub def drop_hidden_text -> ()
   while true
     mut step_err = ""
     mut step_done = false
-    if let Ok(mut c) = _conn_for path
+    if let Ok(mut c) = _open_rw_at path
       if let Ok(rows) = c.query_params "SELECT id, body, html, preview, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc FROM messages WHERE id > ?1 AND html <> '' ORDER BY id LIMIT 300" [sqlite.val_int last]
         if rows.is_empty
           step_done = true
@@ -444,6 +428,7 @@ pub def drop_hidden_text -> ()
               eprint "almanac: hidden text: $looked looked at, $changed changed (${((os_monotonic_ms ()) - started) / 1000}s)"
       else
         step_err = "query failed"
+      c.close
     else
       step_err = "open failed"
     if step_done
@@ -453,8 +438,9 @@ pub def drop_hidden_text -> ()
       _t.finish
       return ()
     sync.sleep_ms 40
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     _ = c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('hidden_text_2', 'done')" []
+    c.close
   _t.finish
   eprint "almanac: hidden text taken out of the search: $looked looked at, $changed changed, in ${((os_monotonic_ms ()) - started) / 1000}s"
 
@@ -464,8 +450,9 @@ pub def unlink_previews -> i64
     return 0
   key = "previews_redone_4"
   mut state: Option[String] = None
-  if let Ok(c0) = _conn_for path
+  if let Ok(mut c0) = _open_ro_at path
     state = _meta_text c0 key
+    c0.close
   if state == (Some "done")
     return 0
   _t = Timed.new "making the list's summaries again (once, in the background)"
@@ -474,7 +461,7 @@ pub def unlink_previews -> i64
   while true
     mut step_err = ""
     mut step_done = false
-    if let Ok(mut c) = _conn_for path
+    if let Ok(mut c) = _open_rw_at path
       mut r_end_opt: Option[i64] = None
       if let Ok(opt_r) = c.query_row_opt "SELECT max(id) FROM (SELECT id FROM messages WHERE id > ?1 ORDER BY id LIMIT 400)" [sqlite.val_int last]
         if let Some(rr) = opt_r
@@ -505,6 +492,7 @@ pub def unlink_previews -> i64
             changed += n
         else
           step_err = "query failed"
+      c.close
     else
       step_err = "open failed"
     if step_done
@@ -514,8 +502,9 @@ pub def unlink_previews -> i64
       _t.finish
       return changed
     sync.sleep_ms 30
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     _ = c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES(?1, 'done')" [sqlite.val_text key]
+    c.close
   _t.finish
   eprint "almanac: $changed summaries made again"
   changed
@@ -529,7 +518,7 @@ pub def index_thread_keys -> ()
   mut path = db_path
   if (not path.exists) or (not conversations_ready)
     return ()
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     mut there = false
     if let Ok(opt_r) = c.query_row_opt "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'msg_threads_by_tk'" []
       if let Some(rr) = opt_r
@@ -539,9 +528,11 @@ pub def index_thread_keys -> ()
       if let Err(e) = c.execute_batch "CREATE INDEX IF NOT EXISTS msg_threads_by_tk ON msg_threads(tk, date)"
         eprint "almanac: indexing conversations: $e"
         _t.finish
+        c.close
         return ()
       _t.finish
     THREAD_KEYS.store true 0
+    c.close
   else
     eprint "almanac: indexing conversations: open failed"
 
@@ -558,11 +549,12 @@ pub def by_thread_keys keys:Array[String] since:i64 limit:i64 -> Array[Message]
   if not path.exists
     return []
   mut ids: Array[i64] = []
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     sql = "SELECT id FROM msg_threads INDEXED BY msg_threads_by_tk WHERE tk IN (${marks.join ", "}) AND date >= ?1 ORDER BY date ASC LIMIT $limit"
     if let Ok(rows) = c.query_params sql (_args_to_sql_vals args)
       for r in rows
         ids.push (r.get_int 0)
+    c.close
   by_ids ids
 
 pub def build_conversations -> ()
@@ -571,17 +563,18 @@ pub def build_conversations -> ()
     return ()
   _t = Timed.new "working out the mail's conversations (in the background)"
   mut last: i64 = 0
-  if let Ok(c0) = _conn_for path
+  if let Ok(mut c0) = _open_ro_at path
     if let Ok(opt_nr) = c0.query_row_opt "SELECT COALESCE(MAX(id), 0) FROM msg_threads" []
       last = _opt_row_int opt_nr
     if last > 0
       if let Ok(opt_gap) = c0.query_row_opt "SELECT COUNT(*) FROM messages WHERE id <= ?1 AND id NOT IN (SELECT id FROM msg_threads)" [sqlite.val_int last]
         if (_opt_row_int opt_gap) > 0
           last = 0
+    c0.close
   while true
     mut next_upto = last
     mut step_err = ""
-    if let Ok(c) = _conn_for path
+    if let Ok(mut c) = _open_rw_at path
       mut upto_opt: Option[i64] = None
       if let Ok(opt_r) = c.query_row_opt "SELECT id FROM messages WHERE id > ?1 ORDER BY id LIMIT 1 OFFSET 1999" [sqlite.val_int last]
         if let Some(rr) = opt_r
@@ -597,6 +590,7 @@ pub def build_conversations -> ()
         step_err = e
       else
         next_upto = upto
+      c.close
     else
       step_err = "open failed"
     if not step_err.is_empty
@@ -611,73 +605,89 @@ pub def build_conversations -> ()
   _trig = fn (x:String) -> String
     "DELETE FROM convs WHERE folder = $x.folder AND tkey = $x.tk; INSERT INTO convs(folder, tkey, latest, top_id, n, unread) SELECT folder, tk, MAX(date), id, COUNT(*), TOTAL(read = 0) FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = $x.folder AND tk = $x.tk GROUP BY folder, tk;"
   mut done_err = ""
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     t_new = _trig "NEW"
     t_old = _trig "OLD"
     if let Err(e) = c.execute_batch "BEGIN IMMEDIATE;\n             DROP TABLE IF EXISTS convs;\n             CREATE TABLE convs(folder TEXT NOT NULL, tkey TEXT NOT NULL, latest INTEGER NOT NULL, top_id INTEGER NOT NULL,\n                                n INTEGER NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(folder, tkey)) WITHOUT ROWID;\n             INSERT INTO convs(folder, tkey, latest, top_id, n, unread)\n                 SELECT folder, tk, MAX(date), id, COUNT(*), TOTAL(read = 0) FROM msg_threads INDEXED BY msg_threads_by_conv GROUP BY folder, tk;\n             CREATE INDEX convs_by_latest ON convs(folder, latest, top_id);\n             DROP TRIGGER IF EXISTS convs_add;\n             DROP TRIGGER IF EXISTS convs_drop;\n             DROP TRIGGER IF EXISTS convs_change;\n             CREATE TRIGGER convs_add AFTER INSERT ON msg_threads BEGIN $t_new END;\n             CREATE TRIGGER convs_drop AFTER DELETE ON msg_threads BEGIN $t_old END;\n             CREATE TRIGGER convs_change AFTER UPDATE ON msg_threads BEGIN $t_old $t_new END;\n             INSERT OR REPLACE INTO meta(key, value) VALUES('convs', '2');\n             COMMIT;"
       done_err = e
+    c.close
   _t.finish
   if not done_err.is_empty
     eprint "almanac: working out conversations: $done_err"
+  else
+    READY_CONV_CACHE.store true 0
 
 ## A page of a mailbox's conversations, newest first: (folder, thread key)
 ## of each, skipping `offset`. `unread_or`: only those with unread mail (or
 ## the conversation of that message, kept while it's open).
-pub def conv_page folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 -> Array[(String, String)]
+pub def conv_page_res folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 -> Result[Array[(String, String)], String]
   mut path = db_path
   if (not path.exists) or folders.is_empty
-    return []
-  mut out: Array[(String, String)] = []
-  if let Ok(c) = _conn_for path
-    flt = conv_filter c folders unread_or
-    dir = if ascending then "ASC" else "DESC"
-    sql = "SELECT folder, tkey FROM convs WHERE ${flt.0} ORDER BY latest $dir, top_id $dir LIMIT $limit OFFSET $offset"
-    if let Ok(rows) = c.query_params sql (_args_to_sql_vals flt.1)
+    return Ok []
+  mut c = (_open_ro_at path)?
+  flt = conv_filter c folders unread_or
+  dir = if ascending then "ASC" else "DESC"
+  sql = "SELECT folder, tkey FROM convs WHERE ${flt.0} ORDER BY latest $dir, top_id $dir LIMIT $limit OFFSET $offset"
+  res = c.query_params sql (_args_to_sql_vals flt.1)
+  c.close
+  match res
+    Ok(rows) ->
+      mut out: Array[(String, String)] = []
       for r in rows
         out.push (r.get_text 0, r.get_text 1)
-  out
+      Ok out
+    Err(e) -> Err e
 
-pub def conv_count folders:Array[String] unread_or:Option[i64] -> (i64, i64)
+pub def conv_page folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 -> Array[(String, String)]
+  (conv_page_res folders unread_or ascending offset limit) ?? []
+
+pub def conv_count_res folders:Array[String] unread_or:Option[i64] -> Result[(i64, i64), String]
   mut path = db_path
   if (not path.exists) or folders.is_empty
-    return (0, 0)
-  if let Ok(c) = _conn_for path
-    flt1 = conv_filter c folders unread_or
-    mut n: i64 = 0
-    if let Ok(nr) = c.query_row_opt "SELECT COUNT(*) FROM convs WHERE ${flt1.0}" (_args_to_sql_vals flt1.1)
-      n = _opt_row_int nr
-    flt2 = conv_filter c folders None
-    mut u: i64 = 0
-    if let Ok(ur) = c.query_row_opt "SELECT COUNT(*) FROM convs WHERE ${flt2.0} AND unread > 0" (_args_to_sql_vals flt2.1)
-      u = _opt_row_int ur
-    return (n, u)
-  (0, 0)
+    return Ok (0, 0)
+  mut c = (_open_ro_at path)?
+  flt1 = conv_filter c folders unread_or
+  r1 = c.query_row_opt "SELECT COUNT(*) FROM convs WHERE ${flt1.0}" (_args_to_sql_vals flt1.1)
+  if let Err(e) = r1
+    c.close
+    return Err e
+  n = _opt_row_int r1.unwrap
+  flt2 = conv_filter c folders None
+  r2 = c.query_row_opt "SELECT COUNT(*) FROM convs WHERE ${flt2.0} AND unread > 0" (_args_to_sql_vals flt2.1)
+  c.close
+  match r2
+    Ok(ur) -> Ok (n, _opt_row_int ur)
+    Err(e) -> Err e
+
+pub def conv_count folders:Array[String] unread_or:Option[i64] -> (i64, i64)
+  (conv_count_res folders unread_or) ?? (0, 0)
 
 pub def conv_position folders:Array[String] unread_or:Option[i64] ascending:bool id:i64 -> Option[i64]
   mut path = db_path
   if (not path.exists) or folders.is_empty
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[i64] = None
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(tr_opt) = c.query_row_opt "SELECT folder, tk FROM msg_threads WHERE id = ?1" [sqlite.val_int id]
       if let Some(tr) = tr_opt
         folder = tr.get_text 0
         tk = tr.get_text 1
-        if not (folders.contains folder)
-          return None
-        if let Ok(cr_opt) = c.query_row_opt "SELECT latest, top_id FROM convs WHERE folder = ?1 AND tkey = ?2" [sqlite.val_text folder, sqlite.val_text tk]
-          if let Some(cr) = cr_opt
-            latest = cr.get_int 0
-            top = cr.get_int 1
-            mut flt = conv_filter c folders unread_or
-            mut args = flt.1
-            args.push (Arg.Integer latest)
-            args.push (Arg.Integer top)
-            a = args.length - 1
-            b = args.length
-            cmp_sql = if ascending then "SELECT COUNT(*) FROM convs WHERE ${flt.0} AND (latest < ?$a OR (latest = ?$a AND top_id < ?$b))" else "SELECT COUNT(*) FROM convs WHERE ${flt.0} AND (latest > ?$a OR (latest = ?$a AND top_id > ?$b))"
-            if let Ok(nr) = c.query_row_opt cmp_sql (_args_to_sql_vals args)
-              return Some (_opt_row_int nr)
-  None
+        if folders.contains folder
+          if let Ok(cr_opt) = c.query_row_opt "SELECT latest, top_id FROM convs WHERE folder = ?1 AND tkey = ?2" [sqlite.val_text folder, sqlite.val_text tk]
+            if let Some(cr) = cr_opt
+              latest = cr.get_int 0
+              top = cr.get_int 1
+              mut flt = conv_filter c folders unread_or
+              mut args = flt.1
+              args.push (Arg.Integer latest)
+              args.push (Arg.Integer top)
+              a = args.length - 1
+              b = args.length
+              cmp_sql = if ascending then "SELECT COUNT(*) FROM convs WHERE ${flt.0} AND (latest < ?$a OR (latest = ?$a AND top_id < ?$b))" else "SELECT COUNT(*) FROM convs WHERE ${flt.0} AND (latest > ?$a OR (latest = ?$a AND top_id > ?$b))"
+              if let Ok(nr) = c.query_row_opt cmp_sql (_args_to_sql_vals args)
+                out = Some (_opt_row_int nr)
+    c.close
+  out
 
 def conv_filter c:Connection folders:Array[String] unread_or:Option[i64] -> (String, Array[Arg])
   mut args: Array[Arg] = []
@@ -728,7 +738,7 @@ pub def search_rows folders:Array[String] expr:String extra:Array[i64] unread_or
   mut path = db_path
   if ((not path.exists) or folders.is_empty) or expr.is_empty
     return (if threaded then (SearchRows.Conversations []) else (SearchRows.Messages []), 0)
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     sq = search_rows_sql folders expr extra unread_or threaded ascending
     if let Ok(rows) = c.query_params sq.0 (_args_to_sql_vals sq.1)
       mut unread: i64 = 0
@@ -741,6 +751,7 @@ pub def search_rows folders:Array[String] expr:String extra:Array[i64] unread_or
           if u > 0
             unread += 1
           out.push (f, t)
+        c.close
         return (SearchRows.Conversations out, unread)
       else
         mut out: Array[i64] = []
@@ -750,14 +761,16 @@ pub def search_rows folders:Array[String] expr:String extra:Array[i64] unread_or
           if rd == 0
             unread += 1
           out.push id
+        c.close
         return (SearchRows.Messages out, unread)
+    c.close
   (if threaded then (SearchRows.Conversations []) else (SearchRows.Messages []), 0)
 
 pub def query_rows folders:Array[String] cond:String cond_args:Array[Arg] must:Array[String] unread_or:Option[i64] threaded:bool ascending:bool -> (SearchRows, i64)
   mut path = db_path
   if (not path.exists) or folders.is_empty
     return (if threaded then (SearchRows.Conversations []) else (SearchRows.Messages []), 0)
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     mut args: Array[Arg] = []
     mut marks: Array[String] = []
     for f in folders
@@ -790,6 +803,7 @@ pub def query_rows folders:Array[String] cond:String cond_args:Array[Arg] must:A
             if (r.get_int 2) > 0
               unread += 1
             out.push (r.get_text 0, r.get_text 1)
+          c.close
           return (SearchRows.Conversations out, unread)
         Err(e) -> eprint "almanac: search: $e"
     else
@@ -801,8 +815,10 @@ pub def query_rows folders:Array[String] cond:String cond_args:Array[Arg] must:A
             if (r.get_int 1) == 0
               unread += 1
             out.push (r.get_int 0)
+          c.close
           return (SearchRows.Messages out, unread)
         Err(e) -> eprint "almanac: search: $e"
+    c.close
   (if threaded then (SearchRows.Conversations []) else (SearchRows.Messages []), 0)
 
 def search_rows_sql folders:Array[String] expr:String extra:Array[i64] unread_or:Option[i64] threaded:bool ascending:bool -> (String, Array[Arg])
@@ -829,18 +845,19 @@ pub def filtered_conv_page filter:String args:Array[Arg] order:String offset:i64
   if not path.exists
     return []
   mut out: Array[(String, String)] = []
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     sql = "SELECT c.folder, c.tkey FROM ${filtered_convs filter order} ORDER BY $order LIMIT $limit OFFSET $offset"
     if let Ok(rows) = c.query_params sql (_args_to_sql_vals args)
       for r in rows
         out.push (r.get_text 0, r.get_text 1)
+    c.close
   out
 
 pub def filtered_conv_count filter:String args:Array[Arg] -> (i64, i64)
   mut path = db_path
   if not path.exists
     return (0, 0)
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     fc = filtered_convs filter ""
     svals = _args_to_sql_vals args
     mut n: i64 = 0
@@ -849,6 +866,7 @@ pub def filtered_conv_count filter:String args:Array[Arg] -> (i64, i64)
     mut u: i64 = 0
     if let Ok(ur) = c.query_row_opt "SELECT COUNT(*) FROM $fc AND c.unread > 0" svals
       u = _opt_row_int ur
+    c.close
     return (n, u)
   (0, 0)
 
@@ -856,7 +874,8 @@ pub def filtered_conv_position filter:String args:Array[Arg] order:String id:i64
   mut path = db_path
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[i64] = None
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(tr_opt) = c.query_row_opt "SELECT folder, tk FROM msg_threads WHERE id = ?1" [sqlite.val_int id]
       if let Some(tr) = tr_opt
         folder = tr.get_text 0
@@ -870,14 +889,16 @@ pub def filtered_conv_position filter:String args:Array[Arg] order:String id:i64
         t = a.length
         if let Ok(nr_opt) = c.query_row_opt "SELECT n FROM (SELECT c.folder, c.tkey, ROW_NUMBER() OVER (ORDER BY $order) - 1 AS n FROM ${filtered_convs filter order}) WHERE folder = ?$f AND tkey = ?$t" (_args_to_sql_vals a)
           if let Some(rr) = nr_opt
-            return Some (rr.get_int 0)
-  None
+            out = Some (rr.get_int 0)
+    c.close
+  out
 
 pub def filtered_position filter:String args:Array[Arg] order:String id:i64 -> Option[i64]
   mut path = db_path
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[i64] = None
+  if let Ok(mut c) = _open_ro_at path
     mut a: Array[Arg] = []
     for ag in args
       a.push ag
@@ -885,55 +906,74 @@ pub def filtered_position filter:String args:Array[Arg] order:String id:i64 -> O
     k = a.length
     if let Ok(nr_opt) = c.query_row_opt "SELECT n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY $order) - 1 AS n FROM messages INDEXED BY messages_for_list WHERE $filter) WHERE id = ?$k" (_args_to_sql_vals a)
       if let Some(rr) = nr_opt
-        return Some (rr.get_int 0)
-  None
+        out = Some (rr.get_int 0)
+    c.close
+  out
 
-pub def date_page folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 counted:bool -> (Array[i64], i64)
+pub def date_page_res folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 counted:bool -> Result[(Array[i64], i64), String]
   mut path = db_path
   if (not path.exists) or folders.is_empty
-    return ([], 0)
-  if let Ok(c) = _conn_for path
-    mut args: Array[Arg] = []
-    mut marks: Array[String] = []
-    mut fi: i64 = 1
-    for f in folders
-      args.push (Arg.Text f)
-      marks.push "?$fi"
-      fi += 1
-    mut filter = "folder IN (${marks.join ","})"
-    if let Some(k) = unread_or
-      args.push (Arg.Integer k)
-      filter = "$filter AND (read = 0 OR id = ?${args.length})"
-    dir = if ascending then "ASC" else "DESC"
-    svals = _args_to_sql_vals args
-    sql = "SELECT id FROM msg_threads INDEXED BY msg_threads_by_date WHERE $filter ORDER BY date $dir, id $dir LIMIT $limit OFFSET $offset"
-    if let Ok(rows) = c.query_params sql svals
-      mut ids: Array[i64] = []
-      for r in rows
-        ids.push (r.get_int 0)
-      mut total: i64 = -1
-      if counted
-        if let Ok(tr) = c.query_row_opt "SELECT COUNT(*) FROM msg_threads INDEXED BY msg_threads_by_date WHERE $filter" svals
-          total = _opt_row_int tr
-      return (ids, total)
-  ([], 0)
+    return Ok ([], 0)
+  mut c = (_open_ro_at path)?
+  mut args: Array[Arg] = []
+  mut marks: Array[String] = []
+  mut fi: i64 = 1
+  for f in folders
+    args.push (Arg.Text f)
+    marks.push "?$fi"
+    fi += 1
+  mut filter = "folder IN (${marks.join ","})"
+  if let Some(k) = unread_or
+    args.push (Arg.Integer k)
+    filter = "$filter AND (read = 0 OR id = ?${args.length})"
+  dir = if ascending then "ASC" else "DESC"
+  svals = _args_to_sql_vals args
+  sql = "SELECT id FROM msg_threads INDEXED BY msg_threads_by_date WHERE $filter ORDER BY date $dir, id $dir LIMIT $limit OFFSET $offset"
+  r_rows = c.query_params sql svals
+  if let Err(e) = r_rows
+    c.close
+    return Err e
+  mut ids: Array[i64] = []
+  for r in r_rows.unwrap
+    ids.push (r.get_int 0)
+  mut total: i64 = -1
+  if counted
+    r_cnt = c.query_row_opt "SELECT COUNT(*) FROM msg_threads INDEXED BY msg_threads_by_date WHERE $filter" svals
+    if let Err(e) = r_cnt
+      c.close
+      return Err e
+    total = _opt_row_int r_cnt.unwrap
+  c.close
+  Ok (ids, total)
+
+pub def date_page folders:Array[String] unread_or:Option[i64] ascending:bool offset:i64 limit:i64 counted:bool -> (Array[i64], i64)
+  (date_page_res folders unread_or ascending offset limit counted) ?? ([], 0)
 
 pub def bodies ids:Array[i64] -> Dict[i64, (String, String)]
   mut out: Dict[i64, (String, String)] = Dict {}
   mut path = db_path
   if (not path.exists) or ids.is_empty
     return out
-  if let Ok(c) = _conn_for path
-    mut marks: Array[String] = []
-    mut vals: Array[SqliteValue] = []
-    mut i: i64 = 1
-    for id in ids
-      marks.push "?$i"
-      vals.push (sqlite.val_int id)
-      i += 1
-    if let Ok(rows) = c.query_params "SELECT id, body, html FROM messages WHERE id IN (${marks.join ","}) AND (body <> '' OR html <> '')" vals
-      for r in rows
-        out.insert (r.get_int 0) (r.get_text 1, r.get_text 2)
+  if let Ok(mut c) = _open_ro_at path
+    mut start: i64 = 0
+    while start < ids.length
+      mut end = start + 100
+      if end > ids.length
+        end = ids.length
+      mut marks: Array[String] = []
+      mut vals: Array[SqliteValue] = []
+      mut i: i64 = 1
+      mut k = start
+      while k < end
+        marks.push "?$i"
+        vals.push (sqlite.val_int ids[k])
+        i += 1
+        k += 1
+      if let Ok(rows) = c.query_params "SELECT id, body, html FROM messages WHERE id IN (${marks.join ","}) AND (body <> '' OR html <> '')" vals
+        for r in rows
+          out.insert (r.get_int 0) (r.get_text 1, r.get_text 2)
+      start = end
+    c.close
   out
 
 pub def whole_here ids:Array[i64] -> Set[i64]
@@ -941,7 +981,7 @@ pub def whole_here ids:Array[i64] -> Set[i64]
   mut path = db_path
   if (not path.exists) or ids.is_empty
     return out
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     mut start: i64 = 0
     while start < ids.length
       mut end = start + 500
@@ -960,86 +1000,309 @@ pub def whole_here ids:Array[i64] -> Set[i64]
         for r in rows
           out.insert (r.get_int 0)
       start = end
+    c.close
   out
 
-pub def by_ids ids:Array[i64] -> Array[Message]
+## Fetches list columns for `(date, id)` pairs strictly through the covering
+## index `messages_for_list`, never touching the 14 GB HTML table pages.
+def _fetch_list_msgs_by_date_id c:Connection pairs:Array[(i64, i64)] -> Result[Dict[i64, Message], String]
+  mut out: Dict[i64, Message] = Dict {}
+  if pairs.is_empty
+    return Ok out
+  mut st = (c.prepare "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE date = ?1 AND id = ?2")?
+  mut list: Array[Message] = []
+  mut seen: Dict[i64, bool] = Dict {}
+  for pr in pairs
+    dt = pr.0
+    mid = pr.1
+    if seen.contains_key mid
+      continue
+    _ = st.bind_int64 1 dt
+    _ = st.bind_int64 2 mid
+    if (st.step) == (sqlite.SQLITE_ROW)
+      list.push (_stmt_message st)
+      seen.insert mid true
+    _ = st.reset
+  _ = st.finalize
+  colors_of c list
+  for m in list
+    out.insert m.id m
+  Ok out
+
+def _sort_msgs_desc inout msgs:Array[Message] -> ()
+  mut i: i64 = 1
+  while i < msgs.length
+    cur = msgs[i]
+    mut j = i - 1
+    while j >= 0 and ((msgs[j].date < cur.date) or ((msgs[j].date == cur.date) and (msgs[j].id < cur.id)))
+      msgs[j + 1] = msgs[j]
+      j -= 1
+    msgs[j + 1] = cur
+    i += 1
+
+pub def by_ids_res ids:Array[i64] -> Result[Array[Message], String]
   mut path = db_path
   if (not path.exists) or ids.is_empty
-    return []
-  if let Ok(c) = _conn_for path
+    return Ok []
+  mut c = (_open_ro_at path)?
+  mut date_pairs: Array[(i64, i64)] = []
+  mut found_in_mt: Dict[i64, bool] = Dict {}
+  mut start: i64 = 0
+  while start < ids.length
+    mut end = start + 100
+    if end > ids.length
+      end = ids.length
     mut marks: Array[String] = []
     mut vals: Array[SqliteValue] = []
     mut i: i64 = 1
-    for id in ids
+    mut k = start
+    while k < end
       marks.push "?$i"
-      vals.push (sqlite.val_int id)
+      vals.push (sqlite.val_int ids[k])
       i += 1
-    sql = "SELECT $ROW_COLS FROM messages WHERE id IN (${marks.join ","})"
-    if let Ok(rows) = c.query_params sql vals
-      mut list: Array[Message] = []
-      for r in rows
+      k += 1
+    if let Ok(trows) = c.query_params "SELECT id, date FROM msg_threads WHERE id IN (${marks.join ","})" vals
+      for r in trows
+        mid = r.get_int 0
+        dt = r.get_int 1
+        date_pairs.push (dt, mid)
+        found_in_mt.insert mid true
+    start = end
+  mut by_id_map: Dict[i64, Message] = match _fetch_list_msgs_by_date_id c date_pairs
+    Ok(mp) -> mp
+    Err(e) ->
+      c.close
+      return Err e
+  ## Fallback for any IDs not yet in msg_threads (e.g. before build_conversations).
+  mut missing: Array[i64] = []
+  for id in ids
+    if not (by_id_map.contains_key id)
+      missing.push id
+  if not missing.is_empty
+    mut ms: i64 = 0
+    while ms < missing.length
+      mut me = ms + 100
+      if me > missing.length
+        me = missing.length
+      mut mmarks: Array[String] = []
+      mut mvals: Array[SqliteValue] = []
+      mut mi: i64 = 1
+      mut mk = ms
+      while mk < me
+        mmarks.push "?$mi"
+        mvals.push (sqlite.val_int missing[mk])
+        mi += 1
+        mk += 1
+      r_fb = c.query_params "SELECT $ROW_COLS FROM messages WHERE id IN (${mmarks.join ","})" mvals
+      if let Err(e) = r_fb
+        c.close
+        return Err e
+      mut fb_list: Array[Message] = []
+      for r in r_fb.unwrap
         if let Ok(msg) = row_message r
-          list.push msg
-      colors_of c list
-      mut at: Dict[i64, i64] = Dict {}
-      mut idx: i64 = 0
-      while idx < ids.length
-        at.insert ids[idx] idx
-        idx += 1
-      mut a: i64 = 0
-      while a < list.length
-        mut best = a
-        mut best_k = (at.get list[a].id) ?? 9223372036854775807
-        mut b = a + 1
-        while b < list.length
-          bk = (at.get list[b].id) ?? 9223372036854775807
-          if bk < best_k
-            best_k = bk
-            best = b
-          b += 1
-        if best != a
-          tmp = list[a]
-          list[a] = list[best]
-          list[best] = tmp
-        a += 1
-      return list
-  []
+          fb_list.push msg
+      colors_of c fb_list
+      for fm in fb_list
+        by_id_map.insert fm.id fm
+      ms = me
+  c.close
+  mut ordered: Array[Message] = []
+  for id in ids
+    if let Some(m) = by_id_map.get id
+      ordered.push m
+  Ok ordered
+
+pub def by_ids ids:Array[i64] -> Array[Message]
+  (by_ids_res ids) ?? []
 
 pub def row_ids filter:String args:Array[Arg] order:String -> Array[i64]
   mut out: Array[i64] = []
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     sql = "SELECT id FROM messages INDEXED BY messages_for_list WHERE $filter ORDER BY $order"
     if let Ok(rows) = c.query_params sql (_args_to_sql_vals args)
       for r in rows
         out.push (r.get_int 0)
+    c.close
   out
 
 pub def conv_of id:i64 -> Option[(String, String)]
   mut path = db_path
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[(String, String)] = None
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(tr_opt) = c.query_row_opt "SELECT folder, tk FROM msg_threads WHERE id = ?1" [sqlite.val_int id]
       if let Some(rr) = tr_opt
-        return Some (rr.get_text 0, rr.get_text 1)
-  None
+        out = Some (rr.get_text 0, rr.get_text 1)
+    c.close
+  out
 
 pub def conv_messages folder:String tkey:String -> Array[Message]
   mut list: Array[Message] = []
   mut path = db_path
   if not path.exists
     return list
-  if let Ok(c) = _conn_for path
-    sql = "SELECT $ROW_COLS FROM messages WHERE id IN (SELECT id FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = ?1 AND tk = ?2) ORDER BY date DESC, id DESC"
-    if let Ok(rows) = c.query_params sql [sqlite.val_text folder, sqlite.val_text tkey]
-      for r in rows
-        if let Ok(msg) = row_message r
-          list.push msg
-      colors_of c list
+  if let Ok(mut c) = _open_ro_at path
+    if let Ok(trows) = c.query_params "SELECT date, id FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = ?1 AND tk = ?2 ORDER BY date DESC, id DESC" [sqlite.val_text folder, sqlite.val_text tkey]
+      mut pairs: Array[(i64, i64)] = []
+      for tr in trows
+        pairs.push (tr.get_int 0, tr.get_int 1)
+      if let Ok(mp) = _fetch_list_msgs_by_date_id c pairs
+        for pr in pairs
+          if let Some(m) = mp.get pr.1
+            list.push m
+    c.close
   list
+
+## Batched conversation message fetch: 1 query per folder chunk against
+## `msg_threads_by_conv` + covering-index `messages_for_list` lookups.
+## Returns messages grouped by conversation thread key (`tk`), ordered newest-first
+## (`date DESC, id DESC`) matching `conv_messages`.
+pub def conv_messages_batch_res convs:Array[String] folders:Array[String] -> Result[Dict[String, Array[Message]], String]
+  mut out: Dict[String, Array[Message]] = Dict {}
+  mut path = db_path
+  if (not path.exists) or convs.is_empty or folders.is_empty
+    return Ok out
+  mut uniq_convs: Array[String] = []
+  mut seen_c: Dict[String, bool] = Dict {}
+  for ck in convs
+    if not (seen_c.contains_key ck)
+      seen_c.insert ck true
+      uniq_convs.push ck
+  mut uniq_folders: Array[String] = []
+  mut seen_f: Dict[String, bool] = Dict {}
+  for f in folders
+    if not (seen_f.contains_key f)
+      seen_f.insert f true
+      uniq_folders.push f
+  mut c = (_open_ro_at path)?
+  mut entries: Array[(String, i64, i64)] = []
+  mut pairs: Array[(i64, i64)] = []
+  for f in uniq_folders
+    mut start: i64 = 0
+    while start < uniq_convs.length
+      mut end = start + 100
+      if end > uniq_convs.length
+        end = uniq_convs.length
+      mut marks: Array[String] = []
+      mut vals: Array[SqliteValue] = [sqlite.val_text f]
+      mut bi: i64 = 2
+      mut k = start
+      while k < end
+        marks.push "?$bi"
+        vals.push (sqlite.val_text uniq_convs[k])
+        bi += 1
+        k += 1
+      q1 = "SELECT tk, date, id FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = ?1 AND tk IN (${marks.join ","}) ORDER BY date DESC, id DESC"
+      r1 = c.query_params q1 vals
+      if let Err(e) = r1
+        c.close
+        return Err e
+      for r in r1.unwrap
+        tk = r.get_text 0
+        dt = r.get_int 1
+        mid = r.get_int 2
+        entries.push (tk, dt, mid)
+        pairs.push (dt, mid)
+      start = end
+  by_id = match _fetch_list_msgs_by_date_id c pairs
+    Ok(mp) -> mp
+    Err(e) ->
+      c.close
+      return Err e
+  c.close
+  for ent in entries
+    if let Some(m) = by_id.get ent.2
+      mut grp = (out.get ent.0) ?? []
+      grp.push m
+      out.insert ent.0 grp
+  if uniq_folders.length > 1
+    for ck in out.keys
+      mut grp = out[ck]
+      if grp.length > 1
+        _sort_msgs_desc grp
+        out.insert ck grp
+  Ok out
+
+pub def conv_messages_batch convs:Array[String] folders:Array[String] -> Dict[String, Array[Message]]
+  (conv_messages_batch_res convs folders) ?? (Dict {})
+
+## Exact `(folder, tkey)` batched fetch preserving 1:1 input ordering even when
+## multiple folders share a thread key (e.g. Unified Inbox).
+pub def conv_messages_batch_pairs_res pairs_in:Array[(String, String)] -> Result[Array[Array[Message]], String]
+  mut path = db_path
+  if (not path.exists) or pairs_in.is_empty
+    return Ok []
+  mut by_folder: Dict[String, Array[String]] = Dict {}
+  mut folder_order: Array[String] = []
+  mut seen_pair: Dict[String, bool] = Dict {}
+  for pr in pairs_in
+    f = pr.0
+    tk = pr.1
+    pk = "${f.length}:$f|$tk"
+    if not (seen_pair.contains_key pk)
+      seen_pair.insert pk true
+      if not (by_folder.contains_key f)
+        folder_order.push f
+        by_folder.insert f [tk]
+      else
+        mut arr = by_folder[f]
+        arr.push tk
+        by_folder.insert f arr
+  mut c = (_open_ro_at path)?
+  mut entries: Array[(String, i64, i64)] = []
+  mut date_pairs: Array[(i64, i64)] = []
+  for f in folder_order
+    tks = by_folder[f]
+    mut start: i64 = 0
+    while start < tks.length
+      mut end = start + 100
+      if end > tks.length
+        end = tks.length
+      mut marks: Array[String] = []
+      mut vals: Array[SqliteValue] = [sqlite.val_text f]
+      mut bi: i64 = 2
+      mut k = start
+      while k < end
+        marks.push "?$bi"
+        vals.push (sqlite.val_text tks[k])
+        bi += 1
+        k += 1
+      q1 = "SELECT tk, date, id FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = ?1 AND tk IN (${marks.join ","}) ORDER BY date DESC, id DESC"
+      r1 = c.query_params q1 vals
+      if let Err(e) = r1
+        c.close
+        return Err e
+      for r in r1.unwrap
+        tk = r.get_text 0
+        dt = r.get_int 1
+        mid = r.get_int 2
+        entries.push ("${f.length}:$f|$tk", dt, mid)
+        date_pairs.push (dt, mid)
+      start = end
+  by_id = match _fetch_list_msgs_by_date_id c date_pairs
+    Ok(mp) -> mp
+    Err(e) ->
+      c.close
+      return Err e
+  c.close
+  mut grouped: Dict[String, Array[Message]] = Dict {}
+  for ent in entries
+    if let Some(m) = by_id.get ent.2
+      mut grp = (grouped.get ent.0) ?? []
+      grp.push m
+      grouped.insert ent.0 grp
+  mut out: Array[Array[Message]] = []
+  for pr in pairs_in
+    pk = "${pr.0.length}:${pr.0}|${pr.1}"
+    out.push ((grouped.get pk) ?? [])
+  Ok out
+
+pub def conv_messages_batch_pairs pairs_in:Array[(String, String)] -> Array[Array[Message]]
+  (conv_messages_batch_pairs_res pairs_in) ?? []
 
 pub def list_heads id:i64 synced:bool -> Option[String]
   list_heads_at db_path id synced
@@ -1047,26 +1310,32 @@ pub def list_heads id:i64 synced:bool -> Option[String]
 def list_heads_at path:Path id:i64 synced:bool -> Option[String]
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[String] = None
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(opt_r) = c.query_row_opt "SELECT heads FROM list_heads WHERE id = ?1" [sqlite.val_int id]
       if let Some(rr) = opt_r
-        return Some (rr.get_text 0)
-    after = (_meta_int c "list_heads_after") ?? 9223372036854775807
-    return if synced and (id > after) then (Some "") else None
-  None
+        out = Some (rr.get_text 0)
+    if out.is_none
+      after = (_meta_int c "list_heads_after") ?? 9223372036854775807
+      if synced and (id > after)
+        out = Some ""
+    c.close
+  out
 
 pub def keep_list_heads id:i64 heads:String -> ()
   mut path = db_path
   if not path.exists
     return ()
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     _ = c.execute "INSERT OR REPLACE INTO list_heads(id, heads) VALUES(?1, ?2)" [sqlite.val_int id, sqlite.val_text heads]
+    c.close
 
 pub def junk_model -> Option[JunkModel]
   mut path = db_path
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[JunkModel] = None
+  if let Ok(mut c) = _open_ro_at path
     mut m = JunkModel.default
     sd = (_meta_int c "junk_spam_docs") ?? 0
     hd = (_meta_int c "junk_ham_docs") ?? 0
@@ -1075,15 +1344,17 @@ pub def junk_model -> Option[JunkModel]
     if let Ok(rows) = c.query_params "SELECT token, spam, ham FROM junk_tokens" []
       for r in rows
         m.counts.insert (r.get_text 0) (trunc_u32 (r.get_int 1), trunc_u32 (r.get_int 2))
-      return Some m
-  None
+      out = Some m
+    c.close
+  out
 
 pub def save_junk model:JunkModel touched:Set[String] learned:Array[(i64, Option[bool])] -> ()
   mut path = db_path
   if not path.exists
     return ()
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     if (c.begin_immediate).is_err
+      c.close
       return ()
     mut put = (c.prepare "INSERT OR REPLACE INTO junk_tokens(token, spam, ham) VALUES(?1, ?2, ?3)").unwrap
     mut drop = (c.prepare "DELETE FROM junk_tokens WHERE token = ?1").unwrap
@@ -1111,19 +1382,21 @@ pub def save_junk model:JunkModel touched:Set[String] learned:Array[(i64, Option
     _ = c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('junk_spam_docs', ?1)" [sqlite.val_text "${model.spam_docs}"]
     _ = c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('junk_ham_docs', ?1)" [sqlite.val_text "${model.ham_docs}"]
     _ = c.commit
+    c.close
 
 pub def junk_learned ids:Array[i64] -> Dict[i64, bool]
   mut out: Dict[i64, bool] = Dict {}
   mut path = db_path
   if (not path.exists) or ids.is_empty
     return out
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(mut st) = c.prepare "SELECT spam FROM junk_learned WHERE id = ?1"
       for id in ids
         if let Ok(rows) = st.query_map [sqlite.val_int id] (fn (r:Row) = Ok (r.get_bool 0))
           if not rows.is_empty
             out.insert id rows[0]
       _ = st.finalize
+    c.close
   out
 
 pub def junk_examples junk_folders:Array[String] inbox_folders:Array[String] good:i64 -> Array[(i64, bool)]
@@ -1131,7 +1404,7 @@ pub def junk_examples junk_folders:Array[String] inbox_folders:Array[String] goo
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(mut js) = c.prepare "SELECT id FROM messages WHERE folder = ?1"
       for f in junk_folders
         if let Ok(rows) = js.query_map [sqlite.val_text f] (fn (r:Row) = Ok (r.get_int 0))
@@ -1145,6 +1418,7 @@ pub def junk_examples junk_folders:Array[String] inbox_folders:Array[String] goo
           for id in rows
             out.push (id, false)
       _ = hs.finalize
+    c.close
   out
 
 pub struct RecentMessage
@@ -1160,10 +1434,11 @@ pub def recent_messages since:i64 limit:i64 -> Array[RecentMessage]
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rows) = c.query_params "SELECT date, from_name, from_email, subject, body, html FROM messages WHERE date >= ?1 ORDER BY date DESC LIMIT ?2" [sqlite.val_int since, sqlite.val_int limit]
       for r in rows
         out.push (RecentMessage { date: r.get_int 0, from_name: r.get_text 1, from_email: r.get_text 2, subject: r.get_text 3, body: r.get_text 4, html: r.get_text 5 })
+    c.close
   out
 
 pub def text id:i64 -> Option[(String, String, String)]
@@ -1172,11 +1447,13 @@ pub def text id:i64 -> Option[(String, String, String)]
 def text_at path:Path id:i64 -> Option[(String, String, String)]
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[(String, String, String)] = None
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(opt_r) = c.query_row_opt "SELECT body, html, invite FROM messages WHERE id = ?1" [sqlite.val_int id]
       if let Some(rr) = opt_r
-        return Some (rr.get_text 0, rr.get_text 1, rr.get_text 2)
-  None
+        out = Some (rr.get_text 0, rr.get_text 1, rr.get_text 2)
+    c.close
+  out
 
 pub def search query_s:String -> Option[Set[i64]]
   search_at db_path query_s
@@ -1205,13 +1482,15 @@ def search_at path:Path query_s:String -> Option[Set[i64]]
     words.push "\"${w.replace "\"" ""}\"*"
   if words.is_empty
     return None
-  if let Ok(c) = _conn_for path
+  mut out_opt: Option[Set[i64]] = None
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rows) = c.query_params "SELECT rowid FROM search WHERE search MATCH ?1" [sqlite.val_text (words.join " ")]
       mut out: Set[i64] = _empty_set_i64
       for r in rows
         out.insert (r.get_int 0)
-      return Some out
-  None
+      out_opt = Some out
+    c.close
+  out_opt
 
 def _fnv_step h:i64 b:i64 -> i64
   (h ^ (b & 255)) * 1099511628211
@@ -1274,8 +1553,12 @@ pub def has_text m:Message -> bool
 const LIST_COLUMNS: String = "date, id, folder, source, uid, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to"
 
 def load_from path:Path -> Result[Array[Message], String]
-  mut c = (_conn_for path)?
-  rows = (c.query_params "SELECT id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to FROM messages INDEXED BY messages_for_list ORDER BY date" [])?
+  mut c = (_open_ro_at path)?
+  r_rows = c.query_params "SELECT id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to FROM messages INDEXED BY messages_for_list ORDER BY date" []
+  if let Err(e) = r_rows
+    c.close
+    return Err e
+  rows = r_rows.unwrap
   mut all: Array[Message] = []
   for r in rows
     mut m = Message.default
@@ -1302,8 +1585,11 @@ def load_from path:Path -> Result[Array[Message], String]
     m.reply_to = r.get_text 20
     all.push m
   mut colors: Dict[i64, u8] = Dict {}
-  c_rows = (c.query_params "SELECT id, color FROM flag_colors" [])?
-  for cr in c_rows
+  r_crows = c.query_params "SELECT id, color FROM flag_colors" []
+  c.close
+  if let Err(e) = r_crows
+    return Err e
+  for cr in r_crows.unwrap
     colors.insert (cr.get_int 0) (_clamp_u8 (cr.get_int 1) 0 6)
   mut idx: i64 = 0
   while idx < all.length
@@ -1329,12 +1615,15 @@ def save_to path:Path messages:Array[Message] inout saved:Dict[i64, u64] -> Resu
       gone.push id
   if changed.is_empty and gone.is_empty
     return Ok []
-  mut c = (_conn_for path)?
-  (c.begin_immediate)?
-  mut full = (c.prepare "INSERT OR REPLACE INTO messages(id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, body, html, invite, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to, preview, flag_color) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)")?
-  mut head = (c.prepare "INSERT INTO messages(id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to, preview, flag_color) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22) ON CONFLICT(id) DO UPDATE SET folder = excluded.folder, source = excluded.source, uid = excluded.uid, date = excluded.date, from_name = excluded.from_name, from_email = excluded.from_email, to_addr = excluded.to_addr, cc = excluded.cc, subject = excluded.subject, read = excluded.read, flagged = excluded.flagged, attachments = excluded.attachments, raw_ref = excluded.raw_ref, remind_at = excluded.remind_at, message_id = excluded.message_id, partial = excluded.partial, in_reply_to = excluded.in_reply_to, refs = excluded.refs, reply_to = excluded.reply_to, flag_color = excluded.flag_color, preview = CASE WHEN excluded.preview <> '' THEN excluded.preview ELSE messages.preview END")?
-  mut unindex = (c.prepare "DELETE FROM search WHERE rowid = ?1")?
-  mut index = (c.prepare "INSERT INTO search(rowid, subject, people, body) VALUES(?1, ?2, ?3, ?4)")?
+  mut c = (_open_rw_at path)?
+  if let Err(e) = c.begin_immediate
+    c.close
+    return Err e
+  mut full = (c.prepare "INSERT OR REPLACE INTO messages(id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, body, html, invite, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to, preview, flag_color) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)").unwrap
+  mut head = (c.prepare "INSERT INTO messages(id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to, preview, flag_color) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22) ON CONFLICT(id) DO UPDATE SET folder = excluded.folder, source = excluded.source, uid = excluded.uid, date = excluded.date, from_name = excluded.from_name, from_email = excluded.from_email, to_addr = excluded.to_addr, cc = excluded.cc, subject = excluded.subject, read = excluded.read, flagged = excluded.flagged, attachments = excluded.attachments, raw_ref = excluded.raw_ref, remind_at = excluded.remind_at, message_id = excluded.message_id, partial = excluded.partial, in_reply_to = excluded.in_reply_to, refs = excluded.refs, reply_to = excluded.reply_to, flag_color = excluded.flag_color, preview = CASE WHEN excluded.preview <> '' THEN excluded.preview ELSE messages.preview END").unwrap
+  mut unindex = (c.prepare "DELETE FROM search WHERE rowid = ?1").unwrap
+  mut index = (c.prepare "INSERT INTO search(rowid, subject, people, body) VALUES(?1, ?2, ?3, ?4)").unwrap
+  mut tx_err = ""
   for m in changed
     attachments = _encode_json_str_array m.attachments
     fresh = not (saved.contains_key m.id)
@@ -1344,41 +1633,71 @@ def save_to path:Path messages:Array[Message] inout saved:Dict[i64, u64] -> Resu
     fc_i = m.flag_color as i64
     if has_text m
       preview = if m.preview.is_empty then (data.preview_from m.body m.html) else m.preview
-      _ = (full.execute [sqlite.val_int m.id, sqlite.val_text m.folder, sqlite.val_text m.source, sqlite.val_int (m.uid as i64), sqlite.val_int m.date, sqlite.val_text m.from_name, sqlite.val_text m.from_email, sqlite.val_text m.to, sqlite.val_text m.cc, sqlite.val_text m.subject, sqlite.val_text m.body, sqlite.val_text m.html, sqlite.val_text m.invite, sqlite.val_int r_i, sqlite.val_int f_i, sqlite.val_text attachments, sqlite.val_text m.raw_ref, sqlite.val_int m.remind_at, sqlite.val_text m.message_id, sqlite.val_int p_i, sqlite.val_text m.in_reply_to, sqlite.val_text m.references, sqlite.val_text m.reply_to, sqlite.val_text preview, sqlite.val_int fc_i])?
+      if let Err(e) = full.execute [sqlite.val_int m.id, sqlite.val_text m.folder, sqlite.val_text m.source, sqlite.val_int (m.uid as i64), sqlite.val_int m.date, sqlite.val_text m.from_name, sqlite.val_text m.from_email, sqlite.val_text m.to, sqlite.val_text m.cc, sqlite.val_text m.subject, sqlite.val_text m.body, sqlite.val_text m.html, sqlite.val_text m.invite, sqlite.val_int r_i, sqlite.val_int f_i, sqlite.val_text attachments, sqlite.val_text m.raw_ref, sqlite.val_int m.remind_at, sqlite.val_text m.message_id, sqlite.val_int p_i, sqlite.val_text m.in_reply_to, sqlite.val_text m.references, sqlite.val_text m.reply_to, sqlite.val_text preview, sqlite.val_int fc_i]
+        tx_err = e
+        break
       _ = unindex.execute [sqlite.val_int m.id]
-      _ = (index.execute [sqlite.val_int m.id, sqlite.val_text m.subject, sqlite.val_text (people m), sqlite.val_text m.body])?
+      if let Err(e) = index.execute [sqlite.val_int m.id, sqlite.val_text m.subject, sqlite.val_text (people m), sqlite.val_text m.body]
+        tx_err = e
+        break
     else
-      _ = (head.execute [sqlite.val_int m.id, sqlite.val_text m.folder, sqlite.val_text m.source, sqlite.val_int (m.uid as i64), sqlite.val_int m.date, sqlite.val_text m.from_name, sqlite.val_text m.from_email, sqlite.val_text m.to, sqlite.val_text m.cc, sqlite.val_text m.subject, sqlite.val_int r_i, sqlite.val_int f_i, sqlite.val_text attachments, sqlite.val_text m.raw_ref, sqlite.val_int m.remind_at, sqlite.val_text m.message_id, sqlite.val_int p_i, sqlite.val_text m.in_reply_to, sqlite.val_text m.references, sqlite.val_text m.reply_to, sqlite.val_text m.preview, sqlite.val_int fc_i])?
+      if let Err(e) = head.execute [sqlite.val_int m.id, sqlite.val_text m.folder, sqlite.val_text m.source, sqlite.val_int (m.uid as i64), sqlite.val_int m.date, sqlite.val_text m.from_name, sqlite.val_text m.from_email, sqlite.val_text m.to, sqlite.val_text m.cc, sqlite.val_text m.subject, sqlite.val_int r_i, sqlite.val_int f_i, sqlite.val_text attachments, sqlite.val_text m.raw_ref, sqlite.val_int m.remind_at, sqlite.val_text m.message_id, sqlite.val_int p_i, sqlite.val_text m.in_reply_to, sqlite.val_text m.references, sqlite.val_text m.reply_to, sqlite.val_text m.preview, sqlite.val_int fc_i]
+        tx_err = e
+        break
       if fresh
-        _ = (index.execute [sqlite.val_int m.id, sqlite.val_text m.subject, sqlite.val_text (people m), sqlite.val_text ""])?
+        if let Err(e) = index.execute [sqlite.val_int m.id, sqlite.val_text m.subject, sqlite.val_text (people m), sqlite.val_text ""]
+          tx_err = e
+          break
   _ = full.finalize
   _ = head.finalize
   _ = index.finalize
-  mut color = (c.prepare "INSERT OR REPLACE INTO flag_colors(id, color) VALUES(?1, ?2)")?
-  mut uncolor = (c.prepare "DELETE FROM flag_colors WHERE id = ?1")?
-  for m in changed
-    if m.flagged and ((m.flag_color as i64) != 0)
-      _ = (color.execute [sqlite.val_int m.id, sqlite.val_int (m.flag_color as i64)])?
-    else
-      _ = (uncolor.execute [sqlite.val_int m.id])?
+  mut color = (c.prepare "INSERT OR REPLACE INTO flag_colors(id, color) VALUES(?1, ?2)").unwrap
+  mut uncolor = (c.prepare "DELETE FROM flag_colors WHERE id = ?1").unwrap
+  if tx_err.is_empty
+    for m in changed
+      if m.flagged and ((m.flag_color as i64) != 0)
+        if let Err(e) = color.execute [sqlite.val_int m.id, sqlite.val_int (m.flag_color as i64)]
+          tx_err = e
+          break
+      else
+        if let Err(e) = uncolor.execute [sqlite.val_int m.id]
+          tx_err = e
+          break
   _ = color.finalize
-  mut heads_st = (c.prepare "INSERT OR REPLACE INTO list_heads(id, heads) VALUES(?1, ?2)")?
-  for m in changed
-    if not m.list_heads.is_empty
-      _ = (heads_st.execute [sqlite.val_int m.id, sqlite.val_text m.list_heads])?
+  mut heads_st = (c.prepare "INSERT OR REPLACE INTO list_heads(id, heads) VALUES(?1, ?2)").unwrap
+  if tx_err.is_empty
+    for m in changed
+      if not m.list_heads.is_empty
+        if let Err(e) = heads_st.execute [sqlite.val_int m.id, sqlite.val_text m.list_heads]
+          tx_err = e
+          break
   _ = heads_st.finalize
-  mut unhead = (c.prepare "DELETE FROM list_heads WHERE id = ?1")?
-  mut del = (c.prepare "DELETE FROM messages WHERE id = ?1")?
-  for id in gone
-    _ = (del.execute [sqlite.val_int id])?
-    _ = unindex.execute [sqlite.val_int id]
-    _ = (uncolor.execute [sqlite.val_int id])?
-    _ = (unhead.execute [sqlite.val_int id])?
+  mut unhead = (c.prepare "DELETE FROM list_heads WHERE id = ?1").unwrap
+  mut del = (c.prepare "DELETE FROM messages WHERE id = ?1").unwrap
+  if tx_err.is_empty
+    for id in gone
+      if let Err(e) = del.execute [sqlite.val_int id]
+        tx_err = e
+        break
+      _ = unindex.execute [sqlite.val_int id]
+      if let Err(e) = uncolor.execute [sqlite.val_int id]
+        tx_err = e
+        break
+      if let Err(e) = unhead.execute [sqlite.val_int id]
+        tx_err = e
+        break
   _ = unindex.finalize
   _ = uncolor.finalize
   _ = unhead.finalize
   _ = del.finalize
-  (c.commit)?
+  if not tx_err.is_empty
+    _ = c.rollback
+    c.close
+    return Err tx_err
+  cm = c.commit
+  c.close
+  if let Err(e) = cm
+    return Err e
   saved = now
   Ok gone
 
@@ -1439,6 +1758,9 @@ def wait_while_pending pending_only:bool -> ()
     if now >= deadline
       break
     sync.sleep_ms 5
+
+pub def saving_pending -> bool
+  (SAVING_PENDING.load 0) > 0
 
 pub def wait_for_saves -> ()
   wait_while_pending true
@@ -1506,6 +1828,31 @@ def row_message r:Row -> Result[Message, String]
   m.reply_to = r.get_text 20
   Ok m
 
+def _stmt_message st:sqlite.Stmt -> Message
+  mut m = Message.default
+  m.id = st.column_int64 0
+  m.folder = st.column_text 1
+  m.source = st.column_text 2
+  m.uid = trunc_u32 (st.column_int64 3)
+  m.date = st.column_int64 4
+  m.from_name = st.column_text 5
+  m.from_email = st.column_text 6
+  m.to = st.column_text 7
+  m.cc = st.column_text 8
+  m.subject = st.column_text 9
+  m.preview = st.column_text 10
+  m.read = (st.column_int64 11) != 0
+  m.flagged = (st.column_int64 12) != 0
+  m.attachments = _parse_json_str_array (st.column_text 13)
+  m.raw_ref = st.column_text 14
+  m.remind_at = st.column_int64 15
+  m.message_id = st.column_text 16
+  m.partial = (st.column_int64 17) != 0
+  m.in_reply_to = st.column_text 18
+  m.references = st.column_text 19
+  m.reply_to = st.column_text 20
+  m
+
 def colors_of c:Connection inout msgs:Array[Message] -> ()
   mut any_flagged = false
   for m in msgs
@@ -1526,51 +1873,71 @@ def colors_of c:Connection inout msgs:Array[Message] -> ()
       i += 1
     _ = st.finalize
 
-pub def rows filter:String args:Array[Arg] order:String limit:i64 offset:i64 -> Array[Message]
+pub def rows_res filter:String args:Array[Arg] order:String limit:i64 offset:i64 -> Result[Array[Message], String]
   mut list: Array[Message] = []
   mut path = db_path
   if not path.exists
-    return list
-  if let Ok(c) = _conn_for path
-    sql = "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE $filter ORDER BY $order LIMIT $limit OFFSET $offset"
-    if let Ok(rws) = c.query_params sql (_args_to_sql_vals args)
-      for r in rws
-        if let Ok(msg) = row_message r
-          list.push msg
-      colors_of c list
-  list
+    return Ok list
+  mut c = (_open_ro_at path)?
+  sql = "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE $filter ORDER BY $order LIMIT $limit OFFSET $offset"
+  r_rws = c.query_params sql (_args_to_sql_vals args)
+  if let Err(e) = r_rws
+    c.close
+    return Err e
+  for r in r_rws.unwrap
+    if let Ok(msg) = row_message r
+      list.push msg
+  colors_of c list
+  c.close
+  Ok list
 
-pub def count filter:String args:Array[Arg] -> i64
+pub def rows filter:String args:Array[Arg] order:String limit:i64 offset:i64 -> Array[Message]
+  (rows_res filter args order limit offset) ?? []
+
+pub def count_res filter:String args:Array[Arg] -> Result[i64, String]
   mut path = db_path
   if not path.exists
-    return 0
-  if let Ok(c) = _conn_for path
-    sql = "SELECT COUNT(*) FROM messages INDEXED BY messages_for_list WHERE $filter"
-    if let Ok(nr) = c.query_row_opt sql (_args_to_sql_vals args)
-      return _opt_row_int nr
-  0
+    return Ok 0
+  mut c = (_open_ro_at path)?
+  sql = "SELECT COUNT(*) FROM messages INDEXED BY messages_for_list WHERE $filter"
+  r_nr = c.query_row_opt sql (_args_to_sql_vals args)
+  c.close
+  match r_nr
+    Ok(nr) -> Ok (_opt_row_int nr)
+    Err(e) -> Err e
+
+pub def count filter:String args:Array[Arg] -> i64
+  (count_res filter args) ?? 0
 
 pub def by_id id:i64 -> Option[Message]
   mut path = db_path
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
-    if let Ok(dr_opt) = c.query_row_opt "SELECT date FROM messages WHERE id = ?1" [sqlite.val_int id]
+  mut out: Option[Message] = None
+  if let Ok(mut c) = _open_ro_at path
+    mut date_opt: Option[i64] = None
+    if let Ok(dr_opt) = c.query_row_opt "SELECT date FROM msg_threads WHERE id = ?1" [sqlite.val_int id]
       if let Some(dr) = dr_opt
-        date = dr.get_int 0
-        if let Ok(mr_opt) = c.query_row_opt "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE date = ?1 AND id = ?2" [sqlite.val_int date, sqlite.val_int id]
-          if let Some(mr) = mr_opt
-            if let Ok(m) = row_message mr
-              mut one = [m]
-              colors_of c one
-              return Some one[0]
-  None
+        date_opt = Some (dr.get_int 0)
+    if date_opt.is_none
+      if let Ok(dr_opt2) = c.query_row_opt "SELECT date FROM messages WHERE id = ?1" [sqlite.val_int id]
+        if let Some(dr2) = dr_opt2
+          date_opt = Some (dr2.get_int 0)
+    if let Some(date) = date_opt
+      if let Ok(mr_opt) = c.query_row_opt "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE date = ?1 AND id = ?2" [sqlite.val_int date, sqlite.val_int id]
+        if let Some(mr) = mr_opt
+          if let Ok(m) = row_message mr
+            mut one = [m]
+            colors_of c one
+            out = Some one[0]
+    c.close
+  out
 
 pub def drop_stand_ins source:String folder:String message_id:String -> ()
   mut path = db_path
   if not path.exists
     return ()
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     if let Ok(rws) = c.query_params "SELECT id FROM messages WHERE source = ?1 AND folder = ?2 AND message_id = ?3 AND uid = 0" [sqlite.val_text source, sqlite.val_text folder, sqlite.val_text message_id]
       for r in rws
         id = r.get_int 0
@@ -1582,26 +1949,30 @@ pub def drop_stand_ins source:String folder:String message_id:String -> ()
           _ = STATE_MAP.remove (r.get_int 0)
         STATE_LOCK.unlock
         _ = SAVES.fetch_add 1 0
+    c.close
 
 pub def id_at source:String folder:String uid:u32 -> Option[i64]
   mut path = db_path
   if not path.exists
     return None
-  if let Ok(c) = _conn_for path
+  mut out: Option[i64] = None
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rr_opt) = c.query_row_opt "SELECT id FROM messages WHERE source = ?1 AND folder = ?2 AND uid = ?3" [sqlite.val_text source, sqlite.val_text folder, sqlite.val_int (uid as i64)]
       if let Some(rr) = rr_opt
-        return Some (rr.get_int 0)
-  None
+        out = Some (rr.get_int 0)
+    c.close
+  out
 
 pub def folder_uid_ids source:String folder:String -> Dict[u32, i64]
   mut out: Dict[u32, i64] = Dict {}
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rws) = c.query_params "SELECT uid, id FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid > 0" [sqlite.val_text source, sqlite.val_text folder]
       for r in rws
         out.insert (trunc_u32 (r.get_int 0)) (r.get_int 1)
+    c.close
   out
 
 pub def known_uids source:String -> Dict[String, Array[u32]]
@@ -1610,7 +1981,7 @@ pub def known_uids source:String -> Dict[String, Array[u32]]
   mut out: Dict[String, Array[u32]] = Dict {}
   if not path.exists
     return out
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(mut st) = c.prepare "SELECT folder, uid FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND uid > 0 ORDER BY folder"
       _ = st.bind_text 1 source
       mut cur_folder = ""
@@ -1627,6 +1998,36 @@ pub def known_uids source:String -> Dict[String, Array[u32]]
       if not cur_folder.is_empty
         out.insert cur_folder cur_uids
       _ = st.finalize
+    c.close
+  out
+
+## Scoped `known_uids`: queries `messages_by_server` ONLY for `folders` (e.g. INBOX
+## during `quick_pull`) instead of scanning all 435k+ rows across every folder.
+pub def known_uids_in source:String folders:Array[String] -> Dict[String, Array[u32]]
+  wait_for_saves
+  mut path = db_path
+  mut out: Dict[String, Array[u32]] = Dict {}
+  if (not path.exists) or folders.is_empty
+    return out
+  mut seen: Dict[String, bool] = Dict {}
+  mut uniq: Array[String] = []
+  for f in folders
+    if not (seen.contains_key f)
+      seen.insert f true
+      uniq.push f
+  if let Ok(mut c) = _open_ro_at path
+    if let Ok(mut st) = c.prepare "SELECT uid FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid > 0"
+      for f in uniq
+        _ = st.bind_text 1 source
+        _ = st.bind_text 2 f
+        mut uids: Array[u32] = []
+        while (st.step) == (sqlite.SQLITE_ROW)
+          uids.push (trunc_u32 (st.column_int64 0))
+        _ = st.reset
+        if not uids.is_empty
+          out.insert f uids
+      _ = st.finalize
+    c.close
   out
 
 pub def folder_counts -> Array[(String, i64, i64, i64)]
@@ -1634,10 +2035,11 @@ pub def folder_counts -> Array[(String, i64, i64, i64)]
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rws) = c.query_params "SELECT folder, total, unread, flagged FROM folder_counts WHERE total > 0" []
       for r in rws
         out.push (r.get_text 0, r.get_int 1, r.get_int 2, r.get_int 3)
+    c.close
   out
 
 pub def colored_flags -> Array[(String, u8)]
@@ -1645,10 +2047,11 @@ pub def colored_flags -> Array[(String, u8)]
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rws) = c.query_params "SELECT (SELECT folder FROM messages WHERE id = f.id), f.color FROM flag_colors f WHERE (SELECT flagged FROM messages WHERE id = f.id) = 1" []
       for r in rws
         out.push (r.get_text 0, _clamp_u8 (r.get_int 1) 0 6)
+    c.close
   out
 
 ## The full-text search's words for a query ("" when it has none).
@@ -1677,8 +2080,9 @@ pub def update_flags source:String changes:Array[(String, u32, bool, bool, u8)] 
     return ()
   mut updated = false
   mut state_updates: Array[(i64, String, bool, bool)] = []
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     if (c.begin_immediate).is_err
+      c.close
       return ()
     mut find = (c.prepare "SELECT id, read, flagged FROM messages WHERE source = ?1 AND folder = ?2 AND uid = ?3").unwrap
     mut set_st = (c.prepare "UPDATE messages SET read = ?2, flagged = ?3 WHERE id = ?1").unwrap
@@ -1711,6 +2115,7 @@ pub def update_flags source:String changes:Array[(String, u32, bool, bool, u8)] 
     _ = color.finalize
     _ = uncolor.finalize
     _ = c.commit
+    c.close
     if updated
       if not state_updates.is_empty
         _ = STATE_LOCK.raw_lock
@@ -1724,8 +2129,10 @@ pub def set_read_by_id id:i64 read:bool -> ()
   mut path = db_path
   if not path.exists
     return ()
-  if let Ok(c) = _conn_for path
-    if (c.execute "UPDATE messages SET read = ?2 WHERE id = ?1 AND read <> ?2" [sqlite.val_int id, sqlite.val_int (if read then 1 else 0)]).is_ok
+  if let Ok(mut c) = _open_rw_at path
+    ok = (c.execute "UPDATE messages SET read = ?2 WHERE id = ?1 AND read <> ?2" [sqlite.val_int id, sqlite.val_int (if read then 1 else 0)]).is_ok
+    c.close
+    if ok
       _ = STATE_LOCK.raw_lock
       if let Some(st) = STATE_MAP.get id
         STATE_MAP.insert id (st.0, read, st.2)
@@ -1742,7 +2149,7 @@ pub def remove source:String which:Gone -> Array[i64]
   if not path.exists
     return []
   mut ids: Array[i64] = []
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     match which
       Gone.Uids(list) ->
         if let Ok(mut st) = c.prepare "SELECT id FROM messages WHERE source = ?1 AND folder = ?2 AND uid = ?3"
@@ -1777,6 +2184,7 @@ pub def remove source:String which:Gone -> Array[i64]
       _ = uncolor.finalize
       _ = c.commit
       _ = SAVES.fetch_add 1 0
+    c.close
   _ = SAVED_LOCK.raw_lock
   if SAVED_READY
     for id in ids
@@ -1827,7 +2235,7 @@ pub def store_texts texts:Array[Text] -> Array[i64]
     return []
   _t = Timed.new "storing downloaded text"
   mut done: Array[i64] = []
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     if (c.begin_immediate).is_ok
       mut old = (c.prepare "SELECT attachments FROM messages WHERE id = ?1 AND partial = 1").unwrap
       mut set_st = (c.prepare "UPDATE messages SET body = ?2, html = ?3, invite = ?4, preview = ?5, attachments = ?6, partial = ?7 WHERE id = ?1").unwrap
@@ -1854,6 +2262,7 @@ pub def store_texts texts:Array[Text] -> Array[i64]
       _ = unindex.finalize
       _ = index.finalize
       _ = c.commit
+    c.close
   _t.finish
   done
 
@@ -1863,7 +2272,7 @@ pub def fill_from_copies source:String -> i64
     return 0
   _t = Timed.new "filling in messages from their copies"
   mut count_done: i64 = 0
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_rw_at path
     if let Ok(rows) = c.query_params "SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND (q.body <> '' OR q.html <> '') LIMIT 1) FROM messages p INDEXED BY messages_for_list WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND (p.preview = '' OR (p.body = '' AND p.html = '')) AND p.message_id <> ''" [sqlite.val_text source]
       mut pairs: Array[(i64, i64)] = []
       for r in rows
@@ -1882,6 +2291,7 @@ pub def fill_from_copies source:String -> i64
         _ = index.finalize
         _ = c.commit
         count_done = pairs.length
+    c.close
   _t.finish
   count_done
 
@@ -1893,28 +2303,31 @@ pub def partial_ids_with_message_id source:String -> Array[(i64, String, u32, i6
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rows) = c.query_params "SELECT id, folder, uid, date, message_id FROM messages INDEXED BY messages_for_list WHERE source = ?1 AND partial = 1 AND uid > 0 AND (preview = '' OR (body = '' AND html = ''))" [sqlite.val_text source]
       for r in rows
         out.push (r.get_int 0, r.get_text 1, trunc_u32 (r.get_int 2), r.get_int 3, r.get_text 4)
+    c.close
   out
 
 pub def lowest_uid source:String folder:String -> u32
   mut path = db_path
   if not path.exists
     return 0
-  if let Ok(c) = _conn_for path
+  mut out: u32 = trunc_u32 0
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(rr_opt) = c.query_row_opt "SELECT MIN(uid) FROM messages WHERE source = ?1 AND folder = ?2 AND uid > 0" [sqlite.val_text source, sqlite.val_text folder]
       if let Some(rr) = rr_opt
-        return trunc_u32 (rr.get_opt_int 0 ?? 0)
-  trunc_u32 0
+        out = trunc_u32 (rr.get_opt_int 0 ?? 0)
+    c.close
+  out
 
 pub def by_message_ids ids:Array[String] -> Array[Message]
   mut path = db_path
   if ids.is_empty or (not path.exists)
     return []
   mut found: Array[i64] = []
-  if let Ok(mut c) = _conn_for path
+  if let Ok(mut c) = _open_ro_at path
     if let Ok(mut st) = c.prepare "SELECT id FROM messages WHERE message_id IN (?1, ?2)"
       for mid in ids
         mut bare = mid.trim
@@ -1925,7 +2338,8 @@ pub def by_message_ids ids:Array[String] -> Array[Message]
         if let Ok(rows) = st.query_map [sqlite.val_text bare, sqlite.val_text "<$bare>"] (fn (r:Row) = Ok (r.get_int 0))
           found.extend rows
       _ = st.finalize
-  found.filter_map by_id
+    c.close
+  by_ids found
 
 pub def forget ids:Array[i64] -> ()
   _ = SAVED_LOCK.raw_lock
@@ -2049,7 +2463,9 @@ def test_saves_only_changes_and_reads_back -> ()
   list_m.folder = "live:a:mail/INBOX"
   list_m.list_heads = "List-Unsubscribe: <https://x.example/u>\r\n"
   assert_eq (list_heads_at path 1 true) (Some "")
-  _ = (_conn_for path).and_then (fn (c:Connection) = c.execute "UPDATE meta SET value = '8' WHERE key = 'list_heads_after'" [])
+  if let Ok(mut c_meta) = _open_rw_at path
+    _ = c_meta.execute "UPDATE meta SET value = '8' WHERE key = 'list_heads_after'" []
+    c_meta.close
   assert_eq (list_heads_at path 1 true) None
   msgs.push list_m
   mut m10 = Message.default

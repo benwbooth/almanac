@@ -55,11 +55,19 @@ type Known = Dict[String, Array[u32]]
 ## Thread-safe UI callback queue (replaces CxxQtThread::queue).
 static mut UI_Q_LOCK: Mutex[i64] = Mutex.new 0
 static mut UI_Q: Array[fn (Store) -> ()] = []
+static mut UI_Q_COUNT: AtomicUsize = AtomicUsize.new 0
 static mut UI_SYNC_CB: Option[fn () -> ()] = None
+static mut UI_WAKE_CB: Option[fn () -> ()] = None
 static mut UI_DRAINING: bool = false
 
 pub def set_ui_sync_cb cb:fn () -> () -> ()
   UI_SYNC_CB = Some cb
+
+pub def set_ui_wake_cb cb:fn () -> () -> ()
+  UI_WAKE_CB = Some cb
+
+pub def has_queued_ui -> bool
+  (UI_Q_COUNT.load 0) > 0
 
 pub def begin_ui_drain -> bool
   if UI_DRAINING
@@ -111,6 +119,7 @@ pub def init_locks -> ()
   _ = SYNC_STAGE_RESULTS.contains_key 0
   SYNC_STAGE_LOCK.unlock
   _ = SYNC_STAGE_SEQ.load 0
+  _ = UI_Q_COUNT.load 0
   _ = STORE_DIRTY_FLAG.load 0
   _ = SAVE_SOON.load 0
   _ = PENDING_SOON.load 0
@@ -223,6 +232,7 @@ pub struct StoreRust
   progress_total: i32
   db: Db
   persist: bool
+  saved_generation: u64
 
 impl StoreRust
   pub def default -> StoreRust
@@ -360,7 +370,8 @@ impl StoreRust
       loading: false,
       status_text: "",
       db: db,
-      persist: persist
+      persist: persist,
+      saved_generation: db.generation
     }
 
   pub def default_val -> StoreRust = StoreRust.default
@@ -404,17 +415,27 @@ impl Store
   pub def queue self cb:fn (Store) -> () -> ()
     UI_Q_LOCK.raw_lock
     UI_Q.push cb
+    _ = UI_Q_COUNT.fetch_add 1 0
     UI_Q_LOCK.unlock
+    if let Some(wake) = UI_WAKE_CB
+      wake ()
 
   pub def drain_one inout self -> bool
     UI_Q_LOCK.raw_lock
     if UI_Q.is_empty
+      UI_Q_COUNT.store 0 0
       UI_Q_LOCK.unlock
       return false
     cb = UI_Q.remove 0
+    cur_cnt = UI_Q_COUNT.load 0
+    if cur_cnt > 0
+      _ = UI_Q_COUNT.fetch_sub 1 0
     UI_Q_LOCK.unlock
     cb self
     true
+
+  pub def has_unsaved_changes self -> bool
+    (not self.db.messages.is_empty) or (self.db.generation != STORE_SLOTS[self.idx].inner.saved_generation)
 
   pub def drain_queue inout self -> ()
     if UI_DRAINING
@@ -1101,7 +1122,7 @@ impl Store
       only.push lf.0
     live_list: Array[LiveAccount] = self.db.live.filter (fn (a) = (not a.imap_host.is_empty) and (not a.is_pop) and (not a.is_ews))
     backed = self.db.backed
-    if backed
+    if backed and self.has_unsaved_changes
       self.flush_in_background
     mut known_here: Dict[String, Known] = Dict {}
     if not backed
@@ -1121,7 +1142,7 @@ impl Store
       mut fall_back = false
       for a in live_list
         t0 = os_monotonic_ms ()
-        known = (known_here_cap.get a.id) ?? (mailstore.known_uids a.source)
+        known = (known_here_cap.get a.id) ?? (mailstore.known_uids_in a.source only_cap)
         match live.check_now a known marks only_cap (fn (_) = ())
           Ok(imp) ->
             eprint "ALMANAC-CHECK ${a.name}: pulled check ${(os_monotonic_ms ()) - t0} ms"
@@ -1129,7 +1150,7 @@ impl Store
               mut store = st
               new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
               store.after_new_mail new_ids
-              if store.db.backed
+              if store.db.backed and (not store.db.messages.is_empty)
                 store.flush_in_background
               store.changed
           Err(e) ->
@@ -1166,7 +1187,7 @@ impl Store
     if only.is_empty
       return ()
     backed = self.db.backed
-    if backed
+    if backed and self.has_unsaved_changes
       self.flush_in_background
     known_here = if backed then None else (Some (self.db.known_uids a.source))
     marks = self.db.folder_marks
@@ -1174,7 +1195,7 @@ impl Store
     t = self.qt_thread
     spawn fn ()
       t0 = os_monotonic_ms ()
-      known = known_here ?? (mailstore.known_uids a.source)
+      known = known_here ?? (mailstore.known_uids_in a.source only)
       res = live.check_now a known marks only (fn (_) = ())
       match res
         Ok(_) -> eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, checked in ${(os_monotonic_ms ()) - t0} ms"
@@ -1184,7 +1205,7 @@ impl Store
         if let Ok(imp) = res
           new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
           store.after_new_mail new_ids
-          if store.db.backed
+          if store.db.backed and (not store.db.messages.is_empty)
             store.flush_in_background
           store.changed
         store.set_busy false
@@ -1805,7 +1826,8 @@ impl Store
     (self.db.window_plan selection query_s true sort_by ascending false 0).is_some
 
   pub def request_window inout self token:i32 selection:String query_s:String threaded:bool sort_by:String ascending:bool unread_only:bool keep:i64 offset:i32 count:i32 counted:bool -> ()
-    if self.db.backed and (not self.db.messages.is_empty)
+    had_unsaved_msgs = self.db.backed and (not self.db.messages.is_empty)
+    if had_unsaved_msgs
       self.flush_in_background
     mut plan = match self.db.window_plan selection query_s threaded sort_by ascending unread_only keep
       Some(p) -> p
@@ -1819,14 +1841,26 @@ impl Store
     spawn fn ()
       if plan_cap.overtaken
         return ()
-      (groups, total, unread) = data.fetch_window plan_cap off_i cnt_i counted
-      if plan_cap.overtaken
-        return ()
-      t.queue fn (st)
-        mut store = st
-        rows = store.db.window_rows plan_cap groups
-        v = Dict { "token": json.from_i64 (trunc_i64 token), "offset": json.from_i64 off_i, "rows": json.from_array rows, "total": json.from_i64 total, "unread": json.from_i64 unread }
-        store.set_window_json (q v)
+      if had_unsaved_msgs
+        mailstore.wait_for_saves
+      match data.fetch_window_checked plan_cap off_i cnt_i counted
+        Ok(res) ->
+          (groups, total, unread) = res
+          if plan_cap.overtaken
+            return ()
+          t.queue fn (st)
+            mut store = st
+            rows = store.db.window_rows plan_cap groups
+            v = Dict { "token": json.from_i64 (trunc_i64 token), "offset": json.from_i64 off_i, "rows": json.from_array rows, "total": json.from_i64 total, "unread": json.from_i64 unread, "ok": json.from_bool true }
+            store.set_window_json (q v)
+        Err(err_msg) ->
+          eprint "almanac: fetch_window failed: $err_msg"
+          if plan_cap.overtaken
+            return ()
+          t.queue fn (st)
+            mut store = st
+            v = Dict { "token": json.from_i64 (trunc_i64 token), "offset": json.from_i64 off_i, "rows": json.from_array [], "total": json.from_i64 -1, "unread": json.from_i64 -1, "ok": json.from_bool false, "error": json.from_str err_msg }
+            store.set_window_json (q v)
 
   pub def request_position self token:i32 selection:String query_s:String threaded:bool sort_by:String ascending:bool unread_only:bool id:i64 -> ()
     mut plan = self.db.window_plan selection query_s threaded sort_by ascending unread_only id
@@ -1887,6 +1921,7 @@ impl Store
       if not (FLUSH_AGAIN.swap true 0)
         mailstore.save_started
       return ()
+    gen_snap = self.db.generation
     job = self.db.save_job
     states = job.states
     t = self.qt_thread
@@ -1895,6 +1930,8 @@ impl Store
       t.queue fn (st)
         mut store = st
         STORE_SLOTS[store.idx].inner.db.after_save states saved
+        if saved and (gen_snap > STORE_SLOTS[store.idx].inner.saved_generation)
+          STORE_SLOTS[store.idx].inner.saved_generation = gen_snap
         if saved and STORE_SLOTS[store.idx].inner.db.backed
           STORE_SLOTS[store.idx].inner.db.warm_people_async
         FLUSH_RUNNING.store false 0
@@ -1908,9 +1945,12 @@ impl Store
       return ()
     mut _timed = Timed.new "flush"
     if self.persist
+      gen_snap = self.db.generation
       saved = self.db.save
       STORE_SLOTS[self.idx].inner.db.forget_saved_text
       if saved
+        if gen_snap > STORE_SLOTS[self.idx].inner.saved_generation
+          STORE_SLOTS[self.idx].inner.saved_generation = gen_snap
         STORE_SLOTS[self.idx].inner.db.release_saved
 
   pub def adapt_colours self html:String page:String -> String
@@ -1999,7 +2039,7 @@ impl Store
       return ()
     all = self.db.settings.download_all_mail
     backed = self.db.backed
-    if backed
+    if backed and self.has_unsaved_changes
       self.flush_in_background
     mut known_for: Dict[String, (Option[Known], bool)] = Dict {}
     for a in live_list

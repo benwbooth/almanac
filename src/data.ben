@@ -883,10 +883,10 @@ impl WindowPlan
 
 ## Reads rows `offset`… of a list (on any thread): the messages of each row
 ## (a conversation, or one message), and with `counted`, how many rows there
-## are and how many have unread mail.
-pub def fetch_window plan:WindowPlan offset:i64 count:i64 counted:bool -> (Array[Array[Message]], i64, i64)
-  mailstore.wait_for_saves
-  mut (groups, total, unread) = fetch_window_rows plan offset count counted
+## are and how many have unread mail. Propagates SQLite errors instead of
+## silently pretending the mailbox is empty.
+pub def fetch_window_checked plan:WindowPlan offset:i64 count:i64 counted:bool -> Result[(Array[Array[Message]], i64, i64), String]
+  mut (groups, total, unread) = (fetch_window_rows_res plan offset count counted)?
   if not plan.words.is_empty
     mut _t = Timed.new "search snippets"
     mut ids: Array[i64] = groups.flatten.map (fn (m) = m.id)
@@ -916,31 +916,62 @@ pub def fetch_window plan:WindowPlan offset:i64 count:i64 counted:bool -> (Array
           g[0].preview = s
           groups[gi] = g
       gi += 1
-  (groups, total, unread)
+  Ok (groups, total, unread)
 
-def fetch_window_rows plan:WindowPlan offset:i64 count:i64 counted:bool -> (Array[Array[Message]], i64, i64)
+pub def fetch_window plan:WindowPlan offset:i64 count:i64 counted:bool -> (Array[Array[Message]], i64, i64)
+  (fetch_window_checked plan offset count counted) ?? ([], 0, 0)
+
+def fetch_window_rows_res plan:WindowPlan offset:i64 count:i64 counted:bool -> Result[(Array[Array[Message]], i64, i64), String]
   if plan.filter.is_some
     mut whole = whole_list plan
     _mn33 = offset + count
     _mn34 = whole.rows.length
     mut r_end = if (_mn33 < _mn34) == true then _mn33 else _mn34
     mut slice = if (offset >= 0) and (offset < r_end) then whole.rows[offset:r_end] else []
-    mut groups = slice.map (fn (r:ListItem) = r.messages)
+    mut msg_ids: Array[i64] = []
+    mut conv_pairs: Array[(String, String)] = []
+    for item in slice
+      match item
+        ListItem.Message(id) -> msg_ids.push id
+        ListItem.Conversation(f, t) -> conv_pairs.push (f, t)
+    mut by_mid: Dict[i64, Message] = Dict {}
+    if not msg_ids.is_empty
+      fetched_msgs = (mailstore.by_ids_res msg_ids)?
+      for fm in fetched_msgs
+        by_mid.insert fm.id fm
+    mut conv_groups: Array[Array[Message]] = []
+    if not conv_pairs.is_empty
+      conv_groups = (mailstore.conv_messages_batch_pairs_res conv_pairs)?
+    mut groups: Array[Array[Message]] = []
+    mut ci: i64 = 0
+    for item in slice
+      match item
+        ListItem.Message(id) ->
+          match by_mid.get id
+            Some(m) -> groups.push [m]
+            None -> groups.push []
+        ListItem.Conversation(_f, _t) ->
+          if ci < conv_groups.length
+            groups.push conv_groups[ci]
+          else
+            groups.push []
+          ci += 1
     mut (total, unread) = if (counted) == true then (trunc_i64 whole.rows.length, whole.unread) else (-1, -1)
-    return (groups, total, unread)
+    return Ok (groups, total, unread)
   if plan.threaded
-    mut (total, unread) = if (counted) == true then (mailstore.conv_count plan.folders plan.unread_or) else (-1, -1)
-    mut groups = (mailstore.conv_page plan.folders plan.unread_or plan.ascending (trunc_i64 offset) (trunc_i64 count)).map (fn (_cp0) = mailstore.conv_messages _cp0.0 _cp0.1)
-    return (groups, total, unread)
+    mut (total, unread) = if (counted) == true then ((mailstore.conv_count_res plan.folders plan.unread_or)?) else (-1, -1)
+    mut page = (mailstore.conv_page_res plan.folders plan.unread_or plan.ascending (trunc_i64 offset) (trunc_i64 count))?
+    mut groups = (mailstore.conv_messages_batch_pairs_res page)?
+    return Ok (groups, total, unread)
   if mailstore.conversations_ready
-    mut (ids, total) = mailstore.date_page plan.folders plan.unread_or plan.ascending (trunc_i64 offset) (trunc_i64 count) counted
-    mut unread = if (counted) == true then (mailstore.date_page plan.folders (Some -1) false 0 0 true).1 else -1
-    mut groups = (mailstore.by_ids ids).map (fn (m) = [m])
-    return (groups, total, unread)
+    mut (ids, total) = (mailstore.date_page_res plan.folders plan.unread_or plan.ascending (trunc_i64 offset) (trunc_i64 count) counted)?
+    mut unread = if (counted) == true then ((mailstore.date_page_res plan.folders (Some -1) false 0 0 true)?).1 else -1
+    mut groups = ((mailstore.by_ids_res ids)?).map (fn (m) = [m])
+    return Ok (groups, total, unread)
   mut marks = ((1..=plan.folders.length).map (fn (i) = "?$i")).join ","
   mut args: Array[Arg] = plan.folders.map (fn (f:String) = Arg.Text f)
   mut base = "folder IN ($marks)"
-  mut unread = if (counted) == true then (mailstore.count "$base AND read = 0" args) else -1
+  mut unread = if (counted) == true then ((mailstore.count_res "$base AND read = 0" args)?) else -1
   _mv36 = do
     _m35 = plan.unread_or
     match _m35
@@ -950,10 +981,10 @@ def fetch_window_rows plan:WindowPlan offset:i64 count:i64 counted:bool -> (Arra
         "$base AND (read = 0 OR id = ?${args.length})"
       None -> base
   mut filter = _mv36
-  mut total = if (counted) == true then (mailstore.count filter args) else -1
+  mut total = if (counted) == true then ((mailstore.count_res filter args)?) else -1
   mut order = if (plan.ascending) == true then "date ASC, id ASC" else "date DESC, id DESC"
-  mut groups = (mailstore.rows filter args order (trunc_i64 count) (trunc_i64 offset)).map (fn (m) = [m])
-  (groups, total, unread)
+  mut groups = ((mailstore.rows_res filter args order (trunc_i64 count) (trunc_i64 offset))?).map (fn (m) = [m])
+  Ok (groups, total, unread)
 
 ## One row of a list worked out whole: a message, or a conversation (folder, thread key).
 @derive(Debug)
@@ -1084,7 +1115,6 @@ def whole_list plan:WindowPlan -> WholeList
 ## `Db::window_plan`), or -1 when it isn't in it (on any thread). `msg`: its
 ## folder and date.
 pub def position_in plan:WindowPlan id:i64 msg:Option[(String, i64)] -> i64
-  mailstore.wait_for_saves
   if plan.filter.is_some
     mut whole = whole_list plan
     mut conv = if (plan.threaded) == true then (mailstore.conv_of id) else None
@@ -2688,10 +2718,8 @@ impl Db
       smart_out.push v
     mut smart: Array[json.Json] = smart_out
     _call256 = self.accounts.map fn (a:Account)
-      _call255 = (self.folders.filter (fn (f:Folder) = f.account == a.id)).map fn (f:Folder)
-        mut unread = ((c.by_folder.get f.id).map (fn (v) = v.1)) ?? 0
-        Dict { "id": "folder:${f.id}", "name": f.name, "kind": f.kind, "icon": kind_icon f.kind, "badge": unread }
-      mut folders: Array[json.Json] = _call255
+      acct_folders = self.folders.filter (fn (f:Folder) = f.account == a.id)
+      mut folders: Array[json.Json] = build_sidebar_folder_tree a.id acct_folders (fn (fid:String) -> i64 = ((c.by_folder.get fid).map (fn (v) = v.1)) ?? 0)
       Dict { "id": a.id, "name": a.name, "email": a.email, "source": a.source, "folders": folders }
     mut accounts: Array[json.Json] = _call256
     mut smart_boxes: Array[json.Json] = self.smart_mailboxes.map (fn (s:SmartMailbox) = Dict { "id": "smart:${s.id}", "name": s.name, "icon": "gear", "badge": 0, "smartId": s.id })
@@ -2974,10 +3002,8 @@ impl Db
       v
     mut smart: Array[json.Json] = _call306
     _call308 = self.accounts.map fn (a:Account)
-      _call307 = (self.folders.filter (fn (f:Folder) = f.account == a.id)).map fn (f:Folder)
-        mut unread = (folder_unread.get f.id) ?? 0
-        Dict { "id": "folder:${f.id}", "name": f.name, "kind": f.kind, "icon": kind_icon f.kind, "badge": unread }
-      mut folders: Array[json.Json] = _call307
+      acct_folders = self.folders.filter (fn (f:Folder) = f.account == a.id)
+      mut folders: Array[json.Json] = build_sidebar_folder_tree a.id acct_folders (fn (fid:String) -> i64 = (folder_unread.get fid) ?? 0)
       Dict { "id": a.id, "name": a.name, "email": a.email, "source": a.source, "folders": folders }
     mut accounts: Array[json.Json] = _call308
     _call309 = self.smart_mailboxes.map fn (s:SmartMailbox)
@@ -5744,6 +5770,250 @@ pub def kind_icon kind:String -> String
       "archive"
     _ ->
       "folder"
+
+struct _SidebarTreeNode
+  mut id: String
+  mut name: String
+  mut leaf: String
+  mut kind: String
+  mut icon: String
+  mut badge: i64
+  mut subtree_badge: i64
+  mut is_virtual: bool
+  mut lower_path: String
+  mut fold_key: String
+  mut depth: i64
+  mut children: Array[i64]
+
+def _sidebar_kind_rank kind:String -> i64
+  match kind
+    "inbox" -> 0
+    "drafts" -> 1
+    "sent" -> 2
+    "archive" -> 3
+    "junk" -> 4
+    "trash" -> 5
+    "other" -> 7
+    _ -> 6
+
+def _sidebar_node_less a:_SidebarTreeNode b:_SidebarTreeNode -> bool
+  ra = _sidebar_kind_rank a.kind
+  rb = _sidebar_kind_rank b.kind
+  if ra != rb
+    return ra < rb
+  la = a.leaf.to_lower
+  lb = b.leaf.to_lower
+  if la != lb
+    return la < lb
+  if a.leaf != b.leaf
+    return a.leaf < b.leaf
+  a.id < b.id
+
+def _sidebar_sort_indices nodes:Array[_SidebarTreeNode] inout idxs:Array[i64] -> ()
+  mut i: i64 = 1
+  while i < idxs.length
+    cur = idxs[i]
+    mut j = i - 1
+    while j >= 0 and (_sidebar_node_less nodes[cur] nodes[idxs[j]])
+      idxs[j + 1] = idxs[j]
+      j -= 1
+    idxs[j + 1] = cur
+    i += 1
+
+def _sidebar_compute_subtree_badges inout nodes:Array[_SidebarTreeNode] idx:i64 -> i64
+  mut sum = nodes[idx].badge
+  kids = nodes[idx].children
+  for cid in kids
+    sum += _sidebar_compute_subtree_badges nodes cid
+  nodes[idx].subtree_badge = sum
+  sum
+
+def _sidebar_emit_preorder nodes:Array[_SidebarTreeNode] idx:i64 ancestors:Array[String] inout out:Array[json.Json] -> ()
+  n = nodes[idx]
+  mut anc_j: Array[json.Json] = []
+  for a in ancestors
+    anc_j.push (json.from_str a)
+  has_children = not n.children.is_empty
+  out.push (Dict {
+    "id": json.from_str n.id,
+    "name": json.from_str n.name,
+    "leaf": json.from_str n.leaf,
+    "kind": json.from_str n.kind,
+    "icon": json.from_str n.icon,
+    "badge": json.from_i64 n.badge,
+    "subtreeBadge": json.from_i64 n.subtree_badge,
+    "depth": json.from_i64 n.depth,
+    "hasChildren": json.from_bool has_children,
+    "virtual": json.from_bool n.is_virtual,
+    "foldKey": json.from_str n.fold_key,
+    "ancestors": json.from_array anc_j
+  })
+  if has_children
+    mut kids: Array[i64] = []
+    for cid in n.children
+      kids.push cid
+    _sidebar_sort_indices nodes kids
+    mut next_anc: Array[String] = []
+    for a in ancestors
+      next_anc.push a
+    next_anc.push n.fold_key
+    for cid in kids
+      _sidebar_emit_preorder nodes cid next_anc out
+
+## Builds a hierarchical pre-order folder tree for one account's sidebar section.
+## Special folders (`kind != "other"`) and non-slash folders stay at depth 0;
+## `"other"` folders containing `"/"` are nested arbitrarily deep with real or
+## synthetic virtual parent nodes, special-first + case-insensitive leaf ordering,
+## and recursive `subtreeBadge` aggregation.
+pub def build_sidebar_folder_tree acct_id:String folders:Array[Folder] unread_of:fn (String) -> i64 -> Array[json.Json]
+  mut nodes: Array[_SidebarTreeNode] = []
+  mut root_indices: Array[i64] = []
+  mut by_path: Dict[String, i64] = Dict {}
+  for f in folders
+    own_badge = unread_of f.id
+    mut parts: Array[String] = []
+    if f.kind == "other" and (f.name.contains "/")
+      for seg in f.name.split "/"
+        if not seg.is_empty
+          parts.push seg
+    if parts.length <= 1
+      base_lp = f.name.to_lower
+      if let Some(existing_idx) = by_path.get base_lp
+        if nodes[existing_idx].is_virtual
+          nodes[existing_idx].id = "folder:${f.id}"
+          nodes[existing_idx].name = f.name
+          nodes[existing_idx].leaf = f.name
+          nodes[existing_idx].kind = f.kind
+          nodes[existing_idx].icon = kind_icon f.kind
+          nodes[existing_idx].badge = own_badge
+          nodes[existing_idx].is_virtual = false
+        else
+          uniq_lp = "${base_lp}#${f.id.to_lower}"
+          idx = nodes.length
+          nodes.push (_SidebarTreeNode {
+            id: "folder:${f.id}",
+            name: f.name,
+            leaf: f.name,
+            kind: f.kind,
+            icon: kind_icon f.kind,
+            badge: own_badge,
+            subtree_badge: 0,
+            is_virtual: false,
+            lower_path: uniq_lp,
+            fold_key: "folder:$acct_id/$uniq_lp",
+            depth: 0,
+            children: []
+          })
+          by_path.insert uniq_lp idx
+          root_indices.push idx
+      else
+        idx = nodes.length
+        nodes.push (_SidebarTreeNode {
+          id: "folder:${f.id}",
+          name: f.name,
+          leaf: f.name,
+          kind: f.kind,
+          icon: kind_icon f.kind,
+          badge: own_badge,
+          subtree_badge: 0,
+          is_virtual: false,
+          lower_path: base_lp,
+          fold_key: "folder:$acct_id/$base_lp",
+          depth: 0,
+          children: []
+        })
+        by_path.insert base_lp idx
+        root_indices.push idx
+    else
+      mut cur_display = ""
+      mut parent_idx: i64 = -1
+      mut d: i64 = 0
+      while d < parts.length
+        seg = parts[d]
+        cur_display = if d == 0 then seg else "$cur_display/$seg"
+        cur_lp = cur_display.to_lower
+        is_last = d == (parts.length - 1)
+        if not is_last
+          mut cur_idx: i64 = -1
+          if let Some(ex_idx) = by_path.get cur_lp
+            cur_idx = ex_idx
+          else
+            cur_idx = nodes.length
+            nodes.push (_SidebarTreeNode {
+              id: "",
+              name: cur_display,
+              leaf: seg,
+              kind: "other",
+              icon: "folder",
+              badge: 0,
+              subtree_badge: 0,
+              is_virtual: true,
+              lower_path: cur_lp,
+              fold_key: "folder:$acct_id/$cur_lp",
+              depth: d,
+              children: []
+            })
+            by_path.insert cur_lp cur_idx
+            if d == 0
+              root_indices.push cur_idx
+            else
+              nodes[parent_idx].children.push cur_idx
+          parent_idx = cur_idx
+        else
+          if let Some(ex_idx) = by_path.get cur_lp
+            if nodes[ex_idx].is_virtual
+              nodes[ex_idx].id = "folder:${f.id}"
+              nodes[ex_idx].name = f.name
+              nodes[ex_idx].leaf = seg
+              nodes[ex_idx].kind = f.kind
+              nodes[ex_idx].icon = kind_icon f.kind
+              nodes[ex_idx].badge = own_badge
+              nodes[ex_idx].is_virtual = false
+            else
+              uniq_lp = "${cur_lp}#${f.id.to_lower}"
+              idx = nodes.length
+              nodes.push (_SidebarTreeNode {
+                id: "folder:${f.id}",
+                name: f.name,
+                leaf: seg,
+                kind: f.kind,
+                icon: kind_icon f.kind,
+                badge: own_badge,
+                subtree_badge: 0,
+                is_virtual: false,
+                lower_path: uniq_lp,
+                fold_key: "folder:$acct_id/$uniq_lp",
+                depth: d,
+                children: []
+              })
+              by_path.insert uniq_lp idx
+              nodes[parent_idx].children.push idx
+          else
+            idx = nodes.length
+            nodes.push (_SidebarTreeNode {
+              id: "folder:${f.id}",
+              name: f.name,
+              leaf: seg,
+              kind: f.kind,
+              icon: kind_icon f.kind,
+              badge: own_badge,
+              subtree_badge: 0,
+              is_virtual: false,
+              lower_path: cur_lp,
+              fold_key: "folder:$acct_id/$cur_lp",
+              depth: d,
+              children: []
+            })
+            by_path.insert cur_lp idx
+            nodes[parent_idx].children.push idx
+        d += 1
+  for ridx in root_indices
+    _ = _sidebar_compute_subtree_badges nodes ridx
+  _sidebar_sort_indices nodes root_indices
+  mut out: Array[json.Json] = []
+  for ridx in root_indices
+    _sidebar_emit_preorder nodes ridx [] out
+  out
 
 ## Guess what kind of folder a name is.
 pub def guess_kind name:String -> String

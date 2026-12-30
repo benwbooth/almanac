@@ -462,6 +462,26 @@ def _q_hdl_42 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   return _q_t23
   ui_js.Val.Undef
 
+def _q_win_bump _q_mail:ui_js.Val -> ()
+  _q_cur = ui_js.to_num (ui_js.get _q_mail "winRev")
+  _ = ui_js.set _q_mail "winRev" (ui_js.num (_q_cur + 1.0))
+
+def _q_win_loaded_rows _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_mail:ui_js.Val -> ui_js.Val
+  _q_map = ui_js.get _q_mail "winRowsMap"
+  _q_out = ui_js.arr []
+  if not (ui_js.truthy _q_map)
+    return _q_out
+  _q_keys = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "keys" [_q_map]
+  _q_n = ui_js.to_num (ui_js.get _q_keys "length")
+  mut _q_i = 0.0
+  while _q_i < _q_n
+    _q_k = ui_js.get_idx _q_keys (ui_js.num _q_i)
+    _q_r = ui_js.get_idx _q_map _q_k
+    if ui_js.truthy _q_r
+      _ = ui_js.call_method _q_out "push" [_q_r]
+    _q_i = _q_i + 1.0
+  _q_out
+
 def _q_hdl_43 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   ui_js.obj_put _q_env "id" (ui_js.arg _q_args 0)
@@ -485,14 +505,19 @@ def _q_hdl_43 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       _q_t25 = false
       mut _q_t28 = (ui_js.le (_q_env_get _q_ctx _q_scope _q_env "i") (_q_env_get _q_ctx _q_scope _q_env "b"))
       if ui_js.truthy _q_t28
-        _q_t28 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length"))
+        if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+          _q_t28 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (_q_env_get _q_ctx _q_scope _q_env "winTotal"))
+        else
+          _q_t28 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length"))
       if not (ui_js.truthy _q_t28)
         break
-      mut _q_t29 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-      if not (ui_js.truthy _q_t29)
-        _q_t30 = ui_js.new_obj ()
-        _q_t29 = (ui_js.Val.Obj _q_t30)
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "ids") "push" [(ui_js.get _q_t29 "id")])
+      mut _q_t29 = ui_js.Val.Undef
+      if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+        _q_t29 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "i"))
+      else
+        _q_t29 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
+      if ui_js.truthy _q_t29
+        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "ids") "push" [(ui_js.get _q_t29 "id")])
     _ = (_q_env_set _q_ctx _q_scope _q_env "selectedIds" (_q_env_get _q_ctx _q_scope _q_env "ids"))
     _ = (_q_env_set _q_ctx _q_scope _q_env "selectedId" (_q_env_get _q_ctx _q_scope _q_env "id"))
     return ui_js.Val.Undef
@@ -541,16 +566,18 @@ def _q_fn_46 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_j
 
 def _q_hdl_44 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  _ = (_q_env_set _q_ctx _q_scope _q_env "selectedIds" (ui_js.call_method (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "list") "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_45 _q_ctx _q_scope _q_env _q_call.args))]) "map" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_46 _q_ctx _q_scope _q_env _q_call.args))]))
-  mut _q_t34 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length")
-  if ui_js.truthy _q_t34
-    _q_t34 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (ui_js.num 0.0))
-  if ui_js.truthy _q_t34
-    mut _q_t35 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (ui_js.num 0.0))
-    if not (ui_js.truthy _q_t35)
-      _q_t36 = ui_js.new_obj ()
-      _q_t35 = (ui_js.Val.Obj _q_t36)
-    _ = (_q_env_set _q_ctx _q_scope _q_env "selectedId" (ui_js.get _q_t35 "id"))
+  mut _q_src = (_q_env_get _q_ctx _q_scope _q_env "list")
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+    _q_src = _q_win_loaded_rows _q_ctx _q_scope _q_env (_q_env_get _q_ctx _q_scope _q_env "mail")
+  _ = (_q_env_set _q_ctx _q_scope _q_env "selectedIds" (ui_js.call_method (ui_js.call_method _q_src "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_45 _q_ctx _q_scope _q_env _q_call.args))]) "map" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_46 _q_ctx _q_scope _q_env _q_call.args))]))
+  mut _q_first = ui_js.Val.Undef
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+    _q_first = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") (ui_js.num 0.0))
+  else
+    if ui_js.truthy (ui_js.get _q_src "length")
+      _q_first = (ui_js.get_idx _q_src (ui_js.num 0.0))
+  if ui_js.truthy _q_first
+    _ = (_q_env_set _q_ctx _q_scope _q_env "selectedId" (ui_js.get _q_first "id"))
   ui_js.Val.Undef
 
 def _q_hdl_47 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
@@ -821,6 +848,7 @@ def _q_hdl_63 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_t72 = ui_js.add _q_t71 (ui_js.num 1.0)
   _ = _q_env_set _q_ctx _q_scope _q_env "winGen" _q_t72
   _ = _q_t71
+  _ = (_q_env_set _q_ctx _q_scope _q_env "winNeedReveal" (ui_js.bool true))
   _q_t73 = ui_js.new_obj ()
   _ = (_q_env_set _q_ctx _q_scope _q_env "winLoaded" (ui_js.Val.Obj _q_t73))
   _q_t74 = ui_js.new_obj ()
@@ -838,9 +866,10 @@ def _q_hdl_63 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     _ = (_q_env_call _q_ctx _q_scope _q_env "winLocate" [])
     return ui_js.Val.Undef
   _ = (_q_env_set _q_ctx _q_scope _q_env "winSwapping" (ui_js.bool false))
-  _ = (_q_env_set _q_ctx _q_scope _q_env "winRows" (ui_js.arr []))
+  _ = (_q_env_set _q_ctx _q_scope _q_env "winRowsMap" (ui_js.Val.Obj (ui_js.new_obj ())))
   _ = (_q_env_set _q_ctx _q_scope _q_env "winTotal" (ui_js.num 0.0))
   _ = (_q_env_set _q_ctx _q_scope _q_env "winUnread" (ui_js.num 0.0))
+  _q_win_bump (_q_env_get _q_ctx _q_scope _q_env "mail")
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "rowsModel") "clear" [])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "setCount" [(ui_js.num 0.0)])
   _ = (_q_env_set _q_ctx _q_scope _q_env "windowed" (_q_env_get _q_ctx _q_scope _q_env "on"))
@@ -882,150 +911,179 @@ def _q_hdl_65 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 def _q_hdl_66 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   ui_js.obj_put _q_env "w" (ui_js.arg _q_args 0)
-  mut _q_t80 = (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed"))
+  _q_mail = _q_env_get _q_ctx _q_scope _q_env "mail"
+  mut _q_t80 = (ui_js.lnot (ui_js.get _q_mail "windowed"))
   if not (ui_js.truthy _q_t80)
-    _q_t80 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "token") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winGen"))
+    _q_t80 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "token") (ui_js.get _q_mail "winGen"))
   if ui_js.truthy _q_t80
     return ui_js.Val.Undef
   if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate") ui_js.Val.Undef)
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winLocating" (ui_js.neg (ui_js.num 1.0)))
+    _ = (ui_js.set _q_mail "winLocating" (ui_js.neg (ui_js.num 1.0)))
     mut _q_t81 = (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate") (ui_js.num 0.0))
     if not (ui_js.truthy _q_t81)
-      _q_t81 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "id") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedId"))
+      _q_t81 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "id") (ui_js.get _q_mail "selectedId"))
     if ui_js.truthy _q_t81
       return ui_js.Val.Undef
-    if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winSwapping")
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate"))
+    if ui_js.truthy (ui_js.get _q_mail "winSwapping")
+      _ = (ui_js.set _q_mail "winWant" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate"))
       return ui_js.Val.Undef
-    mut _q_t82 = (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winTotal"))
+    mut _q_t82 = (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate") (ui_js.get _q_mail "winTotal"))
     if ui_js.truthy _q_t82
-      _q_t82 = (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate"))
+      _q_t82 = (ui_js.get_idx (ui_js.get _q_mail "winRowsMap") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate"))
     if ui_js.truthy _q_t82
       _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate"))
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "revealSelected")])
+      _ = (ui_js.set _q_mail "winNeedReveal" (ui_js.bool false))
+      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get _q_mail "revealSelected")])
     else
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate"))
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winSize"))])])
+      _ = (ui_js.set _q_mail "winWant" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate"))
+      _ = (ui_js.call_method _q_mail "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "locate") (ui_js.get _q_mail "winSize"))])])
     return ui_js.Val.Undef
-  ui_js.obj_put _q_env "p" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "offset") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winSize"))])
-  _ = (ui_js.del (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winPending") (ui_js.to_str (_q_env_get _q_ctx _q_scope _q_env "p")))
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winSwapping")
+  ui_js.obj_put _q_env "p" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "offset") (ui_js.get _q_mail "winSize"))])
+  _ = (ui_js.del (ui_js.get _q_mail "winPending") (ui_js.to_str (_q_env_get _q_ctx _q_scope _q_env "p")))
+  _q_wrows = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "rows"
+  _q_got_lv = if ui_js.truthy _q_wrows then ui_js.get _q_wrows "length" else ui_js.num 0.0
+  _q_got_n = if ui_js.truthy _q_got_lv then ui_js.to_num _q_got_lv else 0.0
+  _q_off_v = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "offset"
+  _q_off_n = if ui_js.truthy _q_off_v then ui_js.to_num _q_off_v else 0.0
+  if ui_js.truthy (ui_js.get _q_mail "winSwapping")
     mut _q_t83 = (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.num 0.0))
     if not (ui_js.truthy _q_t83)
       _q_t83 = (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (ui_js.num 0.0))
     if ui_js.truthy _q_t83
       return ui_js.Val.Undef
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winSwapping" (ui_js.bool false))
-    ui_js.obj_put _q_env "fresh" (ui_js.call_method (ui_js.construct (_q_env_get _q_ctx _q_scope _q_env "Array") [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")]) "fill" [ui_js.Val.Null])
-    ui_js.obj_put _q_env "f" (ui_js.num 0.0)
-    mut _q_t84 = true
-    while true
-      if not _q_t84
-        _q_t85 = ui_js.num (ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "f"))
-        _q_t86 = ui_js.add _q_t85 (ui_js.num 1.0)
-        _ = _q_env_set _q_ctx _q_scope _q_env "f" _q_t86
-        _ = _q_t85
-      _q_t84 = false
-      mut _q_t87 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "f") (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "rows") "length"))
-      if ui_js.truthy _q_t87
-        _q_t87 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "f") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total"))
-      if not (ui_js.truthy _q_t87)
-        break
-      _ = (ui_js.set_idx (_q_env_get _q_ctx _q_scope _q_env "fresh") (_q_env_get _q_ctx _q_scope _q_env "f") (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "rows") (_q_env_get _q_ctx _q_scope _q_env "f")))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows" (_q_env_get _q_ctx _q_scope _q_env "fresh"))
+    _ = (ui_js.set _q_mail "winSwapping" (ui_js.bool false))
+    _q_fresh = ui_js.Val.Obj (ui_js.new_obj ())
+    _q_wtot = ui_js.to_num (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")
+    mut _q_f = 0.0
+    while _q_f < _q_got_n and _q_f < _q_wtot
+      _ = ui_js.set_idx _q_fresh (ui_js.num _q_f) (ui_js.get_idx _q_wrows (ui_js.num _q_f))
+      _q_f = _q_f + 1.0
+    _ = (ui_js.set _q_mail "winRowsMap" _q_fresh)
     _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "setCount" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")])
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winTotal" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total"))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winUnread" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "unread"))
+    _ = (ui_js.set _q_mail "winTotal" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total"))
+    _ = (ui_js.set _q_mail "winUnread" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "unread"))
     _q_t88 = ui_js.new_obj ()
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winLoaded" (ui_js.Val.Obj _q_t88))
-    _ = (ui_js.set_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winLoaded") (ui_js.num 0.0) (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" []))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows" (_q_env_get _q_ctx _q_scope _q_env "fresh"))
-    ui_js.obj_put _q_env "go" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant")
+    _ = (ui_js.set _q_mail "winLoaded" (ui_js.Val.Obj _q_t88))
+    if _q_got_n > 0.0
+      _ = (ui_js.set_idx (ui_js.get _q_mail "winLoaded") (ui_js.num 0.0) (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" []))
+    _q_win_bump _q_mail
+    ui_js.obj_put _q_env "go" (ui_js.get _q_mail "winWant")
     mut _q_t89 = (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "go") (ui_js.num 0.0))
     if ui_js.truthy _q_t89
       _q_t89 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "go") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total"))
     if ui_js.truthy _q_t89
-      if ui_js.truthy (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "fresh") (_q_env_get _q_ctx _q_scope _q_env "go"))
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant" (ui_js.neg (ui_js.num 1.0)))
+      if ui_js.truthy (ui_js.get_idx _q_fresh (_q_env_get _q_ctx _q_scope _q_env "go"))
+        _ = (ui_js.set _q_mail "winWant" (ui_js.neg (ui_js.num 1.0)))
+        _ = (ui_js.set _q_mail "winNeedReveal" (ui_js.bool false))
         _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (_q_env_get _q_ctx _q_scope _q_env "go"))
         _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "messageList") "positionViewAtIndex" [(_q_env_get _q_ctx _q_scope _q_env "go"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ListView") "Contain")])
       else
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (_q_env_get _q_ctx _q_scope _q_env "go") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winSize"))])])
+        _ = (ui_js.call_method _q_mail "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (_q_env_get _q_ctx _q_scope _q_env "go") (ui_js.get _q_mail "winSize"))])])
     else
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant" (ui_js.neg (ui_js.num 1.0)))
+      _ = (ui_js.set _q_mail "winWant" (ui_js.neg (ui_js.num 1.0)))
+      _ = (ui_js.set _q_mail "winNeedReveal" (ui_js.bool false))
+      if ui_js.truthy (ui_js.lt (ui_js.get _q_mail "selectedId") (ui_js.num 0.0)) and _q_wtot > 0.0
+        _q_r0 = ui_js.get_idx _q_fresh (ui_js.num 0.0)
+        if ui_js.truthy _q_r0
+          _ = (ui_js.call_method _q_mail "select" [(ui_js.get _q_r0 "id")])
+          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (ui_js.num 0.0))
       _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "messageList") "positionViewAtBeginning" [])
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winEnsure")])
+    if _q_got_n > 0.0
+      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get _q_mail "winEnsure")])
     return ui_js.Val.Undef
-  ui_js.obj_put _q_env "rows" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows")
+  mut _q_rows = ui_js.get _q_mail "winRowsMap"
+  if not (ui_js.truthy _q_rows)
+    _q_rows = ui_js.Val.Obj (ui_js.new_obj ())
+    _ = ui_js.set _q_mail "winRowsMap" _q_rows
   if ui_js.truthy (ui_js.ge (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (ui_js.num 0.0))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winUnread" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "unread"))
-    ui_js.obj_put _q_env "n" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "count" [])
-    mut _q_t90 = (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "n") (ui_js.num 0.0))
-    if ui_js.truthy _q_t90
-      _q_t90 = (ui_js.gt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (ui_js.num 0.0))
-    if ui_js.truthy _q_t90
-      _ = (_q_env_set _q_ctx _q_scope _q_env "rows" (ui_js.call_method (ui_js.construct (_q_env_get _q_ctx _q_scope _q_env "Array") [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")]) "fill" [ui_js.Val.Null]))
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows" (_q_env_get _q_ctx _q_scope _q_env "rows"))
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "setCount" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")])
+    _ = (ui_js.set _q_mail "winUnread" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "unread"))
+    _q_n = ui_js.to_num (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "count" [])
+    _q_wtot = ui_js.to_num (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")
+    if _q_n == 0.0 and _q_wtot > 0.0
+      _q_rows = ui_js.Val.Obj (ui_js.new_obj ())
+      _ = ui_js.set _q_mail "winRowsMap" _q_rows
+      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "setCount" [(ui_js.num _q_wtot)])
     else
-      if ui_js.truthy (ui_js.gt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (_q_env_get _q_ctx _q_scope _q_env "n"))
-        _ = (_q_env_set _q_ctx _q_scope _q_env "rows" (ui_js.call_method (ui_js.call_method (ui_js.construct (_q_env_get _q_ctx _q_scope _q_env "Array") [(ui_js.sub (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (_q_env_get _q_ctx _q_scope _q_env "n"))]) "fill" [ui_js.Val.Null]) "concat" [(_q_env_get _q_ctx _q_scope _q_env "rows")]))
-        _q_t91 = ui_js.new_obj ()
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winLoaded" (ui_js.Val.Obj _q_t91))
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows" (_q_env_get _q_ctx _q_scope _q_env "rows"))
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "insertAt" [(ui_js.num 0.0), (ui_js.sub (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (_q_env_get _q_ctx _q_scope _q_env "n"))])
+      if _q_wtot > _q_n
+        _q_delta = _q_wtot - _q_n
+        _q_shifted = ui_js.Val.Obj (ui_js.new_obj ())
+        _q_ks = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "keys" [_q_rows]
+        _q_kn = ui_js.to_num (ui_js.get _q_ks "length")
+        mut _q_ki = 0.0
+        while _q_ki < _q_kn
+          _q_k = ui_js.get_idx _q_ks (ui_js.num _q_ki)
+          _q_idx = ui_js.to_num _q_k
+          _ = ui_js.set_idx _q_shifted (ui_js.num (_q_idx + _q_delta)) (ui_js.get_idx _q_rows _q_k)
+          _q_ki = _q_ki + 1.0
+        _q_rows = _q_shifted
+        _ = (ui_js.set _q_mail "winLoaded" (ui_js.Val.Obj (ui_js.new_obj ())))
+        _ = (ui_js.set _q_mail "winRowsMap" _q_rows)
+        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "insertAt" [(ui_js.num 0.0), (ui_js.num _q_delta)])
       else
-        if ui_js.truthy (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (_q_env_get _q_ctx _q_scope _q_env "n"))
-          _ = (_q_env_set _q_ctx _q_scope _q_env "rows" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "rows") "slice" [(ui_js.num 0.0), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")]))
-          _q_t92 = ui_js.new_obj ()
-          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winLoaded" (ui_js.Val.Obj _q_t92))
-          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows" (_q_env_get _q_ctx _q_scope _q_env "rows"))
-          _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "setCount" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total")])
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winTotal" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total"))
-  ui_js.obj_put _q_env "k" (ui_js.num 0.0)
-  mut _q_t93 = true
-  while true
-    if not _q_t93
-      _q_t94 = ui_js.num (ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "k"))
-      _q_t95 = ui_js.add _q_t94 (ui_js.num 1.0)
-      _ = _q_env_set _q_ctx _q_scope _q_env "k" _q_t95
-      _ = _q_t94
-    _q_t93 = false
-    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "k") (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "rows") "length")))
+        if _q_wtot < _q_n
+          _q_trimmed = ui_js.Val.Obj (ui_js.new_obj ())
+          _q_ks = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "keys" [_q_rows]
+          _q_kn = ui_js.to_num (ui_js.get _q_ks "length")
+          mut _q_ki = 0.0
+          while _q_ki < _q_kn
+            _q_k = ui_js.get_idx _q_ks (ui_js.num _q_ki)
+            _q_idx = ui_js.to_num _q_k
+            if _q_idx < _q_wtot
+              _ = ui_js.set_idx _q_trimmed (ui_js.num _q_idx) (ui_js.get_idx _q_rows _q_k)
+            _q_ki = _q_ki + 1.0
+          _q_rows = _q_trimmed
+          _ = (ui_js.set _q_mail "winLoaded" (ui_js.Val.Obj (ui_js.new_obj ())))
+          _ = (ui_js.set _q_mail "winRowsMap" _q_rows)
+          _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "setCount" [(ui_js.num _q_wtot)])
+    _ = (ui_js.set _q_mail "winTotal" (ui_js.num _q_wtot))
+  _q_tot_now = ui_js.to_num (ui_js.get _q_mail "winTotal")
+  mut _q_k = 0.0
+  while _q_k < _q_got_n
+    _q_at = _q_off_n + _q_k
+    if _q_at >= _q_tot_now
       break
-    ui_js.obj_put _q_env "at" (ui_js.add (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "offset") (_q_env_get _q_ctx _q_scope _q_env "k"))
-    if ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "at") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winTotal"))
-      break
-    _ = (ui_js.set_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (_q_env_get _q_ctx _q_scope _q_env "at") (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "rows") (_q_env_get _q_ctx _q_scope _q_env "k")))
+    _ = ui_js.set_idx _q_rows (ui_js.num _q_at) (ui_js.get_idx _q_wrows (ui_js.num _q_k))
+    _q_k = _q_k + 1.0
   mut _q_t96 = (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "total") (ui_js.num 0.0))
   if ui_js.truthy _q_t96
     _q_t96 = (ui_js.seq (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winModel") "count" []) (ui_js.num 0.0))
   if ui_js.truthy _q_t96
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "winFetch" [(_q_env_get _q_ctx _q_scope _q_env "p"), (ui_js.bool true)])
+    _ = (ui_js.call_method _q_mail "winFetch" [(_q_env_get _q_ctx _q_scope _q_env "p"), (ui_js.bool true)])
     return ui_js.Val.Undef
-  _ = (ui_js.set_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winLoaded") (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" []))
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "winTrim" [(_q_env_get _q_ctx _q_scope _q_env "p")])
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "rows") "slice" []))
-  mut _q_t98 = (ui_js.ge (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant") (ui_js.num 0.0))
+  if not (_q_got_n == 0.0 and (_q_off_n < _q_tot_now or _q_tot_now == 0.0))
+    _ = (ui_js.set_idx (ui_js.get _q_mail "winLoaded") (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" []))
+  _ = (ui_js.call_method _q_mail "winTrim" [(_q_env_get _q_ctx _q_scope _q_env "p")])
+  _q_win_bump _q_mail
+  if ui_js.truthy (ui_js.get _q_mail "winNeedReveal") and ui_js.truthy (ui_js.lt (ui_js.get _q_mail "selectedId") (ui_js.num 0.0)) and _q_tot_now > 0.0
+    _q_r0 = ui_js.get_idx _q_rows (ui_js.num 0.0)
+    if ui_js.truthy _q_r0
+      _ = (ui_js.set _q_mail "winNeedReveal" (ui_js.bool false))
+      _ = (ui_js.call_method _q_mail "select" [(ui_js.get _q_r0 "id")])
+      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (ui_js.num 0.0))
+      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get _q_mail "revealSelected")])
+  mut _q_t98 = (ui_js.ge (ui_js.get _q_mail "winWant") (ui_js.num 0.0))
   if ui_js.truthy _q_t98
-    _q_t98 = (ui_js.lt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winTotal"))
+    _q_t98 = (ui_js.lt (ui_js.get _q_mail "winWant") (ui_js.get _q_mail "winTotal"))
   mut _q_t97 = _q_t98
   if ui_js.truthy _q_t97
-    _q_t97 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant"))
+    _q_t97 = (ui_js.get_idx _q_rows (ui_js.get _q_mail "winWant"))
   if ui_js.truthy _q_t97
-    ui_js.obj_put _q_env "want" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant")
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant" (ui_js.neg (ui_js.num 1.0)))
-    mut _q_t99 = (ui_js.sne (ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (_q_env_get _q_ctx _q_scope _q_env "want")) "id") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedId"))
+    ui_js.obj_put _q_env "want" (ui_js.get _q_mail "winWant")
+    _ = (ui_js.set _q_mail "winWant" (ui_js.neg (ui_js.num 1.0)))
+    _ = (ui_js.set _q_mail "winNeedReveal" (ui_js.bool false))
+    _q_wrow = ui_js.get_idx _q_rows (_q_env_get _q_ctx _q_scope _q_env "want")
+    mut _q_t99 = (ui_js.sne (ui_js.get _q_wrow "id") (ui_js.get _q_mail "selectedId"))
     if ui_js.truthy _q_t99
-      mut _q_t100 = (ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (_q_env_get _q_ctx _q_scope _q_env "want")) "ids")
+      mut _q_t100 = (ui_js.get _q_wrow "ids")
       if ui_js.truthy _q_t100
-        _q_t100 = (ui_js.ge (ui_js.call_method (ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (_q_env_get _q_ctx _q_scope _q_env "want")) "ids") "indexOf" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedId")]) (ui_js.num 0.0))
+        _q_t100 = (ui_js.ge (ui_js.call_method (ui_js.get _q_wrow "ids") "indexOf" [(ui_js.get _q_mail "selectedId")]) (ui_js.num 0.0))
       _q_t99 = (ui_js.lnot _q_t100)
     if ui_js.truthy _q_t99
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "select" [(ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (_q_env_get _q_ctx _q_scope _q_env "want")) "id")])
+      _ = (ui_js.call_method _q_mail "select" [(ui_js.get _q_wrow "id")])
     _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (_q_env_get _q_ctx _q_scope _q_env "want"))
     _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "messageList") "positionViewAtIndex" [(_q_env_get _q_ctx _q_scope _q_env "want"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ListView") "Contain")])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winEnsure")])
+  if _q_got_n > 0.0
+    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get _q_mail "winEnsure")])
   ui_js.Val.Undef
 
 def _q_hdl_67 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
@@ -1057,7 +1115,7 @@ def _q_hdl_67 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     _q_t102 = false
     mut _q_t105 = (ui_js.le (_q_env_get _q_ctx _q_scope _q_env "p") (_q_env_get _q_ctx _q_scope _q_env "p1"))
     if ui_js.truthy _q_t105
-      _q_t105 = (ui_js.lt (ui_js.mul (_q_env_get _q_ctx _q_scope _q_env "p") (_q_env_get _q_ctx _q_scope _q_env "winSize")) (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(_q_env_get _q_ctx _q_scope _q_env "winTotal"), (ui_js.num 1.0)]))
+      _q_t105 = (ui_js.lt (ui_js.mul (_q_env_get _q_ctx _q_scope _q_env "p") (_q_env_get _q_ctx _q_scope _q_env "winSize")) (_q_env_get _q_ctx _q_scope _q_env "winTotal"))
     if not (ui_js.truthy _q_t105)
       break
     if ui_js.truthy (ui_js.seq (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winLoaded") (_q_env_get _q_ctx _q_scope _q_env "p")) ui_js.Val.Undef)
@@ -1111,12 +1169,12 @@ def _q_hdl_68 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       _q_t111 = false
       if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "at") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(_q_env_get _q_ctx _q_scope _q_env "winTotal"), (ui_js.mul (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.num 1.0)) (_q_env_get _q_ctx _q_scope _q_env "winSize"))])))
         break
-      mut _q_t114 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRows") (_q_env_get _q_ctx _q_scope _q_env "at"))
+      mut _q_t114 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "at"))
       if ui_js.truthy _q_t114
-        _q_t114 = (ui_js.seq (ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRows") (_q_env_get _q_ctx _q_scope _q_env "at")) "id") (_q_env_get _q_ctx _q_scope _q_env "selectedId"))
+        _q_t114 = (ui_js.seq (ui_js.get (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "at")) "id") (_q_env_get _q_ctx _q_scope _q_env "selectedId"))
       if ui_js.truthy _q_t114
         continue
-      _ = (ui_js.set_idx (_q_env_get _q_ctx _q_scope _q_env "winRows") (_q_env_get _q_ctx _q_scope _q_env "at") ui_js.Val.Null)
+      _ = (ui_js.del (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") (ui_js.to_str (_q_env_get _q_ctx _q_scope _q_env "at")))
   ui_js.Val.Undef
 
 def _q_hdl_70 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
@@ -1182,9 +1240,10 @@ def _q_hdl_73 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
         return (_q_env_get _q_ctx _q_scope _q_env "i")
     return (ui_js.neg (ui_js.num 1.0))
   ui_js.obj_put _q_env "ci" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex")
+  _q_wmap = _q_env_get _q_ctx _q_scope _q_env "winRowsMap"
   mut _q_t123 = (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "ci") (ui_js.num 0.0))
   if ui_js.truthy _q_t123
-    _q_t123 = (_q_env_call _q_ctx _q_scope _q_env "hit" [(ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (_q_env_get _q_ctx _q_scope _q_env "ci"))])
+    _q_t123 = (_q_env_call _q_ctx _q_scope _q_env "hit" [(ui_js.get_idx _q_wmap (_q_env_get _q_ctx _q_scope _q_env "ci"))])
   if ui_js.truthy _q_t123
     return (_q_env_get _q_ctx _q_scope _q_env "ci")
   ui_js.obj_put _q_env "pages" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Object") "keys" [(_q_env_get _q_ctx _q_scope _q_env "winLoaded")])
@@ -1209,9 +1268,9 @@ def _q_hdl_73 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
         _ = _q_env_set _q_ctx _q_scope _q_env "at" _q_t129
         _ = _q_t128
       _q_t127 = false
-      if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "at") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "rows") "length"), (ui_js.mul (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.num 1.0)) (_q_env_get _q_ctx _q_scope _q_env "winSize"))])))
+      if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "at") (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(_q_env_get _q_ctx _q_scope _q_env "winTotal"), (ui_js.mul (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.num 1.0)) (_q_env_get _q_ctx _q_scope _q_env "winSize"))])))
         break
-      if ui_js.truthy (_q_env_call _q_ctx _q_scope _q_env "hit" [(ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "rows") (_q_env_get _q_ctx _q_scope _q_env "at"))])
+      if ui_js.truthy (_q_env_call _q_ctx _q_scope _q_env "hit" [(ui_js.get_idx _q_wmap (_q_env_get _q_ctx _q_scope _q_env "at"))])
         return (_q_env_get _q_ctx _q_scope _q_env "at")
   return (ui_js.neg (ui_js.num 1.0))
   ui_js.Val.Undef
@@ -1549,6 +1608,9 @@ def _q_hdl_86 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 def _q_hdl_87 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "multi")
+    mut _q_src = (_q_env_get _q_ctx _q_scope _q_env "list")
+    if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+      _q_src = _q_win_loaded_rows _q_ctx _q_scope _q_env (_q_env_get _q_ctx _q_scope _q_env "mail")
     ui_js.obj_put _q_env "out" (ui_js.arr [])
     ui_js.obj_put _q_env "i" (ui_js.num 0.0)
     mut _q_t180 = true
@@ -1559,24 +1621,16 @@ def _q_hdl_87 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
         _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t182
         _ = _q_t181
       _q_t180 = false
-      if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length")))
+      if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get _q_src "length")))
         break
-      mut _q_t183 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
+      mut _q_t183 = (ui_js.get_idx _q_src (_q_env_get _q_ctx _q_scope _q_env "i"))
       if not (ui_js.truthy _q_t183)
         _q_t184 = ui_js.new_obj ()
         _q_t183 = (ui_js.Val.Obj _q_t184)
       if ui_js.truthy (ui_js.ge (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "selectedIds") "indexOf" [(ui_js.get _q_t183 "id")]) (ui_js.num 0.0))
-        mut _q_t186 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-        if not (ui_js.truthy _q_t186)
-          _q_t187 = ui_js.new_obj ()
-          _q_t186 = (ui_js.Val.Obj _q_t187)
-        mut _q_t185 = (ui_js.get _q_t186 "ids")
+        mut _q_t185 = (ui_js.get _q_t183 "ids")
         if not (ui_js.truthy _q_t185)
-          mut _q_t188 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-          if not (ui_js.truthy _q_t188)
-            _q_t189 = ui_js.new_obj ()
-            _q_t188 = (ui_js.Val.Obj _q_t189)
-          _q_t185 = (ui_js.arr [(ui_js.get _q_t188 "id")])
+          _q_t185 = (ui_js.arr [(ui_js.get _q_t183 "id")])
         _ = (_q_env_set _q_ctx _q_scope _q_env "out" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "out") "concat" [_q_t185]))
     return (_q_env_get _q_ctx _q_scope _q_env "out")
   mut _q_t190 = (_q_env_get _q_ctx _q_scope _q_env "currentRow")
@@ -1627,23 +1681,15 @@ def _q_hdl_89 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 def _q_hdl_90 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   ui_js.obj_put _q_env "i" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex")
-  if ui_js.truthy (ui_js.le (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length") (ui_js.num 1.0))
+  _q_win = ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+  _q_len = if _q_win then (_q_env_get _q_ctx _q_scope _q_env "winTotal") else (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length")
+  if ui_js.truthy (ui_js.le _q_len (ui_js.num 1.0))
     return (ui_js.neg (ui_js.num 1.0))
-  mut _q_t195 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.lt (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 1.0)) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length"))
-    mut _q_t196 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 1.0)))
-    if not (ui_js.truthy _q_t196)
-      _q_t197 = ui_js.new_obj ()
-      _q_t196 = (ui_js.Val.Obj _q_t197)
-    _q_t195 = (ui_js.get _q_t196 "id")
-  else
-    mut _q_t198 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (ui_js.sub (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 1.0)))
-    if not (ui_js.truthy _q_t198)
-      _q_t199 = ui_js.new_obj ()
-      _q_t198 = (ui_js.Val.Obj _q_t199)
-    _q_t195 = (ui_js.get _q_t198 "id")
-  return _q_t195
-  ui_js.Val.Undef
+  _q_idx = if ui_js.truthy (ui_js.lt (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 1.0)) _q_len) then (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 1.0)) else (ui_js.sub (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 1.0))
+  _q_row = if _q_win then (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") _q_idx) else (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") _q_idx)
+  if ui_js.truthy _q_row
+    return (ui_js.get _q_row "id")
+  (ui_js.neg (ui_js.num 1.0))
 
 def _q_fn_92 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
@@ -1787,7 +1833,8 @@ def _q_hdl_96 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   ui_js.obj_put _q_env "color" (ui_js.arg _q_args 0)
   ui_js.obj_put _q_env "ids" (ui_js.arr [])
   if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "multi")
-    _ = (_q_env_set _q_ctx _q_scope _q_env "ids" (ui_js.call_method (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "list") "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_97 _q_ctx _q_scope _q_env _q_call.args))]) "map" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_98 _q_ctx _q_scope _q_env _q_call.args))]))
+    _q_src = if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed") then (_q_win_loaded_rows _q_ctx _q_scope _q_env (_q_env_get _q_ctx _q_scope _q_env "mail")) else (_q_env_get _q_ctx _q_scope _q_env "list")
+    _ = (_q_env_set _q_ctx _q_scope _q_env "ids" (ui_js.call_method (ui_js.call_method _q_src "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_97 _q_ctx _q_scope _q_env _q_call.args))]) "map" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_98 _q_ctx _q_scope _q_env _q_call.args))]))
   else
     if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "current")
       ui_js.obj_put _q_env "flagged" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "conversation") "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_99 _q_ctx _q_scope _q_env _q_call.args))])
@@ -1832,7 +1879,8 @@ def _q_fn_104 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_
 def _q_hdl_101 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "multi")
-    ui_js.obj_put _q_env "picked" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "list") "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_102 _q_ctx _q_scope _q_env _q_call.args))])
+    _q_src = if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed") then (_q_win_loaded_rows _q_ctx _q_scope _q_env (_q_env_get _q_ctx _q_scope _q_env "mail")) else (_q_env_get _q_ctx _q_scope _q_env "list")
+    ui_js.obj_put _q_env "picked" (ui_js.call_method _q_src "filter" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_102 _q_ctx _q_scope _q_env _q_call.args))])
     ui_js.obj_put _q_env "allFlagged" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "picked") "every" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_103 _q_ctx _q_scope _q_env _q_call.args))])
     ui_js.obj_put _q_env "j" (ui_js.num 0.0)
     mut _q_t218 = true
@@ -2124,6 +2172,7 @@ def _q_hdl_120 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   ui_js.obj_put _q_env "id" (ui_js.arg _q_args 0)
   _ = (_q_env_call _q_ctx _q_scope _q_env "goTo" [(ui_js.str "inbox"), (ui_js.str "Inbox")])
+  _q_src = if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed") then (_q_win_loaded_rows _q_ctx _q_scope _q_env (_q_env_get _q_ctx _q_scope _q_env "mail")) else (_q_env_get _q_ctx _q_scope _q_env "list")
   ui_js.obj_put _q_env "i" (ui_js.num 0.0)
   mut _q_t255 = true
   while true
@@ -2133,33 +2182,21 @@ def _q_hdl_120 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t257
       _ = _q_t256
     _q_t255 = false
-    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length")))
+    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get _q_src "length")))
       break
-    mut _q_t259 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
+    mut _q_t259 = (ui_js.get_idx _q_src (_q_env_get _q_ctx _q_scope _q_env "i"))
     if not (ui_js.truthy _q_t259)
       _q_t260 = ui_js.new_obj ()
       _q_t259 = (ui_js.Val.Obj _q_t260)
     mut _q_t258 = (ui_js.seq (ui_js.get _q_t259 "id") (_q_env_get _q_ctx _q_scope _q_env "id"))
     if not (ui_js.truthy _q_t258)
-      mut _q_t262 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-      if not (ui_js.truthy _q_t262)
-        _q_t263 = ui_js.new_obj ()
-        _q_t262 = (ui_js.Val.Obj _q_t263)
-      mut _q_t261 = (ui_js.get _q_t262 "ids")
+      mut _q_t261 = (ui_js.get _q_t259 "ids")
       if ui_js.truthy _q_t261
-        mut _q_t264 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-        if not (ui_js.truthy _q_t264)
-          _q_t265 = ui_js.new_obj ()
-          _q_t264 = (ui_js.Val.Obj _q_t265)
-        _q_t261 = (ui_js.ge (ui_js.call_method (ui_js.get _q_t264 "ids") "indexOf" [(_q_env_get _q_ctx _q_scope _q_env "id")]) (ui_js.num 0.0))
+        _q_t261 = (ui_js.ge (ui_js.call_method (ui_js.get _q_t259 "ids") "indexOf" [(_q_env_get _q_ctx _q_scope _q_env "id")]) (ui_js.num 0.0))
       _q_t258 = _q_t261
     if ui_js.truthy _q_t258
       _ = (_q_env_set _q_ctx _q_scope _q_env "tabIndex" (ui_js.num 0.0))
-      mut _q_t266 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-      if not (ui_js.truthy _q_t266)
-        _q_t267 = ui_js.new_obj ()
-        _q_t266 = (ui_js.Val.Obj _q_t267)
-      _ = (_q_env_call _q_ctx _q_scope _q_env "select" [(ui_js.get _q_t266 "id")])
+      _ = (_q_env_call _q_ctx _q_scope _q_env "select" [(ui_js.get _q_t259 "id")])
       return ui_js.Val.Undef
   _ = (_q_env_call _q_ctx _q_scope _q_env "openInTab" [(_q_env_get _q_ctx _q_scope _q_env "id")])
   ui_js.Val.Undef
@@ -2201,6 +2238,7 @@ def _q_hdl_125 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 def _q_hdl_126 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   ui_js.obj_put _q_env "prefix" (ui_js.arg _q_args 0)
+  _q_src = if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed") then (_q_win_loaded_rows _q_ctx _q_scope _q_env (_q_env_get _q_ctx _q_scope _q_env "mail")) else (_q_env_get _q_ctx _q_scope _q_env "list")
   ui_js.obj_put _q_env "i" (ui_js.num 0.0)
   mut _q_t268 = true
   while true
@@ -2210,23 +2248,20 @@ def _q_hdl_126 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t270
       _ = _q_t269
     _q_t268 = false
-    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length")))
+    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get _q_src "length")))
       break
-    mut _q_t271 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
+    mut _q_t271 = (ui_js.get_idx _q_src (_q_env_get _q_ctx _q_scope _q_env "i"))
     if not (ui_js.truthy _q_t271)
       _q_t272 = ui_js.new_obj ()
       _q_t271 = (ui_js.Val.Obj _q_t272)
     if ui_js.truthy (ui_js.seq (ui_js.call_method (ui_js.get _q_t271 "subject") "indexOf" [(_q_env_get _q_ctx _q_scope _q_env "prefix")]) (ui_js.num 0.0))
-      mut _q_t273 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-      if not (ui_js.truthy _q_t273)
-        _q_t274 = ui_js.new_obj ()
-        _q_t273 = (ui_js.Val.Obj _q_t274)
-      _ = (_q_env_call _q_ctx _q_scope _q_env "select" [(ui_js.get _q_t273 "id")])
+      _ = (_q_env_call _q_ctx _q_scope _q_env "select" [(ui_js.get _q_t271 "id")])
       return ui_js.Val.Undef
   ui_js.Val.Undef
 
 def _q_hdl_127 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
+  _q_src = if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed") then (_q_win_loaded_rows _q_ctx _q_scope _q_env (_q_env_get _q_ctx _q_scope _q_env "mail")) else (_q_env_get _q_ctx _q_scope _q_env "list")
   ui_js.obj_put _q_env "i" (ui_js.num 0.0)
   mut _q_t275 = true
   while true
@@ -2236,18 +2271,14 @@ def _q_hdl_127 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t277
       _ = _q_t276
     _q_t275 = false
-    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "list") "length")))
+    if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get _q_src "length")))
       break
-    mut _q_t278 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
+    mut _q_t278 = (ui_js.get_idx _q_src (_q_env_get _q_ctx _q_scope _q_env "i"))
     if not (ui_js.truthy _q_t278)
       _q_t279 = ui_js.new_obj ()
       _q_t278 = (ui_js.Val.Obj _q_t279)
     if ui_js.truthy (ui_js.seq (ui_js.call_method (ui_js.get _q_t278 "subject") "indexOf" [(ui_js.str "Invitation")]) (ui_js.num 0.0))
-      mut _q_t280 = (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-      if not (ui_js.truthy _q_t280)
-        _q_t281 = ui_js.new_obj ()
-        _q_t280 = (ui_js.Val.Obj _q_t281)
-      _ = (_q_env_call _q_ctx _q_scope _q_env "select" [(ui_js.get _q_t280 "id")])
+      _ = (_q_env_call _q_ctx _q_scope _q_env "select" [(ui_js.get _q_t278 "id")])
       return ui_js.Val.Undef
   ui_js.Val.Undef
 
@@ -3417,6 +3448,16 @@ def _q_hdl_231 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "boxMenu") "popup" [])
   ui_js.Val.Undef
 
+def _q_bind_fav_indent _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  if ui_js.truthy (ui_js.gt (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "fav") "parts") "length") (ui_js.num 1.0))
+    return ui_js.num 12.0
+  ui_js.num 0.0
+
+def _q_bind_fav_expanded _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "inboxesOpen"
+
 def _q_bind_232 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
   (ui_js.gt (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "fav") "parts") "length") (ui_js.num 1.0))
@@ -3501,9 +3542,13 @@ def _q_comp_210 _q_req:ui_core.BuildReq -> i64
   ui_core.bind _q_o99 "label" (fn () -> ui_js.Val = _q_bind_227 _q_ctx _q_o99)
   ui_core.bind _q_o99 "badge" (fn () -> ui_js.Val = _q_bind_228 _q_ctx _q_o99)
   ui_core.bind _q_o99 "selected" (fn () -> ui_js.Val = _q_bind_229 _q_ctx _q_o99)
+  ui_core.bind _q_o99 "indent" (fn () -> ui_js.Val = _q_bind_fav_indent _q_ctx _q_o99)
+  ui_core.bind _q_o99 "hasChildren" (fn () -> ui_js.Val = _q_bind_232 _q_ctx _q_o99)
+  ui_core.bind _q_o99 "expanded" (fn () -> ui_js.Val = _q_bind_fav_expanded _q_ctx _q_o99)
+  ui_core.on _q_o99 "toggled" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_240 _q_ctx _q_o99 _q_args)
   ui_core.on _q_o99 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_230 _q_ctx _q_o99 _q_args)
   ui_core.on _q_o99 "rightClicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_231 _q_ctx _q_o99 _q_args)
-  ui_core.bind _q_o100 "visible" (fn () -> ui_js.Val = _q_bind_232 _q_ctx _q_o100)
+  ui_core.set_value _q_o100 "visible" (ui_js.bool false)
   ui_core.bind_sub _q_o100 "anchors" "right" (fn () -> ui_js.Val = _q_bind_233 _q_ctx _q_o100)
   ui_core.bind_sub _q_o100 "anchors" "rightMargin" (fn () -> ui_js.Val = _q_bind_234 _q_ctx _q_o100)
   ui_core.bind_sub _q_o100 "anchors" "verticalCenter" (fn () -> ui_js.Val = _q_bind_235 _q_ctx _q_o100)
@@ -3575,26 +3620,79 @@ def _q_bind_252 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_253 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
+  _q_md = _q_env_get _q_ctx _q_scope _q_env "modelData"
+  _q_leaf = ui_js.get _q_md "leaf"
+  if ui_js.truthy _q_leaf
+    return _q_leaf
+  (ui_js.get _q_md "name")
+
+def _q_bind_253_tip _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
   (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "name")
+
+def _q_bind_253_indent _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  _q_base = if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "acctSection") "hasTree") then 12.0 else 0.0
+  _q_dv = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "depth"
+  _q_depth = if ui_js.truthy _q_dv then ui_js.to_num _q_dv else 0.0
+  ui_js.num (_q_base + _q_depth * 14.0)
+
+def _q_bind_253_hasChildren _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  (ui_js.lnot (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "hasChildren")))
+
+def _q_bind_253_expanded _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  _q_md = _q_env_get _q_ctx _q_scope _q_env "modelData"
+  if not (ui_js.truthy (ui_js.get _q_md "hasChildren"))
+    return (ui_js.bool false)
+  _q_folded = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "foldedAccounts"
+  (ui_js.lnot (ui_js.get_idx _q_folded (ui_js.get _q_md "foldKey")))
 
 def _q_bind_254 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "badge")
+  _q_md = _q_env_get _q_ctx _q_scope _q_env "modelData"
+  if ui_js.truthy (ui_js.get _q_md "hasChildren")
+    _q_folded = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "foldedAccounts"
+    if ui_js.truthy (ui_js.get_idx _q_folded (ui_js.get _q_md "foldKey"))
+      _q_sb = ui_js.get _q_md "subtreeBadge"
+      return (if ui_js.truthy _q_sb then _q_sb else (ui_js.num 0.0))
+  _q_b = ui_js.get _q_md "badge"
+  if ui_js.truthy _q_b then _q_b else (ui_js.num 0.0)
 
 def _q_bind_255 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "selection") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "id"))
+  _q_md = _q_env_get _q_ctx _q_scope _q_env "modelData"
+  if ui_js.truthy (ui_js.get _q_md "virtual")
+    return (ui_js.bool false)
+  (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "selection") (ui_js.get _q_md "id"))
+
+def _q_hdl_256_toggled _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
+  _q_env = _q_env_root ()
+  _q_mail = _q_env_get _q_ctx _q_scope _q_env "mail"
+  _q_fk = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "foldKey"
+  _ = (ui_js.call_method _q_mail "foldAccount" [_q_fk, (ui_js.lnot (ui_js.get_idx (ui_js.get _q_mail "foldedAccounts") _q_fk))])
+  ui_js.Val.Undef
 
 def _q_hdl_256 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "selection" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "id"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "selectionName" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "name"))
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedId" (ui_js.neg (ui_js.num 1.0)))
+  _q_md = _q_env_get _q_ctx _q_scope _q_env "modelData"
+  _q_mail = _q_env_get _q_ctx _q_scope _q_env "mail"
+  if ui_js.truthy (ui_js.get _q_md "virtual")
+    _q_fk = ui_js.get _q_md "foldKey"
+    _ = (ui_js.call_method _q_mail "foldAccount" [_q_fk, (ui_js.lnot (ui_js.get_idx (ui_js.get _q_mail "foldedAccounts") _q_fk))])
+    return ui_js.Val.Undef
+  _ = (ui_js.set _q_mail "selection" (ui_js.get _q_md "id"))
+  _ = (ui_js.set _q_mail "selectionName" (ui_js.get _q_md "name"))
+  _ = (ui_js.set _q_mail "selectedId" (ui_js.neg (ui_js.num 1.0)))
   ui_js.Val.Undef
 
 def _q_hdl_257 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "boxMenu") "target" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "modelData") "id"))
+  _q_md = _q_env_get _q_ctx _q_scope _q_env "modelData"
+  if ui_js.truthy (ui_js.get _q_md "virtual")
+    return ui_js.Val.Undef
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "boxMenu") "target" (ui_js.get _q_md "id"))
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "boxMenu") "popup" [])
   ui_js.Val.Undef
 
@@ -3606,12 +3704,33 @@ def _q_comp_251 _q_req:ui_core.BuildReq -> i64
   ui_core.defer_bindings_begin ()
   ui_core.bind _q_o126 "icon" (fn () -> ui_js.Val = _q_bind_252 _q_ctx _q_o126)
   ui_core.bind _q_o126 "label" (fn () -> ui_js.Val = _q_bind_253 _q_ctx _q_o126)
+  ui_core.bind _q_o126 "tip" (fn () -> ui_js.Val = _q_bind_253_tip _q_ctx _q_o126)
+  ui_core.bind _q_o126 "indent" (fn () -> ui_js.Val = _q_bind_253_indent _q_ctx _q_o126)
+  ui_core.bind _q_o126 "hasChildren" (fn () -> ui_js.Val = _q_bind_253_hasChildren _q_ctx _q_o126)
+  ui_core.bind _q_o126 "expanded" (fn () -> ui_js.Val = _q_bind_253_expanded _q_ctx _q_o126)
   ui_core.bind _q_o126 "badge" (fn () -> ui_js.Val = _q_bind_254 _q_ctx _q_o126)
   ui_core.bind _q_o126 "selected" (fn () -> ui_js.Val = _q_bind_255 _q_ctx _q_o126)
+  ui_core.on _q_o126 "toggled" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_256_toggled _q_ctx _q_o126 _q_args)
   ui_core.on _q_o126 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_256 _q_ctx _q_o126 _q_args)
   ui_core.on _q_o126 "rightClicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_257 _q_ctx _q_o126 _q_args)
   ui_core.defer_bindings_end ()
   _q_o126
+
+def _q_bind_acct_hasTree _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  _q_md = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "acctSection") "modelData"
+  _q_fs = ui_js.get _q_md "folders"
+  if not (ui_js.truthy _q_fs)
+    return (ui_js.bool false)
+  _q_lv = ui_js.get _q_fs "length"
+  _q_n = if ui_js.truthy _q_lv then ui_js.to_num _q_lv else 0.0
+  mut _q_i = 0.0
+  while _q_i < _q_n
+    _q_f = ui_js.get_idx _q_fs (ui_js.num _q_i)
+    if ui_js.truthy (ui_js.get _q_f "hasChildren")
+      return (ui_js.bool true)
+    _q_i = _q_i + 1.0
+  (ui_js.bool false)
 
 def _q_bind_258 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -3717,12 +3836,34 @@ def _q_hdl_277 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 
 def _q_bind_278 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  mut _q_t396 = ui_js.Val.Undef
   if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "acctSection") "folded")
-    _q_t396 = (ui_js.arr [])
-  else
-    _q_t396 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "acctSection") "modelData") "folders")
-  _q_t396
+    return (ui_js.arr [])
+  _q_folded = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "foldedAccounts"
+  _q_fs = ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "acctSection") "modelData") "folders"
+  if not (ui_js.truthy _q_fs)
+    return (ui_js.arr [])
+  _q_out = ui_js.arr []
+  _q_flv = ui_js.get _q_fs "length"
+  _q_n = if ui_js.truthy _q_flv then ui_js.to_num _q_flv else 0.0
+  mut _q_i = 0.0
+  while _q_i < _q_n
+    _q_f = ui_js.get_idx _q_fs (ui_js.num _q_i)
+    _q_ancs = ui_js.get _q_f "ancestors"
+    mut _q_hidden = false
+    if ui_js.truthy _q_ancs
+      _q_alv = ui_js.get _q_ancs "length"
+      _q_an = if ui_js.truthy _q_alv then ui_js.to_num _q_alv else 0.0
+      mut _q_j = 0.0
+      while _q_j < _q_an
+        _q_ak = ui_js.get_idx _q_ancs (ui_js.num _q_j)
+        if ui_js.truthy (ui_js.get_idx _q_folded _q_ak)
+          _q_hidden = true
+          break
+        _q_j = _q_j + 1.0
+    if not _q_hidden
+      _ = ui_js.call_method _q_out "push" [_q_f]
+    _q_i = _q_i + 1.0
+  _q_out
 
 def _q_comp_250 _q_req:ui_core.BuildReq -> i64
   _q_ctx = ui_core.ctx_new _q_req.ctx
@@ -3731,6 +3872,7 @@ def _q_comp_250 _q_req:ui_core.BuildReq -> i64
   ui_core.set_id _q_ctx "acctSection" _q_o118
   _ = ui_core.declare _q_o118 "modelData" "var" (ui_js.Val.Undef)
   _ = ui_core.declare_readonly _q_o118 "folded" "bool" (ui_js.bool false)
+  _ = ui_core.declare_readonly _q_o118 "hasTree" "bool" (ui_js.bool false)
   _q_o119 = ui_core.child "Item" _q_ctx _q_o118
   _q_o120 = ui_core.child "Text" _q_ctx _q_o119
   ui_core.set_id _q_ctx "acctName" _q_o120
@@ -3744,6 +3886,7 @@ def _q_comp_250 _q_req:ui_core.BuildReq -> i64
   _q_o127 = ui_js.raw_ref (ui_core.component "SidebarItem" _q_ctx _q_comp_251)
   ui_core.defer_bindings_begin ()
   ui_core.bind _q_o118 "folded" (fn () -> ui_js.Val = _q_bind_258 _q_ctx _q_o118)
+  ui_core.bind _q_o118 "hasTree" (fn () -> ui_js.Val = _q_bind_acct_hasTree _q_ctx _q_o118)
   ui_items.mark_explicit_w _q_o118
   ui_core.bind _q_o118 "width" (fn () -> ui_js.Val = _q_bind_259 _q_ctx _q_o118)
   ui_core.set_value _q_o118 "spacing" (ui_js.num 1.0)
@@ -4595,11 +4738,13 @@ def _q_comp_325 _q_req:ui_core.BuildReq -> i64
 
 def _q_bind_362 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
+  _q_mail = _q_env_get _q_ctx _q_scope _q_env "mail"
   mut _q_t431 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed")
-    mut _q_t432 = (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winRows") (_q_env_get _q_ctx _q_scope _q_env "index"))
+  if ui_js.truthy (ui_js.get _q_mail "windowed")
+    _ = ui_js.get _q_mail "winRev"
+    mut _q_t432 = (ui_js.get_idx (ui_js.get _q_mail "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "index"))
     if not (ui_js.truthy _q_t432)
-      _q_t432 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "placeholderRow" [(_q_env_get _q_ctx _q_scope _q_env "index")])
+      _q_t432 = (ui_js.call_method _q_mail "placeholderRow" [(_q_env_get _q_ctx _q_scope _q_env "index")])
     _q_t431 = _q_t432
   else
     _q_t431 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "model") "msg")
@@ -6134,7 +6279,7 @@ def _q_bind_555 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   mut _q_t523 = ui_js.Val.Undef
   if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
     _q_t524 = ui_js.new_obj ()
-    ui_js.obj_put _q_t524 "rows" (_q_env_get _q_ctx _q_scope _q_env "winRows")
+    ui_js.obj_put _q_t524 "rows" (ui_js.arr [])
     ui_js.obj_put _q_t524 "total" (_q_env_get _q_ctx _q_scope _q_env "winTotal")
     ui_js.obj_put _q_t524 "all" (_q_env_get _q_ctx _q_scope _q_env "winTotal")
     ui_js.obj_put _q_t524 "unread" (_q_env_get _q_ctx _q_scope _q_env "winUnread")
@@ -6177,6 +6322,10 @@ def _q_bind_559 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 def _q_bind_560 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
   (ui_js.arr [])
+
+def _q_bind_winRowsMap _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  (ui_js.Val.Obj (ui_js.new_obj ()))
 
 def _q_bind_561 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -6276,6 +6425,13 @@ def _q_bind_573 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_fn_576 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+    _ = (_q_env_get _q_ctx _q_scope _q_env "winRev")
+    ui_js.obj_put _q_env "i" (_q_env_call _q_ctx _q_scope _q_env "rowIndex" [(_q_env_get _q_ctx _q_scope _q_env "selectedId"), (ui_js.bool false)])
+    if ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.num 0.0))
+      _q_r = ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "i")
+      return (if ui_js.truthy _q_r then _q_r else ui_js.Val.Null)
+    return ui_js.Val.Null
   _ = (_q_env_get _q_ctx _q_scope _q_env "list")
   ui_js.obj_put _q_env "i" (_q_env_call _q_ctx _q_scope _q_env "rowIndex" [(_q_env_get _q_ctx _q_scope _q_env "selectedId"), (ui_js.bool false)])
   mut _q_t537 = ui_js.Val.Undef
@@ -6503,6 +6659,37 @@ def _q_fn_603 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_
 
 def _q_hdl_601 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "windowed")
+    if not (ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "winNeedReveal"))
+      return ui_js.Val.Undef
+    _q_wtot = ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "winTotal")
+    if _q_wtot <= 0.0
+      return ui_js.Val.Undef
+    ui_js.obj_put _q_env "idx" (_q_env_call _q_ctx _q_scope _q_env "rowIndex" [(_q_env_get _q_ctx _q_scope _q_env "selectedId"), (ui_js.bool false)])
+    if ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "idx") (ui_js.num 0.0)) and ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "selectedId") (ui_js.num 0.0))
+      _ = (_q_env_set _q_ctx _q_scope _q_env "idx" (_q_env_call _q_ctx _q_scope _q_env "rowIndex" [(_q_env_get _q_ctx _q_scope _q_env "selectedId"), (ui_js.bool true)]))
+      if ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "idx") (ui_js.num 0.0))
+        _q_r = ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "idx")
+        if ui_js.truthy _q_r
+          _ = (_q_env_set _q_ctx _q_scope _q_env "selectedId" (ui_js.get _q_r "id"))
+    if ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "idx") (ui_js.num 0.0)) and ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "selectedId") (ui_js.num 0.0))
+      _ = (_q_env_call _q_ctx _q_scope _q_env "winLocate" [])
+      return ui_js.Val.Undef
+    if ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "idx") (ui_js.num 0.0))
+      _q_li = ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "lastIndex")
+      _q_pick = if _q_li < (_q_wtot - 1.0) then _q_li else (_q_wtot - 1.0)
+      _q_pick_v = ui_js.num (if _q_pick < 0.0 then 0.0 else _q_pick)
+      _q_r = ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "winRowsMap") _q_pick_v
+      if ui_js.truthy _q_r
+        _ = (_q_env_set _q_ctx _q_scope _q_env "idx" _q_pick_v)
+        _ = (_q_env_call _q_ctx _q_scope _q_env "select" [(ui_js.get _q_r "id")])
+    if ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "idx") (ui_js.num 0.0))
+      _ = (_q_env_set _q_ctx _q_scope _q_env "lastIndex" (_q_env_get _q_ctx _q_scope _q_env "idx"))
+      _ = (_q_env_set _q_ctx _q_scope _q_env "winNeedReveal" (ui_js.bool false))
+      if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex") (_q_env_get _q_ctx _q_scope _q_env "idx"))
+        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (_q_env_get _q_ctx _q_scope _q_env "idx"))
+      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "revealSelected")])
+    return ui_js.Val.Undef
   _ = (_q_env_call _q_ctx _q_scope _q_env "syncRows" [])
   ui_js.obj_put _q_env "idx" (_q_env_call _q_ctx _q_scope _q_env "rowIndex" [(_q_env_get _q_ctx _q_scope _q_env "selectedId"), (ui_js.bool false)])
   mut _q_t556 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "idx") (ui_js.num 0.0))
@@ -7286,7 +7473,8 @@ def _q_bind_722 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_723 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "parent") "width")
+  _q_w = ui_js.to_num (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "parent") "width")
+  ui_js.num (if _q_w > 16.0 then _q_w - 16.0 else _q_w)
 
 def _q_bind_724 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -8023,16 +8211,18 @@ def _q_hdl_845 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 
 def _q_hdl_846 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
+  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed")
+    _q_ws = _q_env_get _q_ctx _q_scope _q_env "winScroll"
+    if not (ui_js.truthy (ui_js.get _q_ws "running"))
+      _ = (ui_js.call_method _q_ws "start" [])
+    return ui_js.Val.Undef
   now_ms = ui_js.to_num (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" [])
   last_chk = ui_core.peek_num _q_scope "_lastScrollChk"
   if last_chk > 0.0 and (now_ms - last_chk) < 120.0
     return ui_js.Val.Undef
   ui_core.write_raw_direct _q_scope "_lastScrollChk" (ui_js.num now_ms)
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed")
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winScroll") "restart" [])
-  else
-    _ = (_q_env_call _q_ctx _q_scope _q_env "loadMoreIfNear" [])
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "trimLater") "restart" [])
+  _ = (_q_env_call _q_ctx _q_scope _q_env "loadMoreIfNear" [])
+  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "trimLater") "restart" [])
   ui_js.Val.Undef
 
 def _q_hdl_847 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
@@ -8043,69 +8233,58 @@ def _q_hdl_847 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 
 def _q_hdl_848 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  if ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "currentIndex") (ui_js.num 0.0))
-    _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "lastIndex" (_q_env_get _q_ctx _q_scope _q_env "currentIndex"))
-  mut _q_t679 = (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "currentIndex") (ui_js.num 0.0))
-  if ui_js.truthy _q_t679
-    _q_t679 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "currentIndex") (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length"))
-  mut _q_t678 = _q_t679
-  if ui_js.truthy _q_t678
-    _q_t678 = (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") (_q_env_get _q_ctx _q_scope _q_env "currentIndex"))
-  mut _q_t677 = _q_t678
-  if ui_js.truthy _q_t677
-    mut _q_t680 = (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") (_q_env_get _q_ctx _q_scope _q_env "currentIndex"))
-    if not (ui_js.truthy _q_t680)
-      _q_t681 = ui_js.new_obj ()
-      _q_t680 = (ui_js.Val.Obj _q_t681)
-    _q_t677 = (ui_js.sne (ui_js.get _q_t680 "id") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedId"))
-  if ui_js.truthy _q_t677
-    mut _q_t682 = (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") (_q_env_get _q_ctx _q_scope _q_env "currentIndex"))
-    if not (ui_js.truthy _q_t682)
-      _q_t683 = ui_js.new_obj ()
-      _q_t682 = (ui_js.Val.Obj _q_t683)
-    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "select" [(ui_js.get _q_t682 "id")])
+  _q_mail = _q_env_get _q_ctx _q_scope _q_env "mail"
+  _q_ci = _q_env_get _q_ctx _q_scope _q_env "currentIndex"
+  if ui_js.truthy (ui_js.ge _q_ci (ui_js.num 0.0))
+    _ = (ui_js.set _q_mail "lastIndex" _q_ci)
+  _q_win = ui_js.truthy (ui_js.get _q_mail "windowed")
+  _q_len = if _q_win then (ui_js.get _q_mail "winTotal") else (ui_js.get (ui_js.get _q_mail "list") "length")
+  if ui_js.truthy (ui_js.ge _q_ci (ui_js.num 0.0)) and ui_js.truthy (ui_js.lt _q_ci _q_len)
+    _q_row = if _q_win then (ui_js.get_idx (ui_js.get _q_mail "winRowsMap") _q_ci) else (ui_js.get_idx (ui_js.get _q_mail "list") _q_ci)
+    if ui_js.truthy _q_row and ui_js.truthy (ui_js.sne (ui_js.get _q_row "id") (ui_js.get _q_mail "selectedId"))
+      _ = (ui_js.call_method _q_mail "select" [(ui_js.get _q_row "id")])
   ui_js.Val.Undef
 
 def _q_hdl_849 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   ui_js.obj_put _q_env "ev" (ui_js.arg _q_args 0)
+  _q_mail = _q_env_get _q_ctx _q_scope _q_env "mail"
+  _q_win = ui_js.truthy (ui_js.get _q_mail "windowed")
+  _q_len = if _q_win then (ui_js.get _q_mail "winTotal") else (ui_js.get (ui_js.get _q_mail "list") "length")
   if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_Backspace"))
     _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "ev") "accepted" (ui_js.bool true))
     if ui_js.truthy (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "isAutoRepeat"))
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "removeCurrent" [(ui_js.str "delete")])
+      _ = (ui_js.call_method _q_mail "removeCurrent" [(ui_js.str "delete")])
   else
     mut _q_t685 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_PageDown"))
     if not (ui_js.truthy _q_t685)
       _q_t685 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_PageUp"))
     mut _q_t684 = _q_t685
     if ui_js.truthy _q_t684
-      _q_t684 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length")
+      _q_t684 = (ui_js.gt _q_len (ui_js.num 0.0))
     if ui_js.truthy _q_t684
       ui_js.obj_put _q_env "rows" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 1.0), (ui_js.sub (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "messageList") "height") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "messageList") "rowHeight"))]) (ui_js.num 1.0))])
-      ui_js.obj_put _q_env "at" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 0.0), (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "indexOfSelected" [])])
+      ui_js.obj_put _q_env "at" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 0.0), (ui_js.call_method _q_mail "indexOfSelected" [])])
       mut _q_t686 = ui_js.Val.Undef
       if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_PageDown"))
-        _q_t686 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(ui_js.sub (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "page") "total") (ui_js.num 1.0)), (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "at") (_q_env_get _q_ctx _q_scope _q_env "rows"))])
+        _q_t686 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(ui_js.sub (ui_js.get (ui_js.get _q_mail "page") "total") (ui_js.num 1.0)), (ui_js.add (_q_env_get _q_ctx _q_scope _q_env "at") (_q_env_get _q_ctx _q_scope _q_env "rows"))])
       else
         _q_t686 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 0.0), (ui_js.sub (_q_env_get _q_ctx _q_scope _q_env "at") (_q_env_get _q_ctx _q_scope _q_env "rows"))])
       ui_js.obj_put _q_env "to" _q_t686
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "loadRows" [(ui_js.add (_q_env_get _q_ctx _q_scope _q_env "to") (ui_js.num 1.0))])
-      _ = (_q_env_set _q_ctx _q_scope _q_env "to" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(_q_env_get _q_ctx _q_scope _q_env "to"), (ui_js.sub (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length") (ui_js.num 1.0))]))
-      _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedIds" (ui_js.arr []))
-      mut _q_t687 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed")
-      if ui_js.truthy _q_t687
-        _q_t687 = (ui_js.lnot (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") (_q_env_get _q_ctx _q_scope _q_env "to")))
-      if ui_js.truthy _q_t687
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant" (_q_env_get _q_ctx _q_scope _q_env "to"))
+      if not _q_win
+        _ = (ui_js.call_method _q_mail "loadRows" [(ui_js.add (_q_env_get _q_ctx _q_scope _q_env "to") (ui_js.num 1.0))])
+      _q_len2 = if _q_win then (ui_js.get _q_mail "winTotal") else (ui_js.get (ui_js.get _q_mail "list") "length")
+      _ = (_q_env_set _q_ctx _q_scope _q_env "to" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "min" [(_q_env_get _q_ctx _q_scope _q_env "to"), (ui_js.sub _q_len2 (ui_js.num 1.0))]))
+      _ = (ui_js.set _q_mail "selectedIds" (ui_js.arr []))
+      _q_trow = if _q_win then (ui_js.get_idx (ui_js.get _q_mail "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "to")) else (ui_js.get_idx (ui_js.get _q_mail "list") (_q_env_get _q_ctx _q_scope _q_env "to"))
+      if _q_win and not (ui_js.truthy _q_trow)
+        _ = (ui_js.set _q_mail "winWant" (_q_env_get _q_ctx _q_scope _q_env "to"))
         _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "messageList") "positionViewAtIndex" [(_q_env_get _q_ctx _q_scope _q_env "to"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ListView") "Contain")])
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (_q_env_get _q_ctx _q_scope _q_env "to") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winSize"))])])
+        _ = (ui_js.call_method _q_mail "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (_q_env_get _q_ctx _q_scope _q_env "to") (ui_js.get _q_mail "winSize"))])])
         _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "ev") "accepted" (ui_js.bool true))
         return ui_js.Val.Undef
-      mut _q_t688 = (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") (_q_env_get _q_ctx _q_scope _q_env "to"))
-      if not (ui_js.truthy _q_t688)
-        _q_t689 = ui_js.new_obj ()
-        _q_t688 = (ui_js.Val.Obj _q_t689)
-      _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "select" [(ui_js.get _q_t688 "id")])
+      if ui_js.truthy _q_trow
+        _ = (ui_js.call_method _q_mail "select" [(ui_js.get _q_trow "id")])
       _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (_q_env_get _q_ctx _q_scope _q_env "to"))
       _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "messageList") "positionViewAtIndex" [(_q_env_get _q_ctx _q_scope _q_env "to"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ListView") "Contain")])
       _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "ev") "accepted" (ui_js.bool true))
@@ -8115,11 +8294,11 @@ def _q_hdl_849 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
         _q_t691 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_End"))
       mut _q_t690 = _q_t691
       if ui_js.truthy _q_t690
-        _q_t690 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length")
+        _q_t690 = (ui_js.gt _q_len (ui_js.num 0.0))
       if ui_js.truthy _q_t690
         mut _q_t692 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_End"))
         if ui_js.truthy _q_t692
-          _q_t692 = (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed"))
+          _q_t692 = (ui_js.bool (not _q_win))
         if ui_js.truthy _q_t692
           ui_js.obj_put _q_env "more" (ui_js.num 0.0)
           mut _q_t693 = true
@@ -8132,36 +8311,32 @@ def _q_hdl_849 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
             _q_t693 = false
             mut _q_t696 = (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "more") (ui_js.num 10.0))
             if ui_js.truthy _q_t696
-              _q_t696 = (ui_js.lt (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length") (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "page") "total"))
+              _q_t696 = (ui_js.lt (ui_js.get (ui_js.get _q_mail "list") "length") (ui_js.get (ui_js.get _q_mail "page") "total"))
             if not (ui_js.truthy _q_t696)
               break
-            _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "loadRows" [(ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "page") "total")])
+            _ = (ui_js.call_method _q_mail "loadRows" [(ui_js.get (ui_js.get _q_mail "page") "total")])
+        _q_len3 = if _q_win then (ui_js.get _q_mail "winTotal") else (ui_js.get (ui_js.get _q_mail "list") "length")
         mut _q_t697 = ui_js.Val.Undef
         if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_Home"))
           _q_t697 = (ui_js.num 0.0)
         else
-          _q_t697 = (ui_js.sub (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length") (ui_js.num 1.0))
+          _q_t697 = (ui_js.sub _q_len3 (ui_js.num 1.0))
         ui_js.obj_put _q_env "i" _q_t697
-        _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedIds" (ui_js.arr []))
-        mut _q_t698 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed")
-        if ui_js.truthy _q_t698
-          _q_t698 = (ui_js.lnot (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") (_q_env_get _q_ctx _q_scope _q_env "i")))
-        if ui_js.truthy _q_t698
-          _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "mail") "winWant" (_q_env_get _q_ctx _q_scope _q_env "i"))
+        _ = (ui_js.set _q_mail "selectedIds" (ui_js.arr []))
+        _q_irow = if _q_win then (ui_js.get_idx (ui_js.get _q_mail "winRowsMap") (_q_env_get _q_ctx _q_scope _q_env "i")) else (ui_js.get_idx (ui_js.get _q_mail "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
+        if _q_win and not (ui_js.truthy _q_irow)
+          _ = (ui_js.set _q_mail "winWant" (_q_env_get _q_ctx _q_scope _q_env "i"))
           mut _q_t699 = ui_js.Val.Undef
           if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_Home"))
             _q_t699 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ListView") "Beginning")
           else
             _q_t699 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ListView") "End")
           _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "messageList") "positionViewAtIndex" [(_q_env_get _q_ctx _q_scope _q_env "i"), _q_t699])
-          _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "winSize"))])])
+          _ = (ui_js.call_method _q_mail "winFetch" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(ui_js.div (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get _q_mail "winSize"))])])
           _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "ev") "accepted" (ui_js.bool true))
           return ui_js.Val.Undef
-        mut _q_t700 = (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") (_q_env_get _q_ctx _q_scope _q_env "i"))
-        if not (ui_js.truthy _q_t700)
-          _q_t701 = ui_js.new_obj ()
-          _q_t700 = (ui_js.Val.Obj _q_t701)
-        _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "select" [(ui_js.get _q_t700 "id")])
+        if ui_js.truthy _q_irow
+          _ = (ui_js.call_method _q_mail "select" [(ui_js.get _q_irow "id")])
         _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "messageList") "currentIndex" (_q_env_get _q_ctx _q_scope _q_env "i"))
         mut _q_t702 = ui_js.Val.Undef
         if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ev") "key") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "Key_Home"))
@@ -8213,11 +8388,15 @@ def _q_bind_856 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_857 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  mut _q_t707 = (ui_js.seq (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length") (ui_js.num 0.0))
+  _q_mail = _q_env_get _q_ctx _q_scope _q_env "mail"
+  if ui_js.truthy (ui_js.get _q_mail "windowed") and ui_js.truthy (ui_js.get _q_mail "winSwapping")
+    return (ui_js.bool false)
+  _q_len = if ui_js.truthy (ui_js.get _q_mail "windowed") then (ui_js.get _q_mail "winTotal") else (ui_js.get (ui_js.get _q_mail "list") "length")
+  mut _q_t707 = (ui_js.seq _q_len (ui_js.num 0.0))
   if ui_js.truthy _q_t707
-    mut _q_t708 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "query") (ui_js.str ""))
+    mut _q_t708 = (ui_js.sne (ui_js.get _q_mail "query") (ui_js.str ""))
     if ui_js.truthy _q_t708
-      _q_t708 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "searchBusy")
+      _q_t708 = (ui_js.get _q_mail "searchBusy")
     _q_t707 = (ui_js.lnot _q_t708)
   _q_t707
 
@@ -8801,6 +8980,9 @@ def build_MailView _q_req:ui_core.BuildReq -> i64
   _ = ui_core.declare _q_o0 "winUnread" "int" (ui_js.num 0.0)
   _ = ui_core.declare _q_o0 "winGen" "int" (ui_js.num 0.0)
   _ = ui_core.declare _q_o0 "winRows" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare _q_o0 "winRowsMap" "var" (ui_js.Val.Undef)
+  _ = ui_core.declare _q_o0 "winRev" "int" (ui_js.num 0.0)
+  _ = ui_core.declare _q_o0 "winNeedReveal" "bool" (ui_js.bool false)
   _ = ui_core.declare _q_o0 "winLoaded" "var" (ui_js.Val.Undef)
   _ = ui_core.declare _q_o0 "winPending" "var" (ui_js.Val.Undef)
   _ = ui_core.declare _q_o0 "winWant" "int" (ui_js.num 0.0)
@@ -9247,6 +9429,9 @@ def build_MailView _q_req:ui_core.BuildReq -> i64
   ui_core.set_value _q_o0 "winUnread" (ui_js.num 0.0)
   ui_core.set_value _q_o0 "winGen" (ui_js.num 0.0)
   ui_core.bind _q_o0 "winRows" (fn () -> ui_js.Val = _q_bind_560 _q_ctx _q_o0)
+  ui_core.bind _q_o0 "winRowsMap" (fn () -> ui_js.Val = _q_bind_winRowsMap _q_ctx _q_o0)
+  ui_core.set_value _q_o0 "winRev" (ui_js.num 0.0)
+  ui_core.set_value _q_o0 "winNeedReveal" (ui_js.bool false)
   ui_core.bind _q_o0 "winLoaded" (fn () -> ui_js.Val = _q_bind_561 _q_ctx _q_o0)
   ui_core.bind _q_o0 "winPending" (fn () -> ui_js.Val = _q_bind_562 _q_ctx _q_o0)
   ui_core.bind _q_o0 "winWant" (fn () -> ui_js.Val = _q_bind_563 _q_ctx _q_o0)
@@ -9448,12 +9633,14 @@ def build_MailView _q_req:ui_core.BuildReq -> i64
   ui_core.bind_sub _q_o92 "anchors" "right" (fn () -> ui_js.Val = _q_bind_717 _q_ctx _q_o92)
   ui_core.bind_sub _q_o92 "anchors" "bottom" (fn () -> ui_js.Val = _q_bind_718 _q_ctx _q_o92)
   ui_core.bind_sub _q_o93 "anchors" "fill" (fn () -> ui_js.Val = _q_bind_719 _q_ctx _q_o93)
-  ui_core.set_sub _q_o93 "anchors" "margins" (ui_js.num 10.0)
+  ui_core.set_sub _q_o93 "anchors" "leftMargin" (ui_js.num 0.0)
+  ui_core.set_sub _q_o93 "anchors" "rightMargin" (ui_js.num 0.0)
   ui_core.set_sub _q_o93 "anchors" "topMargin" (ui_js.num 14.0)
   ui_core.bind_sub _q_o93 "anchors" "bottomMargin" (fn () -> ui_js.Val = _q_bind_720 _q_ctx _q_o93)
   ui_core.bind _q_o93 "contentHeight" (fn () -> ui_js.Val = _q_bind_721 _q_ctx _q_o93)
   ui_core.set_value _q_o93 "clip" (ui_js.bool true)
   ui_core.bind _q_o94 "flick" (fn () -> ui_js.Val = _q_bind_722 _q_ctx _q_o94)
+  ui_core.set_value _q_o95 "x" (ui_js.num 8.0)
   ui_items.mark_explicit_w _q_o95
   ui_core.bind _q_o95 "width" (fn () -> ui_js.Val = _q_bind_723 _q_ctx _q_o95)
   ui_core.set_value _q_o95 "spacing" (ui_js.num 1.0)

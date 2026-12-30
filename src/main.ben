@@ -16,6 +16,7 @@ import bridge
 import IconsData
 import WebBackend
 import qml.qml_registry
+import ui
 import ui_controls_basic
 import ui_core
 import ui_js
@@ -90,6 +91,9 @@ def _on_frame_tick _a:Array[ui_js.Val] -> ui_js.Val
       ui_core.write_raw G_FRAME_ANIM "running" (ui_js.bool false)
   ui_js.Val.Undef
 
+def _on_wake_hook -> ()
+  bridge.pump_if_needed ()
+
 def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
   if (not G_CEF_DISABLED) and (bridge.should_prewarm_cef ())
     WebBackend.init_async ()
@@ -145,6 +149,10 @@ def main -> ()
   mailstore.mark_main_thread ()
   G_CEF_DISABLED = (env.get "ALMANAC_CEF_DISABLE" ?? "") == "1"
   install_icons
+  ## Eagerly initialize the Wayland wake pipe on the main thread before spawning
+  ## workers so Store.queue wakes ui_scene.run immediately (<1 ms vs 50 ms timer).
+  ui.ui_wake_ui ()
+  store.set_ui_wake_cb (fn () -> () = ui.ui_wake_ui ())
   mut st = Store.default
   st.initialize
   st.drain_queue
@@ -167,6 +175,7 @@ def main -> ()
   ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
   ui_core.write_raw pump_timer "running" (ui_js.bool true)
   _ = ui_core.connect pump_timer "triggered" _on_pump_tick false
+  ui_scene.add_wake_hook (fn () -> () = _on_wake_hook ())
   bridge.pump ()
   if bridge.has_active_work ()
     bridge.ensure_frame_anim_running ()

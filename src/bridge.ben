@@ -1104,11 +1104,20 @@ pub def sync_store_obj obj:i64 -> ()
   for prop in changed
     ui_core.notify obj prop
 
+pub def pump_if_needed -> ()
+  if G_STORE_IDX < 0
+    return ()
+  st = Store.from_idx G_STORE_IDX
+  if (store.has_queued_ui ()) or st.is_dirty or G_LAST_SYNC_REV < 0 or G_WEB_HAS_PENDING_RESIZE
+    pump ()
+    if has_active_work ()
+      ensure_frame_anim_running ()
+
 pub def pump -> ()
   if G_STORE_IDX < 0
     return ()
   mut st = Store.from_idx G_STORE_IDX
-  if store.begin_ui_drain ()
+  if (store.has_queued_ui ()) and (store.begin_ui_drain ())
     mut drained: i64 = 0
     while drained < 64
       prev_w = st.window_json

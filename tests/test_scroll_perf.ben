@@ -1,0 +1,245 @@
+## Repeatable BenLang unit tests for Almanac's SQLite concurrency, batched
+## covering-index conversation loading (`conv_messages_batch`, `by_ids`),
+## scoped `known_uids_in`, and immediate Store.queue UI wakeups.
+import env
+import fs
+import json
+import path
+import sync
+import data
+import data_types
+import mailstore
+import store
+from path import Path
+from data_types import Account, Folder, Message
+from mailstore import Gone
+from sync import AtomicUsize, Mutex
+
+def _mk_threaded_msg id:i64 folder:String src:String uid:i64 dt:i64 mid:String irt:String refs:String flagged:bool fcol:i64 -> Message
+  mut m = Message.default_val
+  m.id = id
+  m.folder = folder
+  m.source = src
+  m.uid = trunc_u32 uid
+  m.date = dt
+  m.from_name = "Alice $id"
+  m.from_email = "alice$id@example.com"
+  m.to = "me@example.com"
+  m.subject = "Subject $id"
+  m.body = "Body text for message $id"
+  m.preview = "Body text for message $id"
+  m.read = (id % 3) == 0
+  m.flagged = flagged
+  m.flag_color = trunc_u8 fcol
+  m.message_id = mid
+  m.in_reply_to = irt
+  m.references = refs
+  if (id % 5) == 0
+    m.attachments = ["doc-$id.pdf"]
+  m
+
+def _msg_sig m:Message -> String
+  "${m.id}|${m.folder}|${m.date}|${m.subject}|${m.read}|${m.flagged}|${m.flag_color as i64}|${m.attachments.join ","}"
+
+test "conv_messages_batch_parity_and_known_uids_in_and_concurrent_reads"
+  data.init_locks ()
+  mailstore.init_locks ()
+  store.init_locks ()
+  tmp_dir = "/tmp/almanac_test_scroll_perf"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p tmp_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  src = "live:sp_test"
+  _ = mailstore.remove src Gone.All
+
+  mut db = data.Db.empty
+  db.backed = true
+  acct_id = "live:sp_test:mail"
+  inbox = "$acct_id/INBOX"
+  sent = "$acct_id/Sent"
+  archive = "$acct_id/Archive"
+  topics = "$acct_id/Topics/Games"
+  db.accounts.push (Account { id: acct_id, name: "SP", email: "me@example.com", source: src })
+  db.folders.push (Folder { id: inbox, account: acct_id, name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.folders.push (Folder { id: sent, account: acct_id, name: "Sent", kind: "sent", path: "Sent" })
+  db.folders.push (Folder { id: archive, account: acct_id, name: "Archive", kind: "archive", path: "Archive" })
+  db.folders.push (Folder { id: topics, account: acct_id, name: "Topics/Games", kind: "other", path: "Topics/Games" })
+
+  ## Populate 135 conversations (>100 chunk boundary!) in INBOX (mix of 1-msg and
+  ## 3-msg threads, flags + flag colors, attachments) plus messages in Sent/Archive/Topics.
+  mut next_id: i64 = 1
+  mut next_uid: i64 = 1
+  mut cidx: i64 = 0
+  while cidx < 135
+    root_mid = "<conv-$cidx@example.com>"
+    base_dt = 1700000000 + (cidx * 100)
+    db.messages.push (_mk_threaded_msg next_id inbox src next_uid base_dt root_mid "" "" ((cidx % 7) == 0) (cidx % 6))
+    next_id += 1
+    next_uid += 1
+    if (cidx % 4) == 0
+      r1_mid = "<conv-$cidx-r1@example.com>"
+      db.messages.push (_mk_threaded_msg next_id inbox src next_uid (base_dt + 10) r1_mid root_mid root_mid false 0)
+      next_id += 1
+      next_uid += 1
+      r2_mid = "<conv-$cidx-r2@example.com>"
+      db.messages.push (_mk_threaded_msg next_id inbox src next_uid (base_dt + 20) r2_mid r1_mid "$root_mid $r1_mid" true 3)
+      next_id += 1
+      next_uid += 1
+    cidx += 1
+
+  ## Add messages to Sent, Archive, and Topics/Games for known_uids_in scoping checks.
+  mut si: i64 = 0
+  while si < 12
+    db.messages.push (_mk_threaded_msg next_id sent src (1000 + si) (1700100000 + si) "<s-$si@example.com>" "" "" false 0)
+    next_id += 1
+    si += 1
+  mut ai: i64 = 0
+  while ai < 15
+    db.messages.push (_mk_threaded_msg next_id archive src (2000 + ai) (1700200000 + ai) "<a-$ai@example.com>" "" "" false 0)
+    next_id += 1
+    ai += 1
+  mut ti: i64 = 0
+  while ti < 5
+    db.messages.push (_mk_threaded_msg next_id topics src (3000 + ti) (1700300000 + ti) "<t-$ti@example.com>" "" "" false 0)
+    next_id += 1
+    ti += 1
+
+  assert db.save
+  db.release_saved
+  assert db.messages.is_empty
+  mailstore.build_conversations
+  assert mailstore.conversations_ready
+
+  ## 1) Exact parity: `conv_messages_batch` and `conv_messages_batch_pairs` vs `conv_messages`
+  page_all = mailstore.conv_page [inbox] None false 0 135
+  assert_eq page_all.length 135
+  tks: Array[String] = page_all.map (fn (p:(String, String)) = p.1)
+  batched_dict = mailstore.conv_messages_batch tks [inbox]
+  batched_pairs = mailstore.conv_messages_batch_pairs page_all
+  assert_eq batched_pairs.length 135
+
+  mut pi: i64 = 0
+  while pi < page_all.length
+    pair = page_all[pi]
+    single = mailstore.conv_messages pair.0 pair.1
+    from_dict = (batched_dict.get pair.1) ?? []
+    from_pairs = batched_pairs[pi]
+    assert (not single.is_empty)
+    assert_eq from_dict.length single.length
+    assert_eq from_pairs.length single.length
+    mut mi: i64 = 0
+    while mi < single.length
+      assert_eq (_msg_sig from_dict[mi]) (_msg_sig single[mi])
+      assert_eq (_msg_sig from_pairs[mi]) (_msg_sig single[mi])
+      mi += 1
+    pi += 1
+
+  ## 2) `by_ids` covering-index path preserves exact input order + flag colors
+  sample_ids = [5, 1, 9, 3, 2]
+  got_by_ids = mailstore.by_ids sample_ids
+  assert_eq got_by_ids.length 5
+  assert_eq (got_by_ids.map (fn (m:Message) = m.id)) sample_ids
+
+  ## 3) `known_uids_in` folder scoping
+  all_uids = mailstore.known_uids src
+  assert_eq all_uids.keys.length 4
+  inbox_only = mailstore.known_uids_in src [inbox, inbox]
+  assert_eq inbox_only.keys.length 1
+  assert_eq inbox_only[inbox].length all_uids[inbox].length
+  assert (not (inbox_only.contains_key sent))
+  assert (not (inbox_only.contains_key archive))
+  assert (not (inbox_only.contains_key topics))
+
+  two_folders = mailstore.known_uids_in src [sent, topics]
+  assert_eq two_folders.keys.length 2
+  assert_eq two_folders[sent].length 12
+  assert_eq two_folders[topics].length 5
+  assert (not (two_folders.contains_key inbox))
+
+  empty_scope = mailstore.known_uids_in src []
+  assert empty_scope.is_empty
+
+  ## 4) Concurrent multi-thread `fetch_window_checked` + concurrent SQLite writes:
+  ##    zero SQLite errors, zero empty pages!
+  plan_threaded = (db.window_plan "folder:$inbox" "" true "date" false false 0).unwrap
+  plan_flat = (db.window_plan "folder:$inbox" "" false "date" false false 0).unwrap
+  done_cnt = AtomicUsize.new 0
+  err_cnt = AtomicUsize.new 0
+  mut tidx: i64 = 0
+  while tidx < 8
+    worker_id = tidx
+    pt = plan_threaded
+    pf = plan_flat
+    src_cap = src
+    inbox_cap = inbox
+    spawn fn ()
+      mut iter: i64 = 0
+      while iter < 6
+        off = ((worker_id * 11 + iter * 7) % 100)
+        match data.fetch_window_checked pt off 25 (iter == 0)
+          Ok(res) ->
+            if res.0.is_empty
+              _ = err_cnt.fetch_add 1 0
+          Err(_) ->
+            _ = err_cnt.fetch_add 1 0
+        match data.fetch_window_checked pf off 25 false
+          Ok(res) ->
+            if res.0.is_empty
+              _ = err_cnt.fetch_add 1 0
+          Err(_) ->
+            _ = err_cnt.fetch_add 1 0
+        ku = mailstore.known_uids_in src_cap [inbox_cap]
+        if (ku.get inbox_cap).is_none
+          _ = err_cnt.fetch_add 1 0
+        iter += 1
+      _ = done_cnt.fetch_add 1 0
+    tidx += 1
+
+  ## Concurrent writer toggling read flags while the 8 reader threads hammer WAL
+  writer_done = AtomicUsize.new 0
+  spawn fn ()
+    mut wi: i64 = 1
+    while wi <= 10
+      mailstore.set_read_by_id wi ((wi % 2) == 0)
+      wi += 1
+    _ = writer_done.fetch_add 1 0
+
+  mut wait_ms: i64 = 0
+  while ((done_cnt.load 0) < 8 or (writer_done.load 0) < 1) and wait_ms < 15000
+    sync.sleep_ms 10
+    wait_ms += 10
+  assert_eq (done_cnt.load 0) 8
+  assert_eq (writer_done.load 0) 1
+  assert_eq (err_cnt.load 0) 0
+
+  _ = fs.remove_dir_all (Path tmp_dir)
+
+static mut TEST_WAKE_HITS: AtomicUsize = AtomicUsize.new 0
+
+def _test_wake_cb -> ()
+  _ = TEST_WAKE_HITS.fetch_add 1 0
+
+test "store_queue_triggers_immediate_wake_cb"
+  store.init_locks ()
+  TEST_WAKE_HITS.store 0 0
+  store.set_ui_wake_cb (fn () -> () = _test_wake_cb ())
+  mut r = store.StoreRust.default_val
+  r.persist = false
+  r.db = data.Db.empty
+  mut st = store.Store.from_rust r
+  assert (not (store.has_queued_ui ()))
+  assert_eq (TEST_WAKE_HITS.load 0) 0
+  t = st.qt_thread
+  spawn fn ()
+    t.queue fn (s)
+      mut ms = s
+      ms.set_status_text "woken"
+  mut waited: i64 = 0
+  while (TEST_WAKE_HITS.load 0) == 0 and waited < 2000
+    sync.sleep_ms 2
+    waited += 2
+  assert ((TEST_WAKE_HITS.load 0) >= 1)
+  assert (store.has_queued_ui ())
+  st.drain_queue
+  assert (not (store.has_queued_ui ()))
+  assert_eq st.status_text "woken"

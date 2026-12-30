@@ -1,0 +1,251 @@
+## Repeatable BenLang unit tests for Almanac's hierarchical sidebar subfolder tree
+## (`build_sidebar_folder_tree`, `mail_sidebar`, `mail_sidebar_backed`, and `mail_folders`).
+import env
+import fs
+import json
+import path
+import data
+import data_types
+import mailstore
+from path import Path
+from data_types import Account, Folder, Message
+from mailstore import Gone
+
+def _mk_folder id:String acct:String name:String kind:String -> Folder
+  Folder { id: id, account: acct, name: name, kind: kind, path: name }
+
+def _mk_msg id:i64 folder:String src:String uid:i64 read:bool dt:i64 -> Message
+  mut m = Message.default_val
+  m.id = id
+  m.folder = folder
+  m.source = src
+  m.uid = trunc_u32 uid
+  m.date = dt
+  m.read = read
+  m.from_name = "Sender"
+  m.from_email = "sender@example.com"
+  m.subject = "Msg $id"
+  m.body = "Body $id"
+  m.message_id = "<m$id@example.com>"
+  m
+
+def _row_by_name rows:Array[json.Json] target:String -> json.Json
+  for r in rows
+    if (r["name"].as_str ?? "") == target
+      return r
+  panic "missing sidebar row '$target'"
+
+def _ancestors_of row:json.Json -> Array[String]
+  mut out: Array[String] = []
+  for a in row["ancestors"].as_array.unwrap
+    out.push a.as_str.unwrap
+  out
+
+def _acct_folders sb:json.Json acct_id:String -> Array[json.Json]
+  for a in sb["accounts"].as_array.unwrap
+    if (a["id"].as_str ?? "") == acct_id
+      return a["folders"].as_array.unwrap
+  panic "missing account '$acct_id'"
+
+test "sidebar_tree_real_and_virtual_parents_and_3_levels"
+  data.init_locks ()
+  acct = "live:acc1:mail"
+  ## Intentionally scramble folder input order (children before real parent,
+  ## special folders mixed with others, mixed case, 3-level nesting, virtual parent).
+  folders = [
+    _mk_folder "f_trash" acct "Trash" "trash",
+    _mk_folder "f_games" acct "Topics/Games" "other",
+    _mk_folder "f_snoozed" acct "[Mailspring]/Snoozed" "other",
+    _mk_folder "f_q2" acct "Work/2026/Q2" "other",
+    _mk_folder "f_q1" acct "Work/2026/Q1" "other",
+    _mk_folder "f_sent" acct "[Gmail]/Sent Mail" "sent",
+    _mk_folder "f_accounts" acct "Topics/Accounts" "other",
+    _mk_folder "f_topics" acct "Topics" "other",
+    _mk_folder "f_drafts" acct "Drafts" "drafts",
+    _mk_folder "f_work" acct "Work" "other",
+    _mk_folder "f_inbox" acct "Inbox" "inbox",
+    _mk_folder "f_archive" acct "Archive" "archive",
+    _mk_folder "f_junk" acct "Junk" "junk",
+    _mk_folder "f_beta" acct "beta" "other"
+  ]
+
+  mut counts: Dict[String, i64] = Dict {}
+  counts.insert "f_inbox" 4
+  counts.insert "f_drafts" 1
+  counts.insert "f_topics" 2
+  counts.insert "f_games" 3
+  counts.insert "f_accounts" 5
+  counts.insert "f_snoozed" 7
+  counts.insert "f_work" 1
+  counts.insert "f_q1" 6
+  counts.insert "f_q2" 8
+  counts.insert "f_beta" 9
+
+  rows = data.build_sidebar_folder_tree acct folders (fn (fid:String) -> i64 = (counts.get fid) ?? 0)
+
+  ## Verify exact pre-order & ordering:
+  ## Special folders first: Inbox, Drafts, [Gmail]/Sent Mail, Archive, Junk, Trash.
+  ## Then other folders sorted case-insensitively by leaf:
+  ## [Mailspring] -> Snoozed, beta, Topics -> Accounts, Games, Work -> 2026 -> Q1, Q2.
+  got_names: Array[String] = rows.map (fn (r:json.Json) = r["name"].as_str.unwrap)
+  expected_names = [
+    "Inbox",
+    "Drafts",
+    "[Gmail]/Sent Mail",
+    "Archive",
+    "Junk",
+    "Trash",
+    "[Mailspring]",
+    "[Mailspring]/Snoozed",
+    "beta",
+    "Topics",
+    "Topics/Accounts",
+    "Topics/Games",
+    "Work",
+    "Work/2026",
+    "Work/2026/Q1",
+    "Work/2026/Q2"
+  ]
+  assert_eq got_names expected_names
+
+  ## Special folder with "/" stays at depth 0, not split!
+  sent_row = _row_by_name rows "[Gmail]/Sent Mail"
+  assert_eq sent_row["id"].as_str.unwrap "folder:f_sent"
+  assert_eq sent_row["leaf"].as_str.unwrap "[Gmail]/Sent Mail"
+  assert_eq sent_row["depth"].as_i64.unwrap 0
+  assert_eq sent_row["virtual"].as_bool.unwrap false
+  assert_eq sent_row["hasChildren"].as_bool.unwrap false
+  assert_eq (_ancestors_of sent_row) []
+
+  ## Real parent `Topics` upgraded cleanly even when children appeared first.
+  topics = _row_by_name rows "Topics"
+  assert_eq topics["id"].as_str.unwrap "folder:f_topics"
+  assert_eq topics["leaf"].as_str.unwrap "Topics"
+  assert_eq topics["kind"].as_str.unwrap "other"
+  assert_eq topics["icon"].as_str.unwrap "folder"
+  assert_eq topics["depth"].as_i64.unwrap 0
+  assert_eq topics["virtual"].as_bool.unwrap false
+  assert_eq topics["hasChildren"].as_bool.unwrap true
+  assert_eq topics["badge"].as_i64.unwrap 2
+  assert_eq topics["subtreeBadge"].as_i64.unwrap 10
+  assert_eq topics["foldKey"].as_str.unwrap "folder:$acct/topics"
+  assert_eq (_ancestors_of topics) []
+
+  games = _row_by_name rows "Topics/Games"
+  assert_eq games["id"].as_str.unwrap "folder:f_games"
+  assert_eq games["leaf"].as_str.unwrap "Games"
+  assert_eq games["depth"].as_i64.unwrap 1
+  assert_eq games["virtual"].as_bool.unwrap false
+  assert_eq games["hasChildren"].as_bool.unwrap false
+  assert_eq games["badge"].as_i64.unwrap 3
+  assert_eq games["subtreeBadge"].as_i64.unwrap 3
+  assert_eq (_ancestors_of games) ["folder:$acct/topics"]
+
+  ## Virtual parent `[Mailspring]` synthesized with id="", virtual=true, subtreeBadge=7.
+  ms_parent = _row_by_name rows "[Mailspring]"
+  assert_eq ms_parent["id"].as_str.unwrap ""
+  assert_eq ms_parent["leaf"].as_str.unwrap "[Mailspring]"
+  assert_eq ms_parent["kind"].as_str.unwrap "other"
+  assert_eq ms_parent["icon"].as_str.unwrap "folder"
+  assert_eq ms_parent["depth"].as_i64.unwrap 0
+  assert_eq ms_parent["virtual"].as_bool.unwrap true
+  assert_eq ms_parent["hasChildren"].as_bool.unwrap true
+  assert_eq ms_parent["badge"].as_i64.unwrap 0
+  assert_eq ms_parent["subtreeBadge"].as_i64.unwrap 7
+  assert_eq ms_parent["foldKey"].as_str.unwrap "folder:$acct/[mailspring]"
+  assert_eq (_ancestors_of ms_parent) []
+
+  ms_child = _row_by_name rows "[Mailspring]/Snoozed"
+  assert_eq ms_child["id"].as_str.unwrap "folder:f_snoozed"
+  assert_eq ms_child["leaf"].as_str.unwrap "Snoozed"
+  assert_eq ms_child["depth"].as_i64.unwrap 1
+  assert_eq ms_child["virtual"].as_bool.unwrap false
+  assert_eq ms_child["badge"].as_i64.unwrap 7
+  assert_eq ms_child["subtreeBadge"].as_i64.unwrap 7
+  assert_eq (_ancestors_of ms_child) ["folder:$acct/[mailspring]"]
+
+  ## 3-level nesting: Work (real, own=1) -> Work/2026 (virtual, own=0) -> Q1 (6) & Q2 (8).
+  work = _row_by_name rows "Work"
+  work_2026 = _row_by_name rows "Work/2026"
+  work_q1 = _row_by_name rows "Work/2026/Q1"
+  assert_eq work["depth"].as_i64.unwrap 0
+  assert_eq work["virtual"].as_bool.unwrap false
+  assert_eq work["badge"].as_i64.unwrap 1
+  assert_eq work["subtreeBadge"].as_i64.unwrap 15
+  assert_eq work_2026["depth"].as_i64.unwrap 1
+  assert_eq work_2026["virtual"].as_bool.unwrap true
+  assert_eq work_2026["id"].as_str.unwrap ""
+  assert_eq work_2026["leaf"].as_str.unwrap "2026"
+  assert_eq work_2026["badge"].as_i64.unwrap 0
+  assert_eq work_2026["subtreeBadge"].as_i64.unwrap 14
+  assert_eq (_ancestors_of work_2026) ["folder:$acct/work"]
+  assert_eq work_q1["depth"].as_i64.unwrap 2
+  assert_eq work_q1["virtual"].as_bool.unwrap false
+  assert_eq work_q1["leaf"].as_str.unwrap "Q1"
+  assert_eq work_q1["badge"].as_i64.unwrap 6
+  assert_eq work_q1["subtreeBadge"].as_i64.unwrap 6
+  assert_eq (_ancestors_of work_q1) ["folder:$acct/work", "folder:$acct/work/2026"]
+
+test "mail_sidebar_unbacked_and_backed_emit_tree_while_mail_folders_stays_flat"
+  data.init_locks ()
+  mailstore.init_locks ()
+  tmp_dir = "/tmp/almanac_test_subfolders_backed"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p tmp_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  src = "live:sf_test"
+  _ = mailstore.remove src Gone.All
+
+  mut db = data.Db.empty
+  acct_id = "live:sf_test:mail"
+  db.accounts.push (Account { id: acct_id, name: "Test", email: "me@example.com", source: src })
+  f_inbox = "$acct_id/INBOX"
+  f_topics = "$acct_id/Topics"
+  f_games = "$acct_id/Topics/Games"
+  f_snooze = "$acct_id/[Mailspring]/Snoozed"
+  db.folders.push (_mk_folder f_inbox acct_id "Inbox" "inbox")
+  db.folders.push (_mk_folder f_topics acct_id "Topics" "other")
+  db.folders.push (_mk_folder f_games acct_id "Topics/Games" "other")
+  db.folders.push (_mk_folder f_snooze acct_id "[Mailspring]/Snoozed" "other")
+
+  db.messages = [
+    _mk_msg 1 f_inbox src 1 false 1700000001,
+    _mk_msg 2 f_topics src 2 false 1700000002,
+    _mk_msg 3 f_games src 3 false 1700000003,
+    _mk_msg 4 f_games src 4 false 1700000004,
+    _mk_msg 5 f_games src 5 true 1700000005,
+    _mk_msg 6 f_snooze src 6 false 1700000006
+  ]
+
+  ## 1) Unbacked `mail_sidebar`
+  sb_unbacked = db.mail_sidebar
+  rows_u = _acct_folders sb_unbacked acct_id
+  assert_eq (_row_by_name rows_u "Topics")["badge"].as_i64.unwrap 1
+  assert_eq (_row_by_name rows_u "Topics")["subtreeBadge"].as_i64.unwrap 3
+  assert_eq (_row_by_name rows_u "Topics/Games")["depth"].as_i64.unwrap 1
+  assert_eq (_row_by_name rows_u "[Mailspring]")["virtual"].as_bool.unwrap true
+  assert_eq (_row_by_name rows_u "[Mailspring]")["subtreeBadge"].as_i64.unwrap 1
+  assert_eq (_row_by_name rows_u "Inbox")["badge"].as_i64.unwrap 1
+
+  ## 2) SQLite-backed `mail_sidebar_backed`
+  db.backed = true
+  assert db.save
+  db.release_saved
+  assert db.messages.is_empty
+  sb_backed = db.mail_sidebar
+  rows_b = _acct_folders sb_backed acct_id
+  assert_eq (_row_by_name rows_b "Topics")["badge"].as_i64.unwrap 1
+  assert_eq (_row_by_name rows_b "Topics")["subtreeBadge"].as_i64.unwrap 3
+  assert_eq (_row_by_name rows_b "Topics/Games")["depth"].as_i64.unwrap 1
+  assert_eq (_row_by_name rows_b "[Mailspring]")["virtual"].as_bool.unwrap true
+  assert_eq (_row_by_name rows_b "[Mailspring]")["subtreeBadge"].as_i64.unwrap 1
+  assert_eq (_row_by_name rows_b "Inbox")["badge"].as_i64.unwrap 1
+
+  ## 3) `mail_folders()` stays flat with full display paths for Move-to menus & Rules
+  mf = db.mail_folders.as_array.unwrap
+  mf_names: Array[String] = mf.map (fn (x:json.Json) = x["name"].as_str.unwrap)
+  assert (mf_names.contains "Topics/Games")
+  assert (mf_names.contains "[Mailspring]/Snoozed")
+  assert (not (mf_names.contains "[Mailspring]"))
+
+  _ = fs.remove_dir_all (Path tmp_dir)
