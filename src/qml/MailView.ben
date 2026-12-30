@@ -4037,6 +4037,12 @@ def _q_comp_288 _q_req:ui_core.BuildReq -> i64
 
 def _q_hdl_300 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
+  mail_obj = _q_env_get _q_ctx _q_scope _q_env "mail"
+  loaded_n = ui_js.to_num (ui_js.get (ui_js.get mail_obj "list") "length")
+  page_obj = ui_js.get mail_obj "page"
+  total_n = if ui_js.truthy page_obj then ui_js.to_num (ui_js.get page_obj "total") else 0.0
+  if total_n > 0.0 and loaded_n >= total_n
+    return ui_js.Val.Undef
   mut _q_t417 = ui_js.Val.Undef
   if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "footerItem")
     _q_t417 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "footerItem") "height")
@@ -4047,7 +4053,7 @@ def _q_hdl_300 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   if ui_js.truthy (ui_js.le (_q_env_get _q_ctx _q_scope _q_env "bottom") (ui_js.sub (_q_env_get _q_ctx _q_scope _q_env "loadedEnd") (ui_js.mul (_q_env_get _q_ctx _q_scope _q_env "height") (ui_js.num 2.0))))
     return ui_js.Val.Undef
   ui_js.obj_put _q_env "past" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 0.0), (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "ceil" [(ui_js.div (ui_js.sub (_q_env_get _q_ctx _q_scope _q_env "bottom") (_q_env_get _q_ctx _q_scope _q_env "loadedEnd")) (_q_env_get _q_ctx _q_scope _q_env "rowEstimate"))])])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "loadRows"), (ui_js.add (ui_js.add (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "list") "length") (_q_env_get _q_ctx _q_scope _q_env "past")) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "pageSize"))])
+  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get mail_obj "loadRows"), (ui_js.add (ui_js.add (ui_js.num loaded_n) (_q_env_get _q_ctx _q_scope _q_env "past")) (ui_js.get mail_obj "pageSize"))])
   ui_js.Val.Undef
 
 def _q_hdl_302 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
@@ -8017,6 +8023,11 @@ def _q_hdl_845 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 
 def _q_hdl_846 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
+  now_ms = ui_js.to_num (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Date") "now" [])
+  last_chk = ui_core.peek_num _q_scope "_lastScrollChk"
+  if last_chk > 0.0 and (now_ms - last_chk) < 120.0
+    return ui_js.Val.Undef
+  ui_core.write_raw_direct _q_scope "_lastScrollChk" (ui_js.num now_ms)
   if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "windowed")
     _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "winScroll") "restart" [])
   else
