@@ -1,0 +1,139 @@
+## Repeatable BenLang unit tests for Almanac HTML dark mode parity:
+## WebBackend cache keying, CDP JSON builders, ALMLOGO script/JS helpers,
+## bridge _web_force_dark resolution, and store_more.picture_stats logo analysis.
+import bridge
+import fs
+import image
+import json
+import math
+import mime
+import store_more
+import ui_core
+import ui_items
+import ui_js
+import WebBackend
+
+test "webbackend_base_key_distinguishes_force_dark"
+  html = "<!doctype html><html><body style=\"background:#ffffff;color:#1d1d1f\"><p>Calendar Event</p></body></html>"
+  bg_dark: i64 = (255 << 24) | (30 << 16) | (30 << 8) | 34
+  k_default = WebBackend.base_key_of html bg_dark
+  k_false = WebBackend.base_key_of html bg_dark false
+  k_true = WebBackend.base_key_of html bg_dark true
+  assert_eq k_default k_false
+  assert (k_true != k_false)
+  assert (k_true != 0)
+  assert (k_false != 0)
+  ## Same inputs stay deterministic across calls
+  assert_eq (WebBackend.base_key_of html bg_dark true) k_true
+  assert_eq (WebBackend.base_key_of html bg_dark false) k_false
+
+test "webbackend_cdp_json_payloads_and_logo_script"
+  j_on = WebBackend.cdp_auto_dark_mode_json 7 true
+  assert_eq j_on "{\"id\":7,\"method\":\"Emulation.setAutoDarkModeOverride\",\"params\":{\"enabled\":true}}"
+  p_on = json.parse j_on
+  assert_eq p_on["id"].to_i64 7
+  assert_eq p_on["method"].to_str "Emulation.setAutoDarkModeOverride"
+  assert p_on["params"]["enabled"].as_bool.unwrap
+
+  j_off = WebBackend.cdp_auto_dark_mode_json 8 false
+  assert_eq j_off "{\"id\":8,\"method\":\"Emulation.setAutoDarkModeOverride\",\"params\":{\"enabled\":false}}"
+  p_off = json.parse j_off
+  assert_eq p_off["id"].to_i64 8
+  assert (not p_off["params"]["enabled"].as_bool.unwrap)
+
+  m_dark = WebBackend.cdp_emulated_media_json 9 true
+  assert_eq m_dark "{\"id\":9,\"method\":\"Emulation.setEmulatedMedia\",\"params\":{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"dark\"}]}}"
+  pm_dark = json.parse m_dark
+  assert_eq pm_dark["method"].to_str "Emulation.setEmulatedMedia"
+  assert_eq pm_dark["params"]["features"][0]["name"].to_str "prefers-color-scheme"
+  assert_eq pm_dark["params"]["features"][0]["value"].to_str "dark"
+
+  m_light = WebBackend.cdp_emulated_media_json 10 false
+  assert_eq m_light "{\"id\":10,\"method\":\"Emulation.setEmulatedMedia\",\"params\":{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"light\"}]}}"
+  pm_light = json.parse m_light
+  assert_eq pm_light["params"]["features"][0]["value"].to_str "light"
+
+  ## Measure script emits ALMLOGO before runMeasure when __lgAsk is non-empty, and guards with __almMid/__almLogoDone
+  ms = WebBackend.test_measure_script 640
+  assert (ms.contains "window.__almMid=mid")
+  assert (ms.contains "ALMLOGO|")
+  assert (ms.contains "window.__almLogoDone")
+  assert (ms.contains "window.__lgAsk")
+
+  ## Logo apply JS safely quotes URLs and guards against stale mid
+  js_l = WebBackend.logo_apply_js 42 "https://example.com/a'b\"c.png" "{\"ok\":true,\"mono\":true}"
+  assert (js_l.contains "window.__almMid!=='42'")
+  assert (js_l.contains "window.__lgStats[s]={\"ok\":true,\"mono\":true}")
+  assert (js_l.contains "window.lgApply(s)")
+  assert (js_l.contains "window.__almLogoDone()")
+
+test "bridge_web_force_dark_reads_settings_and_darkify_fallback"
+  ui_items.init ()
+  item = ui_core.create "WebEngineView" (ui_core.root_ctx ()) -1
+  assert (item >= 0 and (ui_core.alive item))
+  assert (not (bridge.web_force_dark_for_test item))
+
+  ## Fallback to darkify property when settings.forceDarkMode is unset
+  _ = ui_core.declare item "darkify" "bool" (ui_js.bool true)
+  assert (bridge.web_force_dark_for_test item)
+
+  ## Explicit settings.forceDarkMode takes precedence (both false and true)
+  ui_core.set_sub item "settings" "forceDarkMode" (ui_js.bool false)
+  assert (not (bridge.web_force_dark_for_test item))
+  ui_core.set_sub item "settings" "forceDarkMode" (ui_js.bool true)
+  assert (bridge.web_force_dark_for_test item)
+
+test "picture_stats_dark_mono_and_multicolor_transparent_pngs"
+  ## Dark monochrome transparent PNG (e.g. black brand wordmark on transparent background)
+  b_mono = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAYCAYAAACmwZ5SAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUDwxcbtDyAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjE1OjEyKzAwOjAwIgfZvQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDoxNToxMiswMDowMFNaYQEAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MTU6MTIrMDA6MDAET0DeAAAAS0lEQVRYw+3PsREAEBBE0aMcrShJrCStaIdMIDZurP/CjfabAXhZ2IecyvA+dVrrdXVG7zO3EayOYHUEqyNYHcHqCFZHsLrvggExE9geBCK+Qfv/AAAAAElFTkSuQmCC"
+  mono = (store_more.picture_stats (mime.b64_decode b_mono.bytes)).expect "decode mono png"
+  assert mono["ok"].as_bool.unwrap
+  assert mono["mono"].as_bool.unwrap
+  assert (mono["transparent"].as_f64.unwrap > 0.2)
+  assert (mono["lum"].as_f64.unwrap < 0.1)
+  lifts = mono["lift"].as_array.unwrap
+  assert_eq lifts.length 9
+  mut prev_l: f64 = -1.0
+  for lv in lifts
+    v = lv.as_f64.unwrap
+    assert (v > prev_l)
+    prev_l = v
+  assert (lifts[8].as_f64.unwrap > 0.6)
+
+  ## Multicolor transparent PNG (should NOT be flagged mono so backdrop path is chosen)
+  b_multi = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAYCAYAAACmwZ5SAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUDw0raeBkAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjE1OjEzKzAwOjAwhHDSCQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDoxNToxMyswMDowMPUtarUAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MTU6MTMrMDA6MDCiOEtqAAAAVklEQVRYw+3PsQ3AIBAEQaAK9MXRBHXQhIt70YWJICDHss874SWnDQHAl8V9sNrv06fecuyXHf+ZcvHVmZ46fQuC1RGsjmB1BKsjWB3B6ghW97tgQMwAypwIIvcLTMwAAAAASUVORK5CYII="
+  multi = (store_more.picture_stats (mime.b64_decode b_multi.bytes)).expect "decode multicolor png"
+  assert multi["ok"].as_bool.unwrap
+  assert (not multi["mono"].as_bool.unwrap)
+  assert (multi["transparent"].as_f64.unwrap > 0.2)
+
+test "picture_stats_after_math_handles_jpeg_svg_and_non_png_without_crash"
+  ## Regression: math.ben uses ffi.global 45; image.ben must use its own slot (48)
+  ## so decoding JPEG / rejecting SVG after math.* never jumps through math's table.
+  assert ((math.sin 1.0) > 0.8)
+
+  ## Encode a real 16x16 bright red JPEG and decode it via picture_stats -> image.load_from_memory
+  mut rgb: Array[u8] = []
+  mut i: i64 = 0
+  while i < (16 * 16)
+    rgb.push 220
+    rgb.push 40
+    rgb.push 40
+    i += 1
+  img = image.RgbImage { width_val: 16, height_val: 16, data: rgb }
+  mut cur = fs.Cursor.new []
+  enc = image.JpegEncoder.new_with_quality cur 85
+  (enc.encode_image img).expect "encode test jpeg"
+  jpg = enc.out_buf
+  assert (jpg.length > 50 and jpg[0] == 255 and jpg[1] == 216)
+  js = (store_more.picture_stats jpg).expect "decode jpeg after math.sin"
+  assert js["ok"].as_bool.unwrap
+  assert (js["transparent"].as_f64.unwrap < 0.01)
+
+  ## SVG, GIF, and empty bytes must return None cleanly without crashing
+  svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\"><rect width=\"64\" height=\"64\" fill=\"#e63946\"/></svg>".bytes
+  assert (store_more.picture_stats svg).is_none
+  gif = "GIF89a\x01\x00\x01\x00\x00\x00\x00;".bytes
+  assert (store_more.picture_stats gif).is_none
+  empty: Array[u8] = []
+  assert (store_more.picture_stats empty).is_none

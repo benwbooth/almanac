@@ -1,0 +1,180 @@
+## Repeatable BenLang unit tests for Almanac wide HTML measurement and
+## 2D horizontal scrolling/panning (WebBackend + bridge).
+import bridge
+import math
+import ui_core
+import ui_items
+import ui_js
+import WebBackend
+
+def _mk_wheel_ev ang_x:f64 ang_y:f64 pix_x:f64 pix_y:f64 mods:i64 is_tp:bool is_end:bool -> ui_js.Val
+  ev = ui_js.new_obj ()
+  ang = ui_js.new_obj ()
+  ui_js.obj_put ang "x" (ui_js.num ang_x)
+  ui_js.obj_put ang "y" (ui_js.num ang_y)
+  pix = ui_js.new_obj ()
+  ui_js.obj_put pix "x" (ui_js.num pix_x)
+  ui_js.obj_put pix "y" (ui_js.num pix_y)
+  dev = ui_js.new_obj ()
+  ui_js.obj_put dev "type" (ui_js.num (if is_tp then 2.0 else 1.0))
+  ui_js.obj_put ev "angleDelta" (ui_js.Val.Obj ang)
+  ui_js.obj_put ev "pixelDelta" (ui_js.Val.Obj pix)
+  ui_js.obj_put ev "modifiers" (ui_js.num (mods as f64))
+  ui_js.obj_put ev "device" (ui_js.Val.Obj dev)
+  ui_js.obj_put ev "phase" (ui_js.num (if is_end then 3.0 else 2.0))
+  ui_js.obj_put ev "isEndEvent" (ui_js.bool is_end)
+  ui_js.obj_put ev "accepted" (ui_js.bool true)
+  ui_js.Val.Obj ev
+
+def _send_wheel item:i64 ev:ui_js.Val -> bool
+  req = ui_js.HostReq { h: item, key: "wheelEvent", val: ui_js.Val.Undef, args: [ev] }
+  _ = bridge.web_wheel_event req
+  ui_js.truthy (ui_js.get ev "accepted")
+
+test "webbackend_parse_metrics_wide_narrow_clamping_and_scripts"
+  ## Wide HTML at 1x keeps full measured width and preserves right-side links.
+  r1 = WebBackend.test_parse_metrics 600 1 "ALM|1|1400,1250|820,40,140,24,https%3A%2F%2Fexample.com%2Fright"
+  assert_eq r1.0 1400
+  assert_eq r1.1 1250
+  assert_eq r1.2 1
+
+  ## Wide HTML at 2x HiDPI clamps target width to max(ew, min(3600, 4000 / 2)) = 2000.
+  r2 = WebBackend.test_parse_metrics 600 2 "ALM|1|900,5000|"
+  assert_eq r2.0 900
+  assert_eq r2.1 2000
+
+  ## Wide HTML at 1x clamps target width to 3600.
+  r3 = WebBackend.test_parse_metrics 600 1 "ALM|1|900,5000|"
+  assert_eq r3.0 900
+  assert_eq r3.1 3600
+
+  ## Narrow HTML (reported width < pane_w) resets/clamps to pane_w so max_sx == 0.
+  r4 = WebBackend.test_parse_metrics 600 1 "ALM|1|420,450|"
+  assert_eq r4.0 420
+  assert_eq r4.1 600
+
+  ## Legacy ALM|mid|h| format without comma safely defaults target_w to pane_w.
+  r5 = WebBackend.test_parse_metrics 640 1 "ALM|1|500|"
+  assert_eq r5.0 500
+  assert_eq r5.1 640
+
+  ## Short-but-wide HTML (th <= 240, tw > pane_w) parses both accurately.
+  r6 = WebBackend.test_parse_metrics 600 1 "ALM|1|180,1150|"
+  assert_eq r6.0 180
+  assert_eq r6.1 1150
+
+  ## Measure & post-resize scripts pin body to explicit pane_w and preserve widened iframes.
+  ms = WebBackend.test_measure_script 640
+  assert (ms.contains "origW=Math.max(1,640)")
+  assert (ms.contains "document.body.style.width=origW+'px'")
+  assert (ms.contains "f.style.width=fw+'px';f.__w=fw;")
+  assert (ms.contains "'ALM|'+mid+'|'+h+','+w+'|'")
+  ps = WebBackend.test_post_resize_script 7 640
+  assert (ps.contains "document.body.style.width=origW+'px'")
+  assert (ps.contains "f.__w")
+  assert (ps.contains "ALMPAINT|7")
+
+test "bridge_horizontal_trackpad_momentum_and_clamping"
+  ui_items.init ()
+  item = ui_core.create "WebEngineView" (ui_core.root_ctx ()) -1
+  assert (item >= 0 and (ui_core.alive item))
+  bridge.web_reset_scroll_for_doc item
+  bridge.web_set_scroll_bounds item 600.0 1000.0
+
+  ## Negative pixelDelta.x pans right (increases sx_off, matching Qt/BenUI natural scroll convention).
+  ev1 = _mk_wheel_ev (-320.0) 0.0 (-40.0) 0.0 0 true false
+  assert (_send_wheel item ev1)
+  assert ((math.abs ((bridge.web_scroll_x item) - 40.0)) < 0.01)
+  assert (bridge.web_hbar_visible item)
+  assert (bridge.has_active_work ())
+
+  ## Finger lift (isEndEvent = true) launches horizontal kinetic momentum coast.
+  ev_end = _mk_wheel_ev 0.0 0.0 0.0 0.0 0 true true
+  assert (_send_wheel item ev_end)
+  v0 = bridge.web_scroll_vel_x item
+  assert (v0 > 40.0)
+  x_before = bridge.web_scroll_x item
+  _ = bridge.step_web_scroll 0.016
+  x_after = bridge.web_scroll_x item
+  v1 = bridge.web_scroll_vel_x item
+  assert (x_after > x_before)
+  assert (v1 < v0)
+
+  ## Clamping at upper bound [0, max_sx] and lower bound 0.
+  ev_far_r = _mk_wheel_ev (-8000.0) 0.0 (-1000.0) 0.0 0 true false
+  assert (_send_wheel item ev_far_r)
+  assert ((math.abs ((bridge.web_scroll_x item) - 600.0)) < 0.01)
+  ev_far_l = _mk_wheel_ev 8000.0 0.0 1000.0 0.0 0 true false
+  assert (_send_wheel item ev_far_l)
+  assert ((math.abs (bridge.web_scroll_x item)) < 0.01)
+
+test "bridge_horizontal_discrete_wheel_shift_ctrl_short_wide_keys_and_reset"
+  ui_items.init ()
+  item = ui_core.create "WebEngineView" (ui_core.root_ctx ()) -1
+  assert (item >= 0 and (ui_core.alive item))
+  bridge.web_reset_scroll_for_doc item
+  bridge.web_set_scroll_bounds item 500.0 800.0
+
+  ## Discrete horizontal wheel notch (angleDelta.x = -120) starts smooth glide right.
+  ev_hx = _mk_wheel_ev (-120.0) 0.0 0.0 0.0 0 false false
+  assert (_send_wheel item ev_hx)
+  mut s: i64 = 0
+  while s < 20
+    _ = bridge.step_web_scroll 0.016
+    s += 1
+  x_after_hx = bridge.web_scroll_x item
+  assert (x_after_hx > 60.0 and x_after_hx < 120.0)
+  assert ((math.abs (bridge.web_scroll_y item)) < 0.01)
+
+  ## Shift+wheel (modifiers = 33554432) maps vertical wheel to horizontal scroll.
+  ev_sh = _mk_wheel_ev 0.0 (-120.0) 0.0 0.0 33554432 false false
+  assert (_send_wheel item ev_sh)
+  s = 0
+  while s < 20
+    _ = bridge.step_web_scroll 0.016
+    s += 1
+  assert ((bridge.web_scroll_x item) > x_after_hx + 50.0)
+  assert ((math.abs (bridge.web_scroll_y item)) < 0.01)
+
+  ## Ctrl+wheel / Alt+wheel / Meta+wheel are declined (accepted == false) for zoom/shortcuts.
+  x_pre_mod = bridge.web_scroll_x item
+  assert (not (_send_wheel item (_mk_wheel_ev 0.0 (-120.0) 0.0 0.0 67108864 false false)))
+  assert (not (_send_wheel item (_mk_wheel_ev 0.0 (-120.0) 0.0 0.0 134217728 false false)))
+  assert (not (_send_wheel item (_mk_wheel_ev 0.0 (-120.0) 0.0 0.0 268435456 false false)))
+  assert ((math.abs ((bridge.web_scroll_x item) - x_pre_mod)) < 0.01)
+
+  ## Short-but-wide (max_sy == 0.0, max_sx == 500.0): accepts horizontal, declines pure vertical.
+  bridge.web_reset_scroll_for_doc item
+  bridge.web_set_scroll_bounds item 500.0 0.0
+  assert (not (_send_wheel item (_mk_wheel_ev 0.0 (-120.0) 0.0 0.0 0 false false)))
+  assert (_send_wheel item (_mk_wheel_ev (-120.0) 0.0 0.0 0.0 0 false false))
+  s = 0
+  while s < 20
+    _ = bridge.step_web_scroll 0.016
+    s += 1
+  assert ((bridge.web_scroll_x item) > 60.0)
+
+  ## Arrow keys Left/Right pan horizontally when max_sx > 0, and return false when max_sx == 0.
+  x_k0 = bridge.web_scroll_x item
+  assert (bridge.key_almanac_web item 16777236 0 "")
+  s = 0
+  while s < 20
+    _ = bridge.step_web_scroll 0.016
+    s += 1
+  x_k1 = bridge.web_scroll_x item
+  assert (x_k1 > x_k0 + 50.0)
+  assert (bridge.key_almanac_web item 16777234 0 "")
+  s = 0
+  while s < 20
+    _ = bridge.step_web_scroll 0.016
+    s += 1
+  assert ((bridge.web_scroll_x item) < x_k1 - 50.0)
+
+  ## Reset on new doc clears sx_off, velocity, and scrollbar visibility; narrow doc ignores Left/Right.
+  bridge.web_reset_scroll_for_doc item
+  assert ((math.abs (bridge.web_scroll_x item)) < 0.001)
+  assert ((math.abs (bridge.web_scroll_vel_x item)) < 0.001)
+  assert (not (bridge.web_hbar_visible item))
+  bridge.web_set_scroll_bounds item 0.0 400.0
+  assert (not (bridge.key_almanac_web item 16777236 0 ""))
+  assert (not (bridge.key_almanac_web item 16777234 0 ""))

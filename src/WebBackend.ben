@@ -4,7 +4,9 @@
 ## C API (handlers, custom `almanacmsg://` scheme, 1x/2x HiDPI rendering, link & word extraction,
 ## text selection/copy, signal preservation, per-PID cache dirs + stale PID pruning, and clean exit).
 import ffi
+import json
 import math
+import store_more
 
 ## ── Constants (verified against CEF API 15800 & Linux x86_64 ABI) ────────────
 const WB_GLOBAL_SLOT: i64 = 50
@@ -47,6 +49,8 @@ const SZ_LIFE_H: i64 = 88
 const SZ_LOAD_H: i64 = 72
 const SZ_RESOURCE_H: i64 = 96
 const SZ_SCHEME_FACTORY: i64 = 48
+const SZ_TASK: i64 = 48
+const TID_UI: i64 = 0
 
 ## Entry states
 const ST_QUEUED: i64 = 0
@@ -141,8 +145,13 @@ const S_WARM_CLIENT: i64 = 73
 const S_WARM_EID: i64 = 74
 const S_WARM_SCALE: i64 = 75
 const S_WARM_CREATING: i64 = 76
+const S_CEF_POST_TASK: i64 = 77
+const S_CEF_CURRENTLY_ON: i64 = 78
+const S_WARM_FORCE_DARK: i64 = 79
+const S_WARM_DARK_MEDIA: i64 = 80
+const S_DEVTOOLS_MSG_ID: i64 = 81
 
-## Entry field indices (byte offset = idx * 8, total 33 fields = 264 bytes)
+## Entry field indices (byte offset = idx * 8, total 37 fields = 296 bytes)
 const E_ID: i64 = 0
 const E_KEY: i64 = 1
 const E_BASE_KEY: i64 = 2
@@ -178,7 +187,9 @@ const E_IMAGE_SLOT: i64 = 31
 const E_CLIENT: i64 = 32
 const E_PAINT_COMMITTED: i64 = 33
 const E_RESIZE_MS: i64 = 34
-const ENTRY_BYTES: i64 = 280
+const E_TARGET_W: i64 = 35
+const E_FORCE_DARK: i64 = 36
+const ENTRY_BYTES: i64 = 296
 
 ## ── Low-level State Table & Synchronization Helpers ──────────────────────────
 
@@ -283,6 +294,9 @@ def _state -> i64
 
     _sset st S_NEXT_ID 1
     _sset st S_TRACE_FLAG -1
+    _sset st S_WARM_FORCE_DARK -1
+    _sset st S_WARM_DARK_MEDIA -1
+    _sset st S_DEVTOOLS_MSG_ID 1
     ffi.global_set WB_GLOBAL_SLOT st
   st
 
@@ -645,8 +659,10 @@ def _hash_mix64 h_in:i64 -> i64
   h = h * (-4265267296055464877)
   h ^ (_lshr33 h)
 
-def _hash_render_base html:String bg:i64 -> i64
+def _hash_render_base html:String bg:i64 force_dark:bool -> i64
   mut h: i64 = 1469598103934665603
+  fd_b: i64 = if force_dark then 1 else 0
+  h = (h ^ fd_b) * 1099511628211
   mut k: i64 = 0
   while k < 8
     b = (bg >> (k * 8)) & 255
@@ -946,7 +962,13 @@ def _load_cef st:i64 -> bool
     s6 = ffi.cstr "cef_browser_host_get_browser_by_identifier"
     f_gb = ffi.call2 fn_ds h s6
     ffi.free s6
-    if f_hash == 0 or f_exec == 0 or f_init == 0 or f_cb == 0 or f_rs == 0 or f_sf == 0 or f_gb == 0
+    s7 = ffi.cstr "cef_post_task"
+    f_pt = ffi.call2 fn_ds h s7
+    ffi.free s7
+    s8 = ffi.cstr "cef_currently_on"
+    f_co = ffi.call2 fn_ds h s8
+    ffi.free s8
+    if f_hash == 0 or f_exec == 0 or f_init == 0 or f_cb == 0 or f_rs == 0 or f_sf == 0 or f_gb == 0 or f_pt == 0 or f_co == 0
       _ = ffi.call1_i32 (_sget st S_DLCLOSE) h
       return false
     _sset st S_CEF_HANDLE h
@@ -957,6 +979,8 @@ def _load_cef st:i64 -> bool
     _sset st S_CEF_REG_SCHEME f_rs
     _sset st S_CEF_STR_FREE f_sf
     _sset st S_CEF_GET_BROWSER f_gb
+    _sset st S_CEF_POST_TASK f_pt
+    _sset st S_CEF_CURRENTLY_ON f_co
     _ = ffi.call2 f_hash CEF_API_VERSION 0
   true
 
@@ -1026,6 +1050,12 @@ def _rc_release b:i64 -> i32
       unsafe
         rb = ffi.read_i64 b (sz + 16)
         _refbuf_release st rb
+    elif kind == 4
+      ## ExecJsTask: free owned JS C string
+      unsafe
+        jsp = ffi.read_i64 b (sz + 24)
+        if jsp != 0
+          ffi.free jsp
     unsafe
       ffi.free b
     return 1
@@ -1191,6 +1221,18 @@ def _app_before_cmd _a:i64 process_type:i64 cmd:i64 -> ()
         ffi.free k_ml
       if v_ml != 0
         ffi.free v_ml
+    ## Skip image inversion under Blink ForceDarkMode (Chromium 158 replacement for
+    ## --dark-mode-settings=ImagePolicy=1; matches QtWebEngine dark-mode parity).
+    k_bf = _cef_str_new "enable-blink-features"
+    v_bf = _cef_str_new "AutoDarkModeSkipImages"
+    if k_bf != 0 and v_bf != 0
+      unsafe
+        _ = ffi.call3 fn_app_v cmd k_bf v_bf
+    unsafe
+      if k_bf != 0
+        ffi.free k_bf
+      if v_bf != 0
+        ffi.free v_bf
 
 def _app_reg_schemes _a:i64 registrar:i64 -> ()
   if registrar == 0
@@ -1250,11 +1292,13 @@ def _entry_new -> i64
     if e != 0
       ffi.memset e 0 ENTRY_BYTES
       _eset e E_WIDTH 600
+      _eset e E_TARGET_W 600
       _eset e E_SCALE 1
       _eset e E_ACTUAL_SCALE 1
       _eset e E_BG_ARGB 4294967295
       _eset e E_STATE ST_QUEUED
       _eset e E_IMAGE_SLOT -1
+      _eset e E_FORCE_DARK 0
   e
 
 def _entry_free st:i64 e:i64 -> ()
@@ -1405,26 +1449,36 @@ def _evict_locked st:i64 -> ()
 
 ## ── Measure Script & Metric Parsing ──────────────────────────────────────────
 
-def _measure_script -> String
+def _measure_script ew:i64 -> String
+  pane_w = if ew > 0 then ew else 600
   mut s = "(function(){try{"
-  s += "var u=String(location.href||'');var m0=u.match(/\\/(\\d+)$/);var mid=m0?m0[1]:'0';"
-  s += "try{window.scrollTo(0,0);if(document.documentElement)document.documentElement.scrollTop=0;if(document.body)document.body.scrollTop=0;window.scrollTo=function(){};window.addEventListener('resize',function(){if(document.documentElement)document.documentElement.scrollTop=0;if(document.body)document.body.scrollTop=0;});}catch(e){}"
+  s += "var u=String(location.href||'');var m0=u.match(/\\/(\\d+)$/);var mid=m0?m0[1]:'0';window.__almMid=mid;window.__almMeasured=false;"
+  s += "var origW=Math.max(1,$pane_w);window.__almOrigW=origW;"
+  s += "try{window.scrollTo(0,0);if(document.documentElement){document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;}if(document.body){document.body.scrollTop=0;document.body.scrollLeft=0;}window.scrollTo=function(){};window.addEventListener('resize',function(){if(document.documentElement){document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;}if(document.body){document.body.scrollTop=0;document.body.scrollLeft=0;}});}catch(e){}"
   s += "var done=false;"
   s += "function runMeasure(){"
   s += "if(done)return;done=true;try{"
-  s += "if(document.documentElement){document.documentElement.scrollTop=0;document.documentElement.style.overflow='hidden';}"
-  s += "if(document.body)document.body.scrollTop=0;"
+  s += "if(document.documentElement){document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;document.documentElement.style.overflow='hidden';}"
+  s += "if(document.body){document.body.scrollTop=0;document.body.scrollLeft=0;document.body.style.width=origW+'px';document.body.style.boxSizing='border-box';}"
   s += "var ifs=document.querySelectorAll('iframe');"
   s += "for(var fi=0;fi<ifs.length;fi++){try{"
   s += "var f=ifs[fi],d=f.contentDocument;"
   s += "if(d&&d.documentElement)d.documentElement.style.overflow='hidden';"
-  s += "if(d&&d.body){var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
+  s += "if(d&&d.body){"
+  s += "var cw=origW;"
+  s += "var fw=Math.max(d.documentElement?d.documentElement.scrollWidth:0,d.body.scrollWidth);"
+  s += "if(fw>cw+1){f.style.width=fw+'px';f.__w=fw;}else{f.style.width='100%';f.__w=0;}"
+  s += "var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
   s += "if(fh<240){f.style.height='1px';fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);}"
   s += "if(fh>1){f.style.height=fh+'px';f.__h=fh;}}"
   s += "}catch(e){}}"
   s += "var b=document.body;var h=0;"
   s += "if(b){var r=b.getBoundingClientRect();h=Math.ceil(r.height);if(b.scrollHeight>h)h=b.scrollHeight;}"
   s += "if(h<1)h=1;"
+  s += "var w=origW;"
+  s += "if(document.documentElement&&document.documentElement.scrollWidth>w)w=Math.ceil(document.documentElement.scrollWidth);"
+  s += "if(b&&b.scrollWidth>w)w=Math.ceil(b.scrollWidth);"
+  s += "for(var fiw=0;fiw<ifs.length;fiw++){try{var frw=ifs[fiw].getBoundingClientRect();if(frw.width>0&&frw.height>0&&Math.ceil(frw.right)>w)w=Math.ceil(frw.right);}catch(e){}}"
   s += "var out=[];"
   s += "function addLinks(doc,ox,oy){if(!doc)return;var as=doc.querySelectorAll('a[href]');"
   s += "for(var i=0;i<as.length&&out.length<256;i++){"
@@ -1433,10 +1487,10 @@ def _measure_script -> String
   s += "var href=a.getAttribute('href')||'';"
   s += "out.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(href));"
   s += "}}}"
-  s += "addLinks(document,0,window.scrollY);"
+  s += "addLinks(document,window.scrollX,window.scrollY);"
   s += "for(var fi2=0;fi2<ifs.length&&out.length<256;fi2++){try{"
   s += "var f2=ifs[fi2],fr=f2.getBoundingClientRect();"
-  s += "addLinks(f2.contentDocument,fr.left,fr.top+window.scrollY);"
+  s += "addLinks(f2.contentDocument,fr.left+window.scrollX,fr.top+window.scrollY);"
   s += "}catch(e){}}"
   s += "var wbuf=[];var wtot=0;"
   s += "function flushW(){if(wbuf.length){console.log('ALMTXT|'+mid+'|'+wbuf.join('|'));wbuf=[];}}"
@@ -1453,34 +1507,54 @@ def _measure_script -> String
   s += "if(q.width>0.5&&q.height>0.5){"
   s += "wbuf.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(m[0]));"
   s += "wtot++;if(wbuf.length>=250)flushW();}}catch(e){}}}}"
-  s += "addWords(document,0,window.scrollY);"
+  s += "addWords(document,window.scrollX,window.scrollY);"
   s += "for(var fi3=0;fi3<ifs.length&&wtot<6000;fi3++){try{"
   s += "var f3=ifs[fi3],fr3=f3.getBoundingClientRect();"
-  s += "addWords(f3.contentDocument,fr3.left,fr3.top+window.scrollY);"
+  s += "addWords(f3.contentDocument,fr3.left+window.scrollX,fr3.top+window.scrollY);"
   s += "}catch(e){}}"
   s += "flushW();"
-  s += "document.title='ALM|'+mid+'|'+h+'|'+out.join('|');"
+  s += "document.title='ALM|'+mid+'|'+h+','+w+'|'+out.join('|');"
   s += "}catch(e){document.title='ALMERR|'+e;}}"
+  s += "var logosStarted=false;"
+  s += "function finishMeasure(){if(window.__almMeasured)return;window.__almMeasured=true;runMeasure();}"
+  s += "function startLogos(){if(logosStarted)return;logosStarted=true;try{"
+  s += "var raw=window.__lgAsk;"
+  s += "if(raw&&raw.length>0){"
+  s += "var seen={},list=[];"
+  s += "for(var li=0;li<raw.length;li++){var lu=String(raw[li]||'');if(lu&&!seen[lu]){seen[lu]=1;list.push(lu);}}"
+  s += "window.__lgAsk=[];"
+  s += "if(list.length>0){"
+  s += "window.__almLogosPending=list.length;"
+  s += "window.__almLogoDone=function(){if(--window.__almLogosPending<=0&&!window.__almMeasured){window.__almMeasured=true;runMeasure();}};"
+  s += "for(var lj=0;lj<list.length;lj++){console.log('ALMLOGO|'+mid+'|'+encodeURIComponent(list[lj]));}"
+  s += "setTimeout(finishMeasure,2500);return;}}"
+  s += "}catch(e){}finishMeasure();}"
+  s += "function afterImgs(){if(logosStarted)return;try{if(Array.isArray(window.__lgAsk)){var ifs1=document.querySelectorAll('iframe[srcdoc]');for(var fi1=0;fi1<ifs1.length;fi1++){if(!ifs1[fi1].__ready){setTimeout(startLogos,65);return;}}}}catch(e){}startLogos();}"
   s += "var pending=0;"
-  s += "function watchImgs(doc){if(!doc)return;var ims=doc.querySelectorAll('img');for(var ii=0;ii<ims.length;ii++){var im=ims[ii];try{if(im.loading==='lazy')im.loading='eager';}catch(e){}if(im.getAttribute('src')&&!im.complete){pending++;var dec=function(){if(--pending<=0)runMeasure();};im.addEventListener('load',dec,{once:true});im.addEventListener('error',dec,{once:true});}}}"
+  s += "function watchImgs(doc){if(!doc)return;var ims=doc.querySelectorAll('img');for(var ii=0;ii<ims.length;ii++){var im=ims[ii];try{if(im.loading==='lazy')im.loading='eager';}catch(e){}if(im.getAttribute('src')&&!im.complete){pending++;var dec=function(){if(--pending<=0)afterImgs();};im.addEventListener('load',dec,{once:true});im.addEventListener('error',dec,{once:true});}}}"
   s += "watchImgs(document);"
   s += "var ifs0=document.querySelectorAll('iframe');"
   s += "for(var f0=0;f0<ifs0.length;f0++){(function(fr){try{"
   s += "var fd=fr.contentDocument;"
   s += "if(fd&&fd.readyState==='complete'&&fd.body){watchImgs(fd);}"
-  s += "else{pending++;var df=false;var onf=function(){if(df)return;df=true;try{watchImgs(fr.contentDocument);}catch(e){}if(--pending<=0)runMeasure();};"
+  s += "else{pending++;var df=false;var onf=function(){if(df)return;df=true;try{watchImgs(fr.contentDocument);}catch(e){}if(--pending<=0)afterImgs();};"
   s += "fr.addEventListener('load',onf,{once:true});setTimeout(onf,1500);}"
   s += "}catch(e){}})(ifs0[f0]);}"
-  s += "if(pending<=0){runMeasure();}else{setTimeout(runMeasure,3500);}"
+  s += "if(pending<=0){afterImgs();}else{setTimeout(afterImgs,3500);}"
   s += "}catch(e){document.title='ALMERR|'+e;}})();"
   s
 
-def _post_resize_commit_script mid:i64 -> String
+def _post_resize_commit_script mid:i64 ew:i64 -> String
+  pane_w = if ew > 0 then ew else 600
   mut s = "(function(){try{"
+  s += "var origW=Math.max(1,window.__almOrigW||$pane_w);"
+  s += "if(document.documentElement){document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;}"
+  s += "if(document.body){document.body.scrollTop=0;document.body.scrollLeft=0;document.body.style.width=origW+'px';document.body.style.boxSizing='border-box';}"
   s += "var ifs=document.querySelectorAll('iframe');"
   s += "for(var fi=0;fi<ifs.length;fi++){try{"
   s += "var f=ifs[fi],d=f.contentDocument;"
   s += "if(d&&d.documentElement)d.documentElement.style.overflow='hidden';"
+  s += "if(f.__w&&f.__w>origW+1){f.style.width=f.__w+'px';}else{f.style.width='100%';}"
   s += "if(d&&d.body){var fh=Math.max(d.documentElement?d.documentElement.scrollHeight:0,d.body.scrollHeight,d.body.offsetHeight);"
   s += "if(fh>1){f.style.height=fh+'px';f.__h=fh;}}"
   s += "}catch(e){}}"
@@ -1576,7 +1650,12 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
   p = _find_byte t 124 (p_id + 1)
   if p < 0
     return ()
-  mut h = _parse_i64_prefix t[(p_id + 1):p]
+  dim = t[(p_id + 1):p]
+  c_dim = _find_byte dim 44 0
+  ew_raw = _eget e E_WIDTH
+  ew = if ew_raw > 0 then ew_raw else 600
+  mut h = if c_dim >= 0 then _parse_i64_prefix dim[0:c_dim] else _parse_i64_prefix dim
+  mut tw = if c_dim >= 0 then _parse_i64_prefix dim[(c_dim + 1):] else ew
   sc_raw = _eget e E_SCALE
   sc = if sc_raw > 0 then sc_raw else 1
   mut max_h = 8000 / sc
@@ -1586,6 +1665,11 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
     h = 1
   if h > max_h
     h = max_h
+  max_w = math.max_i64 ew (math.min_i64 3600 (4000 / sc))
+  if tw < ew
+    tw = ew
+  if tw > max_w
+    tw = max_w
   links = _rtvec_new ()
   mut pos = p + 1
   n = t.length
@@ -1619,9 +1703,10 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
         eprint "CEF_TRACE link id=${_eget e E_ID} rect=$lx,$ly,${lw}x$lh href=$href"
       _rtvec_push st links lx ly lw lh href
   if _trace_on st
-    eprint "CEF_TRACE title id=${_eget e E_ID} h=$h max_h=$max_h sc=$sc links=${_rtvec_len links}"
+    eprint "CEF_TRACE title id=${_eget e E_ID} h=$h w=$tw ew=$ew max_h=$max_h max_w=$max_w sc=$sc links=${_rtvec_len links}"
   _rtvec_free (_eget e E_METRIC_LINKS)
   _eset e E_TARGET_H h
+  _eset e E_TARGET_W tw
   _eset e E_METRIC_LINKS links
   _eset e E_HAS_METRICS 1
 
@@ -1656,7 +1741,9 @@ def _rh_get_view_rect self_p:i64 _b:i64 r:i64 -> ()
   _lock_mu st
   e = _find_entry_locked st eid
   if e != 0
-    w = _eget e E_WIDTH
+    ew = _eget e E_WIDTH
+    tw = _eget e E_TARGET_W
+    w = math.max_i64 ew tw
     th = _eget e E_TARGET_H
     h = if th > 0 then th else 240
     esc = _eget e E_SCALE
@@ -1681,7 +1768,9 @@ def _rh_get_screen_info self_p:i64 _b:i64 si:i64 -> i32
   _lock_mu st
   e = _find_entry_locked st eid
   if e != 0
-    w = _eget e E_WIDTH
+    ew = _eget e E_WIDTH
+    tw = _eget e E_TARGET_W
+    w = math.max_i64 ew tw
     th = _eget e E_TARGET_H
     h = if th > 0 then th else 240
     esc = _eget e E_SCALE
@@ -1732,9 +1821,78 @@ def _resize_browser browser:i64 also_inv:bool -> ()
           _ = ffi.call2 fn_inv host PET_VIEW
     _cef_base_release host
 
-def _load_entry_in_browser st:i64 browser:i64 id:i64 sc:i64 -> ()
+## ── Dark Mode CDP Overrides & TID_UI Task Dispatch ───────────────────────────
+
+pub def cdp_auto_dark_mode_json id:i64 enabled:bool -> String
+  en_s = if enabled then "true" else "false"
+  "{\"id\":$id,\"method\":\"Emulation.setAutoDarkModeOverride\",\"params\":{\"enabled\":$en_s}}"
+
+pub def cdp_emulated_media_json id:i64 is_dark:bool -> String
+  scheme = if is_dark then "dark" else "light"
+  "{\"id\":$id,\"method\":\"Emulation.setEmulatedMedia\",\"params\":{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"$scheme\"}]}}"
+
+pub def logo_apply_js mid:i64 src:String stats_json:String -> String
+  qsrc = json.quote src
+  "(function(){if(window.__almMid!=='$mid')return;try{var s=$qsrc;window.__lgStats[s]=$stats_json;if(window.lgApply)window.lgApply(s);}catch(e){}if(window.__almLogoDone)window.__almLogoDone();})();"
+
+def _is_dark_argb bg:i64 -> bool
+  r = (bg >> 16) & 255
+  g = (bg >> 8) & 255
+  b = bg & 255
+  (r * 299 + g * 587 + b * 114) < 128000
+
+def _next_cdp_id st:i64 -> i64
+  _lock_rc st
+  id = _sget st S_DEVTOOLS_MSG_ID
+  _sset st S_DEVTOOLS_MSG_ID (id + 1)
+  _unlock_rc st
+  id
+
+## Must only be called on CEF's TID_UI thread (0).
+## cef_browser_host_t::send_dev_tools_message is at byte offset 248 (CEF 158.0.7 x86_64).
+def _send_cdp_on_ui st:i64 browser:i64 json_str:String -> bool
+  if browser == 0 or json_str.is_empty
+    return false
+  mut host: i64 = 0
+  unsafe
+    fn_gh = ffi.read_i64 browser 48
+    if fn_gh != 0
+      host = ffi.call1 fn_gh browser
+  if host == 0
+    return false
+  mut rc: i64 = 0
+  unsafe
+    fn_sdt = ffi.read_i64 host 248
+    if fn_sdt != 0
+      cmsg = ffi.cstr json_str
+      if cmsg != 0
+        rc = ffi.call3_i32 fn_sdt host cmsg json_str.length
+        ffi.free cmsg
+  _cef_base_release host
+  if _trace_on st
+    eprint "CEF_TRACE cdp rc=$rc msg=$json_str"
+  rc != 0
+
+def _set_browser_force_dark_on_ui st:i64 browser:i64 enabled:bool is_dark_bg:bool -> ()
+  if browser == 0
+    return ()
+  want_fd: i64 = if enabled then 1 else 0
+  want_dm: i64 = if is_dark_bg then 1 else 0
+  cur_fd = _flag_load st S_WARM_FORCE_DARK
+  if cur_fd != want_fd
+    id1 = _next_cdp_id st
+    if _send_cdp_on_ui st browser (cdp_auto_dark_mode_json id1 enabled)
+      _flag_store st S_WARM_FORCE_DARK want_fd
+  cur_dm = _flag_load st S_WARM_DARK_MEDIA
+  if cur_dm != want_dm
+    id2 = _next_cdp_id st
+    if _send_cdp_on_ui st browser (cdp_emulated_media_json id2 is_dark_bg)
+      _flag_store st S_WARM_DARK_MEDIA want_dm
+
+def _load_entry_in_browser st:i64 browser:i64 id:i64 sc:i64 force_dark:bool is_dark_bg:bool -> ()
   if browser == 0 or id <= 0
     return ()
+  _set_browser_force_dark_on_ui st browser force_dark is_dark_bg
   if sc != (_sget st S_WARM_SCALE)
     _set_browser_zoom browser sc
     _sset st S_WARM_SCALE sc
@@ -1764,6 +1922,154 @@ def _load_entry_in_browser st:i64 browser:i64 id:i64 sc:i64 -> ()
         ffi.free cs_url
     _cef_base_release frame
 
+def _task_exec_load self_p:i64 -> ()
+  if self_p == 0
+    return ()
+  st = _state ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0
+    return ()
+  mut bid: i64 = 0
+  mut eid: i64 = 0
+  mut sc: i64 = 1
+  mut flags: i64 = 0
+  unsafe
+    bid = ffi.read_i64 self_p (SZ_TASK + 16)
+    eid = ffi.read_i64 self_p (SZ_TASK + 24)
+    sc = ffi.read_i64 self_p (SZ_TASK + 32)
+    flags = ffi.read_i64 self_p (SZ_TASK + 40)
+  force_dark = (flags & 1) != 0
+  is_dark_bg = (flags & 2) != 0
+  mut still_active = false
+  _lock_mu st
+  if (_sget st S_WARM_EID) == eid and (_sget st S_WARM_BID) == bid
+    e = _find_entry_locked st eid
+    if e != 0 and (_eget e E_STATE) == ST_LOADING
+      still_active = true
+  _unlock_mu st
+  if not still_active
+    return ()
+  fn_gb = _sget st S_CEF_GET_BROWSER
+  if fn_gb == 0 or bid == 0
+    return ()
+  mut b: i64 = 0
+  unsafe
+    b = ffi.call1 fn_gb bid
+  if b == 0
+    return ()
+  mut valid: i64 = 0
+  unsafe
+    fn_iv = ffi.read_i64 b 40
+    if fn_iv != 0
+      valid = ffi.call1_i32 fn_iv b
+  if valid != 0
+    _load_entry_in_browser st b eid sc force_dark is_dark_bg
+  _cef_base_release b
+
+def _task_exec_js self_p:i64 -> ()
+  if self_p == 0
+    return ()
+  st = _state ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0
+    return ()
+  mut bid: i64 = 0
+  mut jsp: i64 = 0
+  unsafe
+    bid = ffi.read_i64 self_p (SZ_TASK + 16)
+    jsp = ffi.read_i64 self_p (SZ_TASK + 24)
+  if bid == 0 or jsp == 0
+    return ()
+  fn_gb = _sget st S_CEF_GET_BROWSER
+  if fn_gb == 0
+    return ()
+  mut b: i64 = 0
+  unsafe
+    b = ffi.call1 fn_gb bid
+  if b == 0
+    return ()
+  mut valid: i64 = 0
+  unsafe
+    fn_iv = ffi.read_i64 b 40
+    if fn_iv != 0
+      valid = ffi.call1_i32 fn_iv b
+  if valid != 0
+    mut code = ""
+    unsafe
+      code = ffi.read_cstr jsp
+    _exec_main_frame_js b code
+  _cef_base_release b
+
+def _post_ui_load st:i64 browser_id:i64 eid:i64 sc:i64 force_dark:bool is_dark_bg:bool -> bool
+  if browser_id == 0 or eid <= 0 or (_flag_load st S_SHUTTING_DOWN) != 0
+    return false
+  fn_pt = _sget st S_CEF_POST_TASK
+  if fn_pt == 0
+    return false
+  flags: i64 = (if force_dark then 1 else 0) | (if is_dark_bg then 2 else 0)
+  mut rc: i64 = 0
+  unsafe
+    t = ffi.alloc (SZ_TASK + 48)
+    if t == 0
+      return false
+    ffi.memset t 0 (SZ_TASK + 48)
+    _init_base t SZ_TASK 1 3
+    ffi.write_i64 t 40 (ffi.fn_ptr _task_exec_load)
+    ffi.write_i64 t (SZ_TASK + 16) browser_id
+    ffi.write_i64 t (SZ_TASK + 24) eid
+    ffi.write_i64 t (SZ_TASK + 32) sc
+    ffi.write_i64 t (SZ_TASK + 40) flags
+    rc = ffi.call2_i32 fn_pt TID_UI t
+  rc != 0
+
+def _post_ui_exec_js st:i64 browser_id:i64 code:String -> bool
+  if browser_id == 0 or code.is_empty or (_flag_load st S_SHUTTING_DOWN) != 0
+    return false
+  fn_pt = _sget st S_CEF_POST_TASK
+  if fn_pt == 0
+    return false
+  mut rc: i64 = 0
+  unsafe
+    t = ffi.alloc (SZ_TASK + 32)
+    if t == 0
+      return false
+    ffi.memset t 0 (SZ_TASK + 32)
+    _init_base t SZ_TASK 1 4
+    ffi.write_i64 t 40 (ffi.fn_ptr _task_exec_js)
+    ffi.write_i64 t (SZ_TASK + 16) browser_id
+    ffi.write_i64 t (SZ_TASK + 24) (ffi.cstr code)
+    rc = ffi.call2_i32 fn_pt TID_UI t
+  rc != 0
+
+def _handle_logo_msg st:i64 browser:i64 eid:i64 m:String -> ()
+  p_id = _find_byte m 124 8
+  if p_id < 0
+    return ()
+  mid = _parse_i64_prefix m[8:p_id]
+  if mid <= 0 or mid != eid
+    return ()
+  src = _percent_decode m[(p_id + 1):]
+  if src.is_empty
+    return ()
+  mut bid: i64 = 0
+  if browser != 0
+    unsafe
+      fn_id = ffi.read_i64 browser 120
+      if fn_id != 0
+        bid = ffi.call1_i32 fn_id browser
+  if bid == 0
+    return ()
+  browser_id = bid
+  spawn fn ()
+    if (_flag_load st S_SHUTTING_DOWN) != 0
+      return ()
+    res = match store_more.seen_image_get src
+      Some(c) -> c
+      None ->
+        v = ((store_more.picture_bytes src).and_then (fn (b:Array[u8]) = store_more.picture_stats b)) ?? (Dict { "ok": false })
+        store_more.seen_image_put src v
+        v
+    js = logo_apply_js mid src (json.stringify res)
+    _ = _post_ui_exec_js st browser_id js
+
 def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buffer:i64 width_i32:i32 height_i32:i32 -> ()
   st = _state ()
   if (_flag_load st S_SHUTTING_DOWN) != 0
@@ -1775,6 +2081,8 @@ def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i6
   eid = _sub_entry_id self_p SZ_RENDER_H
   mut next_id: i64 = 0
   mut next_sc: i64 = 1
+  mut next_fd = false
+  mut next_dark = false
   _lock_mu st
   e = _find_entry_locked st eid
   if e == 0 or (_eget e E_STATE) != ST_LOADING
@@ -1783,13 +2091,15 @@ def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i6
   esc = _eget e E_SCALE
   sc = if esc > 0 then esc else 1
   ew = _eget e E_WIDTH
+  tw = _eget e E_TARGET_W
+  eff_w = math.max_i64 ew tw
   th = _eget e E_TARGET_H
-  exp_w = ew * sc
+  exp_w = eff_w * sc
   exp_h = th * sc
   match_hi = (w == exp_w) and (h == exp_h)
-  match_1x = (w == ew) and (h == th)
+  match_1x = (w == eff_w) and (h == th)
   if _trace_on st
-    eprint "CEF_TRACE paint id=$eid w=$w h=$h e->w=$ew target_h=$th sc=$sc exp=${exp_w}x$exp_h has_m=${_eget e E_HAS_METRICS} rs=${_eget e E_RESIZE_SENT}"
+    eprint "CEF_TRACE paint id=$eid w=$w h=$h e->w=$ew target_w=$tw eff_w=$eff_w target_h=$th sc=$sc exp=${exp_w}x$exp_h has_m=${_eget e E_HAS_METRICS} rs=${_eget e E_RESIZE_SENT}"
   dh = if h >= exp_h then h - exp_h else exp_h - h
   match_hi_approx = (th > 0) and ((_eget e E_RESIZE_SENT) != 0) and (w == exp_w) and (dh <= 4)
   if th > 0 and (not match_hi) and (not match_1x) and (not match_hi_approx)
@@ -1823,7 +2133,7 @@ def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i6
       _eset e E_TARGET_PAINTS ntp
       ## Post-commit paint matching target_h IS the renderer's full-height rasterized frame
       ## (including nested srcdoc iframes); finalize on 2nd paint immediately or after 35ms in _pump_impl.
-      if ntp >= 2 or th <= 240
+      if ntp >= 2 or (th <= 240 and eff_w <= ew)
         _finalize_entry_locked st e
         if (_sget st S_WARM_EID) == eid
           _sset st S_WARM_EID 0
@@ -1844,10 +2154,12 @@ def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i6
             next_id = qid
             qsc = _eget qe E_SCALE
             next_sc = if qsc > 1 then qsc else 1
+            next_fd = (_eget qe E_FORCE_DARK) != 0
+            next_dark = _is_dark_argb (_eget qe E_BG_ARGB)
             break
   _unlock_mu st
   if next_id != 0 and browser != 0
-    _load_entry_in_browser st browser next_id next_sc
+    _load_entry_in_browser st browser next_id next_sc next_fd next_dark
 
 def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
   st = _state ()
@@ -1876,17 +2188,22 @@ def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
   mut do_resize = false
   mut need_inv = false
   mut do_commit_js = false
+  mut commit_ew: i64 = 600
   _lock_mu st
   e = _find_entry_locked st eid
   if e != 0 and (_eget e E_STATE) == ST_LOADING
     _parse_metric_title st e t
     th = _eget e E_TARGET_H
+    ew = _eget e E_WIDTH
+    tw = _eget e E_TARGET_W
+    widened = tw > ew
+    commit_ew = if ew > 0 then ew else 600
     if (_eget e E_STATE) == ST_LOADING and (_eget e E_HAS_METRICS) != 0 and th > 0 and (_eget e E_RESIZE_SENT) == 0
       _eset e E_RESIZE_SENT 1
       _eset e E_RESIZE_MS (_now_ms st)
       _eset e E_TARGET_PAINTS 0
       do_resize = true
-      if th <= 240
+      if th <= 240 and (not widened)
         _eset e E_PAINT_COMMITTED 1
         need_inv = (th == 240)
       else
@@ -1896,13 +2213,24 @@ def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
   if do_resize and browser != 0
     _resize_browser browser need_inv
     if do_commit_js
-      _exec_main_frame_js browser (_post_resize_commit_script eid)
+      _exec_main_frame_js browser (_post_resize_commit_script eid commit_ew)
 
-def _disp_on_console self_p:i64 _b:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -> i32
+def _disp_on_console self_p:i64 browser:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -> i32
   st = _state ()
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return 1
   m = _cef_str_to_u8 message
+  if m.starts_with "ALMLOGO|"
+    eid = _sub_entry_id self_p SZ_DISPLAY_H
+    mut active = false
+    _lock_mu st
+    e = _find_entry_locked st eid
+    if e != 0 and (_eget e E_STATE) == ST_LOADING
+      active = true
+    _unlock_mu st
+    if active
+      _handle_logo_msg st browser eid m
+    return 1
   if not (m.starts_with "ALMTXT|")
     if _trace_on st
       eprint "CEF_TRACE console: $m"
@@ -1942,6 +2270,8 @@ def _life_after_created self_p:i64 browser:i64 -> ()
     if fn_id != 0
       bid = ffi.call1_i32 fn_id browser
   mut sc: i64 = 1
+  mut force_dark = false
+  mut is_dark_bg = false
   mut cl: i64 = 0
   unsafe
     cl = ffi.read_i64 self_p (SZ_LIFE_H + 16)
@@ -1950,12 +2280,17 @@ def _life_after_created self_p:i64 browser:i64 -> ()
   if cl != 0 and cl == (_sget st S_WARM_CLIENT)
     _sset st S_WARM_BID bid
     _sset st S_WARM_CREATING 0
+    _flag_store st S_WARM_FORCE_DARK -1
+    _flag_store st S_WARM_DARK_MEDIA -1
   e = _find_entry_locked st eid
   if e != 0
     esc = _eget e E_SCALE
     sc = if esc > 1 then esc else 1
+    force_dark = (_eget e E_FORCE_DARK) != 0
+    is_dark_bg = _is_dark_argb (_eget e E_BG_ARGB)
   _sset st S_WARM_SCALE sc
   _unlock_mu st
+  _set_browser_force_dark_on_ui st browser force_dark is_dark_bg
   if sc > 1
     _set_browser_zoom browser sc
 
@@ -1971,6 +2306,8 @@ def _life_before_close self_p:i64 _browser:i64 -> ()
     _sset st S_WARM_EID 0
     _sset st S_WARM_CREATING 0
     _sset st S_WARM_CLIENT 0
+    _flag_store st S_WARM_FORCE_DARK -1
+    _flag_store st S_WARM_DARK_MEDIA -1
   e = _find_entry_locked st eid
   if e != 0
     _eset e E_BROWSER_ID 0
@@ -1999,21 +2336,31 @@ def _load_on_end self_p:i64 browser:i64 frame:i64 _http_code:i32 -> ()
     return ()
   st = _state ()
   mut sc: i64 = 1
+  mut ew: i64 = 600
+  mut force_dark = false
+  mut is_dark_bg = false
   mut active = false
   eid = _sub_entry_id self_p SZ_LOAD_H
   _lock_mu st
   e = _find_entry_locked st eid
   if e != 0 and (_eget e E_STATE) == ST_LOADING
     active = true
+    ew_raw = _eget e E_WIDTH
+    if ew_raw > 0
+      ew = ew_raw
     esc = _eget e E_SCALE
     if esc > 1
       sc = esc
+    force_dark = (_eget e E_FORCE_DARK) != 0
+    is_dark_bg = _is_dark_argb (_eget e E_BG_ARGB)
   _unlock_mu st
   if not active
     return ()
+  if browser != 0
+    _set_browser_force_dark_on_ui st browser force_dark is_dark_bg
   if sc > 1 and browser != 0
     _set_browser_zoom browser sc
-  mut code = _measure_script ()
+  mut code = _measure_script ew
   if sc > 1
     code = "requestAnimationFrame(function(){" + code + "});"
   cs_code = _cef_str_new code
@@ -2348,7 +2695,7 @@ def _start_warm_browser st:i64 id:i64 -> ()
     _unlock_mu st
     _cef_base_release client
 
-def _reuse_warm_by_id st:i64 browser_id:i64 id:i64 sc:i64 -> bool
+def _reuse_warm_by_id st:i64 browser_id:i64 id:i64 sc:i64 force_dark:bool is_dark_bg:bool -> bool
   fn_gb = _sget st S_CEF_GET_BROWSER
   if fn_gb == 0 or browser_id == 0
     return false
@@ -2365,9 +2712,17 @@ def _reuse_warm_by_id st:i64 browser_id:i64 id:i64 sc:i64 -> bool
   if valid == 0
     _cef_base_release b
     return false
-  _load_entry_in_browser st b id sc
+  mut on_ui: i64 = 0
+  fn_co = _sget st S_CEF_CURRENTLY_ON
+  if fn_co != 0
+    unsafe
+      on_ui = ffi.call1_i32 fn_co TID_UI
+  if on_ui != 0
+    _load_entry_in_browser st b id sc force_dark is_dark_bg
+    _cef_base_release b
+    return true
   _cef_base_release b
-  true
+  _post_ui_load st browser_id id sc force_dark is_dark_bg
 
 def _finalize_entry_locked st:i64 e:i64 -> ()
   w = _eget e E_PAINT_W
@@ -2483,6 +2838,8 @@ def _pump_impl st:i64 -> ()
   mut reuse_bid: i64 = 0
   mut reuse_id: i64 = 0
   mut reuse_sc: i64 = 1
+  mut reuse_fd = false
+  mut reuse_dark = false
 
   _lock_mu st
   cur_eid = _sget st S_WARM_EID
@@ -2544,6 +2901,8 @@ def _pump_impl st:i64 -> ()
         reuse_id = qid
         qsc = _eget qe E_SCALE
         reuse_sc = if qsc > 1 then qsc else 1
+        reuse_fd = (_eget qe E_FORCE_DARK) != 0
+        reuse_dark = _is_dark_argb (_eget qe E_BG_ARGB)
       else
         _sset st S_WARM_CREATING 1
         start_new_id = qid
@@ -2555,12 +2914,14 @@ def _pump_impl st:i64 -> ()
   if stop_bid != 0
     _with_browser_host st stop_bid 3
   if reuse_id != 0
-    if not (_reuse_warm_by_id st reuse_bid reuse_id reuse_sc)
+    if not (_reuse_warm_by_id st reuse_bid reuse_id reuse_sc reuse_fd reuse_dark)
       ## Warm browser died — recover transparently by spawning a fresh one
       _lock_mu st
       _sset st S_WARM_BID 0
       _sset st S_WARM_CLIENT 0
       _sset st S_WARM_CREATING 1
+      _flag_store st S_WARM_FORCE_DARK -1
+      _flag_store st S_WARM_DARK_MEDIA -1
       _unlock_mu st
       _start_warm_browser st reuse_id
   if start_new_id != 0
@@ -2868,10 +3229,10 @@ pub def begin_frame -> ()
   _evict_locked st
   _unlock_mu st
 
-pub def render html:String width:i64 bg_argb:i64 -> i64
-  render_scaled html width 1 bg_argb
+pub def render html:String width:i64 bg_argb:i64 force_dark:bool = false -> i64
+  render_scaled html width 1 bg_argb force_dark
 
-pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
+pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 force_dark:bool = false -> i64
   if html.is_empty or width <= 0
     return 0
   st = _state ()
@@ -2889,7 +3250,7 @@ pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   if sc > 4
     sc = 4
   bg = if bg_argb == 0 then 4294967295 else bg_argb
-  base_key = _hash_render_base html bg
+  base_key = _hash_render_base html bg force_dark
   key = _hash_render_key base_key w sc
   mut handle: i64 = 0
 
@@ -2934,8 +3295,10 @@ pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
       _eset e E_KEY key
       _eset e E_BASE_KEY base_key
       _eset e E_WIDTH w
+      _eset e E_TARGET_W w
       _eset e E_SCALE sc
       _eset e E_BG_ARGB bg
+      _eset e E_FORCE_DARK (if force_dark then 1 else 0)
       _eset e E_FRAME cur_frame
       _eset e E_HTML_RB (_refbuf_new html)
       _eset e E_STATE ST_QUEUED
@@ -2947,11 +3310,11 @@ pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   _pump_impl st
   handle
 
-pub def base_key_of html:String bg_argb:i64 -> i64
+pub def base_key_of html:String bg_argb:i64 force_dark:bool = false -> i64
   if html.is_empty
     return 0
   bg = if bg_argb == 0 then 4294967295 else bg_argb
-  _hash_render_base html bg
+  _hash_render_base html bg force_dark
 
 pub def touch handle:i64 -> ()
   if handle <= 0
@@ -2963,7 +3326,7 @@ pub def touch handle:i64 -> ()
     _eset e E_FRAME (_sget st S_FRAME)
   _unlock_mu st
 
-pub def find_ready_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
+pub def find_ready_scaled html:String width:i64 scale:i64 bg_argb:i64 force_dark:bool = false -> i64
   if html.is_empty or width <= 0
     return 0
   st = _state ()
@@ -2980,7 +3343,7 @@ pub def find_ready_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   if sc > 4
     sc = 4
   bg = if bg_argb == 0 then 4294967295 else bg_argb
-  base_key = _hash_render_base html bg
+  base_key = _hash_render_base html bg force_dark
   key = _hash_render_key base_key w sc
   mut res: i64 = 0
   _lock_mu st
@@ -2991,7 +3354,7 @@ pub def find_ready_scaled html:String width:i64 scale:i64 bg_argb:i64 -> i64
   _unlock_mu st
   res
 
-pub def best_ready_for_base html:String bg_argb:i64 scale:i64 -> i64
+pub def best_ready_for_base html:String bg_argb:i64 scale:i64 force_dark:bool = false -> i64
   if html.is_empty
     return 0
   st = _state ()
@@ -3003,7 +3366,7 @@ pub def best_ready_for_base html:String bg_argb:i64 scale:i64 -> i64
   if sc > 4
     sc = 4
   bg = if bg_argb == 0 then 4294967295 else bg_argb
-  base_key = _hash_render_base html bg
+  base_key = _hash_render_base html bg force_dark
   mut best_id: i64 = 0
   mut best_e: i64 = 0
   _lock_mu st
@@ -3303,6 +3666,29 @@ pub def wait_current timeout_ms:i64 -> ()
       return ()
     unsafe
       _ = ffi.call1_i32 (_sget st S_USLEEP) 10000
+
+pub def test_parse_metrics pane_w:i64 scale:i64 title:String -> (i64, i64, i64)
+  st = _state ()
+  e = _entry_new ()
+  if e == 0
+    return (0, 0, 0)
+  _eset e E_ID 1
+  _eset e E_WIDTH pane_w
+  _eset e E_TARGET_W pane_w
+  _eset e E_SCALE scale
+  _eset e E_STATE ST_LOADING
+  _parse_metric_title st e title
+  th = _eget e E_TARGET_H
+  tw = _eget e E_TARGET_W
+  nlinks = _rtvec_len (_eget e E_METRIC_LINKS)
+  _entry_free st e
+  (th, tw, nlinks)
+
+pub def test_measure_script ew:i64 -> String
+  _measure_script ew
+
+pub def test_post_resize_script mid:i64 ew:i64 -> String
+  _post_resize_commit_script mid ew
 
 pub def exit_clean code:i32 -> ()
   st = _state ()

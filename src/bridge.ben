@@ -32,18 +32,31 @@ static mut G_ROWCOUNTS: Dict[i64, rows.RowCount] = Dict.new ()
 static mut G_LAST_WEB_REV: i64 = 0
 static mut G_WEB_SCROLL_Y: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_MAX_SCROLL: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_SCROLL_X: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_MAX_SCROLL_X: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_SCROLL_ITEMS: Array[i64] = []
 static mut G_WEB_SCROLL_VEL: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_SCROLL_VEL_X: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_WHEEL_ANIM: Dict[i64, bool] = Dict.new ()
 static mut G_WEB_WHEEL_START: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_WHEEL_TARGET: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_WHEEL_V0: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_WHEEL_ELAPSED: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_WHEEL_DUR: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_WHEEL_ANIM_X: Dict[i64, bool] = Dict.new ()
+static mut G_WEB_WHEEL_START_X: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_WHEEL_TARGET_X: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_WHEEL_V0_X: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_WHEEL_ELAPSED_X: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_WHEEL_DUR_X: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_PAD_LAST_MS: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_PAD_VEL: Dict[i64, f64] = Dict.new ()
 static mut G_WEB_PAD_ACTIVE: Dict[i64, bool] = Dict.new ()
+static mut G_WEB_PAD_LAST_MS_X: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_PAD_VEL_X: Dict[i64, f64] = Dict.new ()
+static mut G_WEB_PAD_ACTIVE_X: Dict[i64, bool] = Dict.new ()
 static mut G_WEB_BAR_UNTIL_MS: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_HBAR_UNTIL_MS: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_FRAME_ANIM: i64 = -1
 static mut G_WEB_LAST_HANDLE: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_READY_HANDLE: Dict[i64, i64] = Dict.new ()
@@ -144,46 +157,68 @@ def _paint_cef_ready item:i64 h_cef:i64 base_key:i64 cid:i64 ix:i64 iy:i64 iw:i6
     if prev_h != h_cef
       G_WEB_LAST_HANDLE[item] = h_cef
       if prev_bk != base_key
-        G_WEB_SCROLL_Y[item] = 0.0
+        _web_reset_scroll item
       G_WEB_LAST_BASE_KEY[item] = base_key
       G_WEB_SEL_ACTIVE[item] = false
       G_WEB_SEL_DRAG[item] = false
       G_WEB_SEL_TEXT[item] = ""
       G_WEB_SEL_RECTS[item] = []
     max_s = if (log_h as f64) > h then (log_h as f64) - h else 0.0
+    max_sx = if (log_w as f64) > (iw as f64) then (log_w as f64) - (iw as f64) else 0.0
     G_WEB_MAX_SCROLL[item] = max_s
+    G_WEB_MAX_SCROLL_X[item] = max_sx
     mut sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
     if sy_off < 0.0
       sy_off = 0.0
     if sy_off > max_s
       sy_off = max_s
     G_WEB_SCROLL_Y[item] = sy_off
+    mut sx_off = G_WEB_SCROLL_X.get item ?? 0.0
+    if sx_off < 0.0
+      sx_off = 0.0
+    if sx_off > max_sx
+      sx_off = max_sx
+    G_WEB_SCROLL_X[item] = sx_off
     ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
     ui_canvas.canvas_clip_push cid ix iy iw ih
-    ui.ui_draw_image_ex cid uri ix (iy - (_round_i64 sy_off)) log_w log_h 0 0 255 0 0
+    ui.ui_draw_image_ex cid uri (ix - (_round_i64 sx_off)) (iy - (_round_i64 sy_off)) log_w log_h 0 0 255 0 0
     if G_WEB_SEL_ACTIVE.get item ?? false
       srects = G_WEB_SEL_RECTS.get item ?? []
+      sx_i = _round_i64 sx_off
       sy_i = _round_i64 sy_off
       mut ri: i64 = 0
       while ri + 3 < srects.length
-        rx = ix + srects[ri]
+        rx = ix + srects[ri] - sx_i
         ry = iy + srects[ri + 1] - sy_i
         rw = srects[ri + 2]
         rh = srects[ri + 3]
-        if rw > 0 and rh > 0 and ry + rh >= iy and ry <= iy + ih
+        if rw > 0 and rh > 0 and rx + rw >= ix and rx <= ix + iw and ry + rh >= iy and ry <= iy + ih
           ui.ui_fill_rect cid rx ry rw rh 2 51 144 255 88
         ri += 4
-    _paint_web_scrollbar item cid ix iy iw ih sy_off max_s br bg_g bb
+    _paint_web_scrollbar item cid ix iy iw ih sx_off max_sx sy_off max_s br bg_g bb
     ui_canvas.canvas_clip_pop cid
     return true
   psy = G_WEB_SCROLL_Y.get item ?? 0.0
   pmax = G_WEB_MAX_SCROLL.get item ?? 0.0
+  psx = G_WEB_SCROLL_X.get item ?? 0.0
+  pmax_x = G_WEB_MAX_SCROLL_X.get item ?? 0.0
   ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
   ui_canvas.canvas_clip_push cid ix iy iw ih
-  ui.ui_draw_image_ex cid uri ix (iy - (_round_i64 psy)) log_w log_h 0 0 255 0 0
-  _paint_web_scrollbar item cid ix iy iw ih psy pmax br bg_g bb
+  ui.ui_draw_image_ex cid uri (ix - (_round_i64 psx)) (iy - (_round_i64 psy)) log_w log_h 0 0 255 0 0
+  _paint_web_scrollbar item cid ix iy iw ih psx pmax_x psy pmax br bg_g bb
   ui_canvas.canvas_clip_pop cid
   true
+
+def _web_force_dark item:i64 -> bool
+  st_v = ui_core.peek item "settings"
+  if not (ui_js.is_nullish st_v)
+    fd_v = ui_js.get st_v "forceDarkMode"
+    if not (ui_js.is_undef fd_v)
+      return ui_js.truthy fd_v
+  ui_core.peek_bool item "darkify"
+
+pub def web_force_dark_for_test item:i64 -> bool
+  _web_force_dark item
 
 def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   iw = _round_i64 w
@@ -219,9 +254,10 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
     sc = math.max_i64 1 (ui_canvas.canvas_scale cid)
     G_WEB_LAST_SCALE = sc
     bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
-    base_key = WebBackend.base_key_of html bg_argb
+    force_dark = _web_force_dark item
+    base_key = WebBackend.base_key_of html bg_argb force_dark
     ## Fast path 1: exact (html, width, scale) already cached & ready -> paint immediately (0ms).
-    cached_h = WebBackend.find_ready_scaled html iw sc bg_argb
+    cached_h = WebBackend.find_ready_scaled html iw sc bg_argb force_dark
     if cached_h > 0
       G_WEB_LAST_WIDTH[item] = iw
       if _paint_cef_ready item cached_h base_key cid ix iy iw ih h br bg_g bb bg_a false
@@ -230,7 +266,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
     mut prev_ready = G_WEB_LAST_READY_HANDLE.get item ?? -1
     mut prev_ready_bk = G_WEB_LAST_READY_BASE_KEY.get item ?? 0
     if prev_ready <= 0 or (WebBackend.state prev_ready) != 1 or prev_ready_bk != base_key
-      best_same = WebBackend.best_ready_for_base html bg_argb sc
+      best_same = WebBackend.best_ready_for_base html bg_argb sc force_dark
       if best_same > 0
         prev_ready = best_same
         prev_ready_bk = base_key
@@ -261,7 +297,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
           return ()
     else
       G_WEB_LAST_WIDTH[item] = iw
-    h_cef = WebBackend.render_scaled html iw sc bg_argb
+    h_cef = WebBackend.render_scaled html iw sc bg_argb force_dark
     if h_cef > 0
       mut st_cef = WebBackend.state h_cef
       if st_cef == 0 and in_shot
@@ -302,37 +338,111 @@ def _web_poke_bar item:i64 -> ()
   _web_track_item item
   ensure_frame_anim_running ()
 
-def _web_stop_scroll item:i64 -> ()
+def _web_poke_hbar item:i64 -> ()
+  now_ms = (time.now_millis ()).value
+  G_WEB_HBAR_UNTIL_MS[item] = now_ms + 1250
+  _web_track_item item
+  ensure_frame_anim_running ()
+
+def _web_stop_scroll_y item:i64 -> ()
   G_WEB_SCROLL_VEL[item] = 0.0
   G_WEB_WHEEL_ANIM[item] = false
   G_WEB_PAD_ACTIVE[item] = false
   G_WEB_PAD_VEL[item] = 0.0
   G_WEB_PAD_LAST_MS[item] = 0
 
-def _paint_web_scrollbar item:i64 cid:i64 ix:i64 iy:i64 iw:i64 ih:i64 sy_off:f64 max_s:f64 br:i64 bg_g:i64 bb:i64 -> ()
-  if max_s <= 1.0 or iw < 24 or ih < 40
-    return ()
-  until_ms = G_WEB_BAR_UNTIL_MS.get item ?? 0
-  if until_ms <= 0
-    return ()
+def _web_stop_scroll_x item:i64 -> ()
+  G_WEB_SCROLL_VEL_X[item] = 0.0
+  G_WEB_WHEEL_ANIM_X[item] = false
+  G_WEB_PAD_ACTIVE_X[item] = false
+  G_WEB_PAD_VEL_X[item] = 0.0
+  G_WEB_PAD_LAST_MS_X[item] = 0
+
+def _web_stop_scroll item:i64 -> ()
+  _web_stop_scroll_y item
+  _web_stop_scroll_x item
+
+def _web_reset_scroll item:i64 -> ()
+  G_WEB_SCROLL_Y[item] = 0.0
+  G_WEB_SCROLL_X[item] = 0.0
+  _web_stop_scroll item
+  G_WEB_BAR_UNTIL_MS[item] = 0
+  G_WEB_HBAR_UNTIL_MS[item] = 0
+
+pub def web_set_scroll_bounds item:i64 max_sx:f64 max_sy:f64 -> ()
+  G_WEB_MAX_SCROLL_X[item] = max_sx
+  G_WEB_MAX_SCROLL[item] = max_sy
+  mut sx = G_WEB_SCROLL_X.get item ?? 0.0
+  if sx < 0.0
+    sx = 0.0
+  if sx > max_sx
+    sx = max_sx
+  G_WEB_SCROLL_X[item] = sx
+  mut sy = G_WEB_SCROLL_Y.get item ?? 0.0
+  if sy < 0.0
+    sy = 0.0
+  if sy > max_sy
+    sy = max_sy
+  G_WEB_SCROLL_Y[item] = sy
+
+pub def web_scroll_x item:i64 -> f64
+  G_WEB_SCROLL_X.get item ?? 0.0
+
+pub def web_scroll_y item:i64 -> f64
+  G_WEB_SCROLL_Y.get item ?? 0.0
+
+pub def web_max_scroll_x item:i64 -> f64
+  G_WEB_MAX_SCROLL_X.get item ?? 0.0
+
+pub def web_scroll_vel_x item:i64 -> f64
+  G_WEB_SCROLL_VEL_X.get item ?? 0.0
+
+pub def web_hbar_visible item:i64 -> bool
   now_ms = (time.now_millis ()).value
-  rem = until_ms - now_ms
-  if rem <= 0
-    return ()
-  fade = if rem >= 300 then 1.0 else (rem as f64) / 300.0
-  total_h = (ih as f64) + max_s
-  track_h = math.max_f64 1.0 ((ih - 8) as f64)
-  thumb_h_f = math.max_f64 28.0 (track_h * ((ih as f64) / total_h))
-  travel = math.max_f64 0.0 (track_h - thumb_h_f)
-  frac = math.max_f64 0.0 (math.min_f64 1.0 (sy_off / max_s))
-  ty = iy + 4 + (_round_i64 (frac * travel))
-  th = _round_i64 thumb_h_f
-  tx = ix + iw - 9
+  (G_WEB_HBAR_UNTIL_MS.get item ?? 0) > now_ms
+
+pub def web_reset_scroll_for_doc item:i64 -> ()
+  _web_reset_scroll item
+
+def _paint_web_scrollbar item:i64 cid:i64 ix:i64 iy:i64 iw:i64 ih:i64 sx_off:f64 max_sx:f64 sy_off:f64 max_s:f64 br:i64 bg_g:i64 bb:i64 -> ()
+  now_ms = (time.now_millis ()).value
   is_dark = (br * 299 + bg_g * 587 + bb * 114) < 128000
   c = if is_dark then 255 else 0
-  alpha = _round_i64 ((if is_dark then 128.0 else 110.0) * fade)
-  if alpha > 0
-    ui.ui_fill_rect cid tx ty 6 th 3 c c c alpha
+  base_alpha = if is_dark then 128.0 else 110.0
+  if max_s > 1.0 and iw >= 24 and ih >= 40
+    until_ms = G_WEB_BAR_UNTIL_MS.get item ?? 0
+    if until_ms > 0
+      rem = until_ms - now_ms
+      if rem > 0
+        fade = if rem >= 300 then 1.0 else (rem as f64) / 300.0
+        total_h = (ih as f64) + max_s
+        track_h = math.max_f64 1.0 ((ih - (if max_sx > 1.0 then 16 else 8)) as f64)
+        thumb_h_f = math.min_f64 track_h (math.max_f64 28.0 (track_h * ((ih as f64) / total_h)))
+        travel = math.max_f64 0.0 (track_h - thumb_h_f)
+        frac = math.max_f64 0.0 (math.min_f64 1.0 (sy_off / max_s))
+        ty = iy + 4 + (_round_i64 (frac * travel))
+        th = _round_i64 thumb_h_f
+        tx = ix + iw - 9
+        alpha = _round_i64 (base_alpha * fade)
+        if alpha > 0
+          ui.ui_fill_rect cid tx ty 6 th 3 c c c alpha
+  if max_sx > 1.0 and iw >= 40 and ih >= 24
+    h_until_ms = G_WEB_HBAR_UNTIL_MS.get item ?? 0
+    if h_until_ms > 0
+      hrem = h_until_ms - now_ms
+      if hrem > 0
+        hfade = if hrem >= 300 then 1.0 else (hrem as f64) / 300.0
+        total_w = (iw as f64) + max_sx
+        track_w = math.max_f64 1.0 ((iw - (if max_s > 1.0 then 16 else 8)) as f64)
+        thumb_w_f = math.min_f64 track_w (math.max_f64 28.0 (track_w * ((iw as f64) / total_w)))
+        htravel = math.max_f64 0.0 (track_w - thumb_w_f)
+        hfrac = math.max_f64 0.0 (math.min_f64 1.0 (sx_off / max_sx))
+        htx = ix + 4 + (_round_i64 (hfrac * htravel))
+        htw = _round_i64 thumb_w_f
+        hty = iy + ih - 9
+        halpha = _round_i64 (base_alpha * hfade)
+        if halpha > 0
+          ui.ui_fill_rect cid htx hty htw 6 3 c c c halpha
 
 pub def set_frame_anim fa:i64 -> ()
   G_WEB_FRAME_ANIM = fa
@@ -353,7 +463,9 @@ pub def has_active_work -> bool
     if ui_core.alive it
       if (G_WEB_WHEEL_ANIM.get it ?? false) or (math.abs (G_WEB_SCROLL_VEL.get it ?? 0.0)) >= 1.0 or (G_WEB_PAD_ACTIVE.get it ?? false)
         return true
-      if (G_WEB_BAR_UNTIL_MS.get it ?? 0) > now_ms
+      if (G_WEB_WHEEL_ANIM_X.get it ?? false) or (math.abs (G_WEB_SCROLL_VEL_X.get it ?? 0.0)) >= 1.0 or (G_WEB_PAD_ACTIVE_X.get it ?? false)
+        return true
+      if (G_WEB_BAR_UNTIL_MS.get it ?? 0) > now_ms or (G_WEB_HBAR_UNTIL_MS.get it ?? 0) > now_ms
         return true
     i += 1
   false
@@ -433,6 +545,72 @@ pub def step_web_scroll dt_s:f64 -> bool
       elif until_ms > 0
         G_WEB_BAR_UNTIL_MS[it] = 0
         any_dirty = true
+
+      max_sx = G_WEB_MAX_SCROLL_X.get it ?? 0.0
+      mut cur_x = G_WEB_SCROLL_X.get it ?? 0.0
+      if G_WEB_PAD_ACTIVE_X.get it ?? false
+        last_ms_x = G_WEB_PAD_LAST_MS_X.get it ?? 0
+        if last_ms_x > 0 and (now_ms - last_ms_x) >= 45
+          G_WEB_PAD_ACTIVE_X[it] = false
+          pv_x = G_WEB_PAD_VEL_X.get it ?? 0.0
+          G_WEB_PAD_VEL_X[it] = 0.0
+          G_WEB_PAD_LAST_MS_X[it] = 0
+          if (math.abs pv_x) >= 40.0
+            G_WEB_SCROLL_VEL_X[it] = pv_x
+            active = true
+        else
+          active = true
+      if G_WEB_WHEEL_ANIM_X.get it ?? false
+        dur_x = math.max_f64 0.01 (G_WEB_WHEEL_DUR_X.get it ?? 0.18)
+        el_x = (G_WEB_WHEEL_ELAPSED_X.get it ?? 0.0) + dt
+        G_WEB_WHEEL_ELAPSED_X[it] = el_x
+        tx = math.min_f64 1.0 (el_x / dur_x)
+        ws_x = G_WEB_WHEEL_START_X.get it ?? cur_x
+        wt_x = G_WEB_WHEEL_TARGET_X.get it ?? cur_x
+        span_x = wt_x - ws_x
+        v0_x = (G_WEB_WHEEL_V0_X.get it ?? 0.0) * dur_x
+        tx2 = tx * tx
+        tx3 = tx2 * tx
+        pos_x = math.max_f64 0.0 (math.min_f64 max_sx (ws_x + v0_x * (tx3 - 2.0 * tx2 + tx) + span_x * (3.0 * tx2 - 2.0 * tx3)))
+        vel_x = if tx >= 1.0 then 0.0 else (v0_x * (3.0 * tx2 - 4.0 * tx + 1.0) + span_x * (6.0 * tx - 6.0 * tx2)) / dur_x
+        if (math.abs (pos_x - cur_x)) > 0.001
+          G_WEB_SCROLL_X[it] = pos_x
+          cur_x = pos_x
+          any_dirty = true
+        G_WEB_SCROLL_VEL_X[it] = vel_x
+        G_WEB_HBAR_UNTIL_MS[it] = now_ms + 1250
+        if tx >= 1.0 or (vel_x < 0.0 and cur_x <= 0.0) or (vel_x > 0.0 and cur_x >= max_sx)
+          G_WEB_WHEEL_ANIM_X[it] = false
+          G_WEB_SCROLL_VEL_X[it] = 0.0
+        else
+          active = true
+      else
+        vel_x = G_WEB_SCROLL_VEL_X.get it ?? 0.0
+        if (math.abs vel_x) >= 1.0
+          nxt_x = math.max_f64 0.0 (math.min_f64 max_sx (cur_x + vel_x * dt))
+          hit_x = (math.abs (nxt_x - cur_x)) < 0.001 and ((vel_x < 0.0 and nxt_x <= 0.0) or (vel_x > 0.0 and nxt_x >= max_sx))
+          if (math.abs (nxt_x - cur_x)) > 0.001
+            G_WEB_SCROLL_X[it] = nxt_x
+            any_dirty = true
+          sc_x = _web_content_scale max_sx
+          eff_decel_x = 2400.0 / sc_x
+          spd_x = math.max_f64 0.0 ((math.abs vel_x) - eff_decel_x * dt)
+          nvel_x = if vel_x >= 0.0 then spd_x else -spd_x
+          G_WEB_SCROLL_VEL_X[it] = nvel_x
+          G_WEB_HBAR_UNTIL_MS[it] = now_ms + 1250
+          if hit_x or spd_x < 1.0
+            G_WEB_SCROLL_VEL_X[it] = 0.0
+          else
+            active = true
+      h_until_ms = G_WEB_HBAR_UNTIL_MS.get it ?? 0
+      if h_until_ms > now_ms
+        active = true
+        if (h_until_ms - now_ms) <= 320
+          any_dirty = true
+      elif h_until_ms > 0
+        G_WEB_HBAR_UNTIL_MS[it] = 0
+        any_dirty = true
+
       if active
         keep.push it
         any_active = true
@@ -463,7 +641,7 @@ def _web_start_wheel_notch item:i64 steps:f64 -> bool
   G_WEB_PAD_LAST_MS[item] = 0
   dist = math.abs (target - cur)
   if dist < 0.5
-    _web_stop_scroll item
+    _web_stop_scroll_y item
     _web_poke_bar item
     ui_core.mark_dirty ()
     return false
@@ -477,6 +655,44 @@ def _web_start_wheel_notch item:i64 steps:f64 -> bool
   G_WEB_WHEEL_ELAPSED[item] = 0.0
   G_WEB_WHEEL_ANIM[item] = true
   _web_poke_bar item
+  ui_core.mark_dirty ()
+  true
+
+def _web_start_wheel_notch_x item:i64 steps:f64 -> bool
+  max_sx = G_WEB_MAX_SCROLL_X.get item ?? 0.0
+  if max_sx <= 0.0
+    return false
+  clamped = math.max_f64 (-5.0) (math.min_f64 5.0 steps)
+  if clamped == 0.0
+    return false
+  sc = _web_content_scale max_sx
+  step_px = 68.0 * (math.max_f64 1.0 (math.min_f64 1.45 sc))
+  delta = -clamped * step_px
+  cur = G_WEB_SCROLL_X.get item ?? 0.0
+  was_anim = G_WEB_WHEEL_ANIM_X.get item ?? false
+  cur_target = G_WEB_WHEEL_TARGET_X.get item ?? cur
+  pending = if was_anim then cur_target - cur else 0.0
+  origin = if pending * delta > 0.0 then cur_target else cur
+  target = math.max_f64 0.0 (math.min_f64 max_sx (origin + delta))
+  G_WEB_PAD_ACTIVE_X[item] = false
+  G_WEB_PAD_VEL_X[item] = 0.0
+  G_WEB_PAD_LAST_MS_X[item] = 0
+  dist = math.abs (target - cur)
+  if dist < 0.5
+    _web_stop_scroll_x item
+    _web_poke_hbar item
+    ui_core.mark_dirty ()
+    return false
+  dur = (math.max_f64 6.0 (math.min_f64 12.0 (13.0 - dist / 90.0))) / 60.0
+  cur_v = G_WEB_SCROLL_VEL_X.get item ?? 0.0
+  start_v = if was_anim and cur_v * (target - cur) > 0.0 then cur_v else 0.0
+  G_WEB_WHEEL_START_X[item] = cur
+  G_WEB_WHEEL_TARGET_X[item] = target
+  G_WEB_WHEEL_V0_X[item] = start_v
+  G_WEB_WHEEL_DUR_X[item] = dur
+  G_WEB_WHEEL_ELAPSED_X[item] = 0.0
+  G_WEB_WHEEL_ANIM_X[item] = true
+  _web_poke_hbar item
   ui_core.mark_dirty ()
   true
 
@@ -516,28 +732,95 @@ def _web_apply_pixels item:i64 px_y:f64 is_end:bool synthesize:bool -> bool
       ui_core.mark_dirty ()
   true
 
-def web_wheel_event r:ui_js.HostReq -> ui_js.Val
+def _web_apply_pixels_x item:i64 px_x:f64 is_end:bool synthesize:bool -> bool
+  max_sx = G_WEB_MAX_SCROLL_X.get item ?? 0.0
+  if max_sx <= 0.0
+    return false
+  now_ms = (time.now_millis ()).value
+  G_WEB_WHEEL_ANIM_X[item] = false
+  G_WEB_SCROLL_VEL_X[item] = 0.0
+  if px_x != 0.0
+    delta = -px_x
+    cur = G_WEB_SCROLL_X.get item ?? 0.0
+    nxt = math.max_f64 0.0 (math.min_f64 max_sx (cur + delta))
+    G_WEB_SCROLL_X[item] = nxt
+    if synthesize
+      last_ms = G_WEB_PAD_LAST_MS_X.get item ?? 0
+      dt_s = if last_ms > 0 then ((now_ms - last_ms) as f64) / 1000.0 else 0.0
+      prev_v = G_WEB_PAD_VEL_X.get item ?? 0.0
+      mut next_v = if dt_s >= 0.004 and dt_s <= 0.08 then (if prev_v == 0.0 then delta / dt_s else prev_v * 0.65 + (delta / dt_s) * 0.35) else delta * 18.0
+      sc = _web_content_scale max_sx
+      max_v = 7000.0 * (math.min_f64 1.25 sc)
+      next_v = math.max_f64 (-max_v) (math.min_f64 max_v next_v)
+      G_WEB_PAD_VEL_X[item] = next_v
+      G_WEB_PAD_LAST_MS_X[item] = now_ms
+      G_WEB_PAD_ACTIVE_X[item] = true
+    _web_poke_hbar item
+    ui_core.mark_dirty ()
+  if is_end
+    G_WEB_PAD_ACTIVE_X[item] = false
+    pv = G_WEB_PAD_VEL_X.get item ?? 0.0
+    G_WEB_PAD_VEL_X[item] = 0.0
+    G_WEB_PAD_LAST_MS_X[item] = 0
+    if (math.abs pv) >= 40.0
+      G_WEB_SCROLL_VEL_X[item] = pv
+      _web_poke_hbar item
+      ui_core.mark_dirty ()
+  true
+
+pub def web_wheel_event r:ui_js.HostReq -> ui_js.Val
   item = r.h
   ev = ui_js.arg r.args 0
-  max_s = G_WEB_MAX_SCROLL.get item ?? 0.0
-  if max_s <= 0.0
+  mods = ui_js.to_i64 (ui_js.get ev "modifiers")
+  if (mods & (67108864 | 134217728 | 268435456)) != 0
     _ = ui_js.set ev "accepted" (ui_js.bool false)
     return ui_js.Val.Undef
-  ang_y = ui_js.to_num (ui_js.get (ui_js.get ev "angleDelta") "y")
-  pix_y = ui_js.to_num (ui_js.get (ui_js.get ev "pixelDelta") "y")
+  max_sy = G_WEB_MAX_SCROLL.get item ?? 0.0
+  max_sx = G_WEB_MAX_SCROLL_X.get item ?? 0.0
+  if max_sy <= 0.0 and max_sx <= 0.0
+    _ = ui_js.set ev "accepted" (ui_js.bool false)
+    return ui_js.Val.Undef
+  ang_obj = ui_js.get ev "angleDelta"
+  pix_obj = ui_js.get ev "pixelDelta"
+  mut ang_x = ui_js.to_num (ui_js.get ang_obj "x")
+  mut ang_y = ui_js.to_num (ui_js.get ang_obj "y")
+  mut pix_x = ui_js.to_num (ui_js.get pix_obj "x")
+  mut pix_y = ui_js.to_num (ui_js.get pix_obj "y")
+  if (mods & 33554432) != 0 and ang_x == 0.0 and pix_x == 0.0 and (ang_y != 0.0 or pix_y != 0.0)
+    ang_x = ang_y
+    pix_x = pix_y
+    ang_y = 0.0
+    pix_y = 0.0
   phase = ui_js.to_i64 (ui_js.get ev "phase")
   is_end = (ui_js.truthy (ui_js.get ev "isEndEvent")) or phase == 3
   dev = ui_js.get ev "device"
   is_dev_tp = (ui_js.truthy dev) and (ui_js.to_i64 (ui_js.get dev "type")) == 2
-  is_tp = is_dev_tp or pix_y != 0.0
+  is_tp = is_dev_tp or pix_y != 0.0 or pix_x != 0.0
+  mut handled = false
   if is_tp
-    px = if pix_y != 0.0 then pix_y else ang_y / 8.0
-    _ = _web_apply_pixels item px is_end (phase != 4)
-    _ = ui_js.set ev "accepted" (ui_js.bool true)
+    px_y = if pix_y != 0.0 then pix_y else ang_y / 8.0
+    px_x = if pix_x != 0.0 then pix_x else ang_x / 8.0
+    end_y = is_end and (G_WEB_PAD_ACTIVE.get item ?? false)
+    end_x = is_end and (G_WEB_PAD_ACTIVE_X.get item ?? false)
+    if max_sy > 0.0 and (px_y != 0.0 or end_y)
+      if _web_apply_pixels item px_y is_end (phase != 4)
+        handled = true
+    if max_sx > 0.0 and (px_x != 0.0 or end_x)
+      if _web_apply_pixels_x item px_x is_end (phase != 4)
+        handled = true
+    if is_end and not handled and (max_sy > 0.0 or max_sx > 0.0)
+      handled = true
+    _ = ui_js.set ev "accepted" (ui_js.bool handled)
     return ui_js.Val.Undef
-  steps = (if ang_y != 0.0 then ang_y else pix_y * 8.0) / 120.0
-  ok = _web_start_wheel_notch item steps
-  _ = ui_js.set ev "accepted" (ui_js.bool ok)
+  if max_sy > 0.0 and (ang_y != 0.0 or pix_y != 0.0)
+    steps_y = (if ang_y != 0.0 then ang_y else pix_y * 8.0) / 120.0
+    if _web_start_wheel_notch item steps_y
+      handled = true
+  if max_sx > 0.0 and (ang_x != 0.0 or pix_x != 0.0)
+    steps_x = (if ang_x != 0.0 then ang_x else pix_x * 8.0) / 120.0
+    if _web_start_wheel_notch_x item steps_x
+      handled = true
+  _ = ui_js.set ev "accepted" (ui_js.bool handled)
   ui_js.Val.Undef
 
 def wheel_almanac_web item:i64 _lx:f64 _ly:f64 dy:f64 -> bool
@@ -568,11 +851,12 @@ def pointer_almanac_web item:i64 kind:i64 lx:f64 ly:f64 btn:i64 -> bool
   if btn == 2
     if kind == 0
       h_cef = G_WEB_LAST_HANDLE.get item ?? 0
+      sx_off = G_WEB_SCROLL_X.get item ?? 0.0
       sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
-      href = if h_cef > 0 then WebBackend.link_at h_cef (_round_i64 lx) (_round_i64 (ly + sy_off)) else ""
+      href = if h_cef > 0 then WebBackend.link_at h_cef (_round_i64 (lx + sx_off)) (_round_i64 (ly + sy_off)) else ""
       sel = G_WEB_SEL_TEXT.get item ?? ""
       if (env.get "ALMANAC_CEF_TRACE" ?? "") == "1"
-        eprint "CEF_TRACE rclick item=$item h=$h_cef lx=$lx ly=$ly sy=$sy_off href='$href' sel_len=${sel.length}"
+        eprint "CEF_TRACE rclick item=$item h=$h_cef lx=$lx ly=$ly sx=$sx_off sy=$sy_off href='$href' sel_len=${sel.length}"
       req = ui_js.new_obj ()
       ui_js.obj_put req "accepted" (ui_js.bool false)
       ui_js.obj_put req "linkUrl" (ui_js.str href)
@@ -587,15 +871,17 @@ def pointer_almanac_web item:i64 kind:i64 lx:f64 ly:f64 btn:i64 -> bool
   if btn != 1
     return false
   h_cef = G_WEB_LAST_HANDLE.get item ?? 0
+  sx_off = G_WEB_SCROLL_X.get item ?? 0.0
   sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
+  doc_x = lx + sx_off
   doc_y = ly + sy_off
   if kind == 0
     ## Press: start potential drag-selection
     G_WEB_SEL_DRAG[item] = true
     G_WEB_SEL_MOVED[item] = false
-    G_WEB_SEL_X0[item] = lx
+    G_WEB_SEL_X0[item] = doc_x
     G_WEB_SEL_Y0[item] = doc_y
-    G_WEB_SEL_X1[item] = lx
+    G_WEB_SEL_X1[item] = doc_x
     G_WEB_SEL_Y1[item] = doc_y
     if G_WEB_SEL_ACTIVE.get item ?? false
       G_WEB_SEL_ACTIVE[item] = false
@@ -607,17 +893,17 @@ def pointer_almanac_web item:i64 kind:i64 lx:f64 ly:f64 btn:i64 -> bool
     ## Drag move
     if not (G_WEB_SEL_DRAG.get item ?? false) or h_cef <= 0
       return false
-    x0 = G_WEB_SEL_X0.get item ?? lx
+    x0 = G_WEB_SEL_X0.get item ?? doc_x
     y0 = G_WEB_SEL_Y0.get item ?? doc_y
-    G_WEB_SEL_X1[item] = lx
+    G_WEB_SEL_X1[item] = doc_x
     G_WEB_SEL_Y1[item] = doc_y
-    dx = math.abs (lx - x0)
+    dx = math.abs (doc_x - x0)
     dy = math.abs (doc_y - y0)
     if dx >= 4.0 or dy >= 4.0
       G_WEB_SEL_MOVED[item] = true
       ix0 = _round_i64 x0
       iy0 = _round_i64 y0
-      ix1 = _round_i64 lx
+      ix1 = _round_i64 doc_x
       iy1 = _round_i64 doc_y
       txt = WebBackend.select_text h_cef ix0 iy0 ix1 iy1
       rects = WebBackend.select_rects h_cef ix0 iy0 ix1 iy1
@@ -636,7 +922,7 @@ def pointer_almanac_web item:i64 kind:i64 lx:f64 ly:f64 btn:i64 -> bool
     ## Double-click: select word under cursor
     if h_cef <= 0
       return false
-    res = WebBackend.word_at h_cef (_round_i64 lx) (_round_i64 doc_y)
+    res = WebBackend.word_at h_cef (_round_i64 doc_x) (_round_i64 doc_y)
     if not res.0.is_empty
       G_WEB_SEL_ACTIVE[item] = true
       G_WEB_SEL_TEXT[item] = res.0
@@ -645,7 +931,7 @@ def pointer_almanac_web item:i64 kind:i64 lx:f64 ly:f64 btn:i64 -> bool
       return true
   false
 
-def key_almanac_web item:i64 key:i64 mods:i64 _text:String -> bool
+pub def key_almanac_web item:i64 key:i64 mods:i64 _text:String -> bool
   is_ctrl = (mods & 67108864) != 0
   if is_ctrl and (key == 65 or key == 97)
     return _web_select_all item
@@ -658,6 +944,15 @@ def key_almanac_web item:i64 key:i64 mods:i64 _text:String -> bool
       G_WEB_SEL_RECTS[item] = []
       ui_core.mark_dirty ()
       return true
+  if (mods & (67108864 | 134217728 | 268435456)) == 0
+    max_sx = G_WEB_MAX_SCROLL_X.get item ?? 0.0
+    if max_sx > 0.0
+      if key == 16777234
+        _ = _web_start_wheel_notch_x item 1.0
+        return true
+      if key == 16777236
+        _ = _web_start_wheel_notch_x item (-1.0)
+        return true
   false
 
 def web_trigger_action r:ui_js.HostReq -> ui_js.Val
@@ -687,17 +982,16 @@ def web_load_html_almanac r:ui_js.HostReq -> ui_js.Val
       bg_g = if ui_js.color_a bg > 0 then ui_js.color_g bg else 255
       bb = if ui_js.color_a bg > 0 then ui_js.color_b bg else 255
       bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
+      force_dark = _web_force_dark r.h
       sc = math.max_i64 1 G_WEB_LAST_SCALE
       WebBackend.begin_frame ()
-      h_cef = WebBackend.render_scaled html iw sc bg_argb
+      h_cef = WebBackend.render_scaled html iw sc bg_argb force_dark
       if h_cef > 0
         ensure_frame_anim_running ()
         prev_h = G_WEB_LAST_HANDLE.get r.h ?? -1
         if prev_h != h_cef
           G_WEB_LAST_HANDLE[r.h] = h_cef
-          G_WEB_SCROLL_Y[r.h] = 0.0
-          _web_stop_scroll r.h
-          G_WEB_BAR_UNTIL_MS[r.h] = 0
+          _web_reset_scroll r.h
           G_WEB_SEL_ACTIVE[r.h] = false
           G_WEB_SEL_DRAG[r.h] = false
           G_WEB_SEL_TEXT[r.h] = ""
@@ -715,8 +1009,9 @@ def click_almanac_web item:i64 lx:f64 ly:f64 btn:i64 -> bool
   h_cef = G_WEB_LAST_HANDLE.get item ?? 0
   if h_cef <= 0
     return false
+  sx_off = G_WEB_SCROLL_X.get item ?? 0.0
   sy_off = G_WEB_SCROLL_Y.get item ?? 0.0
-  href = WebBackend.link_at h_cef (_round_i64 lx) (_round_i64 (ly + sy_off))
+  href = WebBackend.link_at h_cef (_round_i64 (lx + sx_off)) (_round_i64 (ly + sy_off))
   if href.is_empty
     return false
   _ = ui_js.call_method (ui_js.ref item) "follow" [ui_js.str href]
