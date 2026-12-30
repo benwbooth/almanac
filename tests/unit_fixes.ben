@@ -1,0 +1,317 @@
+## Repeatable BenLang unit tests for Almanac sign-in recovery, in-place Db mutations,
+## and mail count cache invalidation / non-drift.
+import env
+import fs
+import json
+import path
+import sync
+import data
+import data_types
+import live_types
+import mailstore
+import store
+import store_accounts
+from path import Path
+from sync import AtomicUsize
+from data_types import Account, Calendar, Folder, Message, NO_COLOR
+from live_types import LiveAccount
+from mailstore import Gone
+from store import Store, StoreRust
+
+test "same_live_account_checks_sync_and_error"
+  mut a = LiveAccount.default_val
+  a.id = "acct1"
+  a.email = "user@gmail.com"
+  a.provider = "google"
+  a.hearth = "h1"
+  a.last_sync = "2026-12-30 01:00"
+  a.last_error = ""
+  mut b = a
+  assert (store_accounts.same_live_account a b)
+  b.last_error = "Mail: Signed out: Token has been expired or revoked."
+  assert (not (store_accounts.same_live_account a b))
+  b.last_error = ""
+  assert (store_accounts.same_live_account a b)
+  b.last_sync = "2026-12-30 02:00"
+  assert (not (store_accounts.same_live_account a b))
+
+test "upsert_live_and_update_calendar_and_strip_sample_mutate_in_place"
+  mut db = data.Db.empty
+  mut a = LiveAccount.default_val
+  a.id = "acct_g"
+  a.email = "tester@gmail.com"
+  a.provider = "google"
+  a.client_id = "old_cid"
+  a.hearth = "h_old"
+  a.last_error = "Mail: Signed out: Token expired."
+  db.upsert_live a
+  assert_eq db.live.length 1
+  mut a2 = a
+  a2.client_id = "new_cid"
+  a2.hearth = "h_new"
+  a2.last_error = ""
+  db.upsert_live a2
+  assert_eq db.live.length 1
+  assert_eq db.live[0].last_error ""
+  assert_eq db.live[0].client_id "new_cid"
+  assert_eq db.live[0].hearth "h_new"
+
+  cid = db.add_calendar "Old Cal" "#112233"
+  db.update_calendar cid "Renamed Cal" "#44aa66"
+  cal_opt = db.calendars.find (fn (c:Calendar) = c.id == cid)
+  assert cal_opt.is_some
+  cal = cal_opt.unwrap
+  assert_eq cal.name "Renamed Cal"
+  assert_eq cal.color "#44aa66"
+
+  ## Verify strip_sample clears local account placeholder email in place
+  mut sdb = data.Db.sample
+  sdb.onboarded = false
+  assert sdb.strip_sample
+  local_opt = sdb.accounts.find (fn (ac:Account) = ac.id == "local")
+  assert local_opt.is_some
+  loc = local_opt.unwrap
+  assert_eq loc.email ""
+
+test "mail_counts_no_cache_drift_and_direct_sqlite_invalidation"
+  tmp_dir = "/tmp/almanac_unit_fixes_counts"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p tmp_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  src = "live:cnttest"
+  _ = mailstore.remove src Gone.All
+  mut db = data.Db.default_val
+  db.backed = true
+  db.accounts.push (Account { id: "live:cnttest:mail", name: "Cnt", email: "cnt@example.com", source: src })
+  inbox = "live:cnttest:mail/INBOX"
+  db.folders.push (Folder { id: inbox, account: "live:cnttest:mail", name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.next_id = 880000
+  id1 = db.new_id
+  mut m1 = Message.default_val
+  m1.id = id1
+  m1.folder = inbox
+  m1.source = src
+  m1.uid = trunc_u32 101
+  m1.date = 1760000100
+  m1.subject = "Unread One"
+  m1.read = false
+  m1.flagged = false
+  id2 = db.new_id
+  mut m2 = Message.default_val
+  m2.id = id2
+  m2.folder = inbox
+  m2.source = src
+  m2.uid = trunc_u32 0
+  m2.date = 1760000200
+  m2.subject = "Unread Local UID0"
+  m2.read = false
+  m2.flagged = false
+  db.messages.push m1
+  db.messages.push m2
+  assert db.save
+  db.release_saved
+
+  ## Push an unsaved unread+flagged message in memory and call mail_counts repeatedly:
+  ## counts MUST NOT drift across repeated calls!
+  id3 = db.new_id
+  mut m3 = Message.default_val
+  m3.id = id3
+  m3.folder = inbox
+  m3.source = src
+  m3.uid = trunc_u32 103
+  m3.date = 1760000300
+  m3.subject = "Unsaved In Memory"
+  m3.read = false
+  m3.flagged = true
+  m3.flag_color = trunc_u8 2
+  db.messages.push m3
+
+  c1 = db.mail_counts
+  c2 = db.mail_counts
+  c3 = db.mail_counts
+  e1 = (c1.by_folder.get inbox).unwrap
+  e2 = (c2.by_folder.get inbox).unwrap
+  e3 = (c3.by_folder.get inbox).unwrap
+  assert_eq e1.0 3
+  assert_eq e1.1 3
+  assert_eq e2.0 3
+  assert_eq e2.1 3
+  assert_eq e3.0 3
+  assert_eq e3.1 3
+  assert_eq e3.2[2] 1
+
+  ## Persist m3 and release, then verify direct SQLite mutations invalidate DB_COUNTS_VAL immediately
+  assert db.save
+  db.release_saved
+
+  ## 1) mailstore.update_flags marks uid 101 read -> unread drops 3 -> 2
+  mailstore.update_flags src [(inbox, trunc_u32 101, true, false, NO_COLOR)]
+  cu1 = (db.mail_counts.by_folder.get inbox).unwrap
+  assert_eq cu1.0 3
+  assert_eq cu1.1 2
+
+  ## 2) mailstore.set_read_by_id marks id2 (uid=0) read -> unread drops 2 -> 1
+  mailstore.set_read_by_id id2 true
+  cu2 = (db.mail_counts.by_folder.get inbox).unwrap
+  assert_eq cu2.0 3
+  assert_eq cu2.1 1
+
+  ## 3) mailstore.remove deletes uid 103 -> total drops 3 -> 2, unread drops 1 -> 0
+  _ = mailstore.remove src (Gone.Uids [(inbox, trunc_u32 103)])
+  cu3 = (db.mail_counts.by_folder.get inbox).unwrap
+  assert_eq cu3.0 2
+  assert_eq cu3.1 0
+
+  _ = mailstore.remove src Gone.All
+  _ = fs.remove_dir_all (Path tmp_dir)
+
+test "sync_stage_handoff_consecutive_and_concurrent"
+  store.init_locks
+  tmp_dir = "/tmp/almanac_unit_fixes_stage"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p tmp_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  src = "live:stagetest"
+  _ = mailstore.remove src Gone.All
+
+  mut db = data.Db.default_val
+  db.backed = true
+  db.accounts.push (Account { id: "live:stagetest:mail", name: "Stage", email: "stage@example.com", source: src })
+  inbox = "live:stagetest:mail/INBOX"
+  sent = "live:stagetest:mail/Sent"
+  archive = "live:stagetest:mail/Archive"
+  db.folders.push (Folder { id: inbox, account: "live:stagetest:mail", name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.folders.push (Folder { id: sent, account: "live:stagetest:mail", name: "Sent", kind: "sent", path: "[Gmail]/Sent Mail" })
+  db.folders.push (Folder { id: archive, account: "live:stagetest:mail", name: "Archive", kind: "archive", path: "[Gmail]/All Mail" })
+  db.next_id = 910000
+  id1 = db.new_id
+  mut m1 = Message.default_val
+  m1.id = id1
+  m1.folder = inbox
+  m1.source = src
+  m1.uid = trunc_u32 501
+  m1.date = 1760001000
+  m1.subject = "Partial header only"
+  m1.body = ""
+  m1.html = ""
+  m1.partial = true
+  db.messages.push m1
+  assert db.save
+  db.release_saved
+
+  mut sr = StoreRust.default
+  sr.db = db
+  sr.persist = false
+  mut st = Store.from_rust sr
+
+  ## 1) 16 consecutive backed stage handoffs (simulating stage 1 + stage 2 deep syncs repeatedly)
+  mut r: i64 = 0
+  while r < 16
+    sid = store.sync_stage_next_id
+    t = st.qt_thread
+    t.queue fn (s)
+      payload = store.sync_stage_encode_backed src s.db.folders
+      store.sync_stage_put sid payload
+    st.drain_queue
+    got_opt = store.sync_stage_take sid
+    assert got_opt.is_some
+    ## Entry must have been removed by take (second take returns None)
+    assert (store.sync_stage_take sid).is_none
+    payload = got_opt.unwrap
+    decoded_folders = store.sync_stage_decode_folders payload
+    assert_eq decoded_folders.length 3
+    assert_eq decoded_folders[0].id inbox
+    assert_eq decoded_folders[0].path "INBOX"
+    assert_eq decoded_folders[1].id sent
+    assert_eq decoded_folders[1].path "[Gmail]/Sent Mail"
+    assert_eq decoded_folders[2].id archive
+    assert_eq decoded_folders[2].path "[Gmail]/All Mail"
+    pair_opt = store.sync_stage_decode_payload payload
+    assert pair_opt.is_some
+    pair = pair_opt.unwrap
+    assert_eq pair.0.length 1
+    assert_eq pair.0[0].0 id1
+    assert_eq pair.0[0].1 "INBOX"
+    assert_eq (pair.0[0].2 as i64) 501
+    r += 1
+
+  ## Verify Db.folders inside Store is still 100% intact after 16 consecutive stage handoffs!
+  live_folders = st.db.folders
+  assert_eq live_folders.length 3
+  assert_eq live_folders[0].id inbox
+  assert_eq live_folders[1].name "Sent"
+  assert_eq live_folders[2].path "[Gmail]/All Mail"
+
+  ## 2) Non-backed pair encode/decode roundtrip + None roundtrip
+  mut known_in: Dict[String, Array[u32]] = Dict {}
+  known_in.insert "INBOX" [trunc_u32 10, trunc_u32 20]
+  known_in.insert "Sent" [trunc_u32 30]
+  wanted_in: Array[(i64, String, u32)] = [(42, "INBOX", trunc_u32 20), (43, "Sent", trunc_u32 30)]
+  pair_sid = store.sync_stage_next_id
+  store.sync_stage_put pair_sid (store.sync_stage_encode_pair wanted_in known_in)
+  pair_raw = (store.sync_stage_take pair_sid).unwrap
+  pair_dec = (store.sync_stage_decode_payload pair_raw).unwrap
+  assert_eq pair_dec.0.length 2
+  assert_eq pair_dec.0[0].0 42
+  assert_eq pair_dec.0[0].1 "INBOX"
+  assert_eq (pair_dec.0[0].2 as i64) 20
+  assert_eq pair_dec.0[1].0 43
+  assert_eq pair_dec.0[1].1 "Sent"
+  assert_eq (pair_dec.0[1].2 as i64) 30
+  assert_eq ((pair_dec.1.get "INBOX").unwrap).length 2
+  assert_eq (((pair_dec.1.get "Sent").unwrap)[0] as i64) 30
+
+  none_sid = store.sync_stage_next_id
+  store.sync_stage_put none_sid store.sync_stage_encode_none
+  none_raw = (store.sync_stage_take none_sid).unwrap
+  assert (store.sync_stage_decode_payload none_raw).is_none
+
+  ## 3) Concurrent multi-threaded stress test: 4 workers x 8 stages = 32 overlapping handoffs
+  ok_count = AtomicUsize.new 0
+  done_workers = AtomicUsize.new 0
+  mut w: i64 = 0
+  while w < 4
+    worker_idx = w
+    t = st.qt_thread
+    spawn fn ()
+      mut k: i64 = 0
+      while k < 8
+        sid = store.sync_stage_next_id
+        tag = "live:stagetest"
+        t.queue fn (s)
+          payload = store.sync_stage_encode_backed tag s.db.folders
+          store.sync_stage_put sid payload
+        mut waited: i64 = 0
+        mut p_opt: Option[String] = None
+        while waited < 5000
+          p_opt = store.sync_stage_take sid
+          if p_opt.is_some
+            break
+          sync.sleep_ms 2
+          waited += 2
+        if let Some(p) = p_opt
+          fs_dec = store.sync_stage_decode_folders p
+          if fs_dec.length == 3 and fs_dec[0].id == "live:stagetest:mail/INBOX" and fs_dec[2].path == "[Gmail]/All Mail"
+            _ = ok_count.fetch_add 1 0
+        k += 1
+      _ = done_workers.fetch_add 1 0
+    w += 1
+
+  mut wait_ms: i64 = 0
+  while (done_workers.load 0) < 4 and wait_ms < 10000
+    st.drain_queue
+    sync.sleep_ms 2
+    wait_ms += 2
+  st.drain_queue
+  assert_eq (done_workers.load 0) 4
+  assert_eq (ok_count.load 0) 32
+
+  ## Final integrity check on Db.folders after concurrent stress
+  final_folders = st.db.folders
+  assert_eq final_folders.length 3
+  assert_eq final_folders[0].id inbox
+  assert_eq final_folders[1].id sent
+  assert_eq final_folders[2].id archive
+
+  _ = mailstore.remove src Gone.All
+  _ = fs.remove_dir_all (Path tmp_dir)

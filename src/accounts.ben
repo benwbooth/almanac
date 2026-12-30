@@ -531,7 +531,12 @@ impl Client
             u_base = u_raw[:qpos]
           eprint "accounts: SignInOpened(session=$session, url=$u_base)"
         elif sig.member == "SignInDone" and sig.path == PATH and sig.args.length >= 2 and sig.args[0] == session
-          out = Some ((json.try_parse sig.args[1]) ?? json.null_val)
+          parsed = (json.try_parse sig.args[1]) ?? json.null_val
+          ok_b = ((parsed.get_opt "ok").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+          can_b = ((parsed.get_opt "cancelled").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+          err_s = ((parsed.get_opt "error").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+          eprint "accounts: SignInDone(session=$session, ok=$ok_b, cancelled=$can_b, error=$err_s)"
+          out = Some parsed
           break
       if not polled.1
         break
@@ -558,10 +563,12 @@ impl Client
         polled = _dbus_poll_signal_on wconn 1000
         if let Some(sig) = polled.0
           if sig.iface == IFACE and sig.member == "Changed"
+            eprint "accounts: Changed signal received"
             forget_tokens
             changed true
           elif sig.member == "NameOwnerChanged" and sig.args.length >= 3 and sig.args[0] == BUS_NAME
             running = not sig.args[2].is_empty
+            eprint "accounts: NameOwnerChanged(running=$running)"
             forget_tokens
             changed running
         if not polled.1

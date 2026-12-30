@@ -1576,6 +1576,12 @@ pub def drop_stand_ins source:String folder:String message_id:String -> ()
         id = r.get_int 0
         _ = c.execute "DELETE FROM search WHERE rowid = ?1" [sqlite.val_int id]
         _ = c.execute "DELETE FROM messages WHERE id = ?1" [sqlite.val_int id]
+      if not rws.is_empty
+        _ = STATE_LOCK.raw_lock
+        for r in rws
+          _ = STATE_MAP.remove (r.get_int 0)
+        STATE_LOCK.unlock
+        _ = SAVES.fetch_add 1 0
 
 pub def id_at source:String folder:String uid:u32 -> Option[i64]
   mut path = db_path
@@ -1669,6 +1675,8 @@ pub def update_flags source:String changes:Array[(String, u32, bool, bool, u8)] 
   mut path = db_path
   if changes.is_empty or (not path.exists)
     return ()
+  mut updated = false
+  mut state_updates: Array[(i64, String, bool, bool)] = []
   if let Ok(mut c) = _conn_for path
     if (c.begin_immediate).is_err
       return ()
@@ -1690,22 +1698,39 @@ pub def update_flags source:String changes:Array[(String, u32, bool, bool, u8)] 
         was_flagged = rows[0].2
         if (was_read != read) or (was_flagged != flagged)
           _ = set_st.execute [sqlite.val_int id, sqlite.val_int (if read then 1 else 0), sqlite.val_int (if flagged then 1 else 0)]
+          updated = true
+          state_updates.push (id, folder, read, flagged)
         if (not flagged) or ((col as i64) == 0)
           _ = uncolor.execute [sqlite.val_int id]
+          updated = true
         elif col != data.NO_COLOR
           _ = color.execute [sqlite.val_int id, sqlite.val_int (col as i64)]
+          updated = true
     _ = find.finalize
     _ = set_st.finalize
     _ = color.finalize
     _ = uncolor.finalize
     _ = c.commit
+    if updated
+      if not state_updates.is_empty
+        _ = STATE_LOCK.raw_lock
+        for su in state_updates
+          if STATE_MAP.contains_key su.0
+            STATE_MAP.insert su.0 (su.1, su.2, su.3)
+        STATE_LOCK.unlock
+      _ = SAVES.fetch_add 1 0
 
 pub def set_read_by_id id:i64 read:bool -> ()
   mut path = db_path
   if not path.exists
     return ()
   if let Ok(c) = _conn_for path
-    _ = c.execute "UPDATE messages SET read = ?2 WHERE id = ?1 AND read <> ?2" [sqlite.val_int id, sqlite.val_int (if read then 1 else 0)]
+    if (c.execute "UPDATE messages SET read = ?2 WHERE id = ?1 AND read <> ?2" [sqlite.val_int id, sqlite.val_int (if read then 1 else 0)]).is_ok
+      _ = STATE_LOCK.raw_lock
+      if let Some(st) = STATE_MAP.get id
+        STATE_MAP.insert id (st.0, read, st.2)
+      STATE_LOCK.unlock
+      _ = SAVES.fetch_add 1 0
 
 pub enum Gone
   Uids(Array[(String, u32)])
@@ -1751,11 +1776,17 @@ pub def remove source:String which:Gone -> Array[i64]
       _ = unindex.finalize
       _ = uncolor.finalize
       _ = c.commit
+      _ = SAVES.fetch_add 1 0
   _ = SAVED_LOCK.raw_lock
   if SAVED_READY
     for id in ids
       _ = SAVED_MAP.remove id
   SAVED_LOCK.unlock
+  if not ids.is_empty
+    _ = STATE_LOCK.raw_lock
+    for id in ids
+      _ = STATE_MAP.remove id
+    STATE_LOCK.unlock
   for id in ids
     _ = fs.remove_dir_all (attachment_dir id)
   ids

@@ -548,7 +548,20 @@ pub def pump -> ()
   if G_STORE_IDX < 0
     return ()
   mut st = Store.from_idx G_STORE_IDX
-  st.drain_queue
+  if store.begin_ui_drain ()
+    mut drained: i64 = 0
+    while drained < 64
+      prev_w = st.window_json
+      prev_p = st.page_json
+      prev_m = st.mail_check_done
+      prev_l = st.list_json
+      if not st.drain_one
+        break
+      drained += 1
+      if G_STORE_OBJ >= 0 and ui_core.alive G_STORE_OBJ and st.is_dirty
+        if (st.window_json != prev_w) or (st.page_json != prev_p) or (st.mail_check_done != prev_m) or (st.list_json != prev_l)
+          sync_store_obj G_STORE_OBJ
+    store.end_ui_drain ()
   wrev = WebBackend.pump ()
   if wrev != G_LAST_WEB_REV
     G_LAST_WEB_REV = wrev
@@ -642,6 +655,7 @@ def hook_new_mail obj:i64 -> ()
 
 def init_store obj:i64 -> ()
   G_STORE_OBJ = obj
+  store.set_ui_sync_cb (fn () -> () = sync_store_obj G_STORE_OBJ)
   st = ensure_store ()
   sync_store_obj obj
   st.clear_dirty

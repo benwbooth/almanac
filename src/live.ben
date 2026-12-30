@@ -1086,18 +1086,25 @@ pub def watch_inbox a:LiveAccount on_change:fn (bool) -> () -> ()
     return ()
   spawn fn ()
     mut pause: i64 = 30
+    mut had_error = false
     while true
       mut err = ""
       match imap_connect a
-        Err(e) -> err = e
+        Err(e) ->
+          err = e
+          had_error = true
         Ok(sess_in) ->
           mut s = sess_in
           match s.examine "INBOX"
             Err(e) ->
               err = e
+              had_error = true
               s.logout
             Ok(_) ->
               pause = 30
+              if had_error
+                had_error = false
+                on_change true
               while true
                 match s.idle_wait ((20 * 60) * 1000)
                   Ok(opt_a) ->
@@ -1106,6 +1113,7 @@ pub def watch_inbox a:LiveAccount on_change:fn (bool) -> () -> ()
                       on_change arrived
                   Err(e) ->
                     err = e
+                    had_error = true
                     break
               s.logout
       if not err.is_empty

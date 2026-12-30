@@ -283,6 +283,18 @@ def _empty_set_str -> Set[String]
   mut a: Array[String] = []
   a
 
+def _clone_mail_counts src:MailCounts -> MailCounts
+  mut by: Dict[String, (i64, i64, Array[i64])] = Dict {}
+  for kv in src.by_folder
+    cols = kv.1.2
+    mut cols_copy: Array[i64] = [0; 7]
+    mut ci: i64 = 0
+    while ci < 7 and ci < cols.length
+      cols_copy[ci] = cols[ci]
+      ci += 1
+    by.insert kv.0 (kv.1.0, kv.1.1, cols_copy)
+  MailCounts { by_folder: by, vip: src.vip }
+
 def _adjust_count inout c:MailCounts folder:String read:bool flagged:bool color:u8 step:i64 -> ()
   prev = (c.by_folder.get folder) ?? (0, 0, [0; 7])
   mut tot = prev.0 + step
@@ -1774,10 +1786,9 @@ impl Db
         (src == SOURCE_LOCAL) or src.is_empty
       not (_ca85 and (["friends", "coworkers", "family"].contains g.id))
     self.calendars.retain (fn (c) = not ((c.source == SOURCE_LOCAL) and (c.id == "family")))
-    if let Some(_ifb86) = self.accounts.find (fn (a:Account) = a.id == "local")
-      mut a = _ifb86
-      if a.email == "me@example.com"
-        a.email = ""
+    if let Some(pos) = self.accounts.position (fn (a:Account) = a.id == "local")
+      if self.accounts[pos].email == "me@example.com"
+        self.accounts[pos].email = ""
     self.is_sample = false
     _mx87 = self.next_id
     _mx88 = 1000
@@ -2434,12 +2445,12 @@ impl Db
 
   ## Counts by folder from the database (kept until the next save), with the
   ## changes in memory not saved yet put right.
-  def mail_counts self -> MailCounts
+  pub def mail_counts self -> MailCounts
     mut saves = mailstore.SAVES.load 0
     _ = DB_COUNTS_LOCK.raw_lock
     mut cached_c: Option[MailCounts] = None
     if DB_COUNTS_HAS and DB_COUNTS_SAVES == saves
-      cached_c = Some DB_COUNTS_VAL
+      cached_c = Some (_clone_mail_counts DB_COUNTS_VAL)
     mut c = MailCounts.default_val
     if let Some(hit) = cached_c
       c = hit
@@ -2462,7 +2473,7 @@ impl Db
       if not self.vips.is_empty
         c.vip = ((self.selection_sql "kind:vip").map (fn (_cp0) = mailstore.count _cp0.0 _cp0.1)) ?? 0
       DB_COUNTS_SAVES = saves
-      DB_COUNTS_VAL = c
+      DB_COUNTS_VAL = _clone_mail_counts c
       DB_COUNTS_HAS = true
     DB_COUNTS_LOCK.unlock
     mut here: Set[i64] = self.messages.map (fn (m:Message) = m.id)
@@ -3726,14 +3737,13 @@ impl Db
     id
 
   pub def update_calendar inout self id:String name:String color:String -> ()
-    if let Some(_ifb448) = self.calendars.find (fn (c:Calendar) = c.id == id)
-      mut c = _ifb448
+    if let Some(pos) = self.calendars.position (fn (c:Calendar) = c.id == id)
       if not name.trim.is_empty
-        c.name = name.trim
+        self.calendars[pos].name = name.trim
       if not color.is_empty
-        c.color = color
-      if c.source != SOURCE_LOCAL
-        mut look = (c.name, c.color)
+        self.calendars[pos].color = color
+      if self.calendars[pos].source != SOURCE_LOCAL
+        mut look = (self.calendars[pos].name, self.calendars[pos].color)
         self.calendar_looks.insert id look
 
   pub def delete_calendar inout self id:String -> ()
@@ -4801,13 +4811,10 @@ impl Db
     (self.folders.find (fn (f:Folder) = (f.account == acct) and (f.kind == kind))).map (fn (f:Folder) = (f.id, f.path))
 
   pub def upsert_live inout self a:LiveAccount -> ()
-    _m622 = self.live.find (fn (x:LiveAccount) = x.id == a.id)
-    match _m622
-      Some(x) ->
-        mut x = x
-        x = a
-      None ->
-        self.live.push a
+    if let Some(pos) = self.live.position (fn (x:LiveAccount) = x.id == a.id)
+      self.live[pos] = a
+    else
+      self.live.push a
 
   pub def remove_live inout self id:String -> ()
     mut src = "live:$id"
@@ -6826,4 +6833,123 @@ def test_summaries_leave_out_web_addresses -> ()
 
 test "summaries_leave_out_web_addresses"
   test_summaries_leave_out_web_addresses
+
+@test
+def test_upsert_live_and_update_calendar_mutate_in_place -> ()
+  mut db = Db.empty
+  mut a = LiveAccount.default_val
+  a.id = "acct_g"
+  a.email = "tester@gmail.com"
+  a.provider = "google"
+  a.client_id = "old_cid"
+  a.hearth = "h_old"
+  a.last_error = "Mail: Signed out: Token expired."
+  db.upsert_live a
+  assert_eq db.live.length 1
+  mut a2 = a
+  a2.client_id = "new_cid"
+  a2.hearth = "h_new"
+  a2.last_error = ""
+  db.upsert_live a2
+  assert_eq db.live.length 1
+  assert_eq db.live[0].last_error ""
+  assert_eq db.live[0].client_id "new_cid"
+  assert_eq db.live[0].hearth "h_new"
+  mut cid = db.add_calendar "Old Cal" "#112233"
+  db.update_calendar cid "Renamed Cal" "#44aa66"
+  mut cal_opt = db.calendars.find (fn (c:Calendar) = c.id == cid)
+  assert cal_opt.is_some
+  cal = cal_opt.unwrap
+  assert_eq cal.name "Renamed Cal"
+  assert_eq cal.color "#44aa66"
+
+test "upsert_live_and_update_calendar_mutate_in_place"
+  test_upsert_live_and_update_calendar_mutate_in_place
+
+@test
+def test_mail_counts_no_cache_drift_and_direct_sqlite_invalidation -> ()
+  ONE_AT_A_TIME.raw_lock
+  _ = fs.mkdir_p data_dir
+  mut src = "live:cnttest"
+  _ = mailstore.remove src Gone.All
+  mut db = Db.default_val
+  db.backed = true
+  db.accounts.push (Account { id: "live:cnttest:mail", name: "Cnt", email: "cnt@example.com", source: src })
+  mut inbox = "live:cnttest:mail/INBOX"
+  db.folders.push (Folder { id: inbox, account: "live:cnttest:mail", name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.next_id = 880000
+  mut id1 = db.new_id
+  mut m1 = Message.default_val
+  m1.id = id1
+  m1.folder = inbox
+  m1.source = src
+  m1.uid = trunc_u32 101
+  m1.date = 1760000100
+  m1.subject = "Unread One"
+  m1.read = false
+  m1.flagged = false
+  mut id2 = db.new_id
+  mut m2 = Message.default_val
+  m2.id = id2
+  m2.folder = inbox
+  m2.source = src
+  m2.uid = trunc_u32 0
+  m2.date = 1760000200
+  m2.subject = "Unread Local UID0"
+  m2.read = false
+  m2.flagged = false
+  db.messages.push m1
+  db.messages.push m2
+  assert db.save
+  db.release_saved
+  ## Push an unsaved unread message in memory and call mail_counts repeatedly:
+  ## counts MUST NOT drift across repeated calls!
+  mut id3 = db.new_id
+  mut m3 = Message.default_val
+  m3.id = id3
+  m3.folder = inbox
+  m3.source = src
+  m3.uid = trunc_u32 103
+  m3.date = 1760000300
+  m3.subject = "Unsaved In Memory"
+  m3.read = false
+  m3.flagged = true
+  m3.flag_color = trunc_u8 2
+  db.messages.push m3
+  mut c1 = db.mail_counts
+  mut c2 = db.mail_counts
+  mut c3 = db.mail_counts
+  mut e1 = (c1.by_folder.get inbox).unwrap
+  mut e2 = (c2.by_folder.get inbox).unwrap
+  mut e3 = (c3.by_folder.get inbox).unwrap
+  assert_eq e1.0 3
+  assert_eq e1.1 3
+  assert_eq e2.0 3
+  assert_eq e2.1 3
+  assert_eq e3.0 3
+  assert_eq e3.1 3
+  assert_eq e3.2[2] 1
+  ## Persist m3 and release, then verify direct SQLite mutations invalidate DB_COUNTS_VAL immediately
+  assert db.save
+  db.release_saved
+  ## 1) mailstore.update_flags marks uid 101 read -> unread drops 3 -> 2
+  mailstore.update_flags src [(inbox, trunc_u32 101, true, false, NO_COLOR)]
+  mut cu1 = (db.mail_counts.by_folder.get inbox).unwrap
+  assert_eq cu1.0 3
+  assert_eq cu1.1 2
+  ## 2) mailstore.set_read_by_id marks id2 (uid=0) read -> unread drops 2 -> 1
+  mailstore.set_read_by_id id2 true
+  mut cu2 = (db.mail_counts.by_folder.get inbox).unwrap
+  assert_eq cu2.0 3
+  assert_eq cu2.1 1
+  ## 3) mailstore.remove deletes uid 103 -> total drops 3 -> 2, unread drops 1 -> 0
+  _ = mailstore.remove src (Gone.Uids [(inbox, trunc_u32 103)])
+  mut cu3 = (db.mail_counts.by_folder.get inbox).unwrap
+  assert_eq cu3.0 2
+  assert_eq cu3.1 0
+  _ = mailstore.remove src Gone.All
+  ONE_AT_A_TIME.unlock
+
+test "mail_counts_no_cache_drift_and_direct_sqlite_invalidation"
+  test_mail_counts_no_cache_drift_and_direct_sqlite_invalidation
 

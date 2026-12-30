@@ -55,6 +55,20 @@ type Known = Dict[String, Array[u32]]
 ## Thread-safe UI callback queue (replaces CxxQtThread::queue).
 static mut UI_Q_LOCK: Mutex[i64] = Mutex.new 0
 static mut UI_Q: Array[fn (Store) -> ()] = []
+static mut UI_SYNC_CB: Option[fn () -> ()] = None
+static mut UI_DRAINING: bool = false
+
+pub def set_ui_sync_cb cb:fn () -> () -> ()
+  UI_SYNC_CB = Some cb
+
+pub def begin_ui_drain -> bool
+  if UI_DRAINING
+    return false
+  UI_DRAINING = true
+  true
+
+pub def end_ui_drain -> ()
+  UI_DRAINING = false
 
 ## Async flags & request generations (lifted to static mut so they persist across calls).
 static mut MAIL_READ_LOCK: Mutex[i64] = Mutex.new 0
@@ -93,7 +107,9 @@ pub def init_locks -> ()
   _ = CLOUD_LOCK.raw_lock
   CLOUD_LOCK.unlock
   _ = SYNC_STAGE_LOCK.raw_lock
+  _ = SYNC_STAGE_RESULTS.contains_key 0
   SYNC_STAGE_LOCK.unlock
+  _ = SYNC_STAGE_SEQ.load 0
   _ = STORE_DIRTY_FLAG.load 0
   _ = SAVE_SOON.load 0
   _ = PENDING_SOON.load 0
@@ -228,7 +244,7 @@ impl StoreRust
       s.onboarded = true
       db = s
       persist = false
-    elif shot.is_some or is_probe
+    elif shot.is_some or (is_probe and (env.get "ALMANAC_DATA_DIR" ?? "").is_empty)
       db = Db.empty
       persist = false
     else
@@ -389,17 +405,33 @@ impl Store
     UI_Q.push cb
     UI_Q_LOCK.unlock
 
-  pub def drain_queue inout self -> ()
-    while true
-      UI_Q_LOCK.raw_lock
-      if UI_Q.is_empty
-        UI_Q_LOCK.unlock
-        break
-      batch = UI_Q
-      UI_Q = []
+  pub def drain_one inout self -> bool
+    UI_Q_LOCK.raw_lock
+    if UI_Q.is_empty
       UI_Q_LOCK.unlock
-      for cb in batch
-        cb self
+      return false
+    cb = UI_Q.remove 0
+    UI_Q_LOCK.unlock
+    cb self
+    true
+
+  pub def drain_queue inout self -> ()
+    if UI_DRAINING
+      return ()
+    UI_DRAINING = true
+    mut drained: i64 = 0
+    while drained < 256
+      prev_w = self.window_json
+      prev_p = self.page_json
+      prev_m = self.mail_check_done
+      prev_l = self.list_json
+      if not self.drain_one
+        break
+      drained += 1
+      if (self.window_json != prev_w) or (self.page_json != prev_p) or (self.mail_check_done != prev_m) or (self.list_json != prev_l)
+        if let Some(sync_fn) = UI_SYNC_CB
+          sync_fn ()
+    UI_DRAINING = false
 
   pub def mail_undo self -> Array[MailUndo] = STORE_SLOTS[self.idx].inner.mail_undo
   pub def last_alert_check self -> i64 = STORE_SLOTS[self.idx].inner.last_alert_check
@@ -2062,9 +2094,12 @@ impl Store
       acct = item.0
       wanted = item.1
       t = self.qt_thread
+      backed = self.db.backed
       done: Array[i64] = wanted.map (fn (w:Wanted) = w.0)
       spawn fn ()
         deliver = fn (texts:Array[Text])
+          if backed
+            _ = mailstore.store_texts texts
           t.queue fn (st)
             mut store = st
             if STORE_SLOTS[store.idx].inner.db.fill_texts texts
@@ -2213,7 +2248,7 @@ impl Store
     mut start: Array[LiveAccount] = []
     for a in plan.accounts
       same = (self.db.live_account a.id).is_some_and (fn (w) = store_accounts.same_live_account w a)
-      if same
+      if same and (not (plan.retry.contains a.id))
         continue
       if (plan.added.contains a.id) or (plan.retry.contains a.id)
         start.push a
@@ -2306,27 +2341,32 @@ impl Store
     spawn fn ()
       c_res = Client.session
       r = c_res.and_then (fn (c) = c.sign_in a.provider a.hearth)
-      result = match r
+      mut ok_flag = false
+      mut ok_email = ""
+      mut err_msg = ""
+      match r
         Ok(v) ->
-          if ((v.get "ok").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
-            Ok (((v.get "email").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? a.email)
-          elif ((v.get "cancelled").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
-            Err ""
+          if ((v.get_opt "ok").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+            ok_flag = true
+            ok_email = ((v.get_opt "email").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? a.email
+          elif ((v.get_opt "cancelled").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+            err_msg = ""
           else
-            Err (((v.get "error").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "Sign-in failed.")
-        Err(e) -> Err e.text
-      if let Err(e) = result
-        if not e.is_empty
-          if let Ok(c) = c_res
-            _ = c.open_settings a.hearth
+            err_msg = ((v.get_opt "error").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "Sign-in failed."
+        Err(e) -> err_msg = e.text
+      if (not ok_flag) and (not err_msg.is_empty)
+        if let Ok(c) = c_res
+          _ = c.open_settings a.hearth
+      ok_cap = ok_flag
+      email_cap = ok_email
+      err_cap = err_msg
       t.queue fn (st)
         mut store = st
         store.set_signing_in ""
-        match result
-          Ok(email) -> store.set_status_text "Signed in again as $email. Getting mail, calendars and contacts…"
-          Err(e) ->
-            if not e.is_empty
-              store.set_status_text e
+        if ok_cap
+          store.set_status_text "Signed in again as $email_cap. Getting mail, calendars and contacts…"
+        elif not err_cap.is_empty
+          store.set_status_text err_cap
         store.refresh_service_accounts
     true
 
@@ -2385,13 +2425,13 @@ impl Store
         mut store = st
         match r
           Ok(v) ->
-            if ((v.get "ok").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+            if ((v.get_opt "ok").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
               STORE_SLOTS[store.idx].inner.db.settings.cloud_store = provider
               store.set_status_text "Connected to $name: big attachments go there now."
-            elif ((v.get "cancelled").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
+            elif ((v.get_opt "cancelled").and_then (fn (_jv:json.Json) = _jv.as_bool)) == (Some true)
               ()
             else
-              err = ((v.get "error").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "sign-in failed"
+              err = ((v.get_opt "error").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "sign-in failed"
               store.set_status_text "$name: $err"
           Err(e) -> store.set_status_text "$name: ${e.text}"
         store.changed
@@ -2878,6 +2918,9 @@ impl Store
       a.tenant = tenant
       a.last_error = ""
       STORE_SLOTS[self.idx].inner.db.upsert_live a
+      if not a.hearth.is_empty
+        accounts.forget_tokens
+        self.push_to_service a (Some si.refresh_token)
       self.set_status_text (if no_drive then "Signed in again as ${si.email}, but Google Drive access wasn't allowed: sign in again and tick the Google Drive box on Google's page to send big attachments as links." else "Signed in again as ${si.email}. Getting mail, calendars and contacts…")
       self.changed
       self.start_jobs [] [a]
@@ -4103,10 +4146,107 @@ def _pg_json t:Store msg:String -> ()
     store.set_progress_total (trunc_i32 total)
     store.set_status_text msg
 
+static mut SYNC_STAGE_SEQ: AtomicUsize = AtomicUsize.new 1
 static mut SYNC_STAGE_LOCK: Mutex[i64] = Mutex.new 0
-static mut SYNC_STAGE_DONE: bool = false
-static mut SYNC_STAGE_PAIR: Option[(Array[Wanted], Known)] = None
-static mut SYNC_STAGE_BACKED: Option[(String, Array[Folder])] = None
+static mut SYNC_STAGE_RESULTS: Dict[i64, String] = Dict {}
+
+def _stage_kv_raw k:String raw_val:String -> String
+  "${json.quote k}:$raw_val"
+
+pub def sync_stage_next_id -> i64
+  SYNC_STAGE_SEQ.fetch_add 1 0
+
+pub def sync_stage_put stage_id:i64 payload:String -> ()
+  SYNC_STAGE_LOCK.raw_lock
+  _ = SYNC_STAGE_RESULTS.insert stage_id payload
+  SYNC_STAGE_LOCK.unlock
+
+pub def sync_stage_take stage_id:i64 -> Option[String]
+  SYNC_STAGE_LOCK.raw_lock
+  got = SYNC_STAGE_RESULTS.remove stage_id
+  SYNC_STAGE_LOCK.unlock
+  got
+
+pub def sync_stage_encode_backed src:String folders:Array[Folder] -> String
+  mut f_items: Array[String] = []
+  for f in folders
+    f_items.push (json.obj [
+      json.kv "id" f.id,
+      json.kv "account" f.account,
+      json.kv "name" f.name,
+      json.kv "kind" f.kind,
+      json.kv "path" f.path
+    ])
+  json.obj [
+    json.kv "kind" "backed",
+    json.kv "src" src,
+    _stage_kv_raw "folders" (json.arr f_items)
+  ]
+
+pub def sync_stage_encode_pair wanted:Array[Wanted] known:Known -> String
+  mut w_items: Array[String] = []
+  for w in wanted
+    w_items.push (json.obj [
+      json.kv_int "id" w.0,
+      json.kv "path" w.1,
+      json.kv_int "uid" (w.2 as i64)
+    ])
+  mut k_pairs: Array[String] = []
+  for kv in known
+    mut u_items: Array[String] = []
+    for u in kv.1
+      u_items.push "${u as i64}"
+    k_pairs.push (_stage_kv_raw kv.0 (json.arr u_items))
+  json.obj [
+    json.kv "kind" "pair",
+    _stage_kv_raw "wanted" (json.arr w_items),
+    _stage_kv_raw "known" (json.obj k_pairs)
+  ]
+
+pub def sync_stage_encode_none -> String
+  json.obj [json.kv "kind" "none"]
+
+pub def sync_stage_decode_folders payload:String -> Array[Folder]
+  v = (json.try_parse payload) ?? json.null_val
+  mut folders: Array[Folder] = []
+  if let Some(arr) = (v.get_opt "folders").and_then (fn (_jv:json.Json) = _jv.as_array)
+    for item in arr
+      folders.push (Folder {
+        id: ((item.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+        account: ((item.get_opt "account").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+        name: ((item.get_opt "name").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+        kind: ((item.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? "",
+        path: ((item.get_opt "path").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+      })
+  folders
+
+pub def sync_stage_decode_payload payload:String -> Option[(Array[Wanted], Known)]
+  v = (json.try_parse payload) ?? json.null_val
+  kind = ((v.get_opt "kind").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  if kind == "backed"
+    src = ((v.get_opt "src").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+    folders = sync_stage_decode_folders payload
+    return Some (data.partial_wanted src folders, mailstore.known_uids src)
+  if kind == "pair"
+    mut wanted: Array[Wanted] = []
+    if let Some(arr) = (v.get_opt "wanted").and_then (fn (_jv:json.Json) = _jv.as_array)
+      for item in arr
+        id = ((item.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0
+        p = ((item.get_opt "path").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+        uid = trunc_u32 (((item.get_opt "uid").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0)
+        wanted.push (id, p, uid)
+    mut known: Known = Dict {}
+    if let Some(kobj) = v.get_opt "known"
+      if kobj.is_object
+        for fk in kobj.keys
+          mut uids: Array[u32] = []
+          if let Some(uarr) = (kobj.get_opt fk).and_then (fn (_jv:json.Json) = _jv.as_array)
+            for uitem in uarr
+              if let Some(un) = uitem.as_i64
+                uids.push (trunc_u32 un)
+          known.insert fk uids
+    return Some (wanted, known)
+  None
 
 def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, FolderMark] everything:bool first:bool started:i64 -> Option[(Array[Wanted], Known)]
   prog = fn (msg:String) = _pg_json t msg
@@ -4148,14 +4288,10 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
       imp.failed = ["mail", "calendars", "contacts"]
     else
       imp.failed.push part
-  SYNC_STAGE_LOCK.raw_lock
-  SYNC_STAGE_DONE = false
-  SYNC_STAGE_PAIR = None
-  SYNC_STAGE_BACKED = None
-  SYNC_STAGE_LOCK.unlock
+  stage_id = sync_stage_next_id
   id = acct.id
   name = acct.name
-  had_errors = not errors.is_empty
+  mail_had_errors = errors.any (fn (e:String) = (e.starts_with "Mail:") or ((not (e.starts_with "Calendars:")) and (not (e.starts_with "Contacts:"))))
   t.queue fn (st)
     mut store = st
     now = "${datetime.Local.now.format "%Y-%m-%d %H:%M"}"
@@ -4174,37 +4310,27 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
       txt = if errors.is_empty then summary else "$name: ${errors.join "; "}"
       store.set_status_text txt
     src = "live:$id"
-    mut local_pair: Option[(Array[Wanted], Known)] = None
-    mut local_backed: Option[(String, Array[Folder])] = None
-    if store.db.backed
+    mut payload = sync_stage_encode_none
+    if STORE_SLOTS[store.idx].inner.db.backed
       store.flush_in_background
-      if (not had_errors) or (not new_ids.is_empty)
-        local_backed = Some (src, store.db.folders)
+      if (not mail_had_errors) or (not new_ids.is_empty)
+        payload = sync_stage_encode_backed src STORE_SLOTS[store.idx].inner.db.folders
     else
-      if (not had_errors) or (not new_ids.is_empty)
-        local_pair = Some (store.db.partial_messages src, store.db.known_uids src)
+      if (not mail_had_errors) or (not new_ids.is_empty)
+        payload = sync_stage_encode_pair (STORE_SLOTS[store.idx].inner.db.partial_messages src) (STORE_SLOTS[store.idx].inner.db.known_uids src)
     store.changed
-    SYNC_STAGE_LOCK.raw_lock
-    SYNC_STAGE_PAIR = local_pair
-    SYNC_STAGE_BACKED = local_backed
-    SYNC_STAGE_DONE = true
-    SYNC_STAGE_LOCK.unlock
+    sync_stage_put stage_id payload
   mut waited: i64 = 0
+  mut payload_opt: Option[String] = None
   while waited < 30000
-    SYNC_STAGE_LOCK.raw_lock
-    d = SYNC_STAGE_DONE
-    SYNC_STAGE_LOCK.unlock
-    if d
+    payload_opt = sync_stage_take stage_id
+    if payload_opt.is_some
       break
     sync.sleep_ms 10
     waited += 10
-  SYNC_STAGE_LOCK.raw_lock
-  final_backed = SYNC_STAGE_BACKED
-  final_pair = SYNC_STAGE_PAIR
-  SYNC_STAGE_LOCK.unlock
-  if let Some(bi) = final_backed
-    return Some (data.partial_wanted bi.0 bi.1, mailstore.known_uids bi.0)
-  final_pair
+  if let Some(payload) = payload_opt
+    return sync_stage_decode_payload payload
+  None
 
 def _deliver_account_texts t:Store acct:LiveAccount wanted:Array[Wanted] lane:Lane backed:bool -> ()
   if wanted.is_empty

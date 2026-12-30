@@ -11,7 +11,7 @@ pub def own_secret key:String -> Option[String]
   live_types.password key
 
 pub def same_live_account a:LiveAccount b:LiveAccount -> bool
-  (a.id == b.id) and (a.name == b.name) and (a.email == b.email) and (a.full_name == b.full_name) and (a.username == b.username) and (a.imap_host == b.imap_host) and (a.imap_port == b.imap_port) and (a.smtp_host == b.smtp_host) and (a.smtp_port == b.smtp_port) and (a.caldav_url == b.caldav_url) and (a.carddav_url == b.carddav_url) and (a.provider == b.provider) and (a.client_id == b.client_id) and (a.client_secret == b.client_secret) and (a.tenant == b.tenant) and (a.incoming == b.incoming) and (a.hearth == b.hearth)
+  (a.id == b.id) and (a.name == b.name) and (a.email == b.email) and (a.full_name == b.full_name) and (a.username == b.username) and (a.imap_host == b.imap_host) and (a.imap_port == b.imap_port) and (a.smtp_host == b.smtp_host) and (a.smtp_port == b.smtp_port) and (a.caldav_url == b.caldav_url) and (a.carddav_url == b.carddav_url) and (a.provider == b.provider) and (a.client_id == b.client_id) and (a.client_secret == b.client_secret) and (a.tenant == b.tenant) and (a.incoming == b.incoming) and (a.hearth == b.hearth) and (a.last_sync == b.last_sync) and (a.last_error == b.last_error)
 
 pub def accounts_service_mode_target mode:String hearth:String -> String
   if mode.starts_with "account:"
@@ -21,3 +21,20 @@ pub def accounts_service_mode_target mode:String hearth:String -> String
     if not (["google", "microsoft", "yahoo", "aol"].contains p)
       return "mail:$p"
   if mode.is_empty then "" else "add"
+
+test "same_live_account_checks_sync_and_error"
+  mut a = LiveAccount.default_val
+  a.id = "acct1"
+  a.email = "user@gmail.com"
+  a.provider = "google"
+  a.hearth = "h1"
+  a.last_sync = "2026-12-30 01:00"
+  a.last_error = ""
+  mut b = a
+  assert (same_live_account a b)
+  b.last_error = "Mail: Signed out: Token has been expired or revoked."
+  assert (not (same_live_account a b))
+  b.last_error = ""
+  assert (same_live_account a b)
+  b.last_sync = "2026-12-30 02:00"
+  assert (not (same_live_account a b))

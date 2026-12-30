@@ -5,8 +5,10 @@
 ## - CLI + UI end-to-end verification (HTML email 1x/2x CEF, Calendar views, Contacts 0-cards & populated)
 import dbus
 import env
+import ffi
 import fs
 import json
+import libc
 import net
 import process
 import string
@@ -418,8 +420,10 @@ def test_idle_memory_stability_and_cef_sigill_guard bin:String inout passed:i64 
   # Run Almanac --sample --hidden with CEF enabled and verify VmData stays flat
   # once settled (regression for 20Hz should_prewarm_cef/pump leak that drove glibc
   # arena+hblkhd past 2 GiB and triggered libcef mallinfo() int32 overflow SIGILL).
-  cmd = "BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" \"\$1\" --sample --hidden >\"\$3/idle_mem.log\" 2>&1 & P=\$!; sleep 3; D1=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); sleep 4; ALIVE=0; if kill -0 \$P 2>/dev/null; then ALIVE=1; fi; D2=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); kill -TERM \$P 2>/dev/null || true; for k in \$(seq 1 20); do kill -0 \$P 2>/dev/null || break; sleep 0.1; done; kill -9 \$P 2>/dev/null || true; wait \$P 2>/dev/null || true; echo \"ALIVE:\$ALIVE D1:\$D1 D2:\$D2\""
-  res = ((process.run_cmd "sh" ["-c", cmd, "_", bin, ddir, out_dir]) ?? "").trim
+  idle_probe = "$out_dir/idle_mem.probe"
+  _ = fs.write_text (Path idle_probe) "wait 9000\nquit\n"
+  cmd = "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_DATA_DIR=\"\$2\" UIPROBE_SCRIPT=\"\$4\" UIPROBE_OUT=\"\$3\" \"\$1\" --sample >\"\$3/idle_mem.log\" 2>&1 & P=\$!; sleep 3; D1=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); sleep 4; ALIVE=0; if kill -0 \$P 2>/dev/null; then ALIVE=1; fi; D2=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); kill -TERM \$P 2>/dev/null || true; for k in \$(seq 1 20); do kill -0 \$P 2>/dev/null || break; sleep 0.1; done; kill -9 \$P 2>/dev/null || true; wait \$P 2>/dev/null || true; echo \"ALIVE:\$ALIVE D1:\$D1 D2:\$D2\""
+  res = ((process.run_cmd "sh" ["-c", cmd, "_", bin, ddir, out_dir, idle_probe]) ?? "").trim
   _ = process.run_cmd "rm" ["-rf", ddir]
   alive = res.contains "ALIVE:1"
   mut d1: i64 = 0
@@ -731,6 +735,10 @@ def main -> ()
   test_ui_sign_in_again_and_oauth_client_validation bin passed failed
   _reset_reg_cfg ()
   test_ui_tall_iframe_message_no_240px_clip bin passed failed
+  _reset_reg_cfg ()
+  test_ui_hearth_accounts_sign_in_recovery bin passed failed
+  _reset_reg_cfg ()
+  test_ui_backed_inbox_counts_and_no_window_clobber bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1
