@@ -1,0 +1,192 @@
+## Repeatable BenLang unit tests for Almanac address autocomplete (contacts +
+## full mail history + reply_to + immediate freshness after send/save + async warm).
+import env
+import fs
+import json
+import path
+import sync
+import data
+import data_types
+import live_types
+import mailstore
+from path import Path
+from data_types import Account, Contact, Folder, Imported, Labeled, Message
+from live_types import LiveAccount
+from mailstore import Gone
+
+def _mk_msg folder:String id:i64 fn_s:String fe:String to:String cc:String rt:String dt:i64 -> Message
+  mut m = Message.default_val
+  m.id = id
+  m.folder = folder
+  m.from_name = fn_s
+  m.from_email = fe
+  m.to = to
+  m.cc = cc
+  m.reply_to = rt
+  m.date = dt
+  m
+
+def _emails_of v:json.Json -> Array[String]
+  v.as_array.unwrap.map (fn (x:json.Json) = x["email"].as_str.unwrap)
+
+test "autocomplete_contacts_and_mail_history_dedup_ranking"
+  data.init_locks ()
+  mailstore.init_locks ()
+  mut db = data.Db.empty
+  db.accounts.push (Account { id: "local", name: "Me", email: "me@example.com", source: "local" })
+  db.folders.push (Folder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.folders.push (Folder { id: "local/sent", account: "local", name: "Sent", kind: "sent", path: "Sent" })
+
+  ## Contacts: one overlaps with mail (richer display name), one has no mail history.
+  db.contacts.push (Contact { id: 1, first: "Alice", last: "Mercer", company: "", job_title: "", emails: [Labeled { label: "work", value: "alice@acme.org" }], phones: [], address: "", birthday: "", notes: "", groups: [], source: "", uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
+  db.contacts.push (Contact { id: 2, first: "Alex", last: "BookOnly", company: "", job_title: "", emails: [Labeled { label: "home", value: "alex.book@dino.org" }], phones: [], address: "", birthday: "", notes: "", groups: [], source: "", uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
+
+  ## Mail history: sent to, sent cc, received from, received reply_to, uppercase dup of contact,
+  ## and a very recent email whose local-part only contains "alex" as a non-prefix substring.
+  mut m1 = _mk_msg "local/sent" 1 "Me" "me@example.com" "Alex Recent <alex.recent@work.io>" "" "" 5000
+  mut m1b = _mk_msg "local/sent" 5 "Me" "me@example.com" "other@work.io" "Alex Cc <alex.cc@work.io>" "" 4000
+  mut m2 = _mk_msg "local/inbox" 2 "Alexa Sender" "alexa@news.org" "me@example.com" "" "" 6000
+  mut m2b = _mk_msg "local/inbox" 6 "Support Bot" "noreply@help.org" "me@example.com" "" "Alex Reply <alex.reply@help.org>" 5500
+  mut m3 = _mk_msg "local/inbox" 3 "" "ALICE@ACME.ORG" "me@example.com" "" "" 4500
+  mut m4 = _mk_msg "local/inbox" 4 "Bob" "balex@other.org" "me@example.com" "" "" 9000
+  db.messages = [m1, m1b, m2, m2b, m3, m4]
+
+  ## 1) Prefix + word-start matches rank ahead of local-part substring ("balex@other.org"),
+  ##    and written-to ranks ahead of received-from/reply-to, ahead of contact-only.
+  res_alex = db.email_suggestions "alex"
+  got_alex = _emails_of res_alex
+  assert_eq got_alex ["alex.recent@work.io", "alex.cc@work.io", "alexa@news.org", "alex.reply@help.org", "alex.book@dino.org", "balex@other.org"]
+
+  ## 2) Case-insensitive deduplication preserves contact's rich display name.
+  res_alice = db.email_suggestions "alice"
+  got_alice = _emails_of res_alice
+  assert_eq got_alice ["alice@acme.org"]
+  assert_eq res_alice[0]["name"] "Alice Mercer"
+
+  ## 3) Word-start in display name ("mercer") and local-part word-start ("recent").
+  assert_eq (_emails_of (db.email_suggestions "mercer")) ["alice@acme.org"]
+  assert_eq (_emails_of (db.email_suggestions "recent")) ["alex.recent@work.io"]
+
+  ## 4) reply_to display name word match ("reply") ranks ahead of "noreply@" local-part substring.
+  res_reply = db.email_suggestions "reply"
+  assert_eq (_emails_of res_reply) ["alex.reply@help.org", "noreply@help.org"]
+  assert_eq res_reply[0]["name"] "Alex Reply"
+
+test "autocomplete_backed_sqlite_fresh_after_send_and_save"
+  data.init_locks ()
+  mailstore.init_locks ()
+  data.clear_people_cache ()
+  tmp_dir = "/tmp/almanac_test_autocomplete_backed"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p tmp_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  src = "live:ac_test"
+  _ = mailstore.remove src Gone.All
+
+  mut db = data.Db.default_val
+  db.backed = true
+  db.accounts.push (Account { id: "local", name: "Local", email: "me@example.com", source: "local" })
+  db.accounts.push (Account { id: "live:ac_test:mail", name: "Work", email: "me@work.com", source: src })
+  inbox = "live:ac_test:mail/INBOX"
+  sent = "live:ac_test:mail/Sent"
+  db.folders.push (Folder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.folders.push (Folder { id: "local/sent", account: "local", name: "Sent", kind: "sent", path: "Sent" })
+  db.folders.push (Folder { id: inbox, account: "live:ac_test:mail", name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.folders.push (Folder { id: sent, account: "live:ac_test:mail", name: "Sent", kind: "sent", path: "Sent" })
+  db.contacts.push (Contact { id: 10, first: "Zoe", last: "Contact", company: "", job_title: "", emails: [Labeled { label: "work", value: "zoe@contacts.org" }], phones: [], address: "", birthday: "", notes: "", groups: [], source: "", uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
+  db.next_id = 900000
+
+  mut m1 = _mk_msg inbox db.new_id "Zack Sender" "zack@old.org" "me@work.com" "" "Zane Reply <zane.reply@old.org>" 1700000100
+  m1.source = src
+  m1.uid = trunc_u32 1
+  mut m2 = _mk_msg sent db.new_id "Me" "me@work.com" "Zelda Prior <zelda@old.org>" "" "" 1700000200
+  m2.source = src
+  m2.uid = trunc_u32 2
+  db.messages.push m1
+  db.messages.push m2
+  assert db.save
+  db.release_saved
+  assert db.messages.is_empty
+
+  ## Cold read from SQLite populates cache and includes from, to, reply_to, and contacts.
+  init_z = _emails_of (db.email_suggestions "z")
+  assert (init_z.contains "zelda@old.org")
+  assert (init_z.contains "zack@old.org")
+  assert (init_z.contains "zane.reply@old.org")
+  assert (init_z.contains "zoe@contacts.org")
+
+  ## Send a brand-new message (just 1 save, NOT 50 saves!): must show up immediately.
+  payload = Dict {
+    "to": json.from_str "Zara BrandNew <zara.new@fresh.dev>",
+    "cc": json.from_str "Zed Copy <zed.cc@fresh.dev>",
+    "subject": json.from_str "Hello",
+    "body": json.from_str "Body"
+  }
+  _ = db.store_outgoing payload "sent"
+  imm_z = _emails_of (db.email_suggestions "z")
+  assert (imm_z.contains "zara.new@fresh.dev")
+  assert (imm_z.contains "zed.cc@fresh.dev")
+  ## Newly sent recipients are most recently written-to, so they rank ahead of zelda@old.org.
+  assert_eq imm_z[0] "zara.new@fresh.dev"
+
+  ## Save to SQLite (SAVES += 1) and release in-memory messages: MUST STILL appear immediately!
+  assert db.save
+  db.release_saved
+  assert db.messages.is_empty
+  after_save_z = _emails_of (db.email_suggestions "z")
+  assert (after_save_z.contains "zara.new@fresh.dev")
+  assert (after_save_z.contains "zed.cc@fresh.dev")
+  assert (after_save_z.contains "zane.reply@old.org")
+
+  ## Explicit sync warm + async warm from dedicated read-only connection both preserve all people.
+  data.clear_people_cache ()
+  db.warm_people_sync
+  sync_z = _emails_of (db.email_suggestions "z")
+  assert (sync_z.contains "zara.new@fresh.dev")
+  assert (sync_z.contains "zed.cc@fresh.dev")
+  assert (sync_z.contains "zelda@old.org")
+  assert (sync_z.contains "zack@old.org")
+  assert (sync_z.contains "zane.reply@old.org")
+  assert (sync_z.contains "zoe@contacts.org")
+
+  data.clear_people_cache ()
+  db.warm_people_async
+  mut tries: i64 = 0
+  while tries < 40
+    sync.sleep_ms 25
+    cur_z = _emails_of (db.email_suggestions "z")
+    if cur_z.contains "zara.new@fresh.dev"
+      break
+    tries += 1
+  async_z = _emails_of (db.email_suggestions "z")
+  assert (async_z.contains "zara.new@fresh.dev")
+  assert (async_z.contains "zane.reply@old.org")
+
+  _ = fs.remove_dir_all (Path tmp_dir)
+
+test "autocomplete_outbox_and_own_address_invariants"
+  data.init_locks ()
+  mut db = data.Db.empty
+  db.apply_import (Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "Gmail", email: "ben@x.com", source: "live:a" }], folders: [Folder { id: "f/in", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }, Folder { id: "f/sent", account: "live:a:mail", name: "Sent", kind: "sent", path: "Sent" }], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] })
+  _ = db.add_messages [_mk_msg "f/in" 1 "Beth" "beth@y.org" "ben@x.com" "" "" 1000, _mk_msg "f/in" 2 "Shop" "shop@z.com" "ben@x.com" "" "" 2000]
+
+  ## Own address does not crowd out Beth
+  v_be = db.email_suggestions "be"
+  assert_eq (_emails_of v_be) ["beth@y.org", "ben@x.com"]
+  assert_eq v_be[1]["name"] ""
+
+  ## LiveAccount full_name enriches own address
+  mut la = LiveAccount.default_val
+  la.email = "Ben@x.com"
+  la.name = "Gmail"
+  la.full_name = "Ben Booth"
+  db.live.push la
+  v_booth = db.email_suggestions "booth"
+  assert_eq v_booth[0]["email"] "ben@x.com"
+  assert_eq v_booth[0]["name"] "Ben Booth"
+
+  ## Queued outbox recipient appears immediately during undo-send window
+  _ = db.queue_outgoing (Dict { "to": json.from_str "Quinn Undo <quinn@undo.io>", "cc": json.from_str "", "bcc": json.from_str "" }) 999999 true
+  v_q = db.email_suggestions "quinn"
+  assert_eq (_emails_of v_q) ["quinn@undo.io"]
+  assert_eq v_q[0]["name"] "Quinn Undo"

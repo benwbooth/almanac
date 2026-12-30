@@ -321,8 +321,120 @@ static mut DB_PAGE_ROWS: PageRows = PageRows { groups: [], all: 0, unread: 0 }
 
 static mut DB_PEOPLE_LOCK: Mutex[i64] = Mutex.new 0
 static mut DB_PEOPLE_HAS: bool = false
-static mut DB_PEOPLE_FP: u64 = 0
+static mut DB_PEOPLE_PATH: String = ""
+static mut DB_PEOPLE_SAVES: u64 = 0
 static mut DB_PEOPLE_VAL: Array[Person] = []
+static mut DB_PEOPLE_DELTA: Dict[String, Person] = Dict {}
+static mut DB_PEOPLE_WARMING: sync.AtomicBool = sync.AtomicBool.new false
+
+## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
+pub def init_locks -> ()
+  _ = DB_COUNTS_LOCK.raw_lock
+  DB_COUNTS_LOCK.unlock
+  _ = DB_PAGE_LOCK.raw_lock
+  DB_PAGE_LOCK.unlock
+  _ = DB_PEOPLE_LOCK.raw_lock
+  DB_PEOPLE_LOCK.unlock
+  _ = SERVER_HITS_LOCK.raw_lock
+  SERVER_HITS_LOCK.unlock
+  _ = TB_LOCK.raw_lock
+  TB_LOCK.unlock
+  _ = WL_LOCK.raw_lock
+  WL_LOCK.unlock
+  _ = DB_PEOPLE_WARMING.load 0
+  _ = LIST_WANTED.load 0
+
+pub def clear_people_cache -> ()
+  _ = DB_PEOPLE_LOCK.raw_lock
+  DB_PEOPLE_HAS = false
+  DB_PEOPLE_PATH = ""
+  DB_PEOPLE_SAVES = 0
+  DB_PEOPLE_VAL = []
+  DB_PEOPLE_DELTA = Dict {}
+  DB_PEOPLE_LOCK.unlock
+
+def _note_person_into inout by:Dict[String, Person] name_in:String email_in:String date:i64 written:bool -> ()
+  email = email_in.trim
+  if email.is_empty or (not (email.contains "@"))
+    return ()
+  name = name_in.trim
+  key = email.to_lower
+  mut p = (by.get key) ?? (Person { email: email, name: "", seen: 0, written: 0, last: 0, last_written: 0 })
+  p.seen += 1
+  if written
+    p.written += 1
+    if date > p.last_written
+      p.last_written = date
+  if (not name.is_empty) and (not (name.contains "@")) and ((date >= p.last) or p.name.is_empty)
+    p.name = name
+  if date > p.last
+    p.last = date
+  by.insert key p
+
+def _merge_person_into inout by:Dict[String, Person] src:Person -> ()
+  if src.email.is_empty
+    return ()
+  key = src.email.to_lower
+  if let Some(cur_in) = by.get key
+    mut cur = cur_in
+    cur.seen += src.seen
+    cur.written += src.written
+    if src.last_written > cur.last_written
+      cur.last_written = src.last_written
+    if (not src.name.is_empty) and (not (src.name.contains "@")) and ((src.last >= cur.last) or cur.name.is_empty)
+      cur.name = src.name
+    if src.last > cur.last
+      cur.last = src.last
+    by.insert key cur
+  else
+    by.insert key src
+
+def _note_msg_into inout by:Dict[String, Person] sent:Dict[String, bool] m:Message -> ()
+  mine = sent.contains_key m.folder
+  if (not m.from_email.is_empty) and (not mine)
+    _note_person_into by m.from_name m.from_email m.date false
+  if not m.to.is_empty
+    for pr in split_addresses m.to
+      _note_person_into by pr.0 pr.1 m.date mine
+  if not m.cc.is_empty
+    for pr in split_addresses m.cc
+      _note_person_into by pr.0 pr.1 m.date mine
+  if (not m.reply_to.is_empty) and (not mine)
+    for pr in split_addresses m.reply_to
+      _note_person_into by pr.0 pr.1 m.date false
+
+def _note_outgoing_into inout by:Dict[String, Person] o:Outgoing -> ()
+  to_s = ((o.payload.get_opt "to").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  cc_s = ((o.payload.get_opt "cc").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  bcc_s = ((o.payload.get_opt "bcc").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
+  for pr in split_addresses to_s
+    _note_person_into by pr.0 pr.1 o.send_at true
+  if not cc_s.is_empty
+    for pr in split_addresses cc_s
+      _note_person_into by pr.0 pr.1 o.send_at true
+  if not bcc_s.is_empty
+    for pr in split_addresses bcc_s
+      _note_person_into by pr.0 pr.1 o.send_at true
+
+def _scan_people_from_db sent_ids:Array[String] -> Array[Person]
+  mut sent: Dict[String, bool] = Dict {}
+  for fid in sent_ids
+    sent.insert fid true
+  mut by: Dict[String, Person] = Dict {}
+  for row in mailstore.person_rows 100000
+    mine = sent.contains_key row.folder
+    if (not row.from_email.is_empty) and (not mine)
+      _note_person_into by row.from_name row.from_email row.date false
+    if not row.to_addr.is_empty
+      for pr in split_addresses row.to_addr
+        _note_person_into by pr.0 pr.1 row.date mine
+    if not row.cc.is_empty
+      for pr in split_addresses row.cc
+        _note_person_into by pr.0 pr.1 row.date mine
+    if (not row.reply_to.is_empty) and (not mine)
+      for pr in split_addresses row.reply_to
+        _note_person_into by pr.0 pr.1 row.date false
+  by.into_values
 
 pub struct Db
   accounts: Array[Account]
@@ -1514,10 +1626,21 @@ def _sugg_word_starts s:String p:String -> bool
     i += 1
   (not cur.is_empty) and cur.starts_with p
 
-def _sugg_matches p:String name:String email:String -> bool
+def _sugg_match_tier p:String name:String email:String -> i64
   le = email.to_lower
   ln = name.to_lower
-  (le.starts_with p) or (ln.starts_with p) or (_sugg_word_starts ln p)
+  if (le.starts_with p) or (ln.starts_with p) or (_sugg_word_starts ln p)
+    return 2
+  at_idx = le.index_of "@"
+  local = if at_idx > 0 then le[0:at_idx] else le
+  if _sugg_word_starts local p
+    return 2
+  if (p.length >= 2) and (local.contains p)
+    return 1
+  0
+
+def _sugg_matches p:String name:String email:String -> bool
+  (_sugg_match_tier p name email) > 0
 
 def _trim_angle s:String -> String
   mut cur = s.trim
@@ -1913,10 +2036,14 @@ impl Db
       return ()
     mut done: Array[i64] = done_map.keys
     mailstore.forget done
+    mut released: Array[Message] = []
     mut kept_after: Array[Message] = []
     for m in self.messages
-      if not (done_map.contains_key m.id)
+      if done_map.contains_key m.id
+        released.push m
+      else
         kept_after.push m
+    self.note_people_messages released
     self.messages = kept_after
 
   ## After saving (mail in the database): the messages in memory are let
@@ -1924,6 +2051,7 @@ impl Db
   pub def release_saved inout self -> ()
     if (not self.backed) or self.messages.is_empty
       return ()
+    self.note_people_messages self.messages
     mut ids: Array[i64] = self.messages.map (fn (m:Message) = m.id)
     mailstore.forget ids
     self.messages.clear
@@ -3736,6 +3864,7 @@ impl Db
     msg_out.read = true
     msg_out.source = SOURCE_LOCAL
     self.messages.push msg_out
+    self.note_people_messages [msg_out]
     id
 
   pub def calendars_json self -> json.Json
@@ -4194,67 +4323,143 @@ impl Db
     self.groups.push (Group { id: id, name: name, source: SOURCE_LOCAL, url: "" })
     id
 
-  ## Everyone in the mail, from senders, recipients and copies, with how
-  ## often and how lately they appear (kept until mail is added or removed).
-  pub def with_people[T] self f:fn (Array[Person]) -> T -> T
-    mut fp = if (self.backed) == true then ((mailstore.SAVES.load 0) / 50) else (((trunc_u64 self.messages.length) << 32) ^ ((self.messages.map (fn (m:Message) = trunc_u64 m.id)).max ?? 0))
+  def _sent_folder_ids self -> Array[String]
+    (self.folders.filter (fn (f:Folder) = f.kind == "sent")).map (fn (f:Folder) = f.id)
+
+  def _sent_folder_map self -> Dict[String, bool]
+    mut m: Dict[String, bool] = Dict {}
+    for f in self.folders
+      if f.kind == "sent"
+        m.insert f.id true
+    m
+
+  ## Records newly added/sent/released messages into the live people delta so
+  ## autocomplete sees them immediately without waiting for a full SQLite rescan.
+  pub def note_people_messages self msgs:Array[Message] -> ()
+    if (not self.backed) or msgs.is_empty
+      return ()
+    cur_path = "${mailstore.db_path.display}"
+    sent = self._sent_folder_map
+    mut local_delta: Dict[String, Person] = Dict {}
+    for m in msgs
+      _note_msg_into local_delta sent m
+    if local_delta.is_empty
+      return ()
     _ = DB_PEOPLE_LOCK.raw_lock
-    mut cached_people: Option[Array[Person]] = None
-    if DB_PEOPLE_HAS and DB_PEOPLE_FP == fp
-      cached_people = Some DB_PEOPLE_VAL
-    mut people: Array[Person] = []
-    if let Some(hit) = cached_people
-      people = hit
-    else
-      mut sent: Set[String] = (self.folders.filter (fn (f:Folder) = f.kind == "sent")).map (fn (f:Folder) = f.id)
-      mut empty_dict: Dict[String, Person] = Dict {}
-      mut by_mtx = Mutex.new empty_dict
-      _note = fn (name:String, email:String, date:i64, written:bool)
-        key = email.to_lower
-        mut d = by_mtx.raw_lock
-        mut p = (d.get key) ?? (Person { email: email, name: "", seen: 0, written: 0, last: 0, last_written: 0 })
-        p.seen += 1
-        if written
-          p.written += 1
-          if date > p.last_written
-            p.last_written = date
-        if (not name.is_empty) and (not (name.contains "@")) and (date >= p.last)
-          p.name = name
-        if date > p.last
-          p.last = date
-        d.insert key p
-        by_mtx.raw_store d
-        by_mtx.unlock
-      for m in self.messages
-        mine = sent.contains m.folder
-        if (not m.from_email.is_empty) and (not mine)
-          _note m.from_name m.from_email m.date false
-        for pr in split_addresses m.to
-          _note pr.0 pr.1 m.date mine
-        for pr in split_addresses m.cc
-          _note pr.0 pr.1 m.date mine
-      if self.backed
-        mailstore.each_person_row 100000 fn (f, n, e, t, c, d)
-          mine = sent.contains f
-          if (not e.is_empty) and (not mine)
-            _note n e d false
-          for pr in split_addresses t
-            _note pr.0 pr.1 d mine
-          for pr in split_addresses c
-            _note pr.0 pr.1 d mine
-      mut final_d = by_mtx.raw_lock
-      people = final_d.into_values
-      by_mtx.unlock
-      DB_PEOPLE_FP = fp
-      DB_PEOPLE_VAL = people
-      DB_PEOPLE_HAS = true
+    if DB_PEOPLE_PATH != cur_path
+      DB_PEOPLE_HAS = false
+      DB_PEOPLE_PATH = cur_path
+      DB_PEOPLE_SAVES = 0
+      DB_PEOPLE_VAL = []
+      DB_PEOPLE_DELTA = Dict {}
+    for kv in local_delta
+      _merge_person_into DB_PEOPLE_DELTA kv.1
     DB_PEOPLE_LOCK.unlock
-    f people
+
+  ## Synchronously rebuilds the SQLite people cache (used for small DBs and tests).
+  pub def warm_people_sync self -> ()
+    if not self.backed
+      return ()
+    p = mailstore.db_path
+    if not p.exists
+      return ()
+    cur_path = "${p.display}"
+    saves_start = mailstore.SAVES.load 0
+    sent_ids = self._sent_folder_ids
+    scanned = _scan_people_from_db sent_ids
+    saves_end = mailstore.SAVES.load 0
+    _ = DB_PEOPLE_LOCK.raw_lock
+    if DB_PEOPLE_PATH != cur_path
+      DB_PEOPLE_DELTA = Dict {}
+    DB_PEOPLE_PATH = cur_path
+    DB_PEOPLE_SAVES = saves_start
+    DB_PEOPLE_VAL = scanned
+    DB_PEOPLE_HAS = true
+    if saves_end == saves_start
+      DB_PEOPLE_DELTA = Dict {}
+    DB_PEOPLE_LOCK.unlock
+
+  ## Warms/refreshes the SQLite people cache on a background thread using a
+  ## dedicated read-only connection so the UI thread never blocks.
+  pub def warm_people_async self -> ()
+    if not self.backed
+      return ()
+    p = mailstore.db_path
+    if not p.exists
+      return ()
+    if DB_PEOPLE_WARMING.swap true 0
+      return ()
+    cur_path = "${p.display}"
+    sent_ids = self._sent_folder_ids
+    spawn fn ()
+      saves_start = mailstore.SAVES.load 0
+      scanned = _scan_people_from_db sent_ids
+      saves_end = mailstore.SAVES.load 0
+      _ = DB_PEOPLE_LOCK.raw_lock
+      if DB_PEOPLE_PATH != cur_path
+        DB_PEOPLE_DELTA = Dict {}
+      DB_PEOPLE_PATH = cur_path
+      DB_PEOPLE_SAVES = saves_start
+      DB_PEOPLE_VAL = scanned
+      DB_PEOPLE_HAS = true
+      if saves_end == saves_start
+        DB_PEOPLE_DELTA = Dict {}
+      DB_PEOPLE_LOCK.unlock
+      DB_PEOPLE_WARMING.store false 0
+
+  ## Everyone in the mail, from senders, recipients, copies and reply-to, with
+  ## how often and how lately they appear. Never blocks the UI thread on large
+  ## SQLite databases; merges live in-memory messages/outbox/delta immediately.
+  pub def with_people[T] self f:fn (Array[Person]) -> T -> T
+    sent = self._sent_folder_map
+    if not self.backed
+      mut by: Dict[String, Person] = Dict {}
+      for m in self.messages
+        _note_msg_into by sent m
+      for o in self.outbox
+        _note_outgoing_into by o
+      return f by.into_values
+
+    cur_path = "${mailstore.db_path.display}"
+    cur_saves = mailstore.SAVES.load 0
+    _ = DB_PEOPLE_LOCK.raw_lock
+    has_same = DB_PEOPLE_HAS and (DB_PEOPLE_PATH == cur_path)
+    mut base: Array[Person] = if has_same then DB_PEOPLE_VAL else []
+    mut delta: Dict[String, Person] = if DB_PEOPLE_PATH == cur_path then DB_PEOPLE_DELTA else (Dict {})
+    stale = has_same and (DB_PEOPLE_SAVES != cur_saves)
+    DB_PEOPLE_LOCK.unlock
+
+    if not has_same
+      db_sz = mailstore.db_file_size ()
+      if db_sz > 0 and db_sz < 16777216
+        self.warm_people_sync
+        _ = DB_PEOPLE_LOCK.raw_lock
+        if DB_PEOPLE_HAS and (DB_PEOPLE_PATH == cur_path)
+          base = DB_PEOPLE_VAL
+          delta = DB_PEOPLE_DELTA
+        DB_PEOPLE_LOCK.unlock
+      elif db_sz >= 16777216
+        self.warm_people_async
+    elif stale
+      self.warm_people_async
+
+    if delta.is_empty and self.messages.is_empty and self.outbox.is_empty
+      return f base
+
+    mut by: Dict[String, Person] = Dict {}
+    for p in base
+      by.insert p.email.to_lower p
+    for kv in delta
+      _merge_person_into by kv.1
+    for m in self.messages
+      _note_msg_into by sent m
+    for o in self.outbox
+      _note_outgoing_into by o
+    f by.into_values
 
   ## Recipient suggestions while typing an address: contacts and everyone in
-  ## the mail history, the people you wrote to most recently first, then
-  ## those who wrote to you most recently. Matches the start of the address
-  ## or of any word of the name.
+  ## the mail history, prefix/word matches first, then people you wrote to most
+  ## recently, then those who wrote to you most recently, then contacts.
   pub def email_suggestions self prefix:String -> json.Json
     mut p = lc prefix.trim
     if p.is_empty
@@ -4263,40 +4468,54 @@ impl Db
     for a in self.accounts
       mine.insert a.email.to_lower true
     self.with_people fn (people:Array[Person])
-      mut when: Dict[String, (i64, i64)] = Dict {}
+      mut by_email: Dict[String, Person] = Dict {}
       for x in people
-        when.insert x.email.to_lower (x.last_written, x.last)
-      mut found: Array[(i64, i64, String, String)] = []
+        by_email.insert x.email.to_lower x
+      ## (tier, last_written, last_seen, is_contact, name, email)
+      mut found: Array[(i64, i64, i64, i64, String, String)] = []
       mut taken: Dict[String, bool] = Dict {}
       for c in self.contacts
-        mut name = display_name c
+        raw_name = display_name c
+        mut name = if (raw_name == "No Name") or (raw_name.contains "@") then "" else raw_name
         for e in c.emails
           mut key = e.value.to_lower
-          if (_sugg_matches p name e.value) and (not (taken.contains_key key))
+          mut eff_name = name
+          mut w: i64 = 0
+          mut l: i64 = 0
+          if let Some(hp) = by_email.get key
+            w = hp.last_written
+            l = if mine.contains_key key then 0 else hp.last
+            if eff_name.is_empty and (not hp.name.is_empty)
+              eff_name = hp.name
+          tier = _sugg_match_tier p eff_name e.value
+          if (tier > 0) and (not (taken.contains_key key))
             taken.insert key true
-            mut (w, l) = (when.get key) ?? (0, 0)
-            found.push (w, l, name, e.value)
+            found.push (tier, w, l, 1, eff_name, e.value)
       for x in people
         mut key = x.email.to_lower
         mut name = if mine.contains_key key
           ((self.live.find (fn (a:LiveAccount) = (a.email.to_lower == x.email.to_lower) and (not a.full_name.trim.is_empty))).map (fn (a:LiveAccount) = a.full_name.trim)) ?? x.name
         else
           x.name
-        if (_sugg_matches p name x.email) and (not (taken.contains_key key))
+        tier = _sugg_match_tier p name x.email
+        if (tier > 0) and (not (taken.contains_key key))
           taken.insert key true
           mut seen = if mine.contains_key key then 0 else x.last
-          found.push (x.last_written, seen, name, x.email)
+          found.push (tier, x.last_written, seen, 0, name, x.email)
       for a in self.accounts
         mut key = a.email.to_lower
         mut name = ((self.live.find (fn (la:LiveAccount) = (la.email.to_lower == a.email.to_lower) and (not la.full_name.trim.is_empty))).map (fn (la:LiveAccount) = la.full_name.trim)) ?? ""
-        if (key.contains "@") and (_sugg_matches p name a.email) and (not (taken.contains_key key))
+        tier = _sugg_match_tier p name a.email
+        if (key.contains "@") and (tier > 0) and (not (taken.contains_key key))
           taken.insert key true
-          found.push (0, 0, name, a.email)
+          found.push (tier, 0, 0, 0, name, a.email)
       found.sort_by fn (a, b)
-        _ord553 = if (b.0 < a.0) == true then -1 else (if (b.0 > a.0) == true then 1 else 0)
-        _ord554 = if _ord553 != 0 then _ord553 else (if (b.1 < a.1) == true then -1 else (if (b.1 > a.1) == true then 1 else 0))
-        if _ord554 != 0 then _ord554 else (if (a.2.to_lower < b.2.to_lower) == true then -1 else (if (a.2.to_lower > b.2.to_lower) == true then 1 else 0))
-      json.from_array ((found.take 12).map (fn (_cp0) = Dict { "name": _cp0.2, "email": _cp0.3 }))
+        o0 = if b.0 < a.0 then -1 else (if b.0 > a.0 then 1 else 0)
+        o1 = if o0 != 0 then o0 else (if b.1 < a.1 then -1 else (if b.1 > a.1 then 1 else 0))
+        o2 = if o1 != 0 then o1 else (if b.2 < a.2 then -1 else (if b.2 > a.2 then 1 else 0))
+        o3 = if o2 != 0 then o2 else (if b.3 < a.3 then -1 else (if b.3 > a.3 then 1 else 0))
+        if o3 != 0 then o3 else (if a.4.to_lower < b.4.to_lower then -1 else (if a.4.to_lower > b.4.to_lower then 1 else 0))
+      json.from_array ((found.take 12).map (fn (_cp0) = Dict { "name": _cp0.4, "email": _cp0.5 }))
 
   pub def source_settings_idx inout self id:String -> i64
     if let Some(pos) = self.sources.position (fn (s:SourceSettings) = s.id == id)
@@ -4923,6 +5142,7 @@ impl Db
     slm.read = true
     slm.source = a.source
     self.messages.push slm
+    self.note_people_messages [slm]
 
   ## vCard 3.0 text for the contacts in a group ("" = everyone).
   pub def export_vcards self group:String -> String
@@ -6217,6 +6437,27 @@ def test_most_recently_written_to_comes_first -> ()
 
 test "most_recently_written_to_comes_first"
   test_most_recently_written_to_comes_first
+
+@test
+def test_suggestions_reply_to_and_immediate_send_freshness -> ()
+  init_locks ()
+  clear_people_cache ()
+  mut db = Db.empty
+  db.folders.push (Folder { id: "local/sent", account: "local", name: "Sent", kind: "sent", path: "" })
+  db.folders.push (Folder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox", path: "" })
+  mut m_rt = _sugg_msg "local/inbox" 0 "Support Bot" "noreply@svc.org" "me@x.com" "" 400
+  m_rt.id = 1
+  m_rt.reply_to = "Sara Helper <sara.help@svc.org>"
+  db.messages = [m_rt]
+  db.contacts.push (Contact { id: 1, first: "Sara", last: "Contact", company: "", job_title: "", emails: [Labeled { label: "work", value: "sara.contact@svc.org" }], phones: [], address: "", birthday: "", notes: "", groups: [], source: "", uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
+  mut got_rt: Array[String] = (db.email_suggestions "sara").as_array.unwrap.map (fn (x:json.Json) = x["email"].as_str.unwrap)
+  assert_eq got_rt ["sara.help@svc.org", "sara.contact@svc.org"]
+  _ = db.store_outgoing (Dict { "to": json.from_str "Sara New <sara.new@svc.org>", "cc": json.from_str "", "subject": json.from_str "Hi", "body": json.from_str "" }) "sent"
+  mut got_after: Array[String] = (db.email_suggestions "sara").as_array.unwrap.map (fn (x:json.Json) = x["email"].as_str.unwrap)
+  assert_eq got_after[0] "sara.new@svc.org"
+
+test "suggestions_reply_to_and_immediate_send_freshness"
+  test_suggestions_reply_to_and_immediate_send_freshness
 
 def sync labels:Array[String] -> Imported
   Imported { mail_delta: Some MailDelta.default_val, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "a@x.com", source: "live:a" }], folders: labels.map (fn (l:String) = Folder { id: "live:a:mail/$l", account: "live:a:mail", name: l, kind: "other", path: l }), messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] }

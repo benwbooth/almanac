@@ -1010,6 +1010,217 @@ def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout p
   assert_true (ro.contains "\"w\": 3") "Reply rich editor renders 3px blue vertical quote bar" passed failed
   assert_true (rt.contains "\"text\": \"Sounds great!\\n\\nOn ") "Typing in Reply inserts text into opening paragraph above attribution & quote" passed failed
 
+def _parse_json_int seg:String key:String -> i64
+  if let Some(i) = seg.find key
+    raw = (((seg[(i + key.length):].split ",").get 0) ?? "").trim
+    int_s = ((raw.split ".").get 0) ?? ""
+    return int_s.parse_i64 ?? -1
+  -1
+
+def _extract_id_rect dump_txt:String target_id:String -> (bool, i64, i64, i64, i64)
+  needle = "\"id\": \"$target_id\""
+  if let Some(pos) = dump_txt.find needle
+    end_p = if pos + 260 < dump_txt.length then pos + 260 else dump_txt.length
+    seg = dump_txt[pos:end_p]
+    rx = _parse_json_int seg "\"x\": "
+    ry = _parse_json_int seg "\"y\": "
+    rw = _parse_json_int seg "\"w\": "
+    rh = _parse_json_int seg "\"h\": "
+    return (rx >= 0 and ry >= 0 and rw > 0 and rh > 0, rx, ry, rw, rh)
+  (false, -1, -1, -1, -1)
+
+def _extract_suggest_popup dump_txt:String -> (bool, i64, i64, i64, i64, i64, String)
+  ## Locate the visible suggest Popup (the Popup node in ComposeSheet whose subtree contains ListView + email suggestion rows).
+  mut pos: i64 = 0
+  n = dump_txt.length
+  while pos < n
+    if let Some(rel) = dump_txt[pos:].find "\"t\": \"Popup\""
+      abs_p = pos + rel
+      end_p = if abs_p + 20000 < n then abs_p + 20000 else n
+      seg = dump_txt[abs_p:end_p]
+      if (seg.contains "\"t\": \"ListView\"") and (seg.contains "@")
+        hdr = seg[0:(if seg.length > 260 then 260 else seg.length)]
+        px = _parse_json_int hdr "\"x\": "
+        py = _parse_json_int hdr "\"y\": "
+        pw = _parse_json_int hdr "\"w\": "
+        ph = _parse_json_int hdr "\"h\": "
+        ci = _parse_json_int seg "\"currentIndex\": "
+        return (true, px, py, pw, ph, ci, seg)
+      pos = abs_p + 12
+    else
+      break
+  (false, -1, -1, -1, -1, -1, "")
+
+def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/compose_autocomplete"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+
+  ## Part 1: New Compose (Ctrl+N) — To:, Cc:, Bcc:, keyboard nav, Return, Tab, Escape, mouse click, chip dedup
+  p1 = "$out_dir/ac1.probe"
+  sc1 = [
+    "size 960 1593",
+    "wait 700",
+    "key n ctrl",
+    "wait 350",
+    "type n",
+    "wait 150",
+    "dump s1_to_n",
+    "shot s1_to_n",
+    "key Down",
+    "wait 100",
+    "dump s2_down",
+    "key Up",
+    "wait 100",
+    "dump s3_up",
+    "key Return",
+    "wait 150",
+    "dump s4_return",
+    "shot s4_return",
+    "type a",
+    "wait 150",
+    "dump s5_to_a",
+    "key Escape",
+    "wait 150",
+    "dump s6_esc",
+    "key Backspace",
+    "wait 100",
+    "type n",
+    "wait 150",
+    "dump s7_to_n_filt",
+    "click 200 185",
+    "wait 150",
+    "dump s8_clicked",
+    "shot s8_clicked",
+    "type n",
+    "wait 150",
+    "dump s9_retyped_n",
+    "key Escape",
+    "wait 100",
+    "key Backspace",
+    "wait 100",
+    "click 300 152",
+    "wait 100",
+    "type le",
+    "wait 150",
+    "dump s10_cc_open",
+    "shot s10_cc_open",
+    "key Tab",
+    "wait 150",
+    "dump s11_cc_tab",
+    "click 920 152",
+    "wait 150",
+    "click 300 186",
+    "wait 100",
+    "type q",
+    "wait 150",
+    "dump s12_bcc_open",
+    "shot s12_bcc_open",
+    "key Return",
+    "wait 150",
+    "dump s13_bcc_picked",
+    "shot s13_bcc_picked",
+    "quit"
+  ].join "\n"
+  _ = fs.write_text (Path p1) sc1
+  r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample --open mail >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, p1, out_dir]
+  assert_true r1.is_ok "Compose address autocomplete probe 1 exited 0" passed failed
+
+  d1 = (fs.read_text (Path "$out_dir/s1_to_n.json")) ?? ""
+  (to_ok, to_x, to_y, _to_w, to_h) = _extract_id_rect d1 "toRow"
+  (p1_ok, p1_x, p1_y, p1_w, p1_h, p1_ci, p1_seg) = _extract_suggest_popup d1
+  assert_true (to_ok and p1_ok) "Suggest popup opened when typing 'n' in To:" passed failed
+  assert_true (p1_x > to_x and p1_w >= 320 and p1_h > 0 and p1_y >= (to_y + to_h) and p1_y <= (to_y + to_h + 6)) "Suggest popup aligned directly beneath To: with non-zero geometry (to=${to_x},${to_y}+${to_h} pop=${p1_x},${p1_y} ${p1_w}x${p1_h})" passed failed
+  assert_true (p1_seg.contains "Library Notices  <notices@library.example>" and p1_seg.contains "Garden Club  <news@garden.example>") "Suggest popup includes email-history-only senders (Library Notices, Garden Club)" passed failed
+  assert_true (p1_seg.contains "Avery Nguyen  <avery@library.example>") "Suggest popup includes contact-only recipient (Avery Nguyen)" passed failed
+  assert_true (p1_ci == 0) "Suggest popup highlights row 0 initially (currentIndex=$p1_ci)" passed failed
+
+  d2 = (fs.read_text (Path "$out_dir/s2_down.json")) ?? ""
+  (p2_ok, _, _, _, _, p2_ci, _) = _extract_suggest_popup d2
+  assert_true (p2_ok and p2_ci == 1) "Down arrow advances suggest highlight from 0 to 1 (got $p2_ci)" passed failed
+
+  d3 = (fs.read_text (Path "$out_dir/s3_up.json")) ?? ""
+  (p3_ok, _, _, _, _, p3_ci, _) = _extract_suggest_popup d3
+  assert_true (p3_ok and p3_ci == 0) "Up arrow returns suggest highlight from 1 to 0 (got $p3_ci)" passed failed
+
+  d4 = (fs.read_text (Path "$out_dir/s4_return.json")) ?? ""
+  (p4_ok, _, _, _, _, _, _) = _extract_suggest_popup d4
+  assert_true (not p4_ok) "Return hides suggest popup after picking recipient" passed failed
+  assert_true (d4.contains "\"id\": \"toRow\"" and d4.contains "\"text\": \"Library Notices\"") "Return turns highlighted suggestion into a chip in To:" passed failed
+
+  d5 = (fs.read_text (Path "$out_dir/s5_to_a.json")) ?? ""
+  (p5_ok, _, _, _, _, _, p5_seg) = _extract_suggest_popup d5
+  assert_true (p5_ok and (p5_seg.contains "Alex Kim  <alex@example.org>") and (p5_seg.contains "Avery Nguyen  <avery@library.example>")) "Focus stays in To: after Return so typing 'a' immediately opens suggestions" passed failed
+
+  d6 = (fs.read_text (Path "$out_dir/s6_esc.json")) ?? ""
+  (p6_ok, _, _, _, _, _, _) = _extract_suggest_popup d6
+  assert_true (not p6_ok) "Escape hides suggest popup" passed failed
+  assert_true (d6.contains "\"text\": \"New Message\"" and d6.contains "\"id\": \"toRow\"") "Escape dismisses suggest popup WITHOUT closing ComposeSheet" passed failed
+
+  d7 = (fs.read_text (Path "$out_dir/s7_to_n_filt.json")) ?? ""
+  (p7_ok, _, _, _, _, _, p7_seg) = _extract_suggest_popup d7
+  assert_true (p7_ok and (not (p7_seg.contains "notices@library.example")) and (p7_seg.contains "Garden Club  <news@garden.example>") and (p7_seg.contains "Avery Nguyen  <avery@library.example>")) "Already-added To: chip (Library Notices) is filtered out when retyping 'n'" passed failed
+
+  d8 = (fs.read_text (Path "$out_dir/s8_clicked.json")) ?? ""
+  (p8_ok, _, _, _, _, _, _) = _extract_suggest_popup d8
+  assert_true (not p8_ok) "Mouse click on suggestion row hides suggest popup" passed failed
+  assert_true (d8.contains "\"text\": \"Library Notices\"" and d8.contains "\"text\": \"Avery Nguyen\"") "Mouse click adds clicked suggestion (Avery Nguyen) as second chip in To:" passed failed
+
+  d9 = (fs.read_text (Path "$out_dir/s9_retyped_n.json")) ?? ""
+  (p9_ok, _, _, _, _, _, p9_seg) = _extract_suggest_popup d9
+  assert_true (p9_ok and (not (p9_seg.contains "notices@library.example")) and (not (p9_seg.contains "avery@library.example")) and (p9_seg.contains "Garden Club  <news@garden.example>")) "Retyping 'n' filters out BOTH already-added chips leaving only Garden Club" passed failed
+
+  d10 = (fs.read_text (Path "$out_dir/s10_cc_open.json")) ?? ""
+  (cc_ok, _cc_x, cc_y, _cc_w, cc_h) = _extract_id_rect d10 "ccRow"
+  (p10_ok, p10_x, p10_y, p10_w, p10_h, _, p10_seg) = _extract_suggest_popup d10
+  assert_true (cc_ok and p10_ok) "Suggest popup opens when typing 'le' in Cc:" passed failed
+  assert_true (p10_y > p1_y and p10_y >= (cc_y + cc_h) and p10_y <= (cc_y + cc_h + 6) and p10_w >= 320 and p10_h > 0) "Cc: suggest popup is positioned directly beneath Cc: (to_pop_y=$p1_y cc_pop_y=$p10_y cc=${cc_y}+${cc_h} pop_x=$p10_x)" passed failed
+  assert_true (p10_seg.contains "Sam Lee  <sam@example.net>" and p10_seg.contains "Jamie Lee  <jamie@example.net>" and p10_seg.contains "Robin Lee  <robin@example.net>") "Cc: suggest popup contains Sam Lee (mail+contact) and Jamie/Robin Lee (contact-only)" passed failed
+
+  d11 = (fs.read_text (Path "$out_dir/s11_cc_tab.json")) ?? ""
+  (p11_ok, _, _, _, _, _, _) = _extract_suggest_popup d11
+  assert_true (not p11_ok) "Tab hides suggest popup after accepting Cc: suggestion" passed failed
+  assert_true (d11.contains "\"id\": \"ccRow\"" and d11.contains "\"text\": \"Sam Lee\"") "Tab accepts highlighted suggestion (Sam Lee) as chip in Cc:" passed failed
+
+  d12 = (fs.read_text (Path "$out_dir/s12_bcc_open.json")) ?? ""
+  (bcc_ok, _bcc_x, bcc_y, _bcc_w, bcc_h) = _extract_id_rect d12 "bccRow"
+  (p12_ok, _, p12_y, p12_w, p12_h, _, p12_seg) = _extract_suggest_popup d12
+  assert_true (bcc_ok and p12_ok and p12_y > p10_y and p12_y >= (bcc_y + bcc_h) and p12_y <= (bcc_y + bcc_h + 6) and p12_w >= 320 and p12_h > 0) "Bcc: suggest popup opens directly beneath Bcc: (cc_pop_y=$p10_y bcc_pop_y=$p12_y)" passed failed
+  assert_true (p12_seg.contains "Quinn Foster  <quinn@example.com>") "Bcc: suggest popup matches contact-only Quinn Foster" passed failed
+
+  d13 = (fs.read_text (Path "$out_dir/s13_bcc_picked.json")) ?? ""
+  (p13_ok, _, _, _, _, _, _) = _extract_suggest_popup d13
+  assert_true ((not p13_ok) and (d13.contains "\"text\": \"Quinn Foster\"")) "Return accepts Quinn Foster chip into Bcc: and dismisses popup" passed failed
+
+  ## Part 2: Reply (Ctrl+R) — pre-populated To: chip (sam@example.net) is deduplicated from suggestions
+  p2 = "$out_dir/ac2_reply.probe"
+  sc2 = [
+    "size 960 1593",
+    "wait 700",
+    "key r ctrl",
+    "wait 400",
+    "click 350 118",
+    "wait 100",
+    "type le",
+    "wait 150",
+    "dump reply_to_le",
+    "shot reply_to_le",
+    "key Return",
+    "wait 150",
+    "dump reply_to_picked",
+    "quit"
+  ].join "\n"
+  _ = fs.write_text (Path p2) sc2
+  r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample --open mail >\"\$3/o2\" 2>\"\$3/e2\"", "_", bin, p2, out_dir]
+  assert_true r2.is_ok "Reply (Ctrl+R) address autocomplete probe exited 0" passed failed
+  dr1 = (fs.read_text (Path "$out_dir/reply_to_le.json")) ?? ""
+  (pr_ok, _, pr_y, pr_w, pr_h, _, pr_seg) = _extract_suggest_popup dr1
+  assert_true (pr_ok and pr_w >= 320 and pr_h > 0 and pr_y >= 134) "Reply To: opens suggest popup aligned beneath To:" passed failed
+  assert_true ((not (pr_seg.contains "sam@example.net")) and (pr_seg.contains "Jamie Lee  <jamie@example.net>") and (pr_seg.contains "Robin Lee  <robin@example.net>")) "Reply To: filters out pre-populated sam@example.net and suggests Jamie/Robin Lee" passed failed
+  dr2 = (fs.read_text (Path "$out_dir/reply_to_picked.json")) ?? ""
+  (pr2_ok, _, _, _, _, _, _) = _extract_suggest_popup dr2
+  assert_true ((not pr2_ok) and (dr2.contains "\"text\": \"Jamie Lee\"")) "Reply To: Return accepts Jamie Lee chip and hides suggest popup" passed failed
+
 def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
   _ = fs.mkdir_p "$reg_cfg/benui"
@@ -1070,6 +1281,8 @@ def main -> ()
   test_ui_mail_body_persistence_and_prefetch_guards bin passed failed
   _reset_reg_cfg ()
   test_ui_compose_clickable_opening_para_and_blue_quote_bar bin passed failed
+  _reset_reg_cfg ()
+  test_ui_compose_address_autocomplete bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1

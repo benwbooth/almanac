@@ -98,6 +98,7 @@ static mut THREAD_CACHE_VALS: Array[String] = []
 
 ## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
 pub def init_locks -> ()
+  data.init_locks ()
   _ = UI_Q_LOCK.raw_lock
   UI_Q_LOCK.unlock
   _ = MAIL_READ_LOCK.raw_lock
@@ -867,6 +868,8 @@ impl Store
           store.initialize
       return ()
 
+    if self.db.backed
+      self.db.warm_people_async
     self.find_accounts_service true
     t1 = self.qt_thread
     t2 = self.qt_thread
@@ -1892,6 +1895,8 @@ impl Store
       t.queue fn (st)
         mut store = st
         STORE_SLOTS[store.idx].inner.db.after_save states saved
+        if saved and STORE_SLOTS[store.idx].inner.db.backed
+          STORE_SLOTS[store.idx].inner.db.warm_people_async
         FLUSH_RUNNING.store false 0
         if FLUSH_AGAIN.swap false 0
           store.flush_in_background

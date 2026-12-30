@@ -1938,14 +1938,53 @@ pub def forget ids:Array[i64] -> ()
     _ = STATE_MAP.remove id
   STATE_LOCK.unlock
 
-pub def each_person_row limit:i64 f_in:fn (String, String, String, String, String, i64) -> () -> ()
+pub struct PersonRow
+  folder: String
+  from_name: String
+  from_email: String
+  to_addr: String
+  cc: String
+  reply_to: String
+  date: i64
+
+pub def db_file_size -> i64
+  p = db_path
+  if not p.exists
+    return 0
+  ((fs.metadata p.display).map (fn (m) = trunc_i64 m.length)) ?? 0
+
+## Reads recent message address fields on a dedicated read-only connection so
+## background warming never contends with UI or sync SQLite connections.
+pub def person_rows limit:i64 -> Array[PersonRow]
+  mut out: Array[PersonRow] = []
   mut path = db_path
   if not path.exists
-    return ()
-  if let Ok(c) = _conn_for path
-    if let Ok(rows) = c.query_params "SELECT folder, from_name, from_email, to_addr, cc, date FROM messages INDEXED BY messages_for_list ORDER BY date DESC LIMIT ?1" [sqlite.val_int limit]
+    return out
+  mut conn_res = sqlite.open_with_flags path.display sqlite.SQLITE_OPEN_READONLY
+  if conn_res.is_err
+    conn_res = Connection.open path.display
+  if let Ok(mut c) = conn_res
+    _ = c.busy_timeout 5000
+    mut q_res = c.query_params "SELECT folder, from_name, from_email, to_addr, cc, reply_to, date FROM messages INDEXED BY messages_for_list ORDER BY date DESC LIMIT ?1" [sqlite.val_int limit]
+    if q_res.is_err
+      q_res = c.query_params "SELECT folder, from_name, from_email, to_addr, cc, reply_to, date FROM messages ORDER BY date DESC LIMIT ?1" [sqlite.val_int limit]
+    if let Ok(rows) = q_res
       for r in rows
-        f_in (r.get_text 0) (r.get_text 1) (r.get_text 2) (r.get_text 3) (r.get_text 4) (r.get_int 5)
+        out.push (PersonRow {
+          folder: r.get_text 0,
+          from_name: r.get_text 1,
+          from_email: r.get_text 2,
+          to_addr: r.get_text 3,
+          cc: r.get_text 4,
+          reply_to: r.get_text 5,
+          date: r.get_int 6
+        })
+    c.close
+  out
+
+pub def each_person_row limit:i64 f_in:fn (String, String, String, String, String, i64) -> () -> ()
+  for row in person_rows limit
+    f_in row.folder row.from_name row.from_email row.to_addr row.cc row.date
 
 @test
 def test_saves_only_changes_and_reads_back -> ()
