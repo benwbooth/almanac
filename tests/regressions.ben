@@ -687,6 +687,231 @@ def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 inout 
   assert_true (sz_init > 90000 and sz_set > 90000) "Tall iframe initial & settled screenshots both render full content below y=240px (init=$sz_init B settled=$sz_set B)" passed failed
   _ = process.run_cmd "rm" ["-rf", "$out_dir/data", "$out_dir/cef_cold"]
 
+static mut MOCK_ACC_READY: sync.AtomicBool = sync.AtomicBool.new false
+static mut MOCK_ACC_STOP: sync.AtomicBool = sync.AtomicBool.new false
+
+def _open_private_dbus_addr addr:String -> i64
+  _ = dbus.dbus_probe
+  mut conn: i64 = 0
+  unsafe
+    mut h = ffi.dlopen "libdbus-1.so.3"
+    if h == 0
+      h = ffi.dlopen "libdbus-1.so"
+    if h != 0
+      fn_open = ffi.dlsym h "dbus_connection_open_private"
+      fn_reg = ffi.dlsym h "dbus_bus_register"
+      fn_exit = ffi.dlsym h "dbus_connection_set_exit_on_disconnect"
+      fn_ei = ffi.dlsym h "dbus_error_init"
+      fn_ef = ffi.dlsym h "dbus_error_free"
+      fn_es = ffi.dlsym h "dbus_error_is_set"
+      if fn_open != 0 and fn_reg != 0
+        ep = ffi.alloc 64
+        ffi.memset ep 0 64
+        if fn_ei != 0
+          _ = ffi.call1 fn_ei ep
+        cs = ffi.cstr addr
+        conn = ffi.call2 fn_open cs ep
+        ffi.free cs
+        if conn != 0 and (fn_es == 0 or (libc.c_i32 (ffi.call1 fn_es ep)) == 0)
+          _ = ffi.call2 fn_reg conn ep
+          if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
+            conn = 0
+          elif fn_exit != 0
+            _ = ffi.call2 fn_exit conn 0
+        else
+          conn = 0
+        if fn_ef != 0
+          _ = ffi.call1 fn_ef ep
+        ffi.free ep
+  conn
+
+def _serve_mock_accounts_dbus bus_addr:String -> ()
+  conn = _open_private_dbus_addr bus_addr
+  if conn == 0
+    MOCK_ACC_READY.store true 0
+    return ()
+  _ = dbus.raw_request_name conn "io.github.benwbooth.Accounts" 0
+  dbus.raw_flush conn
+  MOCK_ACC_READY.store true 0
+  mut signed_out = true
+  while not (MOCK_ACC_STOP.load 0)
+    if let Some(mp) = dbus.raw_next_message conn 50
+      if (dbus.raw_msg_type mp) == (dbus.MSG_METHOD_CALL)
+        member = dbus.raw_msg_member mp
+        if member == "List"
+          rep = dbus.raw_reply_new mp
+          if rep != 0
+            mut it = dbus.iter_append_ptr rep
+            payload = if signed_out then "[{\"id\":\"h1\",\"kind\":\"google\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"app_ids\":{\"almanac\":\"acct_g1\"},\"signed_out\":true,\"error\":\"Token has been expired or revoked.\",\"uses\":[\"mail\"]}]" else "[{\"id\":\"h1\",\"kind\":\"google\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"app_ids\":{\"almanac\":\"acct_g1\"},\"signed_out\":false,\"error\":\"\",\"uses\":[\"mail\"]}]"
+            _ = it.append_string payload
+            it.free
+            _ = dbus.raw_send_msg conn rep
+            dbus.raw_msg_unref rep
+        elif member == "SignIn"
+          signed_out = false
+          rep = dbus.raw_reply_new mp
+          if rep != 0
+            mut it = dbus.iter_append_ptr rep
+            _ = it.append_string "sess_mock_1"
+            it.free
+            _ = dbus.raw_send_msg conn rep
+            dbus.raw_msg_unref rep
+          sync.sleep_ms 60
+          mut sig1 = dbus.new_signal "/io/github/benwbooth/Accounts" "io.github.benwbooth.Accounts1" "SignInDone"
+          if sig1.ptr != 0
+            mut it1 = dbus.iter_init_append sig1
+            _ = it1.append_string "sess_mock_1"
+            _ = it1.append_string "{\"ok\":true,\"id\":\"h1\",\"email\":\"tester@gmail.com\"}"
+            it1.free
+            _ = dbus.raw_send_new_msg conn sig1
+          mut sig2 = dbus.new_signal "/io/github/benwbooth/Accounts" "io.github.benwbooth.Accounts1" "Changed"
+          if sig2.ptr != 0
+            _ = dbus.raw_send_new_msg conn sig2
+        elif member == "Registrations"
+          rep = dbus.raw_reply_new mp
+          if rep != 0
+            mut it = dbus.iter_append_ptr rep
+            _ = it.append_string "{}"
+            it.free
+            _ = dbus.raw_send_msg conn rep
+            dbus.raw_msg_unref rep
+        elif member == "Save"
+          rep = dbus.raw_reply_new mp
+          if rep != 0
+            mut it = dbus.iter_append_ptr rep
+            _ = it.append_string "h1"
+            it.free
+            _ = dbus.raw_send_msg conn rep
+            dbus.raw_msg_unref rep
+        elif member == "OpenSettings"
+          rep = dbus.raw_reply_new mp
+          if rep != 0
+            mut it = dbus.iter_append_ptr rep
+            _ = it.append_string "true"
+            it.free
+            _ = dbus.raw_send_msg conn rep
+            dbus.raw_msg_unref rep
+      dbus.raw_msg_unref mp
+  dbus.raw_close conn
+
+def test_ui_hearth_accounts_sign_in_recovery bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/hearth_recovery"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p "$out_dir/data"
+  seed = "{\"version\":1,\"html_version\":3,\"next_id\":100,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_g1\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"\",\"imap_port\":993,\"smtp_host\":\"\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"h1\"}],\"settings\":{\"load_remote\":false}}"
+  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+
+  ## Launch an isolated hermetic private D-Bus daemon (no <servicedir>, so real
+  ## hearth-accounts can NEVER be auto-activated and real desktop accounts are untouched).
+  dbus_cfg = "$out_dir/dbus.conf"
+  cfg_xml = "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <type>session</type>\n  <listen>unix:tmpdir=/tmp</listen>\n  <policy context=\"default\">\n    <allow send_destination=\"*\" eavesdrop=\"true\"/>\n    <allow eavesdrop=\"true\"/>\n    <allow own=\"*\"/>\n  </policy>\n</busconfig>\n"
+  _ = fs.write_text (Path dbus_cfg) cfg_xml
+  addr_file = "$out_dir/dbus.addr"
+  pid_file = "$out_dir/dbus.pid"
+  r_dbus = process.run_cmd "sh" ["-c", "dbus-daemon --config-file=\"\$1\" --fork --print-address=3 --print-pid=4 3>\"\$2\" 4>\"\$3\"", "_", dbus_cfg, addr_file, pid_file]
+  assert_true r_dbus.is_ok "Private dbus-daemon started for hearth-accounts recovery test" passed failed
+  bus_addr = ((fs.read_text (Path addr_file)) ?? "").trim
+  bus_pid = ((fs.read_text (Path pid_file)) ?? "").trim
+  assert_true (not bus_addr.is_empty) "Private dbus-daemon printed bus address" passed failed
+
+  MOCK_ACC_READY.store false 0
+  MOCK_ACC_STOP.store false 0
+  bus_cap = bus_addr
+  spawn fn ()
+    _serve_mock_accounts_dbus bus_cap
+  mut w_ms: i64 = 0
+  while (not (MOCK_ACC_READY.load 0)) and w_ms < 3000
+    sync.sleep_ms 20
+    w_ms += 20
+
+  probe = "$out_dir/recovery.probe"
+  _ = fs.write_text (Path probe) "size 960 1593\nwait 900\ndump before\nshot hearth_before\nclick 61 1569\nwait 1800\ndump after\nshot hearth_after\nquit\n"
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=1 DBUS_SESSION_BUS_ADDRESS=\"\$5\" ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" >\"\$3/rec.out\" 2>\"\$3/rec.err\"", "_", bin, probe, out_dir, "$out_dir/data", bus_addr]
+
+  MOCK_ACC_STOP.store true 0
+  sync.sleep_ms 100
+  if not bus_pid.is_empty
+    _ = process.run_cmd "kill" ["-TERM", bus_pid]
+
+  assert_true r.is_ok "hearth-accounts sign-in recovery probe exited 0" passed failed
+  before_dump = (fs.read_text (Path "$out_dir/before.json")) ?? ""
+  after_dump = (fs.read_text (Path "$out_dir/after.json")) ?? ""
+  err_txt = (fs.read_text (Path "$out_dir/rec.err")) ?? ""
+  saved_json = (fs.read_text (Path "$out_dir/data/data.json")) ?? ""
+
+  assert_true (before_dump.contains "Google signed out tester@gmail.com.") "Before Sign In Again, UI shows Google signed-out banner" passed failed
+  assert_true (err_txt.contains "accounts: SignInDone(session=sess_mock_1, ok=true, cancelled=false, error=)") "Client.sign_in logged SignInDone ok=true cleanly" passed failed
+  assert_true (err_txt.contains "accounts: Changed signal received") "Client.watch logged Changed signal receipt" passed failed
+  assert_true (not (after_dump.contains "Google signed out")) "After Sign In Again + Changed, signed-out banner cleared from UI" passed failed
+  assert_true (after_dump.contains "Signed in again as tester@gmail.com.") "After Sign In Again, statusText shows actual email (not '0')" passed failed
+  mut persisted_cleared = false
+  if let Ok(doc) = json.try_parse saved_json
+    if let Some(live_arr) = (doc.get_opt "live").and_then (fn (_x:json.Json) = _x.as_array)
+      if not live_arr.is_empty
+        le = ((live_arr[0].get_opt "last_error").and_then (fn (_x:json.Json) = _x.as_str)) ?? "MISSING"
+        persisted_cleared = le.is_empty
+  assert_true persisted_cleared "Cleared last_error persisted to data.json via fixed Db.upsert_live" passed failed
+  assert_true (fs.path_exists "$out_dir/hearth_before.png" and fs.path_exists "$out_dir/hearth_after.png") "Before/after recovery screenshots captured" passed failed
+
+def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/backed_inbox"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p "$out_dir/data"
+  _ = fs.mkdir_p "$out_dir/cfg/benui"
+
+  ## Seed 25 messages (7 unread: ids 1019..1025) and migrate into SQLite mail.db.
+  mut msgs: Array[String] = []
+  mut i: i64 = 1
+  while i <= 25
+    id = 1000 + i
+    dt = 1798500000 + i * 60
+    is_read = if i <= 18 then "true" else "false"
+    msgs.push "{\"id\":$id,\"folder\":\"acc1/inbox\",\"source\":\"\",\"uid\":$i,\"date\":$dt,\"from_name\":\"Backed Sender $i\",\"from_email\":\"sender$i@example.com\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Backed Subject $i\",\"body\":\"Body for backed message $i\",\"html\":\"\",\"read\":$is_read,\"flagged\":false,\"attachments\":[],\"partial\":false}"
+    i += 1
+  seed = "{\"version\":1,\"html_version\":3,\"next_id\":2000,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[{\"id\":\"acc1\",\"name\":\"Tester\",\"email\":\"me@example.com\",\"source\":\"\"}],\"folders\":[{\"id\":\"acc1/inbox\",\"account\":\"acc1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[${msgs.join ","}],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false,\"conversations\":true}}"
+  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+
+  ## Step 1: Migrate data.json messages -> SQLite mail.sqlite via one quick boot.
+  mig_probe = "$out_dir/migrate.probe"
+  _ = fs.write_text (Path mig_probe) "wait 500\nquit\n"
+  r_mig = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/mig.out\" 2>\"\$3/mig.err\"", "_", bin, mig_probe, out_dir, "$out_dir/data"]
+  assert_true (r_mig.is_ok and (fs.path_exists "$out_dir/data/mail.sqlite")) "Seeded SQLite mail.sqlite created cleanly for backed Inbox test" passed failed
+
+  ## Step 2: Restore selectedId=1005 in WindowState.json so startup winReset fires
+  ## BOTH requestWindow(0, counted=true) AND requestPosition(1005) concurrently!
+  ws = "{\n  \"ui\": \"{\\\"window\\\":{\\\"x\\\":0,\\\"y\\\":0,\\\"w\\\":960,\\\"h\\\":1593,\\\"onWayland\\\":true,\\\"mode\\\":\\\"normal\\\"},\\\"section\\\":0,\\\"mail\\\":{\\\"sidebar\\\":true,\\\"selection\\\":\\\"kind:inbox\\\",\\\"selectionName\\\":\\\"Inbox\\\",\\\"selectedId\\\":1005,\\\"threaded\\\":true,\\\"unreadOnly\\\":false,\\\"formatted\\\":true,\\\"zoom\\\":1,\\\"listY\\\":0,\\\"folded\\\":{},\\\"tabs\\\":[],\\\"tabIndex\\\":0},\\\"calendar\\\":{\\\"sidebar\\\":true,\\\"view\\\":\\\"week\\\",\\\"cursor\\\":1798528239827,\\\"sideW\\\":220},\\\"contacts\\\":{\\\"sidebar\\\":true,\\\"group\\\":\\\"\\\",\\\"selectedId\\\":-1}}\"\n}\n"
+  _ = fs.write_text (Path "$out_dir/cfg/benui/WindowState.json") ws
+
+  backed_probe = "$out_dir/backed.probe"
+  _ = fs.write_text (Path backed_probe) "size 960 1593\nwait 1500\npaint\ndump backed_after\nshot backed_inbox\nquit\n"
+  r_bk = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 XDG_CONFIG_HOME=\"\$5\" ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" >\"\$3/bk.out\" 2>\"\$3/bk.err\"", "_", bin, backed_probe, out_dir, "$out_dir/data", "$out_dir/cfg"]
+  assert_true r_bk.is_ok "SQLite-backed Inbox with restored selectedId probe exited 0" passed failed
+
+  dump_txt = (fs.read_text (Path "$out_dir/backed_after.json")) ?? ""
+  assert_true (dump_txt.contains "\"text\": \"7\"") "SQLite-backed Inbox sidebar displays unread badge count (7)" passed failed
+  assert_true (dump_txt.contains "25 conversations, 7 unread") "SQLite-backed Inbox toolbar subtitle displays '25 conversations, 7 unread' (not clobbered to 0)" passed failed
+  assert_true (dump_txt.contains "Backed Subject 25" and dump_txt.contains "Backed Sender 25") "SQLite-backed Inbox renders message rows cleanly without windowJson clobber" passed failed
+
+  ## Verify the toolbar subtitle Text width expanded well beyond 90px (no 90px clip!)
+  mut sub_w: i64 = 0
+  if let Some(pos) = dump_txt.find "25 conversations, 7 unread"
+    start = if pos > 120 then pos - 120 else 0
+    seg = dump_txt[start:pos]
+    mut search_at: i64 = 0
+    mut last_wi: i64 = -1
+    while search_at < seg.length
+      if let Some(rel) = seg[search_at:].find "\"w\": "
+        last_wi = search_at + rel
+        search_at = last_wi + 5
+      else
+        break
+    if last_wi >= 0
+      raw_w = (((seg[(last_wi + 5):].split ",").get 0) ?? "").trim
+      int_w = ((raw_w.split ".").get 0) ?? ""
+      sub_w = int_w.parse_i64 ?? 0
+  assert_true (sub_w >= 130) "Toolbar subtitle width expanded dynamically beyond 90px clip (w=$sub_w >= 130)" passed failed
+  assert_true (fs.path_exists "$out_dir/backed_inbox.png") "SQLite-backed Inbox screenshot captured" passed failed
+
 def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
   _ = fs.mkdir_p "$reg_cfg/benui"
