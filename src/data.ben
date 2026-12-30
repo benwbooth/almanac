@@ -4112,13 +4112,16 @@ impl Db
     mut by_first = self.settings.contacts_sort_first
     mut last_first = self.settings.contacts_last_first
     list.sort_by_key (fn (c) = if (by_first) == true then (lc (display_name c)) else (sort_key c))
-    _call510 = list.map fn (c:Contact)
+    mut out_rows: Array[json.Json] = []
+    mut prev_sec = ""
+    for c in list
       mut key = if (by_first) == true then (lc (display_name c)) else (sort_key c)
-      _opt509 = ((_ben_utf8_chars key).first.filter (fn (ch:String) = ch.is_alphabetic)).map (fn (ch:String) = ch.to_upper)
-      mut section = _opt509 ?? "#"
+      mut section = _first_alpha_upper key
+      first_in_sec = section != prev_sec
+      prev_sec = section
       mut shown = if (last_first and (not c.last.is_empty)) == true then "${c.last}, ${c.first}" else (display_name c)
-      Dict { "id": c.id, "name": shown, "first": c.first, "last": c.last, "lastFirst": last_first, "boldFirst": by_first, "company": c.company, "section": section, "photo": c.photo, "isMe": self.my_card == c.id }
-    json.from_array _call510
+      out_rows.push (Dict { "id": c.id, "name": shown, "first": c.first, "last": c.last, "lastFirst": last_first, "boldFirst": by_first, "company": c.company, "section": section, "firstInSection": first_in_sec, "photo": c.photo, "isMe": self.my_card == c.id })
+    json.from_array out_rows
 
   pub def contact self id:i64 -> json.Json
     _m511 = self.contacts.find (fn (c:Contact) = c.id == id)
@@ -5439,9 +5442,35 @@ pub def contact_from_vcard v:VCard groups:Array[String] source:String -> Contact
   mut photo = if (v.photo.is_empty) == true then "" else (ics.store_photo v.photo)
   Contact { id: 0, first: v.first, last: v.last, company: v.org, job_title: v.title, emails: v.emails.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), phones: v.phones.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), address: v.address, birthday: v.birthday, notes: v.notes, groups: groups, source: source, uid: v.uid, href: "", etag: "", raw: "", nickname: v.nickname, urls: v.urls.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), photo: photo }
 
+def _trim_start_non_alnum s:String -> String
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    is_an = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b >= 128
+    if is_an
+      break
+    i += 1
+  if i == 0
+    s
+  else
+    s[i:]
+
+def _first_alpha_upper s:String -> String
+  if s.is_empty
+    return "#"
+  b = str_byte_at s 0
+  if (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+    return s[0:1].to_upper
+  if b >= 128
+    chs = _ben_utf8_chars s
+    if not chs.is_empty
+      return chs[0].to_upper
+  "#"
+
 def sort_key c:Contact -> String
   mut k = if (not c.last.is_empty) == true then "${c.last} ${c.first}" else (display_name c)
-  lc (_ben_trim_start_matches k (fn (ch:String) = not ch.is_alphanumeric))
+  lc (_trim_start_non_alnum k)
 
 pub def kind_name kind:String -> String
   match kind

@@ -1864,7 +1864,7 @@ pub def fill_from_copies source:String -> i64
   _t = Timed.new "filling in messages from their copies"
   mut count_done: i64 = 0
   if let Ok(mut c) = _conn_for path
-    if let Ok(rows) = c.query_params "SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND q.preview <> '' LIMIT 1) FROM messages p INDEXED BY messages_for_list WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND p.preview = '' AND p.message_id <> ''" [sqlite.val_text source]
+    if let Ok(rows) = c.query_params "SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND (q.body <> '' OR q.html <> '') LIMIT 1) FROM messages p INDEXED BY messages_for_list WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND (p.preview = '' OR (p.body = '' AND p.html = '')) AND p.message_id <> ''" [sqlite.val_text source]
       mut pairs: Array[(i64, i64)] = []
       for r in rows
         if let Some(src_id) = r.get_opt_int 1
@@ -1894,7 +1894,7 @@ pub def partial_ids_with_message_id source:String -> Array[(i64, String, u32, i6
   if not path.exists
     return out
   if let Ok(c) = _conn_for path
-    if let Ok(rows) = c.query_params "SELECT id, folder, uid, date, message_id FROM messages INDEXED BY messages_for_list WHERE source = ?1 AND partial = 1 AND uid > 0 AND preview = ''" [sqlite.val_text source]
+    if let Ok(rows) = c.query_params "SELECT id, folder, uid, date, message_id FROM messages INDEXED BY messages_for_list WHERE source = ?1 AND partial = 1 AND uid > 0 AND (preview = '' OR (body = '' AND html = ''))" [sqlite.val_text source]
       for r in rows
         out.push (r.get_int 0, r.get_text 1, trunc_u32 (r.get_int 2), r.get_int 3, r.get_text 4)
   out

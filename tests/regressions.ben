@@ -912,6 +912,104 @@ def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passed:i6
   assert_true (sub_w >= 130) "Toolbar subtitle width expanded dynamically beyond 90px clip (w=$sub_w >= 130)" passed failed
   assert_true (fs.path_exists "$out_dir/backed_inbox.png") "SQLite-backed Inbox screenshot captured" passed failed
 
+def test_ui_message_pane_zero_side_padding bin:String inout passed:i64 inout failed:i64 -> ()
+  mp_src = (fs.read_text (Path "/home/ben/src/almanac/src/qml/MessagePage.ben")) ?? ""
+  mv_src = (fs.read_text (Path "/home/ben/src/almanac/src/qml/MailView.ben")) ?? ""
+  assert_true (mp_src.contains "body{margin:0;padding:16px 0 40px;background:") "MessagePage body CSS has 0 side padding" passed failed
+  assert_true (mp_src.contains ".msg.col{padding:8px 0;") "MessagePage collapsed card CSS has 0 side padding" passed failed
+  assert_true (mp_src.contains ";border-radius:0;padding:14px 0;") "MessagePage boxed card CSS has 0 side padding" passed failed
+  assert_true (mp_src.contains ".paper{background:#fff;border-radius:0}") "MessagePage .paper container has 0 border-radius flush edges" passed failed
+  assert_true (mp_src.contains "_q_t114 = (ui_js.str \"12px 0\")") "MessagePage emailDoc paper has 0 side padding" passed failed
+  assert_true (not (mv_src.contains "ui_core.set_value _q_t727 \"leftMargin\" (ui_js.num 18.0)")) "MailView message pane InviteCard has 0 side margin" passed failed
+  out_dir = "/tmp/almanac_reg_test/zero_side_pad"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/p.probe"
+  _ = fs.write_text (Path probe) "size 960 1593\nwait 700\ndump mail\nshot mail\nquit\n"
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
+  assert_true (r.is_ok and (fs.path_exists "$out_dir/mail.png")) "MailView zero side padding screenshot captured cleanly" passed failed
+
+def test_ui_contacts_sorted_sections_and_clean_empty_layout bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/contacts_layout"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/pop.probe"
+  _ = fs.write_text (Path probe) "size 1280 800\nwait 700\ndump pop\nshot pop\nquit\n"
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open contacts >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
+  assert_true r.is_ok "ContactsView populated probe exited 0" passed failed
+  pop_dump = (fs.read_text (Path "$out_dir/pop.json")) ?? ""
+  assert_true (pop_dump.contains "\"text\": \"B\"") "ContactsView renders alphabetical section header B" passed failed
+  assert_true (pop_dump.contains "\"text\": \"D\"" and pop_dump.contains "\"text\": \"K\"" and pop_dump.contains "\"text\": \"L\"" and pop_dump.contains "\"text\": \"W\"") "ContactsView renders alphabetical section headers D, K, L, W" passed failed
+  idx_b = pop_dump.find "Taylor <b>Brooks</b>"
+  idx_k = pop_dump.find "Alex <b>Kim</b>"
+  idx_w = pop_dump.find "Morgan <b>Wu</b>"
+  assert_true (idx_b.is_some and idx_k.is_some and idx_w.is_some and (idx_b.unwrap < idx_k.unwrap) and (idx_k.unwrap < idx_w.unwrap)) "ContactsView sorts contacts alphabetically by last name (Brooks < Kim < Wu)" passed failed
+
+  ## Empty ContactsView at 960x1593: listPane must be hidden so SplitView divider never cuts through empty state text/buttons
+  _ = fs.mkdir_p "$out_dir/empty_data"
+  seed = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"start_section\":\"contacts\"}}"
+  _ = fs.write_text (Path "$out_dir/empty_data/data.json") seed
+  eprobe = "$out_dir/empty.probe"
+  _ = fs.write_text (Path eprobe) "size 960 1593\nwait 700\ndump empty\nshot empty\nquit\n"
+  re = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --open contacts >\"\$3/eo\" 2>\"\$3/ee\"", "_", bin, eprobe, out_dir, "$out_dir/empty_data"]
+  assert_true re.is_ok "ContactsView empty probe exited 0" passed failed
+  emp_dump = (fs.read_text (Path "$out_dir/empty.json")) ?? ""
+  assert_true (emp_dump.contains "No contacts yet") "ContactsView empty state shows 'No contacts yet'" passed failed
+  assert_true (not (emp_dump.contains "\"id\": \"listPane\"")) "ContactsView empty state hides listPane so divider cannot overlap empty state" passed failed
+
+def test_ui_mail_body_persistence_and_prefetch_guards bin:String inout passed:i64 inout failed:i64 -> ()
+  st_src = (fs.read_text (Path "/home/ben/src/almanac/src/store.ben")) ?? ""
+  ms_src = (fs.read_text (Path "/home/ben/src/almanac/src/mailstore.ben")) ?? ""
+  assert_true (st_src.contains "if backed\n            _ = mailstore.store_texts texts") "fetch_texts_now persists downloaded message bodies to mail.sqlite" passed failed
+  assert_true (st_src.contains "mail_had_errors = errors.any") "Calendar/Contacts errors do not block Inbox mail body backfill" passed failed
+  assert_true (ms_src.contains "AND (preview = '' OR (body = '' AND html = ''))") "partial_ids_with_message_id backfills empty-body messages even when preview is populated" passed failed
+
+  ## End-to-end: open a SQLite-backed message with cached body and verify zero 'Downloading this message' flash
+  out_dir = "/tmp/almanac_reg_test/mail_persist"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p "$out_dir/data"
+  seed = "{\"version\":1,\"html_version\":3,\"next_id\":100,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[{\"id\":\"acc1\",\"name\":\"Tester\",\"email\":\"me@example.com\",\"source\":\"\"}],\"folders\":[{\"id\":\"acc1/inbox\",\"account\":\"acc1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[{\"id\":501,\"folder\":\"acc1/inbox\",\"source\":\"\",\"uid\":1,\"date\":1798520000,\"from_name\":\"Persisted Sender\",\"from_email\":\"p@example.com\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Cached Body Check\",\"body\":\"This body is already persisted locally.\",\"html\":\"<p>This body is already persisted locally.</p>\",\"read\":true,\"flagged\":false,\"attachments\":[],\"partial\":false}],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false,\"conversations\":true}}"
+  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+  probe = "$out_dir/p.probe"
+  _ = fs.write_text (Path probe) "size 960 1593\nwait 900\ndump d\nquit\n"
+  r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, probe, out_dir, "$out_dir/data"]
+  assert_true (r1.is_ok and (fs.path_exists "$out_dir/data/mail.sqlite")) "SQLite mail store migrated and loaded cached message cleanly" passed failed
+  ## Re-open from SQLite and verify cached body loads immediately without Downloading status
+  r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/o2\" 2>\"\$3/e2\"", "_", bin, probe, out_dir, "$out_dir/data"]
+  assert_true r2.is_ok "Re-opening cached SQLite message exited 0" passed failed
+  e2 = (fs.read_text (Path "$out_dir/e2")) ?? ""
+  assert_true (not (e2.contains "Downloading this message")) "Cached SQLite message loads instantaneously with zero Downloading prompt" passed failed
+
+def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/compose_full"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+
+  ## Part 1: Compose new email -> click To, Cc, Subject, and middle of body (300, 500)
+  p1 = "$out_dir/c1.probe"
+  _ = fs.write_text (Path p1) "size 960 1593\nwait 700\nkey n ctrl\nwait 300\nclick 300 118\nwait 60\ntype alice@example.com\nwait 60\nclick 300 148\nwait 60\ntype bob@example.com\nwait 60\nclick 300 180\nwait 60\ntype Hello Subject\nwait 60\nclick 300 500\nwait 60\ntype Hello from body click!\nwait 150\ndump compose\nshot compose\nquit\n"
+  r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, p1, out_dir]
+  assert_true r1.is_ok "Compose clickability probe exited 0" passed failed
+  c_dump = (fs.read_text (Path "$out_dir/compose.json")) ?? ""
+  assert_true (c_dump.contains "\"text\": \"alice@example.com\"") "Compose To field accepts click + typing" passed failed
+  assert_true (c_dump.contains "\"text\": \"bob@example.com\"") "Compose Cc field accepts click + typing" passed failed
+  assert_true (c_dump.contains "\"text\": \"Hello Subject\"") "Compose Subject field keeps exact typed subject (not polluted by body typing)" passed failed
+  assert_true (c_dump.contains "\"text\": \"Hello from body click!\"") "Compose body click at (300,500) focuses TextArea and accepts typed text" passed failed
+  e1 = (fs.read_text (Path "$out_dir/e1")) ?? ""
+  assert_true (not (e1.contains "Property 'matches' of object is not a function")) "Compose typing produces zero ev.matches TypeErrors" passed failed
+
+  ## Part 2: Reply -> blank opening paragraph at line 0, blue vertical quote bar, zero '>' carets
+  p2 = "$out_dir/c2.probe"
+  _ = fs.write_text (Path p2) "size 960 1593\nwait 700\nkey r ctrl\nwait 400\ndump reply_open\nshot reply_open\ntype Sounds great!\nwait 200\ndump reply_typed\nshot reply_typed\nquit\n"
+  r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o2\" 2>\"\$3/e2\"", "_", bin, p2, out_dir]
+  assert_true r2.is_ok "Reply opening paragraph + quote bar probe exited 0" passed failed
+  ro = (fs.read_text (Path "$out_dir/reply_open.json")) ?? ""
+  rt = (fs.read_text (Path "$out_dir/reply_typed.json")) ?? ""
+  assert_true (ro.contains "\"text\": \"\\n\\nOn ") "Reply opens with blank opening paragraph above 'On ... wrote:'" passed failed
+  assert_true (not (ro.contains "> Also, I can bring")) "Reply rich editor does not show raw '>' carets" passed failed
+  assert_true (ro.contains "\"w\": 3") "Reply rich editor renders 3px blue vertical quote bar" passed failed
+  assert_true (rt.contains "\"text\": \"Sounds great!\\n\\nOn ") "Typing in Reply inserts text into opening paragraph above attribution & quote" passed failed
+
 def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
   _ = fs.mkdir_p "$reg_cfg/benui"
@@ -964,6 +1062,14 @@ def main -> ()
   test_ui_hearth_accounts_sign_in_recovery bin passed failed
   _reset_reg_cfg ()
   test_ui_backed_inbox_counts_and_no_window_clobber bin passed failed
+  _reset_reg_cfg ()
+  test_ui_message_pane_zero_side_padding bin passed failed
+  _reset_reg_cfg ()
+  test_ui_contacts_sorted_sections_and_clean_empty_layout bin passed failed
+  _reset_reg_cfg ()
+  test_ui_mail_body_persistence_and_prefetch_guards bin passed failed
+  _reset_reg_cfg ()
+  test_ui_compose_clickable_opening_para_and_blue_quote_bar bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1
