@@ -1,0 +1,109 @@
+## Unit tests for CraftText.newParagraph, CraftText.pasteClean, and CraftText.plainText.
+import bridge
+import ui
+import ui_controls_basic
+import ui_core
+import ui_js
+
+test "craft_new_paragraph_plain_and_selection"
+  ## Plain text: inserts paragraph gap at cursor
+  r1 = bridge.craft_new_paragraph "Hello world" 5 5 5 12
+  assert r1.0
+  assert_eq r1.1 "Hello\n\n world"
+  assert_eq r1.2 7
+
+  ## Selection replacement: replaces selected span with paragraph break
+  r2 = bridge.craft_new_paragraph "Hello ugly world" 5 10 10 12
+  assert r2.0
+  assert_eq r2.1 "Hello\n\n world"
+  assert_eq r2.2 7
+
+  ## Zero gap inserts single newline
+  r3 = bridge.craft_new_paragraph "ab" 1 1 1 0
+  assert r3.0
+  assert_eq r3.1 "a\nb"
+  assert_eq r3.2 2
+
+test "craft_new_paragraph_html_and_nonplain_blocks"
+  ## Inside <p>: adds margin-bottom to current paragraph and starts next spaced <p>
+  r1 = bridge.craft_new_paragraph "<p>Hello world</p>" 8 8 8 12
+  assert r1.0
+  assert (r1.1.contains "<p style=\"margin-bottom:12px;\">Hello</p><p style=\"margin-bottom:12px;\"> world</p>")
+  assert (r1.2 > 8)
+
+  ## Inside list item: returns false / -1 so editor's own Enter handles lists
+  r_list = bridge.craft_new_paragraph "<ul><li>item one</li></ul>" 12 12 12 12
+  assert (not r_list.0)
+  assert_eq r_list.2 (-1)
+
+  ## Inside heading: returns false / -1
+  r_h1 = bridge.craft_new_paragraph "<h1>Title</h1>" 6 6 6 12
+  assert (not r_h1.0)
+  assert_eq r_h1.2 (-1)
+
+  ## Inside blockquote: returns false / -1
+  r_bq = bridge.craft_new_paragraph "<blockquote>Quoted text</blockquote>" 18 18 18 12
+  assert (not r_bq.0)
+  assert_eq r_bq.2 (-1)
+
+  ## Inside table cell: returns false / -1
+  r_tbl = bridge.craft_new_paragraph "<table><tr><td>cell</td></tr></table>" 17 17 17 12
+  assert (not r_tbl.0)
+  assert_eq r_tbl.2 (-1)
+
+test "craft_clean_html_strips_colours_fonts_keeps_semantics"
+  ## Plain text returns empty so pasteClean returns -1 and falls back to pasteMarkdown/paste
+  assert_eq (bridge.craft_clean_html "just plain text") ""
+
+  ## Styled HTML from email/web: strips color, background, font-size, non-mono font-family, script/style
+  dirty = "<style>body{color:red}</style><div style=\"background-color:#ffffff; color:#000000; font-family:Arial; font-size:18px;\"><p style=\"color:black; margin-bottom:12px;\"><b>Bold</b> and <i>italic</i> <span style=\"color:red\">plain</span> <span style=\"font-family: 'JetBrains Mono', monospace; color: blue;\">code</span> <a href=\"https://example.com\" style=\"color:green\">link</a></p><script>alert(1)</script></div>"
+  clean = bridge.craft_clean_html dirty
+  assert (not (clean.contains "alert(1)"))
+  assert (not (clean.contains "background-color"))
+  assert (not (clean.contains "Arial"))
+  assert (not (clean.contains "18px"))
+  assert (not (clean.contains "color:red"))
+  assert (not (clean.contains "color:black"))
+  assert (clean.contains "<b>Bold</b>")
+  assert (clean.contains "<i>italic</i>")
+  assert (clean.contains "font-family:monospace;")
+  assert (clean.contains "href=\"https://example.com\"")
+  assert (clean.contains "margin-bottom:12px;")
+
+test "craft_text_singleton_via_textedit_object"
+  ui_controls_basic.init ()
+  bridge.register_almanac ()
+  edit = ui_core.create "TextEdit" (ui_core.root_ctx ()) -1
+  ui_core.write_raw edit "text" (ui_js.str "<p>Alpha Beta</p>")
+  ui_core.write_raw edit "selectionStart" (ui_js.num 8.0)
+  ui_core.write_raw edit "selectionEnd" (ui_js.num 8.0)
+  ui_core.write_raw edit "cursorPosition" (ui_js.num 8.0)
+
+  ct = ui_core.create "CraftText" (ui_core.root_ctx ()) -1
+  assert (ct >= 0)
+
+  ## newParagraph via QML method dispatch
+  at_v = ui_core.call_method ct "newParagraph" [ui_js.Val.Ref edit, ui_js.num 12.0]
+  at = ui_js.to_i64 at_v
+  assert (at > 8)
+  txt_after_np = ui_core.peek_str edit "text"
+  assert (txt_after_np.contains "margin-bottom:12px;")
+  assert (txt_after_np.contains "Alpha</p><p")
+
+  ## plainText preserves blank line between spaced paragraphs
+  pt = ui_js.to_str (ui_core.call_method ct "plainText" [ui_js.Val.Ref edit])
+  assert (pt.contains "Alpha\n\n Beta")
+
+  ## pasteClean with plain clipboard returns -1 (caller falls through to pasteMarkdown/paste)
+  _ = ui.clipboard_set "plain markdown **bold**"
+  p_plain = ui_js.to_i64 (ui_core.call_method ct "pasteClean" [ui_js.Val.Ref edit])
+  assert_eq p_plain (-1)
+
+  ## pasteClean with formatted HTML clipboard sanitizes & inserts at cursor
+  _ = ui.clipboard_set "<span style=\"color:#111;background:#fff;font-size:20px\"><strong>Inserted</strong></span>"
+  p_html = ui_js.to_i64 (ui_core.call_method ct "pasteClean" [ui_js.Val.Ref edit])
+  assert (p_html > at)
+  final_txt = ui_core.peek_str edit "text"
+  assert (final_txt.contains "<strong>Inserted</strong>")
+  assert (not (final_txt.contains "background:#fff"))
+  assert (not (final_txt.contains "20px"))

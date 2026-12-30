@@ -2647,17 +2647,503 @@ def rc_removeAt r:ui_js.HostReq -> ui_js.Val
   ui_js.Val.Undef
 
 ## ── CraftText singleton ────────────────────────────────────────────────────
-def ct_newParagraph _r:ui_js.HostReq -> ui_js.Val
-  ui_js.num (-1.0)
+def _ct_to_lower s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b >= 65 and b <= 90
+      out += str_from_byte (b + 32)
+    else
+      out += str_from_byte b
+    i += 1
+  out
+
+def _ct_is_tag_name_char b:i64 -> bool
+  (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 45
+
+def _ct_looks_like_html s:String -> bool
+  low = _ct_to_lower s
+  if not (low.contains "<") or not (low.contains ">")
+    return false
+  tags = ["<p", "</p>", "<div", "<span", "<b", "<strong", "<i", "<em", "<u", "<s", "<del", "<a ", "<ul", "<ol", "<li", "<blockquote", "<h1", "<h2", "<h3", "<h4", "<h5", "<h6", "<table", "<tr", "<td", "<th", "<pre", "<code", "<br", "<hr", "<font", "<style", "<html", "<body", "<!--startfragment"]
+  for t in tags
+    idx = low.index_of t
+    if idx >= 0
+      after_i = idx + t.length
+      if t.ends_with ">" or t.ends_with " " or t.starts_with "<!--"
+        return true
+      if after_i < low.length
+        nb = str_byte_at low after_i
+        if nb == 62 or nb == 32 or nb == 9 or nb == 10 or nb == 13 or nb == 47
+          return true
+  false
+
+def _ct_tag_depth low_prefix:String tag:String -> i64
+  mut depth: i64 = 0
+  mut i: i64 = 0
+  n = low_prefix.length
+  while i < n
+    if (str_byte_at low_prefix i) == 60
+      mut j = i + 1
+      mut closing = false
+      if j < n and (str_byte_at low_prefix j) == 47
+        closing = true
+        j += 1
+      start = j
+      while j < n and (_ct_is_tag_name_char (str_byte_at low_prefix j))
+        j += 1
+      tname = low_prefix[start:j]
+      mut gt = j
+      while gt < n and (str_byte_at low_prefix gt) != 62
+        gt += 1
+      self_close = gt > j and (str_byte_at low_prefix (gt - 1)) == 47
+      if tname == tag
+        if closing
+          if depth > 0
+            depth -= 1
+        elif not self_close
+          depth += 1
+      i = if gt < n then gt + 1 else n
+    else
+      i += 1
+  depth
+
+def _ct_is_nonplain_at txt:String pos:i64 -> bool
+  prefix = ui_js.js_slice txt 0 pos
+  if (prefix.contains "\ufdd0") and ((prefix.split "\ufdd0").length > (prefix.split "\ufdd1").length)
+    return true
+  low = _ct_to_lower prefix
+  if not (low.contains "<")
+    return false
+  nonplain = ["ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "tr", "td", "th", "pre", "blockquote"]
+  for tag in nonplain
+    if (_ct_tag_depth low tag) > 0
+      return true
+  trimmed = low.trim
+  if trimmed.ends_with "<hr>" or trimmed.ends_with "<hr/>" or trimmed.ends_with "<hr />"
+    return true
+  false
+
+def _ct_find_last_open_p low_prefix:String -> i64
+  mut last_open: i64 = -1
+  mut depth: i64 = 0
+  mut i: i64 = 0
+  n = low_prefix.length
+  while i < n
+    if (str_byte_at low_prefix i) == 60
+      mut j = i + 1
+      mut closing = false
+      if j < n and (str_byte_at low_prefix j) == 47
+        closing = true
+        j += 1
+      start = j
+      while j < n and (_ct_is_tag_name_char (str_byte_at low_prefix j))
+        j += 1
+      tname = low_prefix[start:j]
+      mut gt = j
+      while gt < n and (str_byte_at low_prefix gt) != 62
+        gt += 1
+      self_close = gt > j and (str_byte_at low_prefix (gt - 1)) == 47
+      if tname == "p"
+        if closing
+          if depth > 0
+            depth -= 1
+          if depth == 0
+            last_open = -1
+        elif not self_close
+          depth += 1
+          last_open = i
+      i = if gt < n then gt + 1 else n
+    else
+      i += 1
+  last_open
+
+def _ct_ensure_p_margin before:String open_idx:i64 gap:i64 -> String
+  if gap <= 0 or open_idx < 0 or open_idx >= before.length
+    return before
+  mut gt = open_idx
+  while gt < before.length and (str_byte_at before gt) != 62
+    gt += 1
+  if gt >= before.length
+    return before
+  tag_str = before[open_idx:(gt + 1)]
+  low_tag = _ct_to_lower tag_str
+  if low_tag.contains "margin-bottom"
+    return before
+  style_idx = low_tag.index_of "style=\""
+  if style_idx >= 0
+    val_start = open_idx + style_idx + 7
+    rest = before[val_start:(gt + 1)]
+    q_end = rest.index_of "\""
+    if q_end >= 0
+      cur_style = rest[0:q_end].trim
+      sep = if cur_style.is_empty or cur_style.ends_with ";" then "" else ";"
+      new_style = "${cur_style}${sep}margin-bottom:${gap}px;"
+      return before[0:val_start] + new_style + before[(val_start + q_end):]
+  before[0:gt] + " style=\"margin-bottom:${gap}px;\"" + before[gt:]
+
+pub def craft_new_paragraph txt:String sel_start:i64 sel_end:i64 cursor_pos:i64 gap:i64 -> (bool, String, i64)
+  n = ui_js.js_len txt
+  a0 = math.max_i64 0 (math.min_i64 n sel_start)
+  b0 = math.max_i64 0 (math.min_i64 n sel_end)
+  cpos = math.max_i64 0 (math.min_i64 n cursor_pos)
+  mut lo = if a0 < b0 then a0 else b0
+  mut hi = if a0 > b0 then a0 else b0
+  if lo == hi
+    lo = cpos
+    hi = cpos
+  if (_ct_is_nonplain_at txt lo) or (_ct_is_nonplain_at txt hi)
+    return (false, txt, -1)
+  before = ui_js.js_slice txt 0 lo
+  after = ui_js.js_slice txt hi n
+  if _ct_looks_like_html txt
+    low_before = _ct_to_lower before
+    open_p = _ct_find_last_open_p low_before
+    p_open = if gap > 0 then "<p style=\"margin-bottom:${gap}px;\">" else "<p>"
+    if open_p >= 0
+      upd_before = _ct_ensure_p_margin before open_p gap
+      sep = "</p>${p_open}"
+      nt = upd_before + sep + after
+      np = ui_js.js_len (upd_before + sep)
+      return (true, nt, np)
+    nt = before + p_open + "</p>" + after
+    np = ui_js.js_len (before + p_open)
+    return (true, nt, np)
+  sep = if gap > 0 then "\n\n" else "\n"
+  nt = before + sep + after
+  np = lo + (ui_js.js_len sep)
+  (true, nt, np)
+
+def _ct_is_mono_font val_low:String -> bool
+  (val_low.contains "mono") or (val_low.contains "courier") or (val_low.contains "consol") or (val_low.contains "menlo")
+
+def _ct_clean_style style_raw:String -> String
+  parts = style_raw.split ";"
+  mut kept: Array[String] = []
+  mut has_mono = false
+  for part in parts
+    p = part.trim
+    if p.is_empty
+      continue
+    colon = p.index_of ":"
+    if colon <= 0
+      continue
+    prop = (_ct_to_lower p[0:colon]).trim
+    val = p[(colon + 1):].trim
+    val_low = _ct_to_lower val
+    if prop == "font-family"
+      if _ct_is_mono_font val_low
+        has_mono = true
+      continue
+    if prop == "color" or prop == "background" or prop == "background-color" or prop == "background-image" or prop == "font-size" or prop == "font" or prop == "letter-spacing" or prop == "word-spacing" or prop == "text-outline" or prop == "text-decoration-color" or prop == "border-color" or prop == "outline" or prop == "outline-color"
+      continue
+    if prop == "font-weight" or prop == "font-style" or prop == "text-decoration" or prop == "text-align" or prop == "margin-bottom" or prop == "white-space"
+      kept.push "${prop}:${val}"
+  if has_mono
+    kept.push "font-family:monospace"
+  if kept.is_empty
+    return ""
+  (kept.join ";") + ";"
+
+def _ct_strip_block raw:String tag:String -> String
+  mut cur = raw
+  open_pat = "<${tag}"
+  close_pat = "</${tag}>"
+  mut guard: i64 = 0
+  while guard < 64
+    guard += 1
+    low = _ct_to_lower cur
+    s = low.index_of open_pat
+    if s < 0
+      break
+    e = low.index_of close_pat
+    if e >= s
+      cur = cur[0:s] + cur[(e + close_pat.length):]
+    else
+      gt = cur[s:].index_of ">"
+      if gt >= 0
+        cur = cur[0:s] + cur[(s + gt + 1):]
+      else
+        cur = cur[0:s]
+        break
+  cur
+
+def _ct_strip_comments raw:String -> String
+  mut cur = raw
+  mut guard: i64 = 0
+  while guard < 128
+    guard += 1
+    s = cur.index_of "<!--"
+    if s < 0
+      break
+    rest = cur[(s + 4):]
+    e = rest.index_of "-->"
+    if e >= 0
+      cur = cur[0:s] + rest[(e + 3):]
+    else
+      cur = cur[0:s]
+      break
+  cur
+
+def _ct_extract_attr tag_body:String attr_name:String -> String
+  low = _ct_to_lower tag_body
+  mut i: i64 = 0
+  n = low.length
+  while i < n
+    while i < n and ((str_byte_at low i) <= 32)
+      i += 1
+    if i >= n
+      break
+    name_start = i
+    while i < n
+      b = str_byte_at low i
+      if b == 61 or b <= 32 or b == 47 or b == 62
+        break
+      i += 1
+    aname = low[name_start:i]
+    while i < n and ((str_byte_at low i) <= 32)
+      i += 1
+    mut aval = ""
+    if i < n and (str_byte_at low i) == 61
+      i += 1
+      while i < n and ((str_byte_at low i) <= 32)
+        i += 1
+      if i < n
+        qb = str_byte_at tag_body i
+        if qb == 34 or qb == 39
+          i += 1
+          vstart = i
+          while i < n and (str_byte_at tag_body i) != qb
+            i += 1
+          aval = tag_body[vstart:i]
+          if i < n
+            i += 1
+        else
+          vstart = i
+          while i < n and (str_byte_at tag_body i) > 32 and (str_byte_at tag_body i) != 62
+            i += 1
+          aval = tag_body[vstart:i]
+    if aname == attr_name
+      return aval
+  ""
+
+def _ct_is_allowed_tag tname:String -> bool
+  tname == "p" or tname == "div" or tname == "span" or tname == "b" or tname == "strong" or tname == "i" or tname == "em" or tname == "u" or tname == "s" or tname == "del" or tname == "a" or tname == "ul" or tname == "ol" or tname == "li" or tname == "blockquote" or tname == "h1" or tname == "h2" or tname == "h3" or tname == "h4" or tname == "h5" or tname == "h6" or tname == "table" or tname == "thead" or tname == "tbody" or tname == "tfoot" or tname == "tr" or tname == "th" or tname == "td" or tname == "pre" or tname == "code" or tname == "br" or tname == "hr" or tname == "sub" or tname == "sup" or tname == "img"
+
+pub def craft_clean_html raw:String -> String
+  if not (_ct_looks_like_html raw)
+    return ""
+  mut s = _ct_strip_comments raw
+  s = _ct_strip_block s "head"
+  s = _ct_strip_block s "style"
+  s = _ct_strip_block s "script"
+  s = _ct_strip_block s "title"
+  mut out = ""
+  mut i: i64 = 0
+  n = s.length
+  mut unwrapped_spans: Array[bool] = []
+  mut font_mono_stack: Array[bool] = []
+  while i < n
+    b = str_byte_at s i
+    if b != 60
+      out += str_from_byte b
+      i += 1
+      continue
+    mut gt = i + 1
+    mut in_q: i64 = 0
+    while gt < n
+      cb = str_byte_at s gt
+      if in_q == 0
+        if cb == 34 or cb == 39
+          in_q = cb
+        elif cb == 62
+          break
+      elif cb == in_q
+        in_q = 0
+      gt += 1
+    if gt >= n
+      break
+    inner = s[(i + 1):gt].trim
+    i = gt + 1
+    if inner.is_empty or inner.starts_with "!" or inner.starts_with "?"
+      continue
+    closing = inner.starts_with "/"
+    rest = if closing then inner[1:].trim else inner
+    mut j: i64 = 0
+    while j < rest.length and (_ct_is_tag_name_char (str_byte_at rest j))
+      j += 1
+    tname = _ct_to_lower rest[0:j]
+    attrs_raw = rest[j:]
+    self_close = attrs_raw.trim.ends_with "/"
+    if tname == "html" or tname == "body" or tname == "meta" or tname == "link"
+      continue
+    if tname == "font"
+      if closing
+        if not font_mono_stack.is_empty
+          was_mono = font_mono_stack[font_mono_stack.length - 1]
+          _ = font_mono_stack.pop ()
+          if was_mono
+            out += "</span>"
+      else
+        face = _ct_to_lower (_ct_extract_attr attrs_raw "face")
+        is_mono = _ct_is_mono_font face
+        font_mono_stack.push is_mono
+        if is_mono
+          out += "<span style=\"font-family:monospace;\">"
+      continue
+    if not (_ct_is_allowed_tag tname)
+      continue
+    if closing
+      if tname == "span"
+        if not unwrapped_spans.is_empty
+          was_unwrapped = unwrapped_spans[unwrapped_spans.length - 1]
+          _ = unwrapped_spans.pop ()
+          if not was_unwrapped
+            out += "</span>"
+        continue
+      if tname != "br" and tname != "hr" and tname != "img"
+        out += "</${tname}>"
+      continue
+    mut cleaned_attrs = ""
+    raw_style = _ct_extract_attr attrs_raw "style"
+    clean_st = if raw_style.is_empty then "" else _ct_clean_style raw_style
+    if not clean_st.is_empty
+      cleaned_attrs += " style=\"${clean_st}\""
+    if tname == "a"
+      href = (_ct_extract_attr attrs_raw "href").trim
+      href_low = _ct_to_lower href
+      if (href_low.starts_with "http://") or (href_low.starts_with "https://") or (href_low.starts_with "mailto:") or (href_low.starts_with "#") or (href_low.starts_with "/")
+        cleaned_attrs += " href=\"${href}\""
+      ttl = _ct_extract_attr attrs_raw "title"
+      if not ttl.is_empty
+        cleaned_attrs += " title=\"${ttl}\""
+    elif tname == "img"
+      src = _ct_extract_attr attrs_raw "src"
+      if not src.is_empty
+        cleaned_attrs += " src=\"${src}\""
+      alt = _ct_extract_attr attrs_raw "alt"
+      if not alt.is_empty
+        cleaned_attrs += " alt=\"${alt}\""
+    elif tname == "td" or tname == "th"
+      cs = _ct_extract_attr attrs_raw "colspan"
+      if not cs.is_empty
+        cleaned_attrs += " colspan=\"${cs}\""
+      rs = _ct_extract_attr attrs_raw "rowspan"
+      if not rs.is_empty
+        cleaned_attrs += " rowspan=\"${rs}\""
+    if tname == "span"
+      if cleaned_attrs.is_empty
+        if not self_close
+          unwrapped_spans.push true
+      else
+        if not self_close
+          unwrapped_spans.push false
+        out += "<span${cleaned_attrs}>"
+      continue
+    if tname == "br" or tname == "hr" or tname == "img" or self_close
+      out += "<${tname}${cleaned_attrs}>"
+    else
+      out += "<${tname}${cleaned_attrs}>"
+  res = out.trim
+  if res.is_empty
+    return ""
+  res
+
+pub def craft_plain_text raw:String -> String
+  if not (_ct_looks_like_html raw)
+    return raw
+  mut out = ""
+  mut i: i64 = 0
+  n = raw.length
+  mut p_spaced = false
+  while i < n
+    b = str_byte_at raw i
+    if b == 60
+      mut gt = i + 1
+      while gt < n and (str_byte_at raw gt) != 62
+        gt += 1
+      if gt >= n
+        break
+      inner = _ct_to_lower raw[(i + 1):gt].trim
+      i = gt + 1
+      if inner.starts_with "p" and (inner.length == 1 or (str_byte_at inner 1) == 32)
+        p_spaced = inner.contains "margin-bottom"
+      elif inner == "/p"
+        out += if p_spaced then "\n\n" else "\n"
+        p_spaced = false
+      elif inner == "br" or inner == "br/" or inner == "br /" or inner == "/div" or inner == "/li" or inner == "/tr" or inner == "/blockquote" or inner == "/h1" or inner == "/h2" or inner == "/h3" or inner == "/h4" or inner == "/h5" or inner == "/h6"
+        out += "\n"
+      continue
+    out += str_from_byte b
+    i += 1
+  out = out.replace "&nbsp;" " "
+  out = out.replace "&amp;" "&"
+  out = out.replace "&lt;" "<"
+  out = out.replace "&gt;" ">"
+  out = out.replace "&quot;" "\""
+  out = out.replace "&#39;" "'"
+  while out.ends_with "\n"
+    out = out[0:(out.length - 1)]
+  out
+
+def ct_newParagraph r:ui_js.HostReq -> ui_js.Val
+  edit = ui_js.raw_ref (ui_js.arg r.args 0)
+  gap = ui_js.to_i64 (ui_js.arg r.args 1)
+  if edit < 0 or not (ui_core.alive edit) or (ui_core.peek_bool edit "readOnly")
+    return ui_js.num (-1.0)
+  txt = ui_core.peek_str edit "text"
+  sel_s = ui_js.to_i64 (ui_core.peek edit "selectionStart")
+  sel_e = ui_js.to_i64 (ui_core.peek edit "selectionEnd")
+  cpos = ui_js.to_i64 (ui_core.peek edit "cursorPosition")
+  res = craft_new_paragraph txt sel_s sel_e cpos gap
+  if not res.0
+    return ui_js.num (-1.0)
+  ui_core.write_raw edit "text" (ui_js.str res.1)
+  ui_core.write_raw edit "selectionStart" (ui_js.num (res.2 as f64))
+  ui_core.write_raw edit "selectionEnd" (ui_js.num (res.2 as f64))
+  ui_core.write_raw edit "cursorPosition" (ui_js.num (res.2 as f64))
+  ui_core.write_raw edit "selectedText" (ui_js.str "")
+  ui_core.emit edit "textEdited" []
+  ui_core.mark_dirty ()
+  ui_js.num (res.2 as f64)
 
 def ct_plainText r:ui_js.HostReq -> ui_js.Val
   edit = ui_js.raw_ref (ui_js.arg r.args 0)
   if edit >= 0 and ui_core.alive edit
-    return ui_js.str (ui_core.peek_str edit "text")
+    return ui_js.str (craft_plain_text (ui_core.peek_str edit "text"))
   ui_js.str ""
 
-def ct_pasteClean _r:ui_js.HostReq -> ui_js.Val
-  ui_js.num (-1.0)
+def ct_pasteClean r:ui_js.HostReq -> ui_js.Val
+  edit = ui_js.raw_ref (ui_js.arg r.args 0)
+  if edit < 0 or not (ui_core.alive edit) or (ui_core.peek_bool edit "readOnly")
+    return ui_js.num (-1.0)
+  clip = ui.clipboard_get ()
+  if clip.is_empty
+    return ui_js.num (-1.0)
+  cleaned = craft_clean_html clip
+  if cleaned.is_empty
+    return ui_js.num (-1.0)
+  txt = ui_core.peek_str edit "text"
+  n = ui_js.js_len txt
+  a0 = math.max_i64 0 (math.min_i64 n (ui_js.to_i64 (ui_core.peek edit "selectionStart")))
+  b0 = math.max_i64 0 (math.min_i64 n (ui_js.to_i64 (ui_core.peek edit "selectionEnd")))
+  cpos = math.max_i64 0 (math.min_i64 n (ui_js.to_i64 (ui_core.peek edit "cursorPosition")))
+  mut lo = if a0 < b0 then a0 else b0
+  mut hi = if a0 > b0 then a0 else b0
+  if lo == hi
+    lo = cpos
+    hi = cpos
+  nt = (ui_js.js_slice txt 0 lo) + cleaned + (ui_js.js_slice txt hi n)
+  np = lo + (ui_js.js_len cleaned)
+  ui_core.write_raw edit "text" (ui_js.str nt)
+  ui_core.write_raw edit "selectionStart" (ui_js.num (np as f64))
+  ui_core.write_raw edit "selectionEnd" (ui_js.num (np as f64))
+  ui_core.write_raw edit "cursorPosition" (ui_js.num (np as f64))
+  ui_core.write_raw edit "selectedText" (ui_js.str "")
+  ui_core.emit edit "textEdited" []
+  ui_core.mark_dirty ()
+  ui_js.num (np as f64)
 
 ## ── Register all Almanac QObjects & Singletons ─────────────────────────────
 pub def register_almanac -> ()
