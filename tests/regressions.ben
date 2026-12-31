@@ -166,7 +166,7 @@ def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64
   _ = fs.mkdir_p out_dir
   _ = fs.remove_file (Path "$out_dir/cmp_detached.w1.png")
   probe = "$out_dir/compose_modes.probe"
-  script = "wait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 793 75\nwait 500\nshot cmp_detached\nquit\n"
+  script = "wait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 738 26\nwait 500\nshot cmp_detached\nquit\n"
   _ = fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/compose.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Compose modes probe exited 0" passed failed
@@ -991,10 +991,14 @@ def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout p
 
   ## Part 1: Compose new email -> click To, Cc, Subject, and middle of body (300, 500)
   p1 = "$out_dir/c1.probe"
-  _ = fs.write_text (Path p1) "size 960 1593\nwait 700\nkey n ctrl\nwait 300\nclick 300 118\nwait 60\ntype alice@example.com\nwait 60\nclick 300 148\nwait 60\ntype bob@example.com\nwait 60\nclick 300 180\nwait 60\ntype Hello Subject\nwait 60\nclick 300 500\nwait 60\ntype Hello from body click!\nwait 150\ndump compose\nshot compose\nquit\n"
+  _ = fs.write_text (Path p1) "size 960 1593\nwait 700\nkey n ctrl\nwait 300\nclick 300 69\nwait 60\ntype alice@example.com\nwait 60\nclick 300 104\nwait 60\ntype bob@example.com\nwait 60\nclick 300 137\nwait 60\ntype Hello Subject\nwait 60\nclick 300 500\nwait 60\ntype Hello from body click!\nwait 150\ndump compose\nshot compose\nquit\n"
   r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, p1, out_dir]
   assert_true r1.is_ok "Compose clickability probe exited 0" passed failed
   c_dump = (fs.read_text (Path "$out_dir/compose.json")) ?? ""
+  (pane_ok, pane_x, pane_y, pane_w, _pane_h) = _extract_id_rect c_dump "pane"
+  assert_true (pane_ok and pane_x == 0 and pane_y == 0 and pane_w == 960) "Compose sheet fills full window from y=0 with single unified top bar (pane=${pane_x},${pane_y} w=${pane_w})" passed failed
+  (fmt_ok, _fmt_x, _fmt_y, _fmt_w, fmt_h) = _extract_id_rect c_dump "fmtRow"
+  assert_true (fmt_ok and fmt_h <= 38) "Compose formatting toolbar stays single-line at 960px width (fmtRow h=${fmt_h} <= 38)" passed failed
   assert_true (c_dump.contains "\"text\": \"alice@example.com\"") "Compose To field accepts click + typing" passed failed
   assert_true (c_dump.contains "\"text\": \"bob@example.com\"") "Compose Cc field accepts click + typing" passed failed
   assert_true (c_dump.contains "\"text\": \"Hello Subject\"") "Compose Subject field keeps exact typed subject (not polluted by body typing)" passed failed
@@ -1092,7 +1096,7 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "type n",
     "wait 150",
     "dump s7_to_n_filt",
-    "click 200 185",
+    "click 200 137",
     "wait 150",
     "dump s8_clicked",
     "shot s8_clicked",
@@ -1103,7 +1107,7 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "wait 100",
     "key Backspace",
     "wait 100",
-    "click 300 152",
+    "click 300 104",
     "wait 100",
     "type le",
     "wait 150",
@@ -1112,9 +1116,9 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "key Tab",
     "wait 150",
     "dump s11_cc_tab",
-    "click 920 152",
+    "click 932 104",
     "wait 150",
-    "click 300 186",
+    "click 300 139",
     "wait 100",
     "type q",
     "wait 150",
@@ -1203,7 +1207,7 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "wait 700",
     "key r ctrl",
     "wait 400",
-    "click 350 118",
+    "click 350 69",
     "wait 100",
     "type le",
     "wait 150",
@@ -1218,8 +1222,9 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
   r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample --open mail >\"\$3/o2\" 2>\"\$3/e2\"", "_", bin, p2, out_dir]
   assert_true r2.is_ok "Reply (Ctrl+R) address autocomplete probe exited 0" passed failed
   dr1 = (fs.read_text (Path "$out_dir/reply_to_le.json")) ?? ""
+  (rto_ok, _rto_x, rto_y, _rto_w, rto_h) = _extract_id_rect dr1 "toRow"
   (pr_ok, _, pr_y, pr_w, pr_h, _, pr_seg) = _extract_suggest_popup dr1
-  assert_true (pr_ok and pr_w >= 320 and pr_h > 0 and pr_y >= 134) "Reply To: opens suggest popup aligned beneath To:" passed failed
+  assert_true (rto_ok and pr_ok and pr_w >= 320 and pr_h > 0 and pr_y >= (rto_y + rto_h) and pr_y <= (rto_y + rto_h + 6)) "Reply To: opens suggest popup aligned beneath To: (to=${rto_y}+${rto_h} pop_y=${pr_y})" passed failed
   assert_true ((not (pr_seg.contains "sam@example.net")) and (pr_seg.contains "Jamie Lee  <jamie@example.net>") and (pr_seg.contains "Robin Lee  <robin@example.net>")) "Reply To: filters out pre-populated sam@example.net and suggests Jamie/Robin Lee" passed failed
   dr2 = (fs.read_text (Path "$out_dir/reply_to_picked.json")) ?? ""
   (pr2_ok, _, _, _, _, _, _) = _extract_suggest_popup dr2
