@@ -325,6 +325,12 @@ def open_at path:Path -> Result[Connection, String]
     _t.finish
   (convs_ready c)?
   _ = c.execute_batch "CREATE INDEX IF NOT EXISTS msg_threads_by_date ON msg_threads(folder, date, id)"
+  _ = c.execute_batch "CREATE INDEX IF NOT EXISTS messages_partial_mid ON messages(source, message_id) WHERE partial = 1"
+  if (_meta_text c "convs") == (Some "2")
+    READY_CONV_CACHE.store true 0
+  if let Ok(opt_tk) = c.query_row_opt "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'msg_threads_by_tk' LIMIT 1" []
+    if opt_tk.is_some
+      THREAD_KEYS.store true 0
   Ok c
 
 ## A message's conversation, from its headers: the first message it refers
@@ -332,13 +338,6 @@ def open_at path:Path -> Result[Connection, String]
 const THREAD_KEY: String = "lower(CASE\n    WHEN instr(refs, '<') > 0 THEN substr(refs, instr(refs, '<') + 1, instr(substr(refs, instr(refs, '<')), '>') - 2)\n    WHEN instr(in_reply_to, '<') > 0 THEN substr(in_reply_to, instr(in_reply_to, '<') + 1, instr(substr(in_reply_to, instr(in_reply_to, '<')), '>') - 2)\n    WHEN instr(message_id, '<') > 0 THEN substr(message_id, instr(message_id, '<') + 1, instr(substr(message_id, instr(message_id, '<')), '>') - 2)\n    WHEN trim(message_id) <> '' THEN trim(message_id)\n    ELSE '#' || date || '|' || from_email || '|' || subject END)"
 
 def convs_ready c:Connection -> Result[(), String]
-  mut state = _meta_text c "convs"
-  mut fixed = _meta_text c "threads_triggers"
-  if ((state == (Some "2")) or (state == (Some "building"))) and (fixed == (Some "2"))
-    return Ok ()
-  if (state == (Some "2")) or (state == (Some "building"))
-    (c.execute_batch "BEGIN; $THREADS_TRIGGERS INSERT OR REPLACE INTO meta(key, value) VALUES('threads_triggers', '2'); COMMIT;")?
-    return Ok ()
   mut has_tk = match c.prepare "SELECT tk FROM messages LIMIT 0"
     Ok(mut st) ->
       _ = st.finalize
@@ -346,6 +345,13 @@ def convs_ready c:Connection -> Result[(), String]
     Err(_) -> false
   if not has_tk
     (c.execute_batch "ALTER TABLE messages ADD COLUMN tk TEXT GENERATED ALWAYS AS ($THREAD_KEY) VIRTUAL")?
+  mut state = _meta_text c "convs"
+  mut fixed = _meta_text c "threads_triggers"
+  if ((state == (Some "2")) or (state == (Some "building"))) and (fixed == (Some "2"))
+    return Ok ()
+  if (state == (Some "2")) or (state == (Some "building"))
+    (c.execute_batch "BEGIN; $THREADS_TRIGGERS INSERT OR REPLACE INTO meta(key, value) VALUES('threads_triggers', '2'); COMMIT;")?
+    return Ok ()
   c.execute_batch "BEGIN;\n         DROP TRIGGER IF EXISTS convs_add;\n         DROP TRIGGER IF EXISTS convs_drop;\n         DROP TRIGGER IF EXISTS convs_change;\n         DROP INDEX IF EXISTS messages_by_thread;\n         DROP TABLE IF EXISTS convs;\n         CREATE TABLE IF NOT EXISTS msg_threads(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, tk TEXT NOT NULL,\n                                                date INTEGER NOT NULL, read INTEGER NOT NULL);\n         CREATE INDEX IF NOT EXISTS msg_threads_by_conv ON msg_threads(folder, tk, date);\n$THREADS_TRIGGERS\n         INSERT OR REPLACE INTO meta(key, value) VALUES('threads_triggers', '2');\n         INSERT OR REPLACE INTO meta(key, value) VALUES('convs', 'building');\n         COMMIT;"
 
 ## The triggers that keep each message's conversation (msg_threads) right.
@@ -510,6 +516,10 @@ pub def unlink_previews -> i64
   changed
 
 pub def thread_keys_ready -> bool
+  mut path = db_path
+  if not path.exists
+    return false
+  _ensure_schema path
   (THREAD_KEYS.load 0) and conversations_ready
 
 pub static mut THREAD_KEYS: sync.AtomicBool = sync.AtomicBool.new false
@@ -549,13 +559,16 @@ pub def by_thread_keys keys:Array[String] since:i64 limit:i64 -> Array[Message]
   if not path.exists
     return []
   mut ids: Array[i64] = []
+  mut out: Array[Message] = []
   if let Ok(mut c) = _open_ro_at path
     sql = "SELECT id FROM msg_threads INDEXED BY msg_threads_by_tk WHERE tk IN (${marks.join ", "}) AND date >= ?1 ORDER BY date ASC LIMIT $limit"
     if let Ok(rows) = c.query_params sql (_args_to_sql_vals args)
       for r in rows
         ids.push (r.get_int 0)
+    if not ids.is_empty
+      out = (_by_ids_conn c ids) ?? []
     c.close
-  by_ids ids
+  out
 
 pub def build_conversations -> ()
   mut path = db_path
@@ -1040,11 +1053,9 @@ def _sort_msgs_desc inout msgs:Array[Message] -> ()
     msgs[j + 1] = cur
     i += 1
 
-pub def by_ids_res ids:Array[i64] -> Result[Array[Message], String]
-  mut path = db_path
-  if (not path.exists) or ids.is_empty
+def _by_ids_conn c:Connection ids:Array[i64] -> Result[Array[Message], String]
+  if ids.is_empty
     return Ok []
-  mut c = (_open_ro_at path)?
   mut date_pairs: Array[(i64, i64)] = []
   mut found_in_mt: Dict[i64, bool] = Dict {}
   mut start: i64 = 0
@@ -1068,11 +1079,7 @@ pub def by_ids_res ids:Array[i64] -> Result[Array[Message], String]
         date_pairs.push (dt, mid)
         found_in_mt.insert mid true
     start = end
-  mut by_id_map: Dict[i64, Message] = match _fetch_list_msgs_by_date_id c date_pairs
-    Ok(mp) -> mp
-    Err(e) ->
-      c.close
-      return Err e
+  mut by_id_map: Dict[i64, Message] = (_fetch_list_msgs_by_date_id c date_pairs)?
   ## Fallback for any IDs not yet in msg_threads (e.g. before build_conversations).
   mut missing: Array[i64] = []
   for id in ids
@@ -1093,24 +1100,29 @@ pub def by_ids_res ids:Array[i64] -> Result[Array[Message], String]
         mvals.push (sqlite.val_int missing[mk])
         mi += 1
         mk += 1
-      r_fb = c.query_params "SELECT $ROW_COLS FROM messages WHERE id IN (${mmarks.join ","})" mvals
-      if let Err(e) = r_fb
-        c.close
-        return Err e
+      r_fb = (c.query_params "SELECT $ROW_COLS FROM messages WHERE id IN (${mmarks.join ","})" mvals)?
       mut fb_list: Array[Message] = []
-      for r in r_fb.unwrap
+      for r in r_fb
         if let Ok(msg) = row_message r
           fb_list.push msg
       colors_of c fb_list
       for fm in fb_list
         by_id_map.insert fm.id fm
       ms = me
-  c.close
   mut ordered: Array[Message] = []
   for id in ids
     if let Some(m) = by_id_map.get id
       ordered.push m
   Ok ordered
+
+pub def by_ids_res ids:Array[i64] -> Result[Array[Message], String]
+  mut path = db_path
+  if (not path.exists) or ids.is_empty
+    return Ok []
+  mut c = (_open_ro_at path)?
+  res = _by_ids_conn c ids
+  c.close
+  res
 
 pub def by_ids ids:Array[i64] -> Array[Message]
   (by_ids_res ids) ?? []
@@ -1443,6 +1455,35 @@ pub def recent_messages since:i64 limit:i64 -> Array[RecentMessage]
 
 pub def text id:i64 -> Option[(String, String, String)]
   text_at db_path id
+
+pub def texts ids:Array[i64] -> Dict[i64, (String, String, String)]
+  texts_at db_path ids
+
+def texts_at path:Path ids:Array[i64] -> Dict[i64, (String, String, String)]
+  mut out: Dict[i64, (String, String, String)] = Dict {}
+  if ids.is_empty or (not path.exists)
+    return out
+  if let Ok(mut c) = _open_ro_at path
+    mut start: i64 = 0
+    while start < ids.length
+      mut end = start + 100
+      if end > ids.length
+        end = ids.length
+      mut marks: Array[String] = []
+      mut vals: Array[SqliteValue] = []
+      mut i: i64 = 1
+      mut k = start
+      while k < end
+        marks.push "?$i"
+        vals.push (sqlite.val_int ids[k])
+        i += 1
+        k += 1
+      if let Ok(rows) = c.query_params "SELECT id, body, html, invite FROM messages WHERE id IN (${marks.join ","})" vals
+        for r in rows
+          out.insert (r.get_int 0) (r.get_text 1, r.get_text 2, r.get_text 3)
+      start = end
+    c.close
+  out
 
 def text_at path:Path id:i64 -> Option[(String, String, String)]
   if not path.exists
@@ -2273,24 +2314,24 @@ pub def fill_from_copies source:String -> i64
   _t = Timed.new "filling in messages from their copies"
   mut count_done: i64 = 0
   if let Ok(mut c) = _open_rw_at path
-    if let Ok(rows) = c.query_params "SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND (q.body <> '' OR q.html <> '') LIMIT 1) FROM messages p INDEXED BY messages_for_list WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND (p.preview = '' OR (p.body = '' AND p.html = '')) AND p.message_id <> ''" [sqlite.val_text source]
+    if let Ok(rows) = c.query_params "SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND (q.body <> '' OR q.html <> '') LIMIT 1) FROM messages p WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND (p.preview = '' OR (p.body = '' AND p.html = '')) AND p.message_id > ''" [sqlite.val_text source]
       mut pairs: Array[(i64, i64)] = []
       for r in rows
         if let Some(src_id) = r.get_opt_int 1
           pairs.push (r.get_int 0, src_id)
       if (not pairs.is_empty) and (c.begin_immediate).is_ok
-        mut copy_st = (c.prepare "UPDATE messages SET (body, html, invite, preview, attachments, partial) = (SELECT body, html, invite, preview, attachments, CASE WHEN partial = 0 AND attachments = '[]' THEN 0 ELSE 1 END FROM messages WHERE id = ?2) WHERE id = ?1").unwrap
-        mut unindex = (c.prepare "DELETE FROM search WHERE rowid = ?1").unwrap
-        mut index = (c.prepare "INSERT INTO search(rowid, subject, people, body) SELECT id, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc, body FROM messages WHERE id = ?1").unwrap
-        for pr in pairs
-          _ = copy_st.execute [sqlite.val_int pr.0, sqlite.val_int pr.1]
-          _ = unindex.execute [sqlite.val_int pr.0]
-          _ = index.execute [sqlite.val_int pr.0]
-        _ = copy_st.finalize
-        _ = unindex.finalize
-        _ = index.finalize
-        _ = c.commit
-        count_done = pairs.length
+        if let Ok(mut copy_st) = c.prepare "UPDATE messages SET (body, html, invite, preview, attachments, partial) = (SELECT body, html, invite, preview, attachments, CASE WHEN partial = 0 AND attachments = '[]' THEN 0 ELSE 1 END FROM messages WHERE id = ?2) WHERE id = ?1"
+          if let Ok(mut unindex) = c.prepare "DELETE FROM search WHERE rowid = ?1"
+            if let Ok(mut index) = c.prepare "INSERT INTO search(rowid, subject, people, body) SELECT id, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc, body FROM messages WHERE id = ?1"
+              for pr in pairs
+                _ = copy_st.execute [sqlite.val_int pr.0, sqlite.val_int pr.1]
+                _ = unindex.execute [sqlite.val_int pr.0]
+                _ = index.execute [sqlite.val_int pr.0]
+              _ = index.finalize
+              count_done = pairs.length
+            _ = unindex.finalize
+          _ = copy_st.finalize
+          _ = c.commit
     c.close
   _t.finish
   count_done
@@ -2304,7 +2345,7 @@ pub def partial_ids_with_message_id source:String -> Array[(i64, String, u32, i6
   if not path.exists
     return out
   if let Ok(mut c) = _open_ro_at path
-    if let Ok(rows) = c.query_params "SELECT id, folder, uid, date, message_id FROM messages INDEXED BY messages_for_list WHERE source = ?1 AND partial = 1 AND uid > 0 AND (preview = '' OR (body = '' AND html = ''))" [sqlite.val_text source]
+    if let Ok(rows) = c.query_params "SELECT id, folder, uid, date, message_id FROM messages WHERE source = ?1 AND partial = 1 AND uid > 0 AND (preview = '' OR (body = '' AND html = ''))" [sqlite.val_text source]
       for r in rows
         out.push (r.get_int 0, r.get_text 1, trunc_u32 (r.get_int 2), r.get_int 3, r.get_text 4)
     c.close
@@ -2327,6 +2368,7 @@ pub def by_message_ids ids:Array[String] -> Array[Message]
   if ids.is_empty or (not path.exists)
     return []
   mut found: Array[i64] = []
+  mut out: Array[Message] = []
   if let Ok(mut c) = _open_ro_at path
     if let Ok(mut st) = c.prepare "SELECT id FROM messages WHERE message_id IN (?1, ?2)"
       for mid in ids
@@ -2338,8 +2380,10 @@ pub def by_message_ids ids:Array[String] -> Array[Message]
         if let Ok(rows) = st.query_map [sqlite.val_text bare, sqlite.val_text "<$bare>"] (fn (r:Row) = Ok (r.get_int 0))
           found.extend rows
       _ = st.finalize
+    if not found.is_empty
+      out = (_by_ids_conn c found) ?? []
     c.close
-  by_ids found
+  out
 
 pub def forget ids:Array[i64] -> ()
   _ = SAVED_LOCK.raw_lock

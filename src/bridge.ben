@@ -62,6 +62,12 @@ static mut G_WEB_LAST_HANDLE: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_READY_HANDLE: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_BASE_KEY: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_READY_BASE_KEY: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_HTML_VER: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_BK_CACHE_VER: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_BK_CACHE_LEN: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_BK_CACHE_BG: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_BK_CACHE_FD: Dict[i64, bool] = Dict.new ()
+static mut G_WEB_BK_CACHE_VAL: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_WIDTH: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_WIDTH_CHANGE_MS: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_QUEUE_MS: Dict[i64, i64] = Dict.new ()
@@ -220,6 +226,27 @@ def _web_force_dark item:i64 -> bool
 pub def web_force_dark_for_test item:i64 -> bool
   _web_force_dark item
 
+def _web_base_key item:i64 html:String bg_argb:i64 force_dark:bool from_attr:bool -> i64
+  if html.is_empty
+    return 0
+  if from_attr
+    ver = G_WEB_HTML_VER.get item ?? 0
+    if ver > 0 and (G_WEB_BK_CACHE_VER.get item ?? -1) == ver and (G_WEB_BK_CACHE_LEN.get item ?? -1) == html.length and (G_WEB_BK_CACHE_BG.get item ?? -1) == bg_argb and (G_WEB_BK_CACHE_FD.get item ?? false) == force_dark
+      cached = G_WEB_BK_CACHE_VAL.get item ?? 0
+      if cached != 0
+        return cached
+    bk = WebBackend.base_key_of html bg_argb force_dark
+    use_ver = if ver > 0 then ver else 1
+    if ver <= 0
+      G_WEB_HTML_VER[item] = use_ver
+    G_WEB_BK_CACHE_VER[item] = use_ver
+    G_WEB_BK_CACHE_LEN[item] = html.length
+    G_WEB_BK_CACHE_BG[item] = bg_argb
+    G_WEB_BK_CACHE_FD[item] = force_dark
+    G_WEB_BK_CACHE_VAL[item] = bk
+    return bk
+  WebBackend.base_key_of html bg_argb force_dark
+
 def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   iw = _round_i64 w
   ih = _round_i64 h
@@ -233,6 +260,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   bg_g = if ui_js.color_a bg > 0 then ui_js.color_g bg else 255
   bb = if ui_js.color_a bg > 0 then ui_js.color_b bg else 255
   mut html = ui_core.peek_str item "@html"
+  from_attr = not html.is_empty
   if html.is_empty
     u = ui_core.peek_str item "url"
     if u.starts_with "file://"
@@ -255,9 +283,9 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
     G_WEB_LAST_SCALE = sc
     bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
     force_dark = _web_force_dark item
-    base_key = WebBackend.base_key_of html bg_argb force_dark
+    base_key = _web_base_key item html bg_argb force_dark from_attr
     ## Fast path 1: exact (html, width, scale) already cached & ready -> paint immediately (0ms).
-    cached_h = WebBackend.find_ready_scaled html iw sc bg_argb force_dark
+    cached_h = WebBackend.find_ready_with_base base_key iw sc
     if cached_h > 0
       G_WEB_LAST_WIDTH[item] = iw
       if _paint_cef_ready item cached_h base_key cid ix iy iw ih h br bg_g bb bg_a false
@@ -266,7 +294,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
     mut prev_ready = G_WEB_LAST_READY_HANDLE.get item ?? -1
     mut prev_ready_bk = G_WEB_LAST_READY_BASE_KEY.get item ?? 0
     if prev_ready <= 0 or (WebBackend.state prev_ready) != 1 or prev_ready_bk != base_key
-      best_same = WebBackend.best_ready_for_base html bg_argb sc force_dark
+      best_same = WebBackend.best_ready_with_base base_key sc
       if best_same > 0
         prev_ready = best_same
         prev_ready_bk = base_key
@@ -297,7 +325,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
           return ()
     else
       G_WEB_LAST_WIDTH[item] = iw
-    h_cef = WebBackend.render_scaled html iw sc bg_argb force_dark
+    h_cef = if base_key != 0 then (WebBackend.render_scaled_with_base base_key html iw sc bg_argb force_dark) else (WebBackend.render_scaled html iw sc bg_argb force_dark)
     if h_cef > 0
       mut st_cef = WebBackend.state h_cef
       if st_cef == 0 and in_shot
@@ -969,6 +997,7 @@ def web_load_html_almanac r:ui_js.HostReq -> ui_js.Val
   html = ui_js.to_str (ui_js.arg r.args 0)
   base_url = ui_js.to_str (ui_js.arg r.args 1)
   ui_core.write_raw r.h "@html" (ui_js.str html)
+  G_WEB_HTML_VER[r.h] = (G_WEB_HTML_VER.get r.h ?? 0) + 1
   ui_core.write_raw r.h "loading" (ui_js.bool false)
   ui_core.write_raw r.h "loadProgress" (ui_js.num 100.0)
   ui_core.mark_dirty ()
@@ -984,8 +1013,9 @@ def web_load_html_almanac r:ui_js.HostReq -> ui_js.Val
       bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
       force_dark = _web_force_dark r.h
       sc = math.max_i64 1 G_WEB_LAST_SCALE
+      base_key = _web_base_key r.h html bg_argb force_dark true
       WebBackend.begin_frame ()
-      h_cef = WebBackend.render_scaled html iw sc bg_argb force_dark
+      h_cef = if base_key != 0 then (WebBackend.render_scaled_with_base base_key html iw sc bg_argb force_dark) else (WebBackend.render_scaled html iw sc bg_argb force_dark)
       if h_cef > 0
         ensure_frame_anim_running ()
         prev_h = G_WEB_LAST_HANDLE.get r.h ?? -1
@@ -1108,7 +1138,7 @@ pub def pump_if_needed -> ()
   if G_STORE_IDX < 0
     return ()
   st = Store.from_idx G_STORE_IDX
-  if (store.has_queued_ui ()) or st.is_dirty or G_LAST_SYNC_REV < 0 or G_WEB_HAS_PENDING_RESIZE
+  if (store.has_queued_ui ()) or st.is_dirty or G_LAST_SYNC_REV < 0 or G_WEB_HAS_PENDING_RESIZE or (WebBackend.revision ()) != G_LAST_WEB_REV
     pump ()
     if has_active_work ()
       ensure_frame_anim_running ()

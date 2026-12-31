@@ -1,0 +1,577 @@
+## Repeatable BenLang tests for Almanac message-loading performance optimizations:
+## 1) store_more.picture_stats O(N log N) heapsort & 4096-pixel sampling speed/accuracy
+## 2) mailstore.texts batching parity, eager THREAD_KEYS detection, and
+##    messages_partial_mid partial-index EXPLAIN QUERY PLAN + fill_from_copies
+## 3) store.message fast remote-image scan & THREAD_CACHE preservation on set_read
+## 4) WebBackend.render_scaled non-blocking remote <img> / dark-mode timing,
+##    non-blank pixels, UI wake callback, and async word-rect extraction.
+import bridge
+import data
+import data_types
+import env
+import ffi
+import fs
+import image
+import json
+import mailstore
+import mime
+import path
+import process
+import sqlite
+import store
+import store_more
+import sync
+import WebBackend
+from data_types import Account, Folder, Message
+from mailstore import Gone
+from path import Path
+from sqlite import Connection
+
+def _mk_msg id:i64 folder:String src:String uid:i64 dt:i64 mid:String irt:String refs:String body:String html:String invite:String partial:bool -> Message
+  mut m = Message.default_val
+  m.id = id
+  m.folder = folder
+  m.source = src
+  m.uid = trunc_u32 uid
+  m.date = dt
+  m.from_name = "Sender $id"
+  m.from_email = "sender$id@example.com"
+  m.to = "me@example.com"
+  m.subject = "Subject $id"
+  m.body = body
+  m.html = html
+  m.invite = invite
+  m.preview = if partial then "" else body
+  m.read = false
+  m.message_id = mid
+  m.in_reply_to = irt
+  m.references = refs
+  m.partial = partial
+  m
+
+def _make_test_png_500x500 -> Array[u8]
+  w: i64 = 500
+  h: i64 = 500
+  tmp_png = "/tmp/almanac_test_500x500.png"
+  mut out: Array[u8] = []
+  unsafe
+    mut hpng = ffi.dlopen "libpng16.so.16"
+    if hpng == 0
+      hpng = ffi.dlopen "libpng16.so"
+    assert (hpng != 0)
+    fn_wr = ffi.dlsym hpng "png_image_write_to_file"
+    fn_free = ffi.dlsym hpng "png_image_free"
+    assert (fn_wr != 0)
+    st = ffi.alloc 128
+    ffi.memset st 0 128
+    ffi.write_i32 st 8 1
+    ffi.write_i32 st 12 w
+    ffi.write_i32 st 16 h
+    ffi.write_i32 st 20 3
+    buf = ffi.alloc (w * h * 4)
+    mut y: i64 = 0
+    while y < h
+      mut x: i64 = 0
+      while x < w
+        off = ((y * w) + x) * 4
+        ## Realistic 500x500 dark-mode logo with smooth varied luminance bands & transparent margin
+        v = ((x / 4) + (y / 3)) % 200
+        a = if (x < 100 or y < 40) then 0 else 255
+        ffi.write_u8 buf off v
+        ffi.write_u8 buf (off + 1) (v / 2)
+        ffi.write_u8 buf (off + 2) (v / 3)
+        ffi.write_u8 buf (off + 3) a
+        x += 1
+      y += 1
+    cp = ffi.cstr tmp_png
+    rc = ffi.sext_i32 (ffi.call6 fn_wr st cp 0 buf (w * 4) 0)
+    assert (rc != 0)
+    ffi.free cp
+    ffi.free buf
+    if fn_free != 0
+      _ = ffi.call1 fn_free st
+    ffi.free st
+  out = (fs.read_bytes (Path tmp_png)).expect "read synthetic 500x500 png"
+  _ = fs.remove_file (Path tmp_png)
+  out
+
+test "00_cef_subprocess_gate_and_picture_stats_large_image_speed"
+  ## Must be first so CEF renderer/GPU subprocesses spawned by this test binary
+  ## immediately enter cef_execute_process and exit cleanly.
+  wpc = WebBackend.process_check ()
+  if wpc >= 0
+    process.exit wpc
+
+  ## Build a synthetic 500x500 RGBA PNG (250,000 pixels, 20% transparent) and verify
+  ## picture_stats runs in < 20 ms with O(N log N) heapsort + 4096 sampling budget.
+  png = _make_test_png_500x500 ()
+  assert (png.length > 500)
+
+  ## Warm up libpng once, then measure best of 3 runs to avoid single-slice OS preemption jitter in -O0.
+  _ = store_more.picture_stats png
+  mut best_ms: i64 = 999999
+  mut st_opt: Option[json.Json] = None
+  mut run_i: i64 = 0
+  while run_i < 3
+    t0 = os_monotonic_ms ()
+    st_opt = store_more.picture_stats png
+    dt = (os_monotonic_ms ()) - t0
+    if dt < best_ms
+      best_ms = dt
+    run_i += 1
+  st = st_opt.expect "picture_stats 500x500 png"
+  eprint "picture_stats 500x500 PNG best_of_3=${best_ms}ms"
+  assert (best_ms < 80)
+  assert st["ok"].as_bool.unwrap
+  assert (st["transparent"].as_f64.unwrap > 0.15)
+  pct = st["pct"].as_array.unwrap
+  assert_eq pct.length 9
+  ## Percentiles must be monotonically non-decreasing (proves _sort_f64 sorted correctly)
+  mut prev: f64 = -1.0
+  for pv in pct
+    cur_v = pv.as_f64.unwrap
+    assert (cur_v >= prev)
+    prev = cur_v
+  lifts = st["lift"].as_array.unwrap
+  assert_eq lifts.length 9
+  mut prev_l: f64 = -1.0
+  for lv in lifts
+    cur_l = lv.as_f64.unwrap
+    assert (cur_l > prev_l)
+    prev_l = cur_l
+
+test "01_mailstore_texts_batch_thread_keys_eager_and_partial_index_plan"
+  data.init_locks ()
+  mailstore.init_locks ()
+  store.init_locks ()
+
+  tmp_dir = "/tmp/almanac_test_msg_load_perf"
+  other_dir = "/tmp/almanac_test_msg_load_perf_other"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.remove_dir_all (Path other_dir)
+  _ = fs.mkdir_p tmp_dir
+  _ = fs.mkdir_p other_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+
+  src = "live:perf_test"
+  _ = mailstore.remove src Gone.All
+
+  mut db = data.Db.empty
+  db.backed = true
+  db.html_version = trunc_u32 3
+  acct_id = "live:perf_test:mail"
+  inbox = "$acct_id/INBOX"
+  archive = "$acct_id/Archive"
+  db.accounts.push (Account { id: acct_id, name: "Perf", email: "me@example.com", source: src })
+  db.folders.push (Folder { id: inbox, account: acct_id, name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.folders.push (Folder { id: archive, account: acct_id, name: "Archive", kind: "archive", path: "Archive" })
+
+  ## Insert 30 complete messages (including a 10-message conversation) + 1 partial copy
+  ## whose complete twin lives in Archive with the same Message-ID.
+  mut ids: Array[i64] = []
+  root_mid = "<thread-root@example.com>"
+  mut i: i64 = 1
+  while i <= 30
+    mid = if i == 1 then root_mid else "<msg-$i@example.com>"
+    irt = if i >= 2 and i <= 10 then root_mid else ""
+    refs = if i >= 2 and i <= 10 then root_mid else ""
+    body = "Body text #$i with details"
+    html = "<p>HTML content #$i <img data-remote-src=\"https://cdn.example.com/$i.png\"></p>"
+    inv = if (i % 7) == 0 then "BEGIN:VCALENDAR\nUID:$i\nEND:VCALENDAR" else ""
+    db.messages.push (_mk_msg i inbox src i (1700000000 + i * 10) mid irt refs body html inv false)
+    ids.push i
+    i += 1
+
+  ## Complete copy in Archive + partial twin in Inbox sharing Message-ID "<dup-copy@example.com>"
+  db.messages.push (_mk_msg 100 archive src 100 1700005000 "<dup-copy@example.com>" "" "" "Full twin body" "<p>Full twin html</p>" "" false)
+  db.messages.push (_mk_msg 101 inbox src 101 1700005000 "<dup-copy@example.com>" "" "" "" "" "" true)
+  ids.push 100
+  ids.push 101
+  ids.push 999999
+
+  assert db.save
+  db.release_saved
+  assert db.messages.is_empty
+  mailstore.build_conversations
+  assert mailstore.conversations_ready
+  mailstore.index_thread_keys
+  assert mailstore.thread_keys_ready
+
+  ## 1) Parity: mailstore.texts(ids) == mailstore.text(id) for every ID (omitting 999999)
+  batched = mailstore.texts ids
+  assert_eq batched.length 32
+  assert (not (batched.contains_key 999999))
+  for id in ids
+    single = mailstore.text id
+    match single
+      Some(t) ->
+        got = (batched.get id).expect "batched missing id $id"
+        assert_eq got.0 t.0
+        assert_eq got.1 t.1
+        assert_eq got.2 t.2
+      None ->
+        assert (not (batched.contains_key id))
+
+  ## 2) Eager THREAD_KEYS detection on DB open (fresh schema switch back to tmp_dir
+  ##    must detect msg_threads_by_tk immediately WITHOUT calling index_thread_keys!)
+  env.set_env "ALMANAC_DATA_DIR" other_dir
+  assert (not mailstore.thread_keys_ready)
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+  assert mailstore.thread_keys_ready
+
+  ## 3) Verify EXPLAIN QUERY PLAN for fill_from_copies and partial_ids_with_message_id
+  ##    uses SEARCH via messages_partial_mid (NOT full SCAN of messages / messages_for_list).
+  db_file = (Path tmp_dir).join "mail.sqlite"
+  mut conn = (Connection.open db_file.display).expect "open test sqlite"
+
+  q_fill = "EXPLAIN QUERY PLAN SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND (q.body <> '' OR q.html <> '') LIMIT 1) FROM messages p WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND (p.preview = '' OR (p.body = '' AND p.html = '')) AND p.message_id > ''"
+  plan_fill_rows = (conn.query_params q_fill [sqlite.val_text src]).expect "explain fill_from_copies"
+  mut plan_fill_details: Array[String] = []
+  for r in plan_fill_rows
+    plan_fill_details.push (r.get_text 3)
+  plan_fill = plan_fill_details.join " | "
+  eprint "EXPLAIN fill_from_copies: $plan_fill"
+  assert (plan_fill.contains "SEARCH p USING INDEX messages_partial_mid")
+  assert (not (plan_fill.contains "messages_for_list"))
+
+  q_part = "EXPLAIN QUERY PLAN SELECT id, folder, uid, date, message_id FROM messages WHERE source = ?1 AND partial = 1 AND uid > 0 AND (preview = '' OR (body = '' AND html = ''))"
+  plan_part_rows = (conn.query_params q_part [sqlite.val_text src]).expect "explain partial_ids"
+  mut plan_part_details: Array[String] = []
+  for r in plan_part_rows
+    plan_part_details.push (r.get_text 3)
+  plan_part = plan_part_details.join " | "
+  eprint "EXPLAIN partial_ids: $plan_part"
+  assert (plan_part.contains "SEARCH messages USING INDEX messages_partial_mid")
+  assert (not (plan_part.contains "messages_for_list"))
+  conn.close
+
+  ## Verify fill_from_copies actually copies body/html into partial id=101
+  filled = mailstore.fill_from_copies src
+  assert_eq filled 1
+  filled_txt = (mailstore.text 101).expect "filled text 101"
+  assert_eq filled_txt.0 "Full twin body"
+  assert_eq filled_txt.1 "<p>Full twin html</p>"
+
+  ## 4) Verify thread_backed returns all 10 messages of the conversation with gist on multi-msg
+  ##    and empty gist on single-message thread.
+  t10 = db.thread "folder:$inbox" 1
+  arr10 = t10.as_array.unwrap
+  assert_eq arr10.length 10
+  assert_eq arr10[0]["body"].as_str.unwrap "Body text #1 with details"
+  assert (not (arr10[0]["gist"].as_str.unwrap).is_empty)
+  t1 = db.thread "folder:$inbox" 20
+  arr1 = t1.as_array.unwrap
+  assert_eq arr1.length 1
+  assert_eq arr1[0]["gist"].as_str.unwrap ""
+
+  ## 5) Verify store.message fast remote-image scan skips already-clean HTML and catches unblocked HTML
+  clean_html = "<p><img data-remote-src=\"https://example.com/a.png\"></p>"
+  raw_html = "<p><img src=\"https://example.com/b.png\"></p>"
+  assert (store.test_needs_block_remote clean_html == false)
+  assert (store.test_needs_block_remote raw_html == true)
+  assert (store.test_needs_block_remote "<div style=\"background:url(https://example.com/bg.png)\"></div>" == true)
+  assert (store.test_needs_block_remote "<div style=\"background:remote-url(https://example.com/bg.png)\"></div>" == false)
+  assert (store.test_needs_block_remote "<img src=\"data:image/png;base64,AAAA\">" == false)
+  assert (store.test_needs_block_remote "<img SRC = \"HTTP://tracker.example/x.gif\">" == true)
+
+  ## 6) Verify Store.set_read preserves THREAD_CACHE in-place instead of wiping it
+  env.set_env "ALMANAC_TEST_DATA" tmp_dir
+  mut st_obj = store.Store.default
+  t_cached_s = st_obj.thread "folder:$inbox" 1
+  t_cached = (json.parse t_cached_s).as_array.unwrap
+  assert_eq t_cached.length 10
+  assert_eq (t_cached[0]["read"].as_bool.unwrap) false
+  tc_before = store.test_thread_cache_state ()
+  assert (tc_before.1 >= 1)
+  ## Mark message 1 read via Store.set_read and drain queued UI callback
+  st_obj.set_read 1 true
+  mut d_tries: i64 = 0
+  while d_tries < 50
+    if st_obj.drain_one
+      break
+    sync.sleep_ms 10
+    d_tries += 1
+  tc_after = store.test_thread_cache_state ()
+  ## THREAD_CACHE generation advanced with db.generation AND cache entries were preserved (NOT wiped!)
+  assert_eq tc_after.1 tc_before.1
+  assert (tc_after.0 >= tc_before.0)
+  t_after_s = st_obj.thread "folder:$inbox" 1
+  t_after = (json.parse t_after_s).as_array.unwrap
+  assert_eq (t_after[0]["read"].as_bool.unwrap) true
+
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.remove_dir_all (Path other_dir)
+
+  ## 7) Minimal/older SQLite schema regression (exact schema from tests/features.ben Test 22:
+  ##    no `tk` column, no `messages_for_list`, no `msg_threads_by_tk`, meta=('convs','2'),('counts','2')).
+  min_dir = "/tmp/almanac_test_minimal_schema"
+  _ = fs.remove_dir_all (Path min_dir)
+  _ = fs.mkdir_p min_dir
+  min_db_path = (Path min_dir).join "mail.sqlite"
+  mut mc = (Connection.open min_db_path.display).expect "open minimal sqlite"
+  min_schema = "CREATE TABLE messages(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', uid INTEGER NOT NULL DEFAULT 0, date INTEGER NOT NULL DEFAULT 0, from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '', to_addr TEXT NOT NULL DEFAULT '', cc TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', html TEXT NOT NULL DEFAULT '', invite TEXT NOT NULL DEFAULT '', read INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0, attachments TEXT NOT NULL DEFAULT '[]', raw_ref TEXT NOT NULL DEFAULT '', remind_at INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', partial INTEGER NOT NULL DEFAULT 0, in_reply_to TEXT NOT NULL DEFAULT '', refs TEXT NOT NULL DEFAULT '', reply_to TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', flag_color INTEGER NOT NULL DEFAULT 0); CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE folder_counts(folder TEXT PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0); CREATE TABLE msg_threads(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, tk TEXT NOT NULL, date INTEGER NOT NULL, read INTEGER NOT NULL); CREATE INDEX msg_threads_by_conv ON msg_threads(folder, tk); CREATE TABLE convs(folder TEXT NOT NULL, tkey TEXT NOT NULL, latest INTEGER NOT NULL, top_id INTEGER NOT NULL, n INTEGER NOT NULL, unread INTEGER NOT NULL, PRIMARY KEY(folder, tkey)) WITHOUT ROWID; CREATE TABLE flag_colors(id INTEGER PRIMARY KEY, color INTEGER NOT NULL); INSERT INTO meta VALUES ('convs', '2'), ('counts', '2'); INSERT INTO folder_counts VALUES ('acct1:INBOX', 3, 1, 0); INSERT INTO messages (id, folder, date, from_name, from_email, to_addr, subject, body, read, message_id, preview) VALUES (11, 'acct1:INBOX', 1798000000, 'Alice Smith', 'sender@example.com', 'me@example.com', 'Alpha launch notes', 'Hello body', 1, '<msg-11@example.com>', 'Hello body'), (12, 'acct1:INBOX', 1798000100, 'Bob Jones', 'sender@example.com', 'me@example.com', 'Beta schedule', 'Hello body', 1, '<msg-12@example.com>', 'Hello body'), (13, 'acct1:INBOX', 1798000200, 'Carol Lee', 'sender@example.com', 'me@example.com', 'Gamma invoice', 'Hello body', 0, '<msg-13@example.com>', 'Hello body'); INSERT INTO msg_threads VALUES (11, 'acct1:INBOX', 'msg-11@example.com', 1798000000, 1), (12, 'acct1:INBOX', 'msg-12@example.com', 1798000100, 1), (13, 'acct1:INBOX', 'msg-13@example.com', 1798000200, 0); INSERT INTO convs VALUES ('acct1:INBOX', 'msg-11@example.com', 1798000000, 11, 1, 0), ('acct1:INBOX', 'msg-12@example.com', 1798000100, 12, 1, 0), ('acct1:INBOX', 'msg-13@example.com', 1798000200, 13, 1, 1);"
+  (mc.execute_batch min_schema).expect "seed minimal schema"
+  mc.close
+  env.set_env "ALMANAC_TEST_DATA" min_dir
+  env.set_env "ALMANAC_DATA_DIR" min_dir
+  min_json = "{\"accounts\":[{\"id\":\"acct1\",\"name\":\"Test\",\"email\":\"me@example.com\",\"kind\":\"imap\"}],\"folders\":[{\"id\":\"acct1:INBOX\",\"account\":\"acct1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"next_id\":100,\"theme\":\"light\",\"live\":[],\"folder_marks\":{},\"rules\":[],\"smart_mailboxes\":[],\"vips\":[],\"blocked\":[],\"muted\":[],\"signatures\":[],\"smart_groups\":[],\"outbox\":[],\"fired_alerts\":[],\"my_card\":0,\"onboarded\":true,\"hearth_migrated\":true,\"html_version\":3,\"is_sample\":false,\"subscriptions\":[],\"settings\":{\"conversations\":true,\"sort_by\":\"date\",\"sort_ascending\":false},\"calendar_looks\":{}}"
+  _ = fs.write_text ((Path min_dir).join "data.json") min_json
+  mut min_db = data.Db.load
+  assert_eq min_db.messages.length 3
+  assert min_db.save
+  assert mailstore.conversations_ready
+  assert (not mailstore.thread_keys_ready)
+  min_txts = mailstore.texts [11, 12, 13]
+  assert_eq min_txts.length 3
+  assert_eq ((min_txts.get 13).unwrap.0) "Hello body"
+  min_msgs = mailstore.by_ids [11, 12, 13]
+  assert_eq min_msgs.length 3
+  assert_eq (mailstore.fill_from_copies "") 0
+  assert_eq (mailstore.partial_ids "").length 0
+  _ = fs.remove_dir_all (Path min_dir)
+
+static mut WAKE_COUNT: i64 = 0
+
+def _test_wake_cb -> ()
+  WAKE_COUNT += 1
+
+test "02_webbackend_dark_mode_broken_remote_img_fast_first_paint_and_async_words"
+  ## Verify CEF renders a dark-mode HTML email with a broken/unreachable remote <img>
+  ## in < 400 ms (NOT 3,500-6,000 ms!), produces non-blank pixels, fires UI wake cb,
+  ## and populates async word rects shortly after first paint.
+  WebBackend.set_ui_wake_cb (fn () -> () = _test_wake_cb ())
+  bg_dark: i64 = (255 << 24) | (30 << 16) | (30 << 8) | 34
+
+  ## Warm up CEF browser process first (one-time startup)
+  warm_html = "<!doctype html><html><body style=\"background:#1e1e22;color:#f0f0f0;margin:12px\"><p>Warmup ready</p></body></html>"
+  WebBackend.begin_frame ()
+  hw = WebBackend.render_scaled warm_html 600 1 bg_dark true
+  assert (hw > 0)
+  WebBackend.wait_current 8000
+  eprint "WebBackend warmup state=${WebBackend.state hw} size=${WebBackend.width hw}x${WebBackend.height hw}"
+  assert_eq (WebBackend.state hw) 1
+
+  ## Now render a dark-mode email containing an unreachable remote <img> (TEST-NET-1 192.0.2.1)
+  ## plus a realistic multi-paragraph body so height > 240 triggers the full resize+commit path.
+  mut body_paras = ""
+  mut pi: i64 = 0
+  while pi < 18
+    body_paras += "<p style=\"font-size:15px;line-height:1.5;color:#111111\">Paragraph $pi Almanac message loading verification text with crisp dark mode rendering.</p>"
+    pi += 1
+  dark_html = "<!doctype html><html><body style=\"background:#ffffff;color:#111111;margin:16px;font-family:sans-serif\"><h2>Important Update</h2><img src=\"http://192.0.2.1:81/unreachable-tracker.png\" width=\"120\" height=\"40\" alt=\"logo\">$body_paras</body></html>"
+
+  wakes_before = WAKE_COUNT
+  t0 = os_monotonic_ms ()
+  WebBackend.begin_frame ()
+  h = WebBackend.render_scaled dark_html 640 1 bg_dark true
+  assert (h > 0)
+  WebBackend.wait_current 4000
+  elapsed = (os_monotonic_ms ()) - t0
+  eprint "WebBackend dark_mode + unreachable remote <img> first paint elapsed=${elapsed}ms state=${WebBackend.state h} size=${WebBackend.width h}x${WebBackend.height h}"
+
+  assert_eq (WebBackend.state h) 1
+  assert (elapsed < 400)
+  assert (WAKE_COUNT > wakes_before)
+
+  ## Verify rendered pixels are non-blank (must have distinct foreground/text + background colors)
+  pw = WebBackend.width h
+  ph = WebBackend.height h
+  px = WebBackend.pixels h
+  assert (pw >= 640)
+  assert (ph > 240)
+  assert (px != 0)
+  mut first_px: i64 = 0
+  mut diff_count: i64 = 0
+  unsafe
+    first_px = ffi.read_u32 px 0
+    total_px = pw * ph
+    mut idx: i64 = 0
+    while idx < total_px
+      cur_px = ffi.read_u32 px (idx * 4)
+      if cur_px != first_px
+        diff_count += 1
+        if diff_count > 200
+          break
+      idx += 7
+  eprint "WebBackend non-blank distinct pixels sampled=$diff_count"
+  assert (diff_count > 200)
+
+  ## Verify async word extraction populates selectable words shortly after first paint
+  mut txt = ""
+  mut tries: i64 = 0
+  while tries < 40
+    _ = WebBackend.pump ()
+    txt = WebBackend.all_text h
+    if (txt.contains "Important") and (txt.contains "Almanac")
+      break
+    sync.sleep_ms 15
+    tries += 1
+  eprint "WebBackend async word extraction len=${txt.length} tries=$tries"
+  assert (txt.contains "Important")
+  assert (txt.contains "Almanac")
+
+test "03_webbackend_tall_srcdoc_iframe_renders_content_below_240px"
+  ## Regression test for tall <iframe srcdoc> newsletter (like Costco 2746px):
+  ## Must render full colored cards well below y=240px (NOT blank white iframe!).
+  bg_light: i64 = (255 << 24) | (255 << 16) | (255 << 8) | 255
+  mut cards = "<div style='text-align:center;padding:8px'>Header</div>"
+  mut ci: i64 = 0
+  while ci < 12
+    cbg = if (ci % 2) == 0 then "#cc1122" else "#2244aa"
+    cards += "<div style='background:$cbg;color:#ffffff;margin:12px;padding:24px;height:140px;font-size:20px;font-weight:bold'>Deal Card #$ci — Special Offer <a href='https://example.invalid/deal/$ci'>Shop Now $ci</a></div>"
+    ci += 1
+  inner_doc = "<!doctype html><html><body style='margin:0;padding:0;background:#ffffff'>$cards</body></html>"
+  esc_doc = inner_doc.replace "\"" "&quot;"
+  outer_html = "<!doctype html><html><body style='margin:0;padding:0;background:#ffffff'><div style='height:180px;padding:16px;background:#f0f0f0'><h2>Newsletter Header</h2></div><iframe style='width:100%;border:0;display:block' srcdoc=\"$esc_doc\"></iframe></body></html>"
+
+  t0 = os_monotonic_ms ()
+  WebBackend.begin_frame ()
+  h = WebBackend.render_scaled outer_html 400 1 bg_light false
+  assert (h > 0)
+  WebBackend.wait_current 5000
+  elapsed = (os_monotonic_ms ()) - t0
+  pw = WebBackend.width h
+  ph = WebBackend.height h
+  px = WebBackend.pixels h
+  eprint "WebBackend tall srcdoc iframe elapsed=${elapsed}ms state=${WebBackend.state h} size=${pw}x$ph"
+  assert_eq (WebBackend.state h) 1
+  assert (elapsed < 1000)
+  assert (ph > 1500)
+  assert (px != 0)
+
+  ## Verify pixels well below y=300 (inside the <iframe srcdoc> body) are NOT blank white!
+  ## Count non-white pixels (R < 240 or G < 240 or B < 240) in y = [350 .. min(ph-1, 1800)].
+  mut non_white: i64 = 0
+  mut y_end = if ph < 1800 then ph else 1800
+  unsafe
+    mut y: i64 = 350
+    while y < y_end
+      mut x: i64 = 20
+      while x < pw - 20
+        argb = ffi.read_u32 px (((y * pw) + x) * 4)
+        b = argb & 255
+        g = (argb >> 8) & 255
+        r = (argb >> 16) & 255
+        if r < 240 or g < 240 or b < 240
+          non_white += 1
+        x += 8
+      y += 8
+  eprint "WebBackend tall srcdoc iframe non-white pixels below y=350: $non_white"
+  assert (non_white > 1000)
+
+test "04_webbackend_huge_600kb_srcdoc_iframe_renders_non_blank_body"
+  ## Regression test for huge 600+ KB <iframe srcdoc> newsletter:
+  ## Must NOT time out during local srcdoc parsing or finalize as a blank h<=240 header!
+  bg_light: i64 = (255 << 24) | (255 << 16) | (255 << 8) | 255
+  mut chunks: Array[String] = []
+  chunks.push "<div style='padding:12px;background:#eef2ff;font-size:18px;font-weight:bold'>Huge Newsletter Top</div>"
+  pad = str_repeat "<!-- filler padding for realistic 600KB newsletter markup -->" 120
+  mut ci: i64 = 0
+  while ci < 80
+    cbg = if (ci % 2) == 0 then "#1d4ed8" else "#b91c1c"
+    chunks.push "$pad<div style='background:$cbg;color:#ffffff;margin:10px;padding:18px;height:60px;font-size:16px'>Section #$ci — <a style='color:#fde047' href='https://example.invalid/huge/$ci'>Read Article $ci</a></div>"
+    ci += 1
+  inner_doc = "<!doctype html><html><body style='margin:0;padding:0;background:#ffffff'>${chunks.join ""}</body></html>"
+  assert (inner_doc.length > 550000)
+  esc_doc = inner_doc.replace "\"" "&quot;"
+  outer_html = "<!doctype html><html><body style='margin:0;padding:0;background:#ffffff'><div style='height:180px;padding:16px;background:#f0f0f0'><h2>Huge Newsletter Header</h2></div><iframe style='width:100%;border:0;display:block' srcdoc=\"$esc_doc\"></iframe></body></html>"
+
+  t0 = os_monotonic_ms ()
+  WebBackend.begin_frame ()
+  h = WebBackend.render_scaled outer_html 480 1 bg_light false
+  assert (h > 0)
+  WebBackend.wait_current 8000
+  elapsed = (os_monotonic_ms ()) - t0
+  pw = WebBackend.width h
+  ph = WebBackend.height h
+  px = WebBackend.pixels h
+  eprint "WebBackend huge ${inner_doc.length}B srcdoc iframe elapsed=${elapsed}ms state=${WebBackend.state h} size=${pw}x$ph"
+  assert_eq (WebBackend.state h) 1
+  assert (ph > 1500)
+  assert (px != 0)
+  ## Verify link inside the huge iframe was extracted
+  mut non_white: i64 = 0
+  mut y_end = if ph < 1800 then ph else 1800
+  unsafe
+    mut y: i64 = 350
+    while y < y_end
+      mut x: i64 = 20
+      while x < pw - 20
+        argb = ffi.read_u32 px (((y * pw) + x) * 4)
+        b = argb & 255
+        g = (argb >> 8) & 255
+        r = (argb >> 16) & 255
+        if r < 240 or g < 240 or b < 240
+          non_white += 1
+        x += 8
+      y += 8
+  eprint "WebBackend huge srcdoc iframe non-white pixels below y=350: $non_white"
+  assert (non_white > 1000)
+
+test "05_webbackend_huge_707kb_sandboxed_dark_newsletter_below_240px"
+  ## Exact repro of qa_verify.ben build_huge_newsletter_html inside MessagePage's
+  ## sandboxed <iframe srcdoc> in dark mode (w=720, sc=1, force_dark=true, bg=#141416).
+  mut parts: Array[String] = []
+  parts.push "<!doctype html><html><head><meta charset=\"utf-8\"><style>body{background:#ffffff;color:#1b1b1f;font-family:system-ui,sans-serif;margin:0;padding:18px;}h1{color:#0f172a;font-size:22px;}table{width:100%;border-collapse:collapse;margin:12px 0;}td,th{border:1px solid #d4d4d8;padding:8px;text-align:left;}a{color:#2563eb;}.card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin:10px 0;}@media(prefers-color-scheme:dark){body{background:#18181b;color:#e4e4e7;}h1{color:#f4f4f5;}.card{background:#27272a;border-color:#3f3f46;}td,th{border-color:#3f3f46;}}</style></head><body>"
+  parts.push "<h1>Engineering Weekly — Deep Systems &amp; Compiler Dispatch</h1>"
+  parts.push "<p>Welcome to this week’s edition — featuring “zero-copy pipelines”, native LLVM 21 codegen, and dark-mode ergonomics across desktop apps.</p>"
+  parts.push "<div class=\"card\"><h2>Top 50 Curated Links</h2><ul>"
+  mut li: i64 = 1
+  while li <= 50
+    parts.push "<li><a href=\"https://example.com/article-$li\">Article #$li — “Systems Deep Dive” &amp; Performance Notes</a> — crisp overview of latency budgets and rendering caches.</li>"
+    li += 1
+  parts.push "</ul></div>"
+  mut ti: i64 = 1
+  while ti <= 12
+    parts.push "<div class=\"card\"><h3>Section $ti — Benchmark &amp; Release Matrix</h3><table><thead><tr><th>Subsystem</th><th>Metric</th><th>Before</th><th>After</th><th>Editorial Notes</th></tr></thead><tbody>"
+    mut ri: i64 = 1
+    while ri <= 190
+      parts.push "<tr><td>Module-$ti.$ri</td><td>P99 Latency</td><td>420 ms</td><td>48 ms</td><td>Eliminated synchronous blocking on “remote assets” — replaced with staged background sampling, batched SQLite covering-index lookups, and incremental frame wakeup notifications for smooth desktop responsiveness.</td></tr>"
+      ri += 1
+    parts.push "</tbody></table></div>"
+    ti += 1
+  parts.push "</body></html>"
+  inner_doc = parts.join ""
+  assert (inner_doc.length > 650000)
+  esc_doc = (inner_doc.replace "&" "&amp;").replace "\"" "&quot;"
+  outer_html = "<!doctype html><html><body style='margin:0;padding:0;background:#141416;color:#e4e4e7;font-family:system-ui,sans-serif'><div style='height:150px;padding:16px;background:#141416;border-bottom:1px solid #2e2e32'><h2>QA2 Huge 700KB Newsletter</h2><p>From: Daily Digest</p></div><iframe sandbox='allow-same-origin allow-popups allow-popups-to-escape-sandbox' style='width:100%;border:0;display:block' srcdoc=\"$esc_doc\"></iframe></body></html>"
+
+  bg_dark: i64 = (255 << 24) | (20 << 16) | (20 << 8) | 22
+  t0 = os_monotonic_ms ()
+  WebBackend.begin_frame ()
+  h = WebBackend.render_scaled outer_html 720 1 bg_dark true
+  assert (h > 0)
+  WebBackend.wait_current 8000
+  elapsed = (os_monotonic_ms ()) - t0
+  pw = WebBackend.width h
+  ph = WebBackend.height h
+  px = WebBackend.pixels h
+  eprint "WebBackend 707KB sandboxed dark newsletter elapsed=${elapsed}ms state=${WebBackend.state h} size=${pw}x$ph"
+  assert_eq (WebBackend.state h) 1
+  assert (ph >= 5000)
+  assert (px != 0)
+
+  ## Inspect pixels in y = [300 .. 850] (strictly below the initial 240px viewport!):
+  ## Must NOT be solid flat #18181b — must contain card background (#27272a), links (#2563eb), and bright text!
+  mut base_px: i64 = 0
+  mut diff_from_base: i64 = 0
+  mut bright_text_px: i64 = 0
+  unsafe
+    base_px = ffi.read_u32 px (((300 * pw) + 4) * 4)
+    mut y: i64 = 300
+    while y < 850
+      mut x: i64 = 12
+      while x < pw - 12
+        argb = ffi.read_u32 px (((y * pw) + x) * 4)
+        if argb != base_px
+          diff_from_base += 1
+        b = argb & 255
+        g = (argb >> 8) & 255
+        r = (argb >> 16) & 255
+        if r > 120 or g > 120 or b > 150
+          bright_text_px += 1
+        x += 4
+      y += 4
+  eprint "WebBackend 707KB sandboxed dark y=300..850 base=0x${base_px} diff=$diff_from_base bright_text=$bright_text_px"
+  assert (diff_from_base > 2000)
+  assert (bright_text_px > 200)

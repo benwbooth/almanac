@@ -6210,10 +6210,26 @@ def _q_bind_540 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
     _q_t519 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "searchField") "text") (_q_env_get _q_ctx _q_scope _q_env "query"))
   _q_t519
 
+struct _JsonCache
+  raw: String
+  val: ui_js.Val
+
+static mut PREFS_CACHE: Dict[i64, _JsonCache] = Dict.new ()
+static mut FOLDERS_CACHE: Dict[i64, _JsonCache] = Dict.new ()
+
 def _q_fn_542 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "store") "revision")
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "settings" [])])
+  _q_store = _q_env_get _q_ctx _q_scope _q_env "store"
+  _ = ui_js.get _q_store "revision"
+  _q_raw_v = ui_js.call_method _q_store "settings" []
+  _q_raw = ui_js.to_str _q_raw_v
+  if PREFS_CACHE.contains _q_scope
+    _q_c = PREFS_CACHE[_q_scope]
+    if _q_c.raw == _q_raw
+      return _q_c.val
+  _q_parsed = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [_q_raw_v]
+  PREFS_CACHE[_q_scope] = _JsonCache { raw: _q_raw, val: _q_parsed }
+  return _q_parsed
   ui_js.Val.Undef
 
 def _q_bind_541 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
@@ -6415,8 +6431,17 @@ def _q_bind_572 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_fn_574 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "store") "revision")
-  return (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "mailFolders" [])])
+  _q_store = _q_env_get _q_ctx _q_scope _q_env "store"
+  _ = ui_js.get _q_store "revision"
+  _q_raw_v = ui_js.call_method _q_store "mailFolders" []
+  _q_raw = ui_js.to_str _q_raw_v
+  if FOLDERS_CACHE.contains _q_scope
+    _q_c = FOLDERS_CACHE[_q_scope]
+    if _q_c.raw == _q_raw
+      return _q_c.val
+  _q_parsed = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [_q_raw_v]
+  FOLDERS_CACHE[_q_scope] = _JsonCache { raw: _q_raw, val: _q_parsed }
+  return _q_parsed
   ui_js.Val.Undef
 
 def _q_bind_573 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
@@ -6446,20 +6471,72 @@ def _q_bind_575 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
   (_q_fn_576 _q_ctx _q_scope _q_env [])
 
+struct _ConvCache
+  sel: String
+  id: i64
+  threaded: bool
+  raw: String
+  val: ui_js.Val
+  skip_mark_read: bool
+  mark_read_pending: bool
+
+static mut CONV_CACHE: Dict[i64, _ConvCache] = Dict.new ()
+
+def _eq_except_read_true a:String b:String -> bool
+  na = a.length
+  nb = b.length
+  if nb >= na
+    return false
+  mut i: i64 = 0
+  mut j: i64 = 0
+  while i < na and j < nb
+    if (str_byte_at a i) == (str_byte_at b j)
+      i += 1
+      j += 1
+    else
+      if i >= 7 and j >= 7 and i + 5 <= na and j + 4 <= nb and a[(i - 7):(i + 5)] == "\"read\":false" and b[(j - 7):(j + 4)] == "\"read\":true"
+        i += 5
+        j += 4
+      else
+        return false
+  i == na and j == nb
+
 def _q_fn_578 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
-  _ = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "store") "revision")
-  mut _q_t538 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "selectedId") (ui_js.num 0.0))
-    mut _q_t539 = ui_js.Val.Undef
-    if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "threaded")
-      _q_t539 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "thread" [(_q_env_get _q_ctx _q_scope _q_env "selection"), (_q_env_get _q_ctx _q_scope _q_env "selectedId")])])
-    else
-      _q_t539 = (ui_js.arr [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "message" [(_q_env_get _q_ctx _q_scope _q_env "selectedId")])])])
-    _q_t538 = _q_t539
-  else
-    _q_t538 = (ui_js.arr [])
-  return _q_t538
+  _q_store = _q_env_get _q_ctx _q_scope _q_env "store"
+  _ = ui_js.get _q_store "revision"
+  _q_sel_id_v = _q_env_get _q_ctx _q_scope _q_env "selectedId"
+  _q_sel_v = _q_env_get _q_ctx _q_scope _q_env "selection"
+  _q_threaded_v = _q_env_get _q_ctx _q_scope _q_env "threaded"
+  if not (ui_js.truthy (ui_js.ge _q_sel_id_v (ui_js.num 0.0)))
+    if CONV_CACHE.contains _q_scope
+      CONV_CACHE.remove _q_scope
+    return (ui_js.arr [])
+  _q_cur_sel = ui_js.to_str _q_sel_v
+  _q_cur_id = ui_js.to_i64 _q_sel_id_v
+  _q_cur_threaded = ui_js.truthy _q_threaded_v
+  if CONV_CACHE.contains _q_scope
+    _q_c = CONV_CACHE[_q_scope]
+    if _q_c.sel == _q_cur_sel and _q_c.id == _q_cur_id and _q_c.threaded == _q_cur_threaded and _q_c.skip_mark_read
+      return _q_c.val
+  _q_raw_val = if _q_cur_threaded then (ui_js.call_method _q_store "thread" [_q_sel_v, _q_sel_id_v]) else (ui_js.call_method _q_store "message" [_q_sel_id_v])
+  _q_raw = ui_js.to_str _q_raw_val
+  if CONV_CACHE.contains _q_scope
+    mut _q_c2 = CONV_CACHE[_q_scope]
+    if _q_c2.sel == _q_cur_sel and _q_c2.id == _q_cur_id and _q_c2.threaded == _q_cur_threaded
+      if not _q_c2.mark_read_pending
+        if _q_raw == _q_c2.raw
+          return _q_c2.val
+      else
+        if _eq_except_read_true _q_c2.raw _q_raw
+          _q_c2.raw = _q_raw
+          _q_c2.mark_read_pending = false
+          CONV_CACHE[_q_scope] = _q_c2
+          return _q_c2.val
+  _q_json = _q_env_get _q_ctx _q_scope _q_env "JSON"
+  _q_parsed = if _q_cur_threaded then (ui_js.call_method _q_json "parse" [_q_raw_val]) else (ui_js.arr [(ui_js.call_method _q_json "parse" [_q_raw_val])])
+  CONV_CACHE[_q_scope] = _ConvCache { sel: _q_cur_sel, id: _q_cur_id, threaded: _q_cur_threaded, raw: _q_raw, val: _q_parsed, skip_mark_read: false, mark_read_pending: false }
+  return _q_parsed
   ui_js.Val.Undef
 
 def _q_bind_577 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
@@ -6968,12 +7045,43 @@ def _q_bind_631 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_hdl_632 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  mut _q_t584 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "selectedId") (_q_env_get _q_ctx _q_scope _q_env "forId"))
+  _q_mail_v = _q_env_get _q_ctx _q_scope _q_env "mail"
+  mut _q_t584 = (ui_js.sne (ui_js.get _q_mail_v "selectedId") (_q_env_get _q_ctx _q_scope _q_env "forId"))
   if not (ui_js.truthy _q_t584)
-    _q_t584 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mail") "multi")
+    _q_t584 = (ui_js.get _q_mail_v "multi")
   if ui_js.truthy _q_t584
     return ui_js.Val.Undef
-  ui_js.obj_put _q_env "ids" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mail") "rowIds" [])
+  _q_ids_v = ui_js.call_method _q_mail_v "rowIds" []
+  ui_js.obj_put _q_env "ids" _q_ids_v
+  _q_mail_h = ui_js.raw_ref _q_mail_v
+  _q_cur_id = ui_js.to_i64 (ui_js.get _q_mail_v "selectedId")
+  mut _q_set_skip = false
+  mut _q_patched = false
+  if CONV_CACHE.contains _q_mail_h
+    mut _q_cc = CONV_CACHE[_q_mail_h]
+    if _q_cc.id == _q_cur_id
+      _q_msgs = ui_js.items _q_cc.val
+      mut _q_has_partial = false
+      for _q_pm in _q_msgs
+        if ui_js.truthy (ui_js.get _q_pm "partial")
+          _q_has_partial = true
+          break
+      if not _q_has_partial and _q_msgs.length > 0
+        _q_id_items = ui_js.items _q_ids_v
+        for _q_cm in _q_msgs
+          if not (ui_js.truthy (ui_js.get _q_cm "read"))
+            _q_cm_id = ui_js.to_i64 (ui_js.get _q_cm "id")
+            mut _q_in_ids = false
+            for _q_iv in _q_id_items
+              if (ui_js.to_i64 _q_iv) == _q_cm_id
+                _q_in_ids = true
+                break
+            if _q_in_ids
+              _ = ui_js.set _q_cm "read" (ui_js.bool true)
+              _q_patched = true
+        _q_cc.skip_mark_read = true
+        CONV_CACHE[_q_mail_h] = _q_cc
+        _q_set_skip = true
   ui_js.obj_put _q_env "i" (ui_js.num 0.0)
   mut _q_t585 = true
   while true
@@ -6986,6 +7094,12 @@ def _q_hdl_632 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "ids") "length")))
       break
     _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "setRead" [(ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "ids") (_q_env_get _q_ctx _q_scope _q_env "i")), (ui_js.bool true)])
+  if _q_set_skip and CONV_CACHE.contains _q_mail_h
+    mut _q_cc2 = CONV_CACHE[_q_mail_h]
+    _q_cc2.skip_mark_read = false
+    if _q_patched
+      _q_cc2.mark_read_pending = true
+    CONV_CACHE[_q_mail_h] = _q_cc2
   ui_js.Val.Undef
 
 def _q_bind_633 _q_ctx:i64 _q_scope:i64 -> ui_js.Val

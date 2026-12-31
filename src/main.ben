@@ -84,8 +84,7 @@ static mut G_CEF_DISABLED: bool = false
 def _on_frame_tick _a:Array[ui_js.Val] -> ui_js.Val
   dt_s = if G_FRAME_ANIM >= 0 and ui_core.alive G_FRAME_ANIM then ui_core.peek_num G_FRAME_ANIM "frameTime" else 0.016
   scroll_active = bridge.step_web_scroll dt_s
-  if (WebBackend.pending_current ()) > 0 or bridge.has_active_work ()
-    bridge.pump ()
+  bridge.pump ()
   if G_FRAME_ANIM >= 0 and ui_core.alive G_FRAME_ANIM
     if not scroll_active and not (bridge.has_active_work ())
       ui_core.write_raw G_FRAME_ANIM "running" (ui_js.bool false)
@@ -153,6 +152,7 @@ def main -> ()
   ## workers so Store.queue wakes ui_scene.run immediately (<1 ms vs 50 ms timer).
   ui.ui_wake_ui ()
   store.set_ui_wake_cb (fn () -> () = ui.ui_wake_ui ())
+  WebBackend.set_ui_wake_cb (fn () -> () = ui.ui_wake_ui ())
   mut st = Store.default
   st.initialize
   st.drain_queue

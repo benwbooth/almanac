@@ -103,6 +103,101 @@ static mut CLOUD_HAS_NC: bool = false
 static mut THREAD_CACHE_GEN: i64 = -1
 static mut THREAD_CACHE_KEYS: Array[String] = []
 static mut THREAD_CACHE_VALS: Array[String] = []
+static mut THREAD_CACHE_IDS: Array[Array[i64]] = []
+
+def _ascii_lc b:i64 -> i64
+  if b >= 65 and b <= 90 then b + 32 else b
+
+def _is_ascii_ws b:i64 -> bool
+  b == 32 or b == 9 or b == 10 or b == 13 or b == 12
+
+def _match_ci_at s:String pos:i64 pat:String -> bool
+  if pos < 0 or (pos + pat.length) > s.length
+    return false
+  mut k: i64 = 0
+  while k < pat.length
+    if (_ascii_lc (str_byte_at s (pos + k))) != (str_byte_at pat k)
+      return false
+    k += 1
+  true
+
+def _starts_remote_scheme s:String start:i64 -> bool
+  n = s.length
+  mut p = start
+  while p < n and (_is_ascii_ws (str_byte_at s p))
+    p += 1
+  if p < n
+    c = str_byte_at s p
+    if c == 34 or c == 39
+      p += 1
+    elif c == 38
+      if _match_ci_at s p "&quot;"
+        p += 6
+      elif _match_ci_at s p "&#34;" or _match_ci_at s p "&#39;"
+        p += 5
+  while p < n and (_is_ascii_ws (str_byte_at s p))
+    p += 1
+  (_match_ci_at s p "http") or (_match_ci_at s p "//")
+
+def _needs_block_remote html:String -> bool
+  n = html.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at html i
+    if b == 61
+      mut k = i - 1
+      while k >= 0 and (_is_ascii_ws (str_byte_at html k))
+        k -= 1
+      if k >= 2 and (_match_ci_at html (k - 2) "src")
+        prev_i = k - 3
+        ok_prev = if prev_i < 0 then true else do
+          pb = str_byte_at html prev_i
+          (_is_ascii_ws pb) or pb == 34 or pb == 39 or pb == 47
+        if ok_prev and (_starts_remote_scheme html (i + 1))
+          return true
+      elif k >= 9 and (_match_ci_at html (k - 9) "background")
+        prev_i = k - 10
+        ok_prev = if prev_i < 0 then true else do
+          pb = str_byte_at html prev_i
+          (_is_ascii_ws pb) or pb == 34 or pb == 39 or pb == 47
+        if ok_prev and (_starts_remote_scheme html (i + 1))
+          return true
+    elif b == 40
+      if i >= 3 and (_match_ci_at html (i - 3) "url")
+        already_blocked = i >= 10 and (_match_ci_at html (i - 10) "remote-")
+        if (not already_blocked) and (_starts_remote_scheme html (i + 1))
+          return true
+    i += 1
+  false
+
+def _thread_cache_on_set_read old_gen:i64 new_gen:i64 id:i64 read:bool -> ()
+  if THREAD_CACHE_GEN != old_gen
+    return ()
+  THREAD_CACHE_GEN = new_gen
+  mut ci: i64 = 0
+  while ci < THREAD_CACHE_IDS.length
+    if THREAD_CACHE_IDS[ci].contains id
+      if let Ok(parsed) = json.try_parse THREAD_CACHE_VALS[ci]
+        if let Some(arr) = parsed.as_array
+          mut updated: Array[json.Json] = []
+          mut hit = false
+          for item in arr
+            if item["id"].as_i64 == (Some id)
+              mut m = item
+              m.set "read" (json.from_bool read)
+              updated.push m
+              hit = true
+            else
+              updated.push item
+          if hit
+            THREAD_CACHE_VALS[ci] = q (json.from_array updated)
+    ci += 1
+
+pub def test_needs_block_remote html:String -> bool
+  _needs_block_remote html
+
+pub def test_thread_cache_state -> (i64, i64)
+  (THREAD_CACHE_GEN, THREAD_CACHE_KEYS.length)
 
 ## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
 pub def init_locks -> ()
@@ -1033,23 +1128,30 @@ impl Store
       THREAD_CACHE_GEN = cur_gen
       THREAD_CACHE_KEYS = []
       THREAD_CACHE_VALS = []
+      THREAD_CACHE_IDS = []
     t = self.db.thread selection id
     mut has_partial = false
+    mut member_ids: Array[i64] = []
     if let Some(list) = t.as_array
       mut ids: Array[i64] = []
       for m in list
-        if m["partial"].as_bool ?? false
-          has_partial = true
-          if let Some(mid) = m["id"].as_i64
+        if let Some(mid) = m["id"].as_i64
+          member_ids.push mid
+          if m["partial"].as_bool ?? false
+            has_partial = true
             ids.push mid
+        elif m["partial"].as_bool ?? false
+          has_partial = true
       self.fetch_texts_now ids
     res = q t
     if not has_partial
       if THREAD_CACHE_KEYS.length >= 64
         _ = THREAD_CACHE_KEYS.remove 0
         _ = THREAD_CACHE_VALS.remove 0
+        _ = THREAD_CACHE_IDS.remove 0
       THREAD_CACHE_KEYS.push ckey
       THREAD_CACHE_VALS.push res
+      THREAD_CACHE_IDS.push member_ids
     res
 
   pub def mail_folders self -> String
@@ -1223,15 +1325,18 @@ impl Store
       self.fetch_text_now id
     mut m = self.db.message id
     if let Some(html) = ((m.get "html").and_then (fn (_jv:json.Json) = _jv.as_str)).filter (fn (h:String) = not h.is_empty)
-      m.set "html" (json.from_str (mime.block_remote html))
+      if _needs_block_remote html
+        m.set "html" (json.from_str (mime.block_remote html))
     q m
 
   pub def set_read inout self id:i64 read:bool -> ()
     mut _timed = Timed.new "set_read"
+    old_gen = STORE_SLOTS[self.idx].inner.db.generation as i64
     if STORE_SLOTS[self.idx].inner.db.set_read id read
       target = self.db.live_message id
       self.push_flags id target (MailOp.Seen read)
       self.changed
+      _thread_cache_on_set_read old_gen (STORE_SLOTS[self.idx].inner.db.generation as i64) id read
       return ()
     if not self.db.backed
       return ()
@@ -1246,10 +1351,12 @@ impl Store
         mailstore.set_read_by_id id read
       t.queue fn (st)
         mut store = st
+        old_g = STORE_SLOTS[store.idx].inner.db.generation as i64
         if let Some(target) = store.db.live_target m
           if let Some(gen_n) = STORE_SLOTS[store.idx].inner.db.guard_message m
             store.send_flags gen_n target (MailOp.Seen read)
         store.changed
+        _thread_cache_on_set_read old_g (STORE_SLOTS[store.idx].inner.db.generation as i64) id read
 
   pub def toggle_flag inout self id:i64 -> ()
     mut _timed = Timed.new "toggle_flag"
@@ -1932,7 +2039,6 @@ impl Store
         if FLUSH_AGAIN.swap false 0
           store.flush_in_background
         mailstore.save_finished
-        store.set_revision (store.revision + 1)
 
   pub def flush inout self -> ()
     if self.loading

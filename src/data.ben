@@ -2764,7 +2764,7 @@ impl Db
     if has_cached
       known = cached_known
       if not cached_members.is_empty
-        mut v: Array[Message] = cached_members.filter_map (fn (x) = mailstore.by_id x)
+        mut v: Array[Message] = mailstore.by_ids cached_members
         v.sort_by_key (fn (x) = x.date)
         cands = v
       cands.extend (replies known cached_newest)
@@ -2832,7 +2832,17 @@ impl Db
     mut list: Array[Message] = cands.filter (fn (x:Message) = (x.id == id) or (((not key.is_empty) and ((keys.get x.id) == (Some key))) and (self.message_in_k x selection (Some kinds))))
     list.sort_by_key (fn (x) = x.date)
     mut _json_t = Timed.new "thread: messages"
-    json.from_array (list.map (fn (x:Message) = self.message_json x))
+    mut mem_texts: Dict[i64, (String, String, String)] = Dict {}
+    for rm in self.messages
+      if mailstore.has_text rm
+        mem_texts.insert rm.id (rm.body, rm.html, rm.invite)
+    mut need_ids: Array[i64] = []
+    for x in list
+      if not (mem_texts.contains_key x.id)
+        need_ids.push x.id
+    mut db_texts: Dict[i64, (String, String, String)] = if need_ids.is_empty then (Dict {}) else (mailstore.texts need_ids)
+    need_gist = list.length > 1
+    json.from_array (list.map (fn (x:Message) = self.message_json_with_text x ((mem_texts.get x.id) ?? ((db_texts.get x.id) ?? ("", "", ""))) need_gist))
 
   pub def new_id inout self -> i64
     self.next_id += 1
@@ -3101,7 +3111,8 @@ impl Db
     c = self.conversation_map
     mut list: Array[Message] = self.messages.filter (fn (x:Message) = (x.id == id) or (((c.get x.id) == (Some key)) and (self.message_in_k x selection (Some kinds))))
     list.sort_by_key (fn (m) = m.date)
-    json.from_array (list.map (fn (m:Message) = self.message m.id))
+    need_gist = list.length > 1
+    json.from_array (list.map (fn (m:Message) = self.message_json_with_text m (self.text_of m.id) need_gist))
 
   pub def mail_folders self -> json.Json
     _call330 = self.folders.map fn (f:Folder)
@@ -3462,15 +3473,15 @@ impl Db
         json.null_val
 
   def message_json self m:Message -> json.Json
-    _m396 = Some m
-    match _m396
-      Some(m) ->
-        mut m = m
-        mut folder = self.folder m.folder
-        mut (body, html, invite) = self.text_of m.id
-        Dict { "id": m.id, "fromName": m.from_name, "fromEmail": m.from_email, "to": m.to, "cc": m.cc, "subject": m.subject, "gist": gist.gist body html, "body": body, "date": m.date * 1000, "read": m.read, "flagged": m.flagged, "flagColor": m.flag_color, "folder": (folder.map (fn (f) = f.name)) ?? "", "kind": (folder.map (fn (f) = f.kind)) ?? "", "source": m.source, "attachments": m.attachments, "html": html, "invite": invite, "canOpen": (not m.raw_ref.is_empty) or ((m.uid > 0) and (m.source.starts_with "live:")), "vip": self.is_vip m.from_email, "blocked": self.blocked.contains m.from_email.to_lower, "muted": self.is_muted m, "remindAt": m.remind_at * 1000, "messageId": m.message_id, "partial": m.partial, "replyTo": m.reply_to }
-      None ->
-        json.null_val
+    self.message_json_with_text m (self.text_of m.id) false
+
+  def message_json_with_text self m:Message txt:(String, String, String) need_gist:bool -> json.Json
+    mut folder = self.folder m.folder
+    body = txt.0
+    html = txt.1
+    invite = txt.2
+    gist_s = if need_gist then (gist.gist body html) else ""
+    Dict { "id": m.id, "fromName": m.from_name, "fromEmail": m.from_email, "to": m.to, "cc": m.cc, "subject": m.subject, "gist": gist_s, "body": body, "date": m.date * 1000, "read": m.read, "flagged": m.flagged, "flagColor": m.flag_color, "folder": (folder.map (fn (f) = f.name)) ?? "", "kind": (folder.map (fn (f) = f.kind)) ?? "", "source": m.source, "attachments": m.attachments, "html": html, "invite": invite, "canOpen": (not m.raw_ref.is_empty) or ((m.uid > 0) and (m.source.starts_with "live:")), "vip": self.is_vip m.from_email, "blocked": self.blocked.contains m.from_email.to_lower, "muted": self.is_muted m, "remindAt": m.remind_at * 1000, "messageId": m.message_id, "partial": m.partial, "replyTo": m.reply_to }
 
   ## Messages of a live account still waiting for their text: inbox
   ## first, newest first.

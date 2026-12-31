@@ -42,6 +42,8 @@ static mut ASKED: Array[i64] = []
 
 static mut SEEN_IMG_LOCK: Mutex[i64] = Mutex.new 0
 static mut SEEN_IMG: Dict[String, json.Json] = Dict {}
+static mut LIFT_LUT_LOCK: Mutex[i64] = Mutex.new 0
+static mut LIFT_LUT: Array[f64] = []
 
 static mut SLOW_LOCK: Mutex[i64] = Mutex.new 0
 static mut SLOW_VALUES: Dict[String, (json.Json, i64)] = Dict {}
@@ -327,12 +329,13 @@ pub def picture_bytes src:String -> Option[Array[u8]]
     return Some resp.body_bytes
   None
 
-## Decodes PNG with alpha via libpng16 (PNG_FORMAT_RGBA = 6 -> 4 bytes/px).
-def _decode_png_rgba raw:Array[u8] -> Option[(i64, i64, Array[u8])]
+## Decodes PNG with alpha via libpng16 (PNG_FORMAT_RGBA = 3 -> 4 bytes/px),
+## sampling directly from the native buffer to <= ~4096 pixels to avoid multi-MB copies.
+def _decode_png_sampled raw:Array[u8] -> Option[(i64, i64, Array[u8])]
   if raw.length < 8 or (raw[0] as i64) != 137 or (raw[1] as i64) != 80 or (raw[2] as i64) != 78 or (raw[3] as i64) != 71
     return None
-  mut w: i64 = 0
-  mut h: i64 = 0
+  mut sw: i64 = 0
+  mut sh: i64 = 0
   mut rgba: Array[u8] = []
   mut ok = false
   unsafe
@@ -363,7 +366,27 @@ def _decode_png_rgba raw:Array[u8] -> Option[(i64, i64, Array[u8])]
           if dst != 0
             rc_f = ffi.sext_i32 (ffi.call5 fn_fin st 0 dst (w * 4) 0)
             if rc_f != 0
-              rgba = libc.ptr_to_bytes dst nbytes
+              ceil_step = trunc_i64 (math_ceil (math_sqrt (((w as f64) * (h as f64)) / 4096.0)))
+              step = if ceil_step > 1 then ceil_step else 1
+              if step == 1
+                sw = w
+                sh = h
+                rgba = libc.ptr_to_bytes dst nbytes
+              else
+                sw = (w + step - 1) / step
+                sh = (h + step - 1) / step
+                mut y: i64 = 0
+                while y < h
+                  mut x: i64 = 0
+                  row_off = y * w * 4
+                  while x < w
+                    off = row_off + (x * 4)
+                    rgba.push ((ffi.read_u8 dst off) as u8)
+                    rgba.push ((ffi.read_u8 dst (off + 1)) as u8)
+                    rgba.push ((ffi.read_u8 dst (off + 2)) as u8)
+                    rgba.push ((ffi.read_u8 dst (off + 3)) as u8)
+                    x += step
+                  y += step
               ok = true
             ffi.free dst
       _ = ffi.call1 fn_free st
@@ -371,13 +394,29 @@ def _decode_png_rgba raw:Array[u8] -> Option[(i64, i64, Array[u8])]
       ffi.free src_p
     if st != 0
       ffi.free st
-  if ok then (Some (w, h, rgba)) else None
+  if ok then (Some (sw, sh, rgba)) else None
 
 def _srgb_lin c:f64 -> f64
   if c <= 0.04045 then (c / 12.92) else (math_exp ((math_log ((c + 0.055) / 1.055)) * 2.4))
 
-def _luminance r:f64 g:f64 b:f64 -> f64
-  ((0.2126 * (_srgb_lin r)) + (0.7152 * (_srgb_lin g))) + (0.0722 * (_srgb_lin b))
+def _get_lift_lut -> Array[f64]
+  LIFT_LUT_LOCK.raw_lock
+  if LIFT_LUT.length != 2560
+    mut lut: Array[f64] = []
+    mut k: i64 = 0
+    while k < 10
+      t = (k as f64) / 10.0
+      one_m_t = 1.0 - t
+      mut b: i64 = 0
+      while b < 256
+        c = t + (one_m_t * ((b as f64) / 255.0))
+        lut.push (_srgb_lin c)
+        b += 1
+      k += 1
+    LIFT_LUT = lut
+  res = LIFT_LUT
+  LIFT_LUT_LOCK.unlock
+  res
 
 def _rem_euclid6 a:f64 -> f64
   mut r = a
@@ -388,15 +427,52 @@ def _rem_euclid6 a:f64 -> f64
   r
 
 def _sort_f64 inout arr:Array[f64] -> ()
-  mut i: i64 = 1
-  while i < arr.length
-    key = arr[i]
-    mut j = i - 1
-    while j >= 0 and arr[j] > key
-      arr[j + 1] = arr[j]
-      j -= 1
-    arr[j + 1] = key
-    i += 1
+  n = arr.length
+  if n <= 1
+    return ()
+  mut start = (n / 2) - 1
+  while start >= 0
+    mut root = start
+    while true
+      left = (root * 2) + 1
+      if left >= n
+        break
+      mut swap_idx = root
+      if arr[swap_idx] < arr[left]
+        swap_idx = left
+      right = left + 1
+      if right < n and arr[swap_idx] < arr[right]
+        swap_idx = right
+      if swap_idx == root
+        break
+      tmp = arr[root]
+      arr[root] = arr[swap_idx]
+      arr[swap_idx] = tmp
+      root = swap_idx
+    start -= 1
+  mut end = n - 1
+  while end > 0
+    tmp = arr[end]
+    arr[end] = arr[0]
+    arr[0] = tmp
+    mut root: i64 = 0
+    while true
+      left = (root * 2) + 1
+      if left >= end
+        break
+      mut swap_idx = root
+      if arr[swap_idx] < arr[left]
+        swap_idx = left
+      right = left + 1
+      if right < end and arr[swap_idx] < arr[right]
+        swap_idx = right
+      if swap_idx == root
+        break
+      t2 = arr[root]
+      arr[root] = arr[swap_idx]
+      arr[swap_idx] = t2
+      root = swap_idx
+    end -= 1
 
 ## Picture luminance/color analysis for dark-mode adaptive image treatment.
 pub def picture_stats bytes:Array[u8] -> Option[json.Json]
@@ -404,11 +480,13 @@ pub def picture_stats bytes:Array[u8] -> Option[json.Json]
   mut h: i64 = 0
   mut px: Array[u8] = []
   mut stride_ch: i64 = 4
-  if let Some(png_res) = _decode_png_rgba bytes
+  mut pre_sampled = false
+  if let Some(png_res) = _decode_png_sampled bytes
     w = png_res.0
     h = png_res.1
     px = png_res.2
     stride_ch = 4
+    pre_sampled = true
   elif let Ok(img) = image.load_from_memory bytes
     w = img.width
     h = img.height
@@ -418,12 +496,21 @@ pub def picture_stats bytes:Array[u8] -> Option[json.Json]
     return None
   if w < 1 or h < 1 or px.length < (w * h * stride_ch)
     return None
-  ceil_step = trunc_i64 (math_ceil (math_sqrt (((w as f64) * (h as f64)) / 40000.0)))
+  ceil_step = if pre_sampled then 1 else (trunc_i64 (math_ceil (math_sqrt (((w as f64) * (h as f64)) / 4096.0))))
   step = if ceil_step > 1 then ceil_step else 1
+  llut = _get_lift_lut ()
   mut total: i64 = 0
   mut clear: i64 = 0
   mut lums: Array[f64] = []
-  mut lifts: Array[Array[f64]] = [[], [], [], [], [], [], [], [], []]
+  mut lift0: Array[f64] = []
+  mut lift1: Array[f64] = []
+  mut lift2: Array[f64] = []
+  mut lift3: Array[f64] = []
+  mut lift4: Array[f64] = []
+  mut lift5: Array[f64] = []
+  mut lift6: Array[f64] = []
+  mut lift7: Array[f64] = []
+  mut lift8: Array[f64] = []
   mut hues: Array[i64] = [0; 24]
   mut colourful: i64 = 0
   mut light: i64 = 0
@@ -435,25 +522,32 @@ pub def picture_stats bytes:Array[u8] -> Option[json.Json]
     mut x: i64 = 0
     while x < w
       off = ((y * w) + x) * stride_ch
-      r = (px[off] as f64) / 255.0
-      g = (px[off + 1] as f64) / 255.0
-      b = (px[off + 2] as f64) / 255.0
-      a = if stride_ch == 4 then ((px[off + 3] as f64) / 255.0) else 1.0
+      rb = px[off] as i64
+      gb = px[off + 1] as i64
+      bb = px[off + 2] as i64
+      ab = if stride_ch == 4 then (px[off + 3] as i64) else 255
       total += 1
-      if a < 0.5
+      if ab < 128
         clear += 1
       else
-        l0 = _luminance r g b
+        l0 = (0.2126 * llut[rb]) + (0.7152 * llut[gb]) + (0.0722 * llut[bb])
         lums.push l0
         if l0 >= 0.6
           light += 1
         if l0 <= 0.05
           dark += 1
-        mut k: i64 = 0
-        while k < 9
-          t = ((k + 1) as f64) / 10.0
-          lifts[k].push (_luminance (t + ((1.0 - t) * r)) (t + ((1.0 - t) * g)) (t + ((1.0 - t) * b)))
-          k += 1
+        lift0.push ((0.2126 * llut[256 + rb]) + (0.7152 * llut[256 + gb]) + (0.0722 * llut[256 + bb]))
+        lift1.push ((0.2126 * llut[512 + rb]) + (0.7152 * llut[512 + gb]) + (0.0722 * llut[512 + bb]))
+        lift2.push ((0.2126 * llut[768 + rb]) + (0.7152 * llut[768 + gb]) + (0.0722 * llut[768 + bb]))
+        lift3.push ((0.2126 * llut[1024 + rb]) + (0.7152 * llut[1024 + gb]) + (0.0722 * llut[1024 + bb]))
+        lift4.push ((0.2126 * llut[1280 + rb]) + (0.7152 * llut[1280 + gb]) + (0.0722 * llut[1280 + bb]))
+        lift5.push ((0.2126 * llut[1536 + rb]) + (0.7152 * llut[1536 + gb]) + (0.0722 * llut[1536 + bb]))
+        lift6.push ((0.2126 * llut[1792 + rb]) + (0.7152 * llut[1792 + gb]) + (0.0722 * llut[1792 + bb]))
+        lift7.push ((0.2126 * llut[2048 + rb]) + (0.7152 * llut[2048 + gb]) + (0.0722 * llut[2048 + bb]))
+        lift8.push ((0.2126 * llut[2304 + rb]) + (0.7152 * llut[2304 + gb]) + (0.0722 * llut[2304 + bb]))
+        r = (rb as f64) / 255.0
+        g = (gb as f64) / 255.0
+        b = (bb as f64) / 255.0
         mx_rg = if r > g then r else g
         mn_rg = if r < g then r else g
         mx = if mx_rg > b then mx_rg else b
@@ -485,13 +579,27 @@ pub def picture_stats bytes:Array[u8] -> Option[json.Json]
     idx = if idx1 < (opaque_n - 1) then idx1 else (opaque_n - 1)
     pct.push (json.from_f64 lums[idx])
     k += 1
-  mut lift: Array[json.Json] = []
-  mut lk: i64 = 0
-  while lk < 9
-    mut v = lifts[lk]
-    _sort_f64 v
-    lift.push (json.from_f64 v[v.length / 2])
-    lk += 1
+  _sort_f64 lift0
+  _sort_f64 lift1
+  _sort_f64 lift2
+  _sort_f64 lift3
+  _sort_f64 lift4
+  _sort_f64 lift5
+  _sort_f64 lift6
+  _sort_f64 lift7
+  _sort_f64 lift8
+  mid_i = opaque_n / 2
+  mut lift: Array[json.Json] = [
+    json.from_f64 lift0[mid_i],
+    json.from_f64 lift1[mid_i],
+    json.from_f64 lift2[mid_i],
+    json.from_f64 lift3[mid_i],
+    json.from_f64 lift4[mid_i],
+    json.from_f64 lift5[mid_i],
+    json.from_f64 lift6[mid_i],
+    json.from_f64 lift7[mid_i],
+    json.from_f64 lift8[mid_i]
+  ]
   greys = (colourful * 100) < (opaque_n * 15)
   mut best_hue: i64 = 0
   mut hi: i64 = 0
