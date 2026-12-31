@@ -294,7 +294,7 @@ def auth_url provider:String tenant:String -> String
   elif provider == BOX
     return "https://account.box.com/api/oauth2/authorize"
   elif provider == TEST
-    tb = test_base ()
+    tb = test_base
     return "$tb/auth"
   elif provider == GOOGLE
     return "https://accounts.google.com/o/oauth2/v2/auth"
@@ -311,7 +311,7 @@ def token_url provider:String tenant:String -> String
   elif provider == BOX
     return "https://api.box.com/oauth2/token"
   elif provider == TEST
-    tb = test_base ()
+    tb = test_base
     return "$tb/token"
   elif provider == GOOGLE
     return "https://oauth2.googleapis.com/token"
@@ -437,7 +437,7 @@ def post_form url:String body:String basic:Option[(String, String)] -> Result[js
   if let Some(bs) = basic
     mut token = encoding.base64_encode "${bs.0}:${bs.1}"
     hdrs.push "Authorization: Basic $token"
-  to_ms = if not (test_base ()).is_empty then 2000 else 60000
+  to_ms = if not test_base.is_empty then 2000 else 60000
   opts = http_client.default_options to_ms
   resp = http_client.request_bytes "POST" url (libc.string_to_bytes body) hdrs opts
   if not resp.error.is_empty
@@ -554,7 +554,7 @@ pub def is_valid_client_id provider:String client_id:String -> bool
   cid = client_id.trim
   if cid.is_empty
     return false
-  if (not (test_base ()).is_empty) or (provider == TEST)
+  if (not test_base.is_empty) or (provider == TEST)
     return true
   if provider == GOOGLE
     return (cid.ends_with ".apps.googleusercontent.com") and (cid.length > 30)
@@ -604,11 +604,11 @@ pub def sign_in provider:String client_id:String client_secret:String tenant:Str
       clean_params.push pr
   mut query = form clean_params
   open_url "${auth_url provider tenant}?$query"
-  mut deadline_ms = if not (test_base ()).is_empty then 3000 else (300 * 1000)
-  mut deadline = (os_monotonic_ms ()) + deadline_ms
+  mut deadline_ms = if not test_base.is_empty then 3000 else (300 * 1000)
+  mut deadline = os_monotonic_ms + deadline_ms
   mut got_code = ""
   while true
-    if (os_monotonic_ms ()) > deadline
+    if os_monotonic_ms > deadline
       listener.close
       return Err "Sign-in timed out."
     if (SIGN_IN_ROUND.load 0) != round
@@ -732,7 +732,7 @@ pub def access_token account_id:String provider:String client_id:String client_s
   mut hit = ""
   mut ti: i64 = 0
   while ti < TOKENS_KEYS.length
-    if TOKENS_KEYS[ti] == key and (os_monotonic_ms ()) < TOKENS_EXP[ti]
+    if TOKENS_KEYS[ti] == key and os_monotonic_ms < TOKENS_EXP[ti]
       hit = TOKENS_VALS[ti]
       break
     ti += 1
@@ -748,7 +748,7 @@ pub def access_token account_id:String provider:String client_id:String client_s
   if let Some(n) = ref_res.2
     live.save_password "$account_id:refresh" n
   wait_s = if (secs - 120) > 60 then (secs - 120) else 60
-  exp = (os_monotonic_ms ()) + (wait_s * 1000)
+  exp = os_monotonic_ms + (wait_s * 1000)
   _ = TOKENS_LOCK.raw_lock
   mut updated = false
   mut wi: i64 = 0

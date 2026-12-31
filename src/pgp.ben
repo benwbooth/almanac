@@ -411,11 +411,11 @@ def _run_with_stdin cmd_in:process.Command input:Array[u8] -> Result[process.Out
 ## (GNUPGHOME / the default). None: not a signed message.
 pub def verify raw:Array[u8] -> Option[Check]
   k = (kind raw)?
-  gpg_bin = match gpg ()
+  gpg_bin = match gpg
     Some(g) -> g
     None ->
       return Some (Check { state: "error", signer: "", key: "", trust: "unknown", detail: "GnuPG isn't installed" })
-  dir = (tempdir ())?
+  dir = tempdir?
   mut out_opt: Option[process.Output] = None
   if k == Kind.Signed
     if let Some(parts) = signed_parts raw
@@ -479,7 +479,7 @@ pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
   k = (kind raw)?
   if not ((k == Kind.Encrypted) or (k == Kind.InlineEncrypted))
     return None
-  if (gpg ()).is_none
+  if gpg.is_none
     return Some (Decrypted { state: "error", body: "", html: "", attachments: [], signature: None, detail: "GnuPG isn't installed" })
   text = _bytes_to_str raw
   start = (text.find "-----BEGIN PGP MESSAGE-----")?
@@ -558,7 +558,7 @@ def has_encryption_key gpg_bin:String addr:String -> bool
 
 ## Whether there's a secret key that can sign as this address.
 pub def can_sign addr:String -> bool
-  gpg_bin = match gpg ()
+  gpg_bin = match gpg
     Some(g) -> g
     None -> return false
   mut cmd = process.Command.new gpg_bin
@@ -575,12 +575,12 @@ pub def can_sign addr:String -> bool
 
 ## Whether GnuPG is installed.
 pub def available -> bool
-  (gpg ()).is_some
+  gpg.is_some
 
 ## Of these addresses, the ones without a key to encrypt to (all of them
 ## when GnuPG isn't installed).
 pub def missing_keys addrs:Array[String] -> Array[String]
-  gpg_bin = match gpg ()
+  gpg_bin = match gpg
     Some(g) -> g
     None ->
       mut copy: Array[String] = []
@@ -597,7 +597,7 @@ def _last_gpg_err s:String fallback:String -> String
   found
 
 def run_gpg args:Array[String] input:Array[u8] -> Result[Array[u8], String]
-  gpg_bin = match gpg ()
+  gpg_bin = match gpg
     Some(g) -> g
     None -> return Err "GnuPG isn't installed"
   mut cmd = process.Command.new gpg_bin
@@ -615,7 +615,7 @@ pub const BAD_PASSPHRASE: String = "That passphrase isn't right"
 
 def _write_secret_passphrase passphrase:String -> Result[String, String]
   tmp_base = env.get_env_or "TMPDIR" "/tmp"
-  p = "$tmp_base/almanac-pp-${next_seq ()}"
+  p = "$tmp_base/almanac-pp-${next_seq}"
   mut fd: i64 = -1
   unsafe
     h = ffi.dlopen ""
@@ -638,7 +638,7 @@ def _write_secret_passphrase passphrase:String -> Result[String, String]
 ## prompt (pinentry) isn't relied on: Almanac supplies any passphrase via a
 ## private 0600 file in loopback mode; without one, a cached passphrase is used.
 def gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> Result[process.Output, String]
-  gpg_bin = match gpg ()
+  gpg_bin = match gpg
     Some(g) -> g
     None -> return Err "GnuPG isn't installed"
   mut cmd = process.Command.new gpg_bin
@@ -692,7 +692,7 @@ pub def encrypt_to data:Array[u8] recipients:Array[String] me:String sign_as:Opt
 
 ## Your own key for an address, if there is one: its fingerprint.
 pub def own_key addr:String -> Option[String]
-  gpg_bin = (gpg ())?
+  gpg_bin = gpg?
   mut cmd = process.Command.new gpg_bin
   cmd.args ["--batch", "--with-colons", "--list-secret-keys", "<$addr>"]
   out = cmd.output.ok?
@@ -733,7 +733,7 @@ pub def ready_to_sign addr:String -> bool
 
 ## Keys from a file (yours, or other people's): what gpg says it imported.
 pub def import_keys file_path:String -> Result[String, String]
-  gpg_bin = match gpg ()
+  gpg_bin = match gpg
     Some(g) -> g
     None -> return Err "GnuPG isn't installed"
   mut cmd = process.Command.new gpg_bin
@@ -769,7 +769,7 @@ def next_seq -> String
 ## A private scratch folder for one check (removed after).
 def tempdir -> Option[String]
   tmp_base = env.get_env_or "TMPDIR" "/tmp"
-  d = "$tmp_base/almanac-pgp-${next_seq ()}"
+  d = "$tmp_base/almanac-pgp-${next_seq}"
   (fs.mkdir_p d).ok?
   _ = fs.chmod d 0o700
   Some d
@@ -779,8 +779,8 @@ static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
 
 ## A throwaway keyring with one new key (no passphrase), for the tests.
 def test_home -> Option[String]
-  _ = (gpg ())?
-  home = (tempdir ())?
+  _ = gpg?
+  home = tempdir?
   mut cmd = process.Command.new "gpg"
   cmd.env "GNUPGHOME" home
   cmd.args ["--batch", "--passphrase", "", "--quick-gen-key", "Test Signer <signer@example.org>", "ed25519", "sign", "never"]
@@ -807,7 +807,7 @@ def signed_message home:String text:String -> Array[u8]
 @test
 def test_a_pgp_mime_encrypted_message_is_decrypted -> ()
   ONE_AT_A_TIME.raw_lock
-  home = match test_home ()
+  home = match test_home
     Some(h) -> h
     None ->
       ONE_AT_A_TIME.unlock
@@ -838,7 +838,7 @@ def test_a_pgp_mime_encrypted_message_is_decrypted -> ()
   d = (decrypt (_str_to_bytes raw) None).unwrap
   assert_eq d.state "ok"
   assert (d.body.contains "The secret plan.")
-  other = (test_home ()).unwrap
+  other = test_home.unwrap
   env.set_var "GNUPGHOME" other
   d2 = (decrypt (_str_to_bytes raw) None).unwrap
   assert_eq d2.state "error"
@@ -853,10 +853,10 @@ test "a_pgp_mime_encrypted_message_is_decrypted"
 @test
 def test_a_key_is_made_for_an_address -> ()
   ONE_AT_A_TIME.raw_lock
-  if (gpg ()).is_none
+  if gpg.is_none
     ONE_AT_A_TIME.unlock
     return ()
-  home = (tempdir ()).unwrap
+  home = tempdir.unwrap
   env.set_var "GNUPGHOME" home
   assert_eq (own_key "new@example.org") None
   fpr = (create_key "New Person" "new@example.org" "correct horse").unwrap
@@ -913,7 +913,7 @@ test "kinds_are_told_apart"
 @test
 def test_a_pgp_mime_signature_is_checked -> ()
   ONE_AT_A_TIME.raw_lock
-  home = match test_home ()
+  home = match test_home
     Some(h) -> h
     None ->
       ONE_AT_A_TIME.unlock
@@ -928,7 +928,7 @@ def test_a_pgp_mime_signature_is_checked -> ()
   assert_eq (verify tampered).unwrap.state "bad"
   lf = _str_to_bytes ((_bytes_to_str raw).replace "\r\n" "\n")
   assert_eq (verify lf).unwrap.state "good"
-  other = (test_home ()).unwrap
+  other = test_home.unwrap
   env.set_var "GNUPGHOME" other
   assert_eq (verify (signed_message home "Hi")).unwrap.state "unknown-key"
   env.remove_var "GNUPGHOME"

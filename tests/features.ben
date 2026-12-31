@@ -517,7 +517,7 @@ def color_luminance hex_color:String -> f64
 ## ── Test Runner Accounting ───────────────────────────────────────────────────
 
 def record_test inout st:SuiteState name:String ok:bool detail:String t0_ms:i64 -> ()
-  dt = fmt_secs ((os_monotonic_ms ()) - t0_ms)
+  dt = fmt_secs (os_monotonic_ms - t0_ms)
   if ok
     st.passed += 1
     if detail.is_empty
@@ -709,7 +709,7 @@ def read_u32_le buf:Array[u8] off:i64 -> i64
 ## ── Test 20: Bounded RSS Over 6s Idle ────────────────────────────────────────
 
 def run_test_rss_bounded_idle inout st:SuiteState bin:String -> ()
-  t0 = os_monotonic_ms ()
+  t0 = os_monotonic_ms
   td = match fs.mkdtemp "almanac_rss_"
     Ok(d) -> d
     Err(e) ->
@@ -814,7 +814,7 @@ def run_test_rss_bounded_idle inout st:SuiteState bin:String -> ()
 ## ── Test 21: Wayland Wire xdg_toplevel.set_app_id('almanac') ─────────────────
 
 def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
-  t0 = os_monotonic_ms ()
+  t0 = os_monotonic_ms
   xdg = env.get_env_or "XDG_RUNTIME_DIR" ""
   wl_disp = env.get_env_or "WAYLAND_DISPLAY" ""
   if xdg.is_empty or wl_disp.is_empty
@@ -833,7 +833,7 @@ def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
   for sub in ["config", "data", "cache/cef", "state", "crashes"]
     _ = fs.mkdir_p "$td/$sub"
 
-  my_pid = (process.id ()) as i64
+  my_pid = process.id as i64
   sock_name = "almanac-test-wl-$my_pid"
   sock_path = "$xdg/$sock_name"
   _ = fs.remove_file sock_path
@@ -917,11 +917,11 @@ def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
         iov_buf = ffi.alloc 16
         hdr_buf = ffi.alloc 56
 
-      deadline = (os_monotonic_ms ()) + 15000
+      deadline = os_monotonic_ms + 15000
       mut child_done = false
       mut cli_fds: Array[i64] = []
       mut up_fds: Array[i64] = []
-      while (os_monotonic_ms ()) < deadline
+      while os_monotonic_ms < deadline
         mut fds: Array[libc.PollFd] = [libc.pollfd_new srv_fd libc.POLLIN]
         mut ci: i64 = 0
         while ci < cli_fds.length
@@ -1045,7 +1045,7 @@ def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
 ## ── Test 22: SQLite-Backed Inbox Not Stuck Loading ───────────────────────────
 
 def run_test_backed_inbox inout st:SuiteState repo:String bin:String -> ()
-  t0 = os_monotonic_ms ()
+  t0 = os_monotonic_ms
   store_src = (fs.read_text "$repo/src/store.ben") ?? ""
   bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
   if not (store_src.contains "static mut MAIL_READ_DONE: bool = true")
@@ -1142,7 +1142,7 @@ def run_test_backed_inbox inout st:SuiteState repo:String bin:String -> ()
 ## ── Test 23: CEF 2x HiDPI Scaling & Plain Wheel No Zoom ──────────────────────
 
 def run_test_cef_hidpi_2x inout st:SuiteState repo:String bin:String -> ()
-  t0 = os_monotonic_ms ()
+  t0 = os_monotonic_ms
   web_ben = (fs.read_text "$repo/src/WebBackend.ben") ?? ""
   bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
   if not (web_ben.contains "_set_browser_zoom")
@@ -1209,7 +1209,7 @@ def run_test_cef_hidpi_2x inout st:SuiteState repo:String bin:String -> ()
 ## ── Main Entrypoint ──────────────────────────────────────────────────────────
 
 def main -> ()
-  suite_t0 = os_monotonic_ms ()
+  suite_t0 = os_monotonic_ms
   repo = env.get_env_or "ALMANAC_REPO" REPO_DIR
   bin = resolve_binary repo
   if bin.is_empty
@@ -1220,14 +1220,14 @@ def main -> ()
   mut st = SuiteState { passed: 0, failed: 0, failures: [], baseline_js: [] }
 
   ## ── 1. CLI Tests ─────────────────────────────────────────────────────────
-  t_ver = os_monotonic_ms ()
+  t_ver = os_monotonic_ms
   r_ver = run_cli bin ["--version"] 30
   if r_ver.0.rc == 0 and r_ver.1.is_empty and (r_ver.0.stdout.contains "almanac 0.1.0")
     record_test st "CLI --version" true r_ver.0.stdout.trim t_ver
   else
     record_test st "CLI --version" false "rc=${r_ver.0.rc}, crashes=${r_ver.1.length}, stdout=${r_ver.0.stdout.trim}" t_ver
 
-  t_hlp = os_monotonic_ms ()
+  t_hlp = os_monotonic_ms
   r_hlp = run_cli bin ["--help"] 30
   req_flags: Array[String] = ["--events", "--open-event", "--new-event", "--compose", "--sample", "--screenshot"]
   mut miss_flag = ""
@@ -1240,7 +1240,7 @@ def main -> ()
   else
     record_test st "CLI --help" false "rc=${r_hlp.0.rc}, crashes=${r_hlp.1.length}, missing='$miss_flag'" t_hlp
 
-  t_ev = os_monotonic_ms ()
+  t_ev = os_monotonic_ms
   r_ev = run_cli bin ["--events", "2026-12-01", "2027-01-31", "--sample"] 30
   if r_ev.0.rc != 0 or (not r_ev.1.is_empty)
     record_test st "CLI --events --sample" false "rc=${r_ev.0.rc}, crashes=${r_ev.1.length}, stderr=${tail_snip r_ev.0.stderr 160}" t_ev
@@ -1265,7 +1265,7 @@ def main -> ()
     else
       record_test st "CLI --events --sample" true "calendars=${cals.length}, events=${evs.length}" t_ev
 
-  t_ev_err = os_monotonic_ms ()
+  t_ev_err = os_monotonic_ms
   r_ev_err = run_cli bin ["--events", "not-a-date", "bad-date"] 30
   comb_ev_err = "${r_ev_err.0.stdout}\n${r_ev_err.0.stderr}"
   if r_ev_err.0.rc == 2 and r_ev_err.1.is_empty and (comb_ev_err.contains "\"error\"")
@@ -1273,7 +1273,7 @@ def main -> ()
   else
     record_test st "CLI --events invalid dates error" false "expected rc=2 + JSON error, got rc=${r_ev_err.0.rc}, crashes=${r_ev_err.1.length}" t_ev_err
 
-  t_cmp = os_monotonic_ms ()
+  t_cmp = os_monotonic_ms
   r_cmp1 = run_cli bin ["--compose", "mailto:a@b.org?cc=c@d.org&subject=Hello%20World&body=Line1%0D%0ALine2"] 30
   r_cmp2 = run_cli bin ["mailto:solo@x.org"] 30
   ok_cmp1 = r_cmp1.0.rc == 0 and r_cmp1.1.is_empty and (r_cmp1.0.stdout.contains "\"compose\"") and (r_cmp1.0.stdout.contains "a@b.org") and (r_cmp1.0.stdout.contains "c@d.org") and (r_cmp1.0.stdout.contains "Hello World") and (r_cmp1.0.stdout.contains "Line1\\nLine2")
@@ -1283,7 +1283,7 @@ def main -> ()
   else
     record_test st "CLI --compose & bare mailto:" false "rc=(${r_cmp1.0.rc},${r_cmp2.0.rc}), out1=${tail_snip r_cmp1.0.stdout 120}" t_cmp
 
-  t_oe = os_monotonic_ms ()
+  t_oe = os_monotonic_ms
   r_oe1 = run_cli bin ["--open-event", "22", "2026-12-11T13:00"] 30
   r_oe2 = run_cli bin ["--new-event", "2026-12-15"] 30
   ok_oe1 = r_oe1.0.rc == 0 and r_oe1.1.is_empty and (r_oe1.0.stdout.contains "\"event\":22") and (r_oe1.0.stdout.contains "\"start\":\"2026-12-11T13:00\"")
@@ -1301,7 +1301,7 @@ def main -> ()
   cleanup_probe pr_base
 
   ## ── 2. Interactive GUI Tests via UIPROBE_SCRIPT ──────────────────────────
-  t_gui = os_monotonic_ms ()
+  t_gui = os_monotonic_ms
   gui_script: Array[String] = [
     ## Wait past auto-mark-read reload so initial thread HTML settles before async CEF paint
     "wait 900",
@@ -1425,7 +1425,7 @@ def main -> ()
     record_test st "GUI probe session clean exit" false "rc=${pr.cmd.rc}, crashes=${pr.crashes.length}, new_js=${new_js_gui.length} ($js_snip), stderr=${tail_snip pr.cmd.stderr 200}" t_gui
 
   ## 2.2 Hover / tooltip renders on AppMenu button
-  t_tip = os_monotonic_ms ()
+  t_tip = os_monotonic_ms
   img0_r = decode_png "${pr.out_dir}/thread0.png"
   img_tip_r = decode_png "${pr.out_dir}/hover_tooltip.png"
   match img0_r
@@ -1443,7 +1443,7 @@ def main -> ()
                 record_test st "Hover / tooltip renders on AppMenu button" false "expected tooltip pixels below AppMenu, diff_ratio=${fmt_f4 ratio}" t_tip
 
   ## 2.3 Thread selection & message body render
-  t_th = os_monotonic_ms ()
+  t_th = os_monotonic_ms
   has_reloaded = pr.cmd.stderr.contains "page reloaded"
   has_loaded = pr.cmd.stderr.contains "loading succeeded"
   if not has_reloaded
@@ -1471,7 +1471,7 @@ def main -> ()
                   record_test st "Thread selection & message body render" true "uniq=($uniq0,$uniq1), diff=${fmt_f4 diff}" t_th
 
   ## 2.4 Mail sidebar switching (Inbox / Flagged / Archive)
-  t_sb = os_monotonic_ms ()
+  t_sb = os_monotonic_ms
   init_opt = load_dump_root pr.out_dir "init"
   flag_opt = load_dump_root pr.out_dir "sidebar_flagged"
   arch_opt = load_dump_root pr.out_dir "sidebar_archive"
@@ -1509,7 +1509,7 @@ def main -> ()
       record_test st "Mail sidebar switching (Inbox / Flagged / Archive)" true "subjects: Inbox(${s_init.length}) -> Flagged(${s_flag.length}) -> Archive(${s_arch.length}) -> Inbox(${s_inbx.length})" t_sb
 
   ## 2.5 Message list scrolling (contentY down & up)
-  t_sc = os_monotonic_ms ()
+  t_sc = os_monotonic_ms
   down_opt = load_dump_root pr.out_dir "scrolled_down"
   up_opt = load_dump_root pr.out_dir "scrolled_up"
   if inbx_opt.is_none or down_opt.is_none or up_opt.is_none
@@ -1532,7 +1532,7 @@ def main -> ()
         record_test st "Message list scrolling (contentY down & up)" true "contentY: ${fmt_f1 y0} -> ${fmt_f1 y_down} -> ${fmt_f1 y_up}" t_sc
 
   ## 2.6 Search filtering ('budget')
-  t_sr = os_monotonic_ms ()
+  t_sr = os_monotonic_ms
   sr_opt = load_dump_root pr.out_dir "search_budget"
   if sr_opt.is_none
     record_test st "Search filtering ('budget')" false "missing search_budget dump" t_sr
@@ -1554,7 +1554,7 @@ def main -> ()
       record_test st "Search filtering ('budget')" true "filtered to 1 subject: '${subjs[0]}'" t_sr
 
   ## 2.7 Calendar view (Ctrl+2)
-  t_cal = os_monotonic_ms ()
+  t_cal = os_monotonic_ms
   cal_opt = load_dump_root pr.out_dir "cal_view"
   if cal_opt.is_none
     record_test st "Calendar view (Ctrl+2)" false "missing cal_view dump" t_cal
@@ -1571,7 +1571,7 @@ def main -> ()
       record_test st "Calendar view (Ctrl+2)" false "missing Calendar UI text '$miss_c'" t_cal
 
   ## 2.8 Contacts view (Ctrl+3)
-  t_con = os_monotonic_ms ()
+  t_con = os_monotonic_ms
   con_opt = load_dump_root pr.out_dir "contacts_view"
   if con_opt.is_none
     record_test st "Contacts view (Ctrl+3)" false "missing contacts_view dump" t_con
@@ -1588,7 +1588,7 @@ def main -> ()
       record_test st "Contacts view (Ctrl+3)" false "missing Contacts UI text '$miss_k'" t_con
 
   ## 2.9 AppMenu -> View -> Light/Dark Appearance
-  t_thm = os_monotonic_ms ()
+  t_thm = os_monotonic_ms
   vsub_opt = load_dump_root pr.out_dir "view_submenu"
   lgt_opt = load_dump_root pr.out_dir "theme_light"
   drk_opt = load_dump_root pr.out_dir "theme_dark"
@@ -1615,7 +1615,7 @@ def main -> ()
         record_test st "AppMenu -> View -> Light/Dark Appearance" true "light=$lc (L=${fmt_f1 l_lum}) vs dark=$dc (L=${fmt_f1 d_lum})" t_thm
 
   ## 2.10 Titlebar drag (ChromeTitleArea)
-  t_drg = os_monotonic_ms ()
+  t_drg = os_monotonic_ms
   drg_opt = load_dump_root pr.out_dir "after_drag"
   if drg_opt.is_none
     record_test st "Titlebar drag (ChromeTitleArea)" false "missing after_drag dump" t_drg
@@ -1631,7 +1631,7 @@ def main -> ()
       record_test st "Titlebar drag (ChromeTitleArea)" true "shotRoot + Mail/Inbox intact after drag" t_drg
 
   ## 2.11 PaneGrip drag resizes sidebarPane (MouseArea pointer grab)
-  t_pg = os_monotonic_ms ()
+  t_pg = os_monotonic_ms
   pg_opt = load_dump_root pr.out_dir "after_pane_grip"
   if drg_opt.is_none or pg_opt.is_none
     record_test st "PaneGrip drag resizes sidebarPane (MouseArea pointer grab)" false "missing after_drag / after_pane_grip dumps" t_pg
@@ -1651,7 +1651,7 @@ def main -> ()
   cleanup_probe pr
 
   ## ── 3. Regression Tests ──────────────────────────────────────────────────
-  t_css = os_monotonic_ms ()
+  t_css = os_monotonic_ms
   mp_src = (fs.read_text "$repo/src/ui/MessagePage.ben") ?? ""
   has_fixed_css = mp_src.contains ".remote .grow{flex:1 1 200px;min-width:160px;overflow-wrap:break-word}"
   has_broken_css = mp_src.contains ".remote .grow{min-width:0;overflow-wrap:anywhere}"
@@ -1660,7 +1660,7 @@ def main -> ()
   else
     record_test st "Remote-content privacy banner CSS (no 1-char wrap)" false "fixed=$has_fixed_css broken=$has_broken_css" t_css
 
-  t_br = os_monotonic_ms ()
+  t_br = os_monotonic_ms
   bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
   live_src = (fs.read_text "$repo/src/live_types.ben") ?? ""
   accts_src = (fs.read_text "$repo/src/accounts.ben") ?? ""
@@ -1701,7 +1701,7 @@ def main -> ()
 
   ## ── Summary ──────────────────────────────────────────────────────────────
   total = st.passed + st.failed
-  total_dt = fmt_secs ((os_monotonic_ms ()) - suite_t0)
+  total_dt = fmt_secs (os_monotonic_ms - suite_t0)
   print ""
   print "SUMMARY: ${st.passed}/${total} passed ($total_dt)"
   if st.failed > 0

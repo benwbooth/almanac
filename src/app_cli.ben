@@ -52,17 +52,17 @@ def _arg_after args:Array[String] name:String offset:i64 -> Option[String]
 ## What `--open-event` / `--new-event` asked to open, in the form the window's
 ## `openRequest` takes ({event, start} / {newEvent}).
 pub def launch_request -> Option[json.Json]
-  mut args: Array[String] = os_args ()
+  mut args: Array[String] = os_args
   if let (Some(mut id_s), Some(mut start)) = (_arg_after args "--open-event" 1, _arg_after args "--open-event" 2)
     mut id: i64 = (id_s.parse[i64])?
     _ = (parse_dt start)?
-    return Some (Dict { "event": id, "start": start, "at": now_ms () })
+    return Some (Dict { "event": id, "start": start, "at": now_ms })
   if let Some(day) = _arg_after args "--new-event" 1
     _ = (parse_dt day)?
-    return Some (Dict { "newEvent": day, "at": now_ms () })
+    return Some (Dict { "newEvent": day, "at": now_ms })
   mut link = (_arg_after args "--compose" 1).or_else (fn () = (args.skip 1).find (fn (a:String) = a.to_lower.starts_with "mailto:"))
   if let Some(l) = link
-    return Some (Dict { "compose": compose_from_mailto l, "at": now_ms () })
+    return Some (Dict { "compose": compose_from_mailto l, "at": now_ms })
   None
 
 ## A mailto: link (RFC 6068) as ComposeSheet.openWith's fields:
@@ -126,7 +126,7 @@ def now_ms -> i64
 
 ## Handles `--version`, `--help`, `--events`: true when it did (the program should then stop).
 pub def run -> bool
-  mut args: Array[String] = os_args ()
+  mut args: Array[String] = os_args
   if args.any (fn (a:String) = a == "--version" or a == "-V")
     print "almanac 0.1.0"
     return true
@@ -149,7 +149,7 @@ pub def run -> bool
 def events_json r_from:String to:String -> Result[json.Json, String]
   if (parse_dt r_from).is_none or (parse_dt to).is_none
     return Err "usage: almanac --events FROM TO (YYYY-MM-DD or YYYY-MM-DDTHH:MM)"
-  mut args: Array[String] = os_args ()
+  mut args: Array[String] = os_args
   if args.any (fn (a:String) = a == "--sample")
     return Ok (answer Db.sample r_from to "")
   mut file = data_dir.join "data.json"

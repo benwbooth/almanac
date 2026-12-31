@@ -555,7 +555,7 @@ pub def partial_wanted source:String folders:Array[Folder] -> Array[Wanted]
       (["inbox", "sent", "drafts", "archive", "other", "junk", "trash"].position (fn (x) = x == k)) ?? 4
     Some (arg_val, -date, (id, f.path, uid), mid)
   list.sort_by (fn (a, b) = if ((a.0, a.1) < (b.0, b.1)) == true then -1 else (if ((a.0, a.1) > (b.0, b.1)) == true then 1 else 0))
-  mut seen = _empty_set_str ()
+  mut seen = _empty_set_str
   (list.filter (fn (x:(i64, i64, Wanted, String)) = x.3.is_empty or (seen.insert x.3))).map (fn (x:(i64, i64, Wanted, String)) = x.2)
 
 ## Reads folder counts + colored flags + optional VIP count on a background thread
@@ -3768,13 +3768,13 @@ impl Db
     mut key = (m.source, m.folder, m.uid)
     self.flag_guard_generation += 1
     mut generation = self.flag_guard_generation
-    self.flag_guards.insert key (FlagGuard { generation: generation, changed: os_monotonic_ms (), pushed: None })
+    self.flag_guards.insert key (FlagGuard { generation: generation, changed: os_monotonic_ms, pushed: None })
     Some generation
 
   ## The server has answered change `generation` (taken or refused): syncs
   ## that begin from now on see what it has.
   pub def flag_pushed inout self generation:u64 -> ()
-    mut now = os_monotonic_ms ()
+    mut now = os_monotonic_ms
     mut updates: Array[(String, String, u32)] = []
     for kv in self.flag_guards
       if kv.1.generation == generation
@@ -3793,7 +3793,7 @@ impl Db
       match g.pushed
         Some(mut p) ->
           p <= started
-        None -> ((os_monotonic_ms ()) - g.changed) > FLAG_GUARD_MAX
+        None -> (os_monotonic_ms - g.changed) > FLAG_GUARD_MAX
     self.flag_guards.retain fn (k, g)
       mut cond = (k.0 != src)
       if not cond
@@ -3802,7 +3802,7 @@ impl Db
           match g.pushed
             Some(mut p) ->
               p <= started
-            None -> ((os_monotonic_ms ()) - g.changed) > FLAG_GUARD_MAX
+            None -> (os_monotonic_ms - g.changed) > FLAG_GUARD_MAX
         cond = (not arg_val)
       cond
     if self.flag_guards.is_empty
@@ -4375,7 +4375,7 @@ impl Db
         DB_PEOPLE_DELTA = Dict {}
       DB_PEOPLE_LOCK.unlock
       DB_PEOPLE_WARMING.store false 0
-      mailstore.release_heap ()
+      mailstore.release_heap
 
   ## Everyone in the mail, from senders, recipients, copies and reply-to, with
   ## how often and how lately they appear. Never blocks the UI thread on large
@@ -4398,7 +4398,7 @@ impl Db
     DB_PEOPLE_LOCK.unlock
 
     if not has_same
-      db_sz = mailstore.db_file_size ()
+      db_sz = mailstore.db_file_size
       if db_sz > 0 and db_sz < 16777216
         self.warm_people_sync
         _ = DB_PEOPLE_LOCK.raw_lock
@@ -6054,9 +6054,9 @@ def delta_import delta:MailDelta -> Imported
 @test
 def test_a_sync_begun_before_a_message_was_opened_does_not_mark_it_unread_again -> ()
   mut db = Db.empty
-  db.apply_import (delta_import (MailDelta { started: os_monotonic_ms (), new: [_fg_msg 1, _fg_msg 2], flags: [], gone: [], marks: [] }))
+  db.apply_import (delta_import (MailDelta { started: os_monotonic_ms, new: [_fg_msg 1, _fg_msg 2], flags: [], gone: [], marks: [] }))
   mut id1 = (db.messages.find (fn (mm:Message) = mm.uid == (trunc_u32 1))).unwrap.id
-  mut running = MailDelta { started: os_monotonic_ms (), new: [], flags: [("live:a:mail/INBOX", trunc_u32 1, false, false, NO_COLOR), ("live:a:mail/INBOX", trunc_u32 2, false, false, NO_COLOR)], gone: [], marks: [] }
+  mut running = MailDelta { started: os_monotonic_ms, new: [], flags: [("live:a:mail/INBOX", trunc_u32 1, false, false, NO_COLOR), ("live:a:mail/INBOX", trunc_u32 2, false, false, NO_COLOR)], gone: [], marks: [] }
   sync.sleep_ms 5
   assert (db.set_read id1 true)
   mut g = (db.guard_flags id1).unwrap
@@ -6066,7 +6066,7 @@ def test_a_sync_begun_before_a_message_was_opened_does_not_mark_it_unread_again 
   db.apply_import (delta_import running)
   assert (db.get id1).unwrap.read
   sync.sleep_ms 5
-  db.apply_import (delta_import (MailDelta { started: os_monotonic_ms (), new: [], flags: [("live:a:mail/INBOX", trunc_u32 1, false, false, NO_COLOR)], gone: [], marks: [] }))
+  db.apply_import (delta_import (MailDelta { started: os_monotonic_ms, new: [], flags: [("live:a:mail/INBOX", trunc_u32 1, false, false, NO_COLOR)], gone: [], marks: [] }))
   assert (not (db.get id1).unwrap.read)
   assert db.flag_guards.is_empty
 
@@ -6076,7 +6076,7 @@ test "a_sync_begun_before_a_message_was_opened_does_not_mark_it_unread_again"
 @test
 def test_syncing_changes_keeps_what_is_here -> ()
   mut db = Db.empty
-  mut first = db.apply_import (delta_import (MailDelta { started: os_monotonic_ms (), new: [_fg_msg 1, _fg_msg 2, _fg_msg 3], flags: [], gone: [], marks: [] }))
+  mut first = db.apply_import (delta_import (MailDelta { started: os_monotonic_ms, new: [_fg_msg 1, _fg_msg 2, _fg_msg 3], flags: [], gone: [], marks: [] }))
   assert first.is_empty
   assert_eq (db.messages.filter (fn (mm:Message) = mm.source == "live:a")).length 3
   if let Some(i2) = db.messages.position (fn (mm:Message) = mm.uid == (trunc_u32 2))
@@ -6084,7 +6084,7 @@ def test_syncing_changes_keeps_what_is_here -> ()
     db.messages[i2].partial = false
     db.messages[i2].remind_at = 99
   mut id2 = (db.messages.find (fn (mm:Message) = mm.uid == (trunc_u32 2))).unwrap.id
-  mut new = db.apply_import (delta_import (MailDelta { started: os_monotonic_ms (), new: [_fg_msg 4], flags: [("live:a:mail/INBOX", trunc_u32 2, true, true, trunc_u8 4), ("live:a:mail/INBOX", trunc_u32 3, false, false, NO_COLOR)], gone: [("live:a:mail/INBOX", trunc_u32 1)], marks: [("live:a:mail/INBOX", FolderMark { validity: trunc_u32 1, uid_next: trunc_u32 5, exists: trunc_u32 3, modseq: 77 as u64 })] }))
+  mut new = db.apply_import (delta_import (MailDelta { started: os_monotonic_ms, new: [_fg_msg 4], flags: [("live:a:mail/INBOX", trunc_u32 2, true, true, trunc_u8 4), ("live:a:mail/INBOX", trunc_u32 3, false, false, NO_COLOR)], gone: [("live:a:mail/INBOX", trunc_u32 1)], marks: [("live:a:mail/INBOX", FolderMark { validity: trunc_u32 1, uid_next: trunc_u32 5, exists: trunc_u32 3, modseq: 77 as u64 })] }))
   assert_eq new.length 1
   assert_eq ((db.folder_marks.get "live:a:mail/INBOX").map (fn (fm:FolderMark) = fm.modseq)) (Some (77 as u64))
   mut uids: Array[u32] = (db.messages.filter (fn (mm:Message) = mm.source == "live:a")).map (fn (mm:Message) = mm.uid)
@@ -6123,9 +6123,9 @@ def big n:u32 -> Db
 @test
 def test_pages_reach_back_to_the_oldest_and_stay_quick -> ()
   mut db = big 100000
-  mut started = os_monotonic_ms ()
+  mut started = os_monotonic_ms
   mut page = db.message_page "kind:inbox" "" true "date" false false -1 300
-  mut took = (os_monotonic_ms ()) - started
+  mut took = os_monotonic_ms - started
   assert_eq page["total"] 100000
   assert_eq page["rows"].as_array.unwrap.length 300
   assert_eq page["rows"][0]["subject"] "Message 100000"
@@ -6269,9 +6269,9 @@ def test_what_a_click_costs -> ()
     return ()
   mut db = big_account
   helper = fn (label:String, f:fn () -> ())
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   mut saved = Dict {}
   mut path = mailstore.db_path
@@ -6286,16 +6286,16 @@ def test_what_a_click_costs -> ()
   do
     mut label: String = "mark read"
     mut f: fn () -> () = helper_2
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   do
     mut label: String = "save changes (sqlite)"
     mut f: fn () -> () = fn () = mailstore.save_for_test path db.messages saved
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   helper_3 = fn ()
     Ok (db.to_json)
@@ -6303,9 +6303,9 @@ def test_what_a_click_costs -> ()
   do
     mut label: String = "data.json"
     mut f: fn () -> () = helper_3
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   helper_4 = fn ()
     db.message_page "kind:inbox" "" true "date" false false id 300
@@ -6313,9 +6313,9 @@ def test_what_a_click_costs -> ()
   do
     mut label: String = "message list page"
     mut f: fn () -> () = helper_4
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   helper_5 = fn ()
     db.message_page "kind:inbox" "" true "date" false false id 300
@@ -6323,9 +6323,9 @@ def test_what_a_click_costs -> ()
   do
     mut label: String = "message list page again"
     mut f: fn () -> () = helper_5
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   helper_6 = fn ()
     db.thread "kind:inbox" id
@@ -6333,9 +6333,9 @@ def test_what_a_click_costs -> ()
   do
     mut label: String = "open conversation"
     mut f: fn () -> () = helper_6
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   helper_7 = fn ()
     db.mail_sidebar
@@ -6343,9 +6343,9 @@ def test_what_a_click_costs -> ()
   do
     mut label: String = "sidebar counts"
     mut f: fn () -> () = helper_7
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   helper_8 = fn ()
     db.mail_folders
@@ -6353,9 +6353,9 @@ def test_what_a_click_costs -> ()
   do
     mut label: String = "folder list"
     mut f: fn () -> () = helper_8
-    mut s = os_monotonic_ms ()
+    mut s = os_monotonic_ms
     f
-    eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
+    eprint "$label ${_ben_fmt_float ((((trunc_i64 (os_monotonic_ms - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
   fs.remove_file path
 
@@ -6376,17 +6376,17 @@ def test_open_one_message_from_a_copy -> ()
   fs.mkdir_p dir
   for f in ["mail.sqlite", "data.json"]
     (fs.copy ((Path r_from).join f) (dir.join f)).unwrap
-  mut t = os_monotonic_ms ()
+  mut t = os_monotonic_ms
   mut db = Db.load
-  eprint "loaded ${db.messages.length} messages in ${(os_monotonic_ms ()) - t}"
+  eprint "loaded ${db.messages.length} messages in ${os_monotonic_ms - t}"
   mut m = (db.messages.find (fn (m:Message) = m.id == id)).expect "no such message"
   formatted = (_ben_arr_take_str (_ben_utf8_chars m.preview) (60 as i64)).join ""
   eprint "folder ${m.folder} subject ${m.subject} partial ${m.partial} preview $formatted"
   for sel in ["kind:inbox", "folder:${m.folder}"]
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     mut th = db.thread sel id
     mut list = th.as_array.unwrap
-    eprint "thread in $sel: ${list.length} messages in ${(os_monotonic_ms ()) - t}"
+    eprint "thread in $sel: ${list.length} messages in ${os_monotonic_ms - t}"
     for x in list.take 5
       formatted_2 = x["id"]
       formatted_3 = (x["html"].as_str.map (fn (s:String) = s.length)) ?? 0
@@ -6408,19 +6408,19 @@ def test_change_costs_on_a_copy -> ()
   fs.mkdir_p dir
   for f in ["mail.sqlite", "data.json"]
     (fs.copy ((Path r_from).join f) (dir.join f)).unwrap
-  mut t = os_monotonic_ms ()
+  mut t = os_monotonic_ms
   Db.load
-  eprint "first start (with any one-time upgrade): ${(os_monotonic_ms ()) - t}"
-  mut t = os_monotonic_ms ()
+  eprint "first start (with any one-time upgrade): ${os_monotonic_ms - t}"
+  mut t = os_monotonic_ms
   mut db = Db.load
-  eprint "loaded ${db.messages.length} messages in ${(os_monotonic_ms ()) - t}"
-  mut t = os_monotonic_ms ()
+  eprint "loaded ${db.messages.length} messages in ${os_monotonic_ms - t}"
+  mut t = os_monotonic_ms
   mailstore.load
-  eprint "  of which the message list: ${(os_monotonic_ms ()) - t}"
+  eprint "  of which the message list: ${os_monotonic_ms - t}"
   helper = fn (what:String, f:fn () -> ())
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   mut id = ((db.messages.max_by_key (fn (m) = m.date)).map (fn (m) = m.id)) ?? 0
   helper_2 = fn ()
@@ -6429,9 +6429,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "mail_sidebar"
     mut f: fn () -> () = helper_2
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   helper_3 = fn ()
     db.mail_folders
@@ -6439,9 +6439,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "mail_folders"
     mut f: fn () -> () = helper_3
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   helper_4 = fn ()
     db.message_page "kind:inbox" "" true "date" false false id 200
@@ -6449,9 +6449,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "message_page inbox"
     mut f: fn () -> () = helper_4
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   db.generation += 1
   helper_5 = fn ()
@@ -6460,9 +6460,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "message_page inbox after a change"
     mut f: fn () -> () = helper_5
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   helper_6 = fn ()
     db.thread "kind:inbox" id
@@ -6470,9 +6470,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "thread"
     mut f: fn () -> () = helper_6
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   helper_7 = fn ()
     db.save
@@ -6480,9 +6480,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "save (first)"
     mut f: fn () -> () = helper_7
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   helper_8 = fn ()
     db.save
@@ -6490,9 +6490,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "save (nothing changed)"
     mut f: fn () -> () = helper_8
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   helper_9 = fn ()
     (Ok (db.to_json)).unwrap
@@ -6500,9 +6500,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "data.json text"
     mut f: fn () -> () = helper_9
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   helper_10 = fn ()
     db.known_uids ((db.live.first.map (fn (a:LiveAccount) = "live:${a.id}")) ?? "")
@@ -6510,9 +6510,9 @@ def test_change_costs_on_a_copy -> ()
   do
     mut what: String = "known_uids"
     mut f: fn () -> () = helper_10
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     f
-    eprint "$what: ${(os_monotonic_ms ()) - t}"
+    eprint "$what: ${os_monotonic_ms - t}"
     ()
   if let Some(mut acct) = db.live.first
     mut src = "live:${acct.id}"
@@ -6524,9 +6524,9 @@ def test_change_costs_on_a_copy -> ()
     do
       mut what: String = "apply_import (a check with nothing new)"
       mut f: fn () -> () = helper_11
-      mut t = os_monotonic_ms ()
+      mut t = os_monotonic_ms
       f
-      eprint "$what: ${(os_monotonic_ms ()) - t}"
+      eprint "$what: ${os_monotonic_ms - t}"
       ()
     helper_12 = fn ()
       db.partial_messages src
@@ -6534,9 +6534,9 @@ def test_change_costs_on_a_copy -> ()
     do
       mut what: String = "partial_messages"
       mut f: fn () -> () = helper_12
-      mut t = os_monotonic_ms ()
+      mut t = os_monotonic_ms
       f
-      eprint "$what: ${(os_monotonic_ms ()) - t}"
+      eprint "$what: ${os_monotonic_ms - t}"
       ()
     helper_13 = fn ()
       db.save
@@ -6544,9 +6544,9 @@ def test_change_costs_on_a_copy -> ()
     do
       mut what: String = "save after the check"
       mut f: fn () -> () = helper_13
-      mut t = os_monotonic_ms ()
+      mut t = os_monotonic_ms
       f
-      eprint "$what: ${(os_monotonic_ms ()) - t}"
+      eprint "$what: ${os_monotonic_ms - t}"
       ()
   fs.remove_dir_all dir
 
@@ -6577,8 +6577,8 @@ test "most_recently_written_to_comes_first"
 
 @test
 def test_suggestions_reply_to_and_immediate_send_freshness -> ()
-  init_locks ()
-  clear_people_cache ()
+  init_locks
+  clear_people_cache
   mut db = Db.empty
   db.folders.push (Folder { id: "local/sent", account: "local", name: "Sent", kind: "sent", path: "" })
   db.folders.push (Folder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox", path: "" })
@@ -6614,7 +6614,7 @@ def test_a_deleted_label_stays_deleted -> ()
   assert (not (db.folders.any (fn (f:Folder) = f.name == "Old Label")))
   mut late = sync ["INBOX", "Old Label"]
   late.failed = ["calendars", "contacts"]
-  late.mail_delta = Some (MailDelta { started: os_monotonic_ms (), new: [_lbl_msg "live:a:mail/Old Label" 7 "old", _lbl_msg "live:a:mail/INBOX" 8 "kept"], flags: [], gone: [], marks: [] })
+  late.mail_delta = Some (MailDelta { started: os_monotonic_ms, new: [_lbl_msg "live:a:mail/Old Label" 7 "old", _lbl_msg "live:a:mail/INBOX" 8 "kept"], flags: [], gone: [], marks: [] })
   db.apply_late_mail "live:a" late
   assert (not (db.folders.any (fn (f:Folder) = f.name == "Old Label")))
   mut subjects: Array[String] = db.messages.map (fn (m:Message) = m.subject)
@@ -6627,7 +6627,7 @@ test "a_deleted_label_stays_deleted"
 def test_a_deleted_label_goes_as_soon_as_the_list_is_read -> ()
   mut db = Db.empty
   mut first = sync ["INBOX", "Old Label"]
-  first.mail_delta = Some (MailDelta { started: os_monotonic_ms (), new: [_lbl_msg "live:a:mail/Old Label" 7 "old", _lbl_msg "live:a:mail/INBOX" 8 "kept"], flags: [], gone: [], marks: [] })
+  first.mail_delta = Some (MailDelta { started: os_monotonic_ms, new: [_lbl_msg "live:a:mail/Old Label" 7 "old", _lbl_msg "live:a:mail/INBOX" 8 "kept"], flags: [], gone: [], marks: [] })
   db.apply_import first
   assert_eq (db.folders.filter (fn (f:Folder) = f.account == "live:a:mail")).length 2
   mut next = sync ["INBOX"]
@@ -6877,7 +6877,7 @@ def test_mail_read_from_the_database_as_needed -> ()
   late_new.date = 1700009999
   late_new.subject = "Subject 31"
   late_new.read = false
-  mut imp = Imported { mail_delta: Some (MailDelta { started: os_monotonic_ms (), new: [late_new], flags: [(inbox, trunc_u32 1, false, true, trunc_u8 2)], gone: [(inbox, trunc_u32 4)], marks: [] }), source: src, accounts: [], folders: [], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: false, failed: [] }
+  mut imp = Imported { mail_delta: Some (MailDelta { started: os_monotonic_ms, new: [late_new], flags: [(inbox, trunc_u32 1, false, true, trunc_u8 2)], gone: [(inbox, trunc_u32 4)], marks: [] }), source: src, accounts: [], folders: [], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: false, failed: [] }
   mut new = db.apply_late_mail src imp
   assert_eq new.length 1
   mut one_id = _test_uid_id db src inbox (trunc_u32 1)
@@ -7031,30 +7031,30 @@ test "searches_come_from_the_index"
 def test_window_timings -> ()
   if (env.get "ALMANAC_WINDOW_TEST").is_none
     return ()
-  mut t = os_monotonic_ms ()
+  mut t = os_monotonic_ms
   mut db = Db.load
   db.backed = true
-  eprint "load (with the one-time grouping): ${(os_monotonic_ms ()) - t} backed=${db.backed} folders=${db.folders.length}"
+  eprint "load (with the one-time grouping): ${os_monotonic_ms - t} backed=${db.backed} folders=${db.folders.length}"
   mut cases: Array[(String, String, String, bool)] = [("kind:inbox", "", "date", false), ("kind:inbox", "invoice", "date", false), ("kind:inbox", "", "subject", false), ("kind:inbox", "", "date", true), ("kind:flagged", "", "date", false), ("kind:vip", "", "date", false)]
   for (mut sel, mut q, mut sort, mut asc) in cases
     for threaded in [true, false]
-      mut t = os_monotonic_ms ()
+      mut t = os_monotonic_ms
       let Some(mut first) = db.list_window sel q threaded sort asc false 0 0 100 else
         eprint "$sel q=$q sort=$sort asc=$asc threaded=$threaded: not paged"
         continue
       mut total = first["total"].as_i64.unwrap
-      mut first_t = (os_monotonic_ms ()) - t
+      mut first_t = os_monotonic_ms - t
       max_val = total / 2
       max_val_2 = 0
       mut at = trunc_i64 (if (max_val > max_val_2) == true then max_val else max_val_2)
-      mut t = os_monotonic_ms ()
+      mut t = os_monotonic_ms
       mut w = (db.list_window sel q threaded sort asc false 0 at 100).unwrap
-      mut mid_t = (os_monotonic_ms ()) - t
+      mut mid_t = os_monotonic_ms - t
       mut rows = w["rows"].as_array.unwrap
       match_val = match rows.first.and_then (fn (r:json.Json) = r["id"].as_i64)
         Some(mut id) ->
-          mut t = os_monotonic_ms ()
-          (db.list_position sel q threaded sort asc false id, (os_monotonic_ms ()) - t)
+          mut t = os_monotonic_ms
+          (db.list_position sel q threaded sort asc false id, os_monotonic_ms - t)
         None -> (-1, 0)
       mut (pos, pos_t) = match_val
       eprint "$sel q=$q sort=$sort asc=$asc threaded=$threaded: total $total, first $first_t, middle $mid_t, position $pos (expected $at) $pos_t"
@@ -7084,28 +7084,28 @@ def test_search_timings -> ()
           for _ in 0..2
             mut p = plan
             p.generation += (trunc_u64 ms.length) + 1
-            mut t = os_monotonic_ms ()
+            mut t = os_monotonic_ms
             total = (fetch_window p 0 100 true).1
-            ms.push ((os_monotonic_ms ()) - t)
+            ms.push (os_monotonic_ms - t)
           formatted = if (threaded) == true then "conv" else "list"
           formatted_2 = if (plan.cond.is_some) == true then "" else " old way"
           eprint "query $sel $formatted $q: $total rows, ${ms[0]} ms (warm ${ms[1]} ms)$formatted_2"
     return ()
   if (env.get "ALMANAC_HIDDEN_TEST").is_some
-    mut t = os_monotonic_ms ()
+    mut t = os_monotonic_ms
     mailstore.drop_hidden_text
-    eprint "hidden text pass: ${((os_monotonic_ms ()) - t) / 1000} s"
+    eprint "hidden text pass: ${(os_monotonic_ms - t) / 1000} s"
     return ()
   if (env.get "ALMANAC_TICK_TEST").is_some
     db.release_saved
     for i in 0..3
       db.next_reminder_look = 0
-      mut t = os_monotonic_ms ()
+      mut t = os_monotonic_ms
       mut r = db.due_reminders.length
-      mut a = (os_monotonic_ms ()) - t
-      mut t = os_monotonic_ms ()
+      mut a = os_monotonic_ms - t
+      mut t = os_monotonic_ms
       mut al = db.due_alerts.length
-      eprint "tick $i: reminders $a ms ($r), alerts ${(os_monotonic_ms ()) - t} ms ($al), events ${db.events.length}"
+      eprint "tick $i: reminders $a ms ($r), alerts ${os_monotonic_ms - t} ms ($al), events ${db.events.length}"
     return ()
   if (env.get "ALMANAC_SERVER_TEST").is_some
     return ()
@@ -7133,16 +7133,16 @@ def test_search_timings -> ()
         eprint "differs at $i: like ${n[0]} index ${n[1]} (only like $only_like, only index $only_idx) refs? ${not m.references.is_empty} irt? ${not m.in_reply_to.is_empty} sel $s"
     for indexed in [false, true]
       if (indexed and true)
-        mut t = os_monotonic_ms ()
+        mut t = os_monotonic_ms
         mailstore.index_thread_keys
-        eprint "index made in ${(os_monotonic_ms ()) - t} ms"
+        eprint "index made in ${os_monotonic_ms - t} ms"
       mut times: Array[i64] = []
       mut sizes = 0
       for (mut i, mut id) in ids.enumerate.take 40
         mut s = if ((i % 2) == 0) == true then sel else "kind:archive"
-        mut t = os_monotonic_ms ()
+        mut t = os_monotonic_ms
         sizes += ((db.thread s id).as_array.map (fn (a:Array[json.Json]) = a.length)) ?? 0
-        times.push ((os_monotonic_ms ()) - t)
+        times.push (os_monotonic_ms - t)
       times.sort
       eprint "threads indexed=$indexed: median ${times[times.length / 2]} ms, max ${times.last.unwrap} ms, $sizes messages in all"
     return ()
@@ -7159,12 +7159,12 @@ def test_search_timings -> ()
           mut old = plan
           old.search = None
           old.folders = []
-          mut t = os_monotonic_ms ()
+          mut t = os_monotonic_ms
           mut (_, before_total, _) = fetch_window old 0 100 true
-          mut before = (os_monotonic_ms ()) - t
-          mut t = os_monotonic_ms ()
+          mut before = os_monotonic_ms - t
+          mut t = os_monotonic_ms
           mut (_, after_total, _) = fetch_window plan 0 100 true
-          mut after = (os_monotonic_ms ()) - t
+          mut after = os_monotonic_ms - t
           formatted_3 = if (plan.search.is_some) == true then "" else " old way"
           line += " $q $before→$after ms ($before_total/$after_total$formatted_3)"
         eprint "$line"

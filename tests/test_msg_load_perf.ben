@@ -98,13 +98,13 @@ def _make_test_png_500x500 -> Array[u8]
 test "00_cef_subprocess_gate_and_picture_stats_large_image_speed"
   ## Must be first so CEF renderer/GPU subprocesses spawned by this test binary
   ## immediately enter cef_execute_process and exit cleanly.
-  wpc = WebBackend.process_check ()
+  wpc = WebBackend.process_check
   if wpc >= 0
     process.exit wpc
 
   ## Build a synthetic 500x500 RGBA PNG (250,000 pixels, 20% transparent) and verify
   ## picture_stats runs in < 20 ms with O(N log N) heapsort + 4096 sampling budget.
-  png = _make_test_png_500x500 ()
+  png = _make_test_png_500x500
   assert (png.length > 500)
 
   ## Warm up libpng once, then measure best of 3 runs to avoid single-slice OS preemption jitter in -O0.
@@ -113,9 +113,9 @@ test "00_cef_subprocess_gate_and_picture_stats_large_image_speed"
   mut st_opt: Option[json.Json] = None
   mut run_i: i64 = 0
   while run_i < 3
-    t0 = os_monotonic_ms ()
+    t0 = os_monotonic_ms
     st_opt = store_more.picture_stats png
-    dt = (os_monotonic_ms ()) - t0
+    dt = os_monotonic_ms - t0
     if dt < best_ms
       best_ms = dt
     run_i += 1
@@ -141,9 +141,9 @@ test "00_cef_subprocess_gate_and_picture_stats_large_image_speed"
     prev_l = cur_l
 
 test "01_mailstore_texts_batch_thread_keys_eager_and_partial_index_plan"
-  data.init_locks ()
-  mailstore.init_locks ()
-  store.init_locks ()
+  data.init_locks
+  mailstore.init_locks
+  store.init_locks
 
   tmp_dir = "/tmp/almanac_test_msg_load_perf"
   other_dir = "/tmp/almanac_test_msg_load_perf_other"
@@ -281,7 +281,7 @@ test "01_mailstore_texts_batch_thread_keys_eager_and_partial_index_plan"
   t_cached = (json.parse t_cached_s).as_array.unwrap
   assert_eq t_cached.length 10
   assert_eq (t_cached[0]["read"].as_bool.unwrap) false
-  tc_before = store.test_thread_cache_state ()
+  tc_before = store.test_thread_cache_state
   assert (tc_before.1 >= 1)
   ## Mark message 1 read via Store.set_read and drain queued UI callback
   st_obj.set_read 1 true
@@ -291,7 +291,7 @@ test "01_mailstore_texts_batch_thread_keys_eager_and_partial_index_plan"
       break
     sync.sleep_ms 10
     d_tries += 1
-  tc_after = store.test_thread_cache_state ()
+  tc_after = store.test_thread_cache_state
   ## THREAD_CACHE generation advanced with db.generation AND cache entries were preserved (NOT wiped!)
   assert_eq tc_after.1 tc_before.1
   assert (tc_after.0 >= tc_before.0)
@@ -339,12 +339,12 @@ test "02_webbackend_dark_mode_broken_remote_img_fast_first_paint_and_async_words
   ## Verify CEF renders a dark-mode HTML email with a broken/unreachable remote <img>
   ## in < 400 ms (NOT 3,500-6,000 ms!), produces non-blank pixels, fires UI wake cb,
   ## and populates async word rects shortly after first paint.
-  WebBackend.set_ui_wake_cb (fn () -> () = _test_wake_cb ())
+  WebBackend.set_ui_wake_cb (fn () -> () = _test_wake_cb)
   bg_dark: i64 = (255 << 24) | (30 << 16) | (30 << 8) | 34
 
   ## Warm up CEF browser process first (one-time startup)
   warm_html = "<!doctype html><html><body style=\"background:#1e1e22;color:#f0f0f0;margin:12px\"><p>Warmup ready</p></body></html>"
-  WebBackend.begin_frame ()
+  WebBackend.begin_frame
   hw = WebBackend.render_scaled warm_html 600 1 bg_dark true
   assert (hw > 0)
   WebBackend.wait_current 8000
@@ -361,12 +361,12 @@ test "02_webbackend_dark_mode_broken_remote_img_fast_first_paint_and_async_words
   dark_html = "<!doctype html><html><body style=\"background:#ffffff;color:#111111;margin:16px;font-family:sans-serif\"><h2>Important Update</h2><img src=\"http://192.0.2.1:81/unreachable-tracker.png\" width=\"120\" height=\"40\" alt=\"logo\">$body_paras</body></html>"
 
   wakes_before = WAKE_COUNT
-  t0 = os_monotonic_ms ()
-  WebBackend.begin_frame ()
+  t0 = os_monotonic_ms
+  WebBackend.begin_frame
   h = WebBackend.render_scaled dark_html 640 1 bg_dark true
   assert (h > 0)
   WebBackend.wait_current 4000
-  elapsed = (os_monotonic_ms ()) - t0
+  elapsed = os_monotonic_ms - t0
   eprint "WebBackend dark_mode + unreachable remote <img> first paint elapsed=${elapsed}ms state=${WebBackend.state h} size=${WebBackend.width h}x${WebBackend.height h}"
 
   assert_eq (WebBackend.state h) 1
@@ -400,7 +400,7 @@ test "02_webbackend_dark_mode_broken_remote_img_fast_first_paint_and_async_words
   mut txt = ""
   mut tries: i64 = 0
   while tries < 40
-    _ = WebBackend.pump ()
+    _ = WebBackend.pump
     txt = WebBackend.all_text h
     if (txt.contains "Important") and (txt.contains "Almanac")
       break
@@ -424,12 +424,12 @@ test "03_webbackend_tall_srcdoc_iframe_renders_content_below_240px"
   esc_doc = inner_doc.replace "\"" "&quot;"
   outer_html = "<!doctype html><html><body style='margin:0;padding:0;background:#ffffff'><div style='height:180px;padding:16px;background:#f0f0f0'><h2>Newsletter Header</h2></div><iframe style='width:100%;border:0;display:block' srcdoc=\"$esc_doc\"></iframe></body></html>"
 
-  t0 = os_monotonic_ms ()
-  WebBackend.begin_frame ()
+  t0 = os_monotonic_ms
+  WebBackend.begin_frame
   h = WebBackend.render_scaled outer_html 400 1 bg_light false
   assert (h > 0)
   WebBackend.wait_current 5000
-  elapsed = (os_monotonic_ms ()) - t0
+  elapsed = os_monotonic_ms - t0
   pw = WebBackend.width h
   ph = WebBackend.height h
   px = WebBackend.pixels h
@@ -476,12 +476,12 @@ test "04_webbackend_huge_600kb_srcdoc_iframe_renders_non_blank_body"
   esc_doc = inner_doc.replace "\"" "&quot;"
   outer_html = "<!doctype html><html><body style='margin:0;padding:0;background:#ffffff'><div style='height:180px;padding:16px;background:#f0f0f0'><h2>Huge Newsletter Header</h2></div><iframe style='width:100%;border:0;display:block' srcdoc=\"$esc_doc\"></iframe></body></html>"
 
-  t0 = os_monotonic_ms ()
-  WebBackend.begin_frame ()
+  t0 = os_monotonic_ms
+  WebBackend.begin_frame
   h = WebBackend.render_scaled outer_html 480 1 bg_light false
   assert (h > 0)
   WebBackend.wait_current 8000
-  elapsed = (os_monotonic_ms ()) - t0
+  elapsed = os_monotonic_ms - t0
   pw = WebBackend.width h
   ph = WebBackend.height h
   px = WebBackend.pixels h
@@ -537,12 +537,12 @@ test "05_webbackend_huge_707kb_sandboxed_dark_newsletter_below_240px"
   outer_html = "<!doctype html><html><body style='margin:0;padding:0;background:#141416;color:#e4e4e7;font-family:system-ui,sans-serif'><div style='height:150px;padding:16px;background:#141416;border-bottom:1px solid #2e2e32'><h2>QA2 Huge 700KB Newsletter</h2><p>From: Daily Digest</p></div><iframe sandbox='allow-same-origin allow-popups allow-popups-to-escape-sandbox' style='width:100%;border:0;display:block' srcdoc=\"$esc_doc\"></iframe></body></html>"
 
   bg_dark: i64 = (255 << 24) | (20 << 16) | (20 << 8) | 22
-  t0 = os_monotonic_ms ()
-  WebBackend.begin_frame ()
+  t0 = os_monotonic_ms
+  WebBackend.begin_frame
   h = WebBackend.render_scaled outer_html 720 1 bg_dark true
   assert (h > 0)
   WebBackend.wait_current 8000
-  elapsed = (os_monotonic_ms ()) - t0
+  elapsed = os_monotonic_ms - t0
   pw = WebBackend.width h
   ph = WebBackend.height h
   px = WebBackend.pixels h

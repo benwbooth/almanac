@@ -144,7 +144,7 @@ def _local_pool_ensure -> ()
     w += 1
 
 def _local_pool_submit job:fn () -> () -> ()
-  _local_pool_ensure ()
+  _local_pool_ensure
   _ = LOCAL_POOL_LOCK.raw_lock
   LOCAL_POOL_Q.push job
   LOCAL_POOL_CV.notify_one
@@ -168,7 +168,7 @@ def _io_pool_ensure -> ()
     w += 1
 
 def _io_pool_submit job:fn () -> () -> ()
-  _io_pool_ensure ()
+  _io_pool_ensure
   _ = IO_POOL_LOCK.raw_lock
   IO_POOL_Q.push job
   IO_POOL_CV.notify_one
@@ -285,8 +285,8 @@ pub def test_thread_cache_state -> (i64, i64)
 
 ## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
 pub def init_locks -> ()
-  data.init_locks ()
-  live.init_locks ()
+  data.init_locks
+  live.init_locks
   data.set_bg_submitter _local_pool_submit
   _ = UI_Q_LOCK.raw_lock
   UI_Q_LOCK.unlock
@@ -421,7 +421,7 @@ pub struct StoreRust
 
 impl StoreRust
   pub def default -> StoreRust
-    args = os_args ()
+    args = os_args
     shot = lib.screenshot_path
     wants_sample = args.contains "--sample"
     mut db = Db.default_val
@@ -625,7 +625,7 @@ impl Store
   ## Reports whether the Store has queued UI work, dirty state, or active background jobs
   ## (usable by `main.ben` pump timer gating to stay completely idle at 0% CPU when quiet).
   pub def has_pending_work self -> bool
-    has_queued_ui () or self.is_dirty or self.busy or self.loading or self.server_searching or (FLUSH_RUNNING.load 0) or (SAVE_SOON.load 0) or (PENDING_SOON.load 0) or ((LOCAL_POOL_ACTIVE.load 0) > (0 as u64)) or ((IO_POOL_ACTIVE.load 0) > (0 as u64))
+    has_queued_ui or self.is_dirty or self.busy or self.loading or self.server_searching or (FLUSH_RUNNING.load 0) or (SAVE_SOON.load 0) or (PENDING_SOON.load 0) or ((LOCAL_POOL_ACTIVE.load 0) > (0 as u64)) or ((IO_POOL_ACTIVE.load 0) > (0 as u64))
 
   pub def drain_queue inout self -> ()
     if UI_DRAINING
@@ -1353,15 +1353,15 @@ impl Store
     only_cap = only
     vip_q = if backed then self.db.vip_count_query else None
     spawn fn ()
-      started = os_monotonic_ms ()
+      started = os_monotonic_ms
       mut errors: Array[String] = []
       mut fall_back = false
       for a in live_list
-        t0 = os_monotonic_ms ()
+        t0 = os_monotonic_ms
         known = (known_here_cap.get a.id) ?? (mailstore.known_uids_in a.source only_cap)
         match live.check_now a known marks only_cap (fn (_) = ())
           Ok(imp_raw) ->
-            eprint "ALMANAC-CHECK ${a.name}: pulled check ${(os_monotonic_ms ()) - t0} ms"
+            eprint "ALMANAC-CHECK ${a.name}: pulled check ${os_monotonic_ms - t0} ms"
             imp = if backed then (data.preapply_delta_sqlite imp_raw true) else imp_raw
             if backed
               data.refresh_counts_cache_now vip_q
@@ -1391,9 +1391,9 @@ impl Store
             if (e.contains "can't be checked quickly") or (e.contains "not an IMAP")
               fall_back = true
             else
-              eprint "ALMANAC-CHECK ${a.name}: pulled check failed after ${(os_monotonic_ms ()) - t0} ms: $e"
+              eprint "ALMANAC-CHECK ${a.name}: pulled check failed after ${os_monotonic_ms - t0} ms: $e"
               errors.push a.name
-      eprint "ALMANAC-CHECK pulled check done in ${(os_monotonic_ms ()) - started} ms"
+      eprint "ALMANAC-CHECK pulled check done in ${os_monotonic_ms - started} ms"
       t.queue fn (st)
         mut store = st
         store.set_busy false
@@ -1429,17 +1429,17 @@ impl Store
     self.set_busy true
     t = self.qt_thread
     spawn fn ()
-      t0 = os_monotonic_ms ()
+      t0 = os_monotonic_ms
       known = known_here ?? (mailstore.known_uids_in a.source only)
       res = live.check_now a known marks only (fn (_) = ())
       mut imp_opt: Option[Imported] = None
       match res
         Ok(imp_raw) ->
-          eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, checked in ${(os_monotonic_ms ()) - t0} ms"
+          eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, checked in ${os_monotonic_ms - t0} ms"
           imp_opt = Some (if backed then (data.preapply_delta_sqlite imp_raw true) else imp_raw)
           if backed
             data.refresh_counts_cache_now vip_q
-        Err(e) -> eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, check failed after ${(os_monotonic_ms ()) - t0} ms: $e"
+        Err(e) -> eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, check failed after ${os_monotonic_ms - t0} ms: $e"
       src_cap = a.source
       t.queue fn (st)
         mut store = st
@@ -1661,7 +1661,7 @@ impl Store
     v = parse json_s
     account = ((v.get_opt "account").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
     existing_mid = ((((v.get_opt "draftId").and_then (fn (_jv:json.Json) = _jv.as_i64)).and_then (fn (d) = self.db.get d)).map (fn (m) = m.message_id)).filter (fn (k:String) = not k.is_empty)
-    key = existing_mid ?? (new_message_id ())
+    key = existing_mid ?? new_message_id
     id = STORE_SLOTS[self.idx].inner.db.store_outgoing v "drafts"
     drafts = self.db.live_kind_path account "drafts"
     mut attachments: Array[String] = []
@@ -2079,7 +2079,7 @@ impl Store
       mailstore.index_thread_keys
       mailstore.drop_hidden_text
       unlinked = mailstore.unlink_previews
-      mailstore.release_heap ()
+      mailstore.release_heap
       if (not was_ready) or (unlinked > 0)
         t.queue fn (st)
           mut store = st
@@ -2194,7 +2194,7 @@ impl Store
       saved = job.run
       if saved and backed
         data.refresh_counts_cache_now vip_q
-      mailstore.release_heap ()
+      mailstore.release_heap
       t.queue fn (st)
         mut store = st
         STORE_SLOTS[store.idx].inner.db.after_save states saved
@@ -2377,7 +2377,7 @@ impl Store
           if let Some(pair) = _sync_account_stage t acct known_opt2 marks true false started backed
             _deliver_account_texts t acct pair.0 Lane.Whole backed
         DEEP_RUNNING.store false 0
-      mailstore.release_heap ()
+      mailstore.release_heap
       t.queue fn (st)
         mut store = st
         if store.progress_total > 0
@@ -2415,9 +2415,9 @@ impl Store
             mut store = st
             if STORE_SLOTS[store.idx].inner.db.fill_texts texts
               store.changed
-        started = os_monotonic_ms ()
+        started = os_monotonic_ms
         res = live.fetch_texts acct wanted Lane.Opened deliver (fn (_) = ())
-        took = (os_monotonic_ms ()) - started
+        took = os_monotonic_ms - started
         if (took / 1000) >= 3
           eprint "almanac: getting the text of ${wanted.length} message(s) from ${acct.name} took ${_fmt_float1 ((took as f64) / 1000.0)} s"
         if let Err(e) = res
@@ -2450,7 +2450,7 @@ impl Store
     if accounts.disabled
       accounts.set_state State.Off
       return ()
-    accounts.init_locks ()
+    accounts.init_locks
     accounts.set_state State.Checking
     t = self.qt_thread
     if full and (not self.accounts_watching)
@@ -2804,7 +2804,7 @@ impl Store
         return ()
     sent_path = (self.db.live_kind_path account "sent").map (fn (p:(String, String)) = p.1)
     mut m = OutMsg.from_json o.payload
-    m.message_id = new_message_id ()
+    m.message_id = new_message_id
     mut payload = o.payload
     payload.set "messageId" (json.from_str m.message_id)
     self.background (fn () = Ok (live.send_msg acct m sent_path)) fn (st_in:Store, r:Result[(), String])
@@ -4801,11 +4801,11 @@ def _do_cloud_upload choice:String service:Option[(String, String, String)] nc_s
     match cloudfiles.store_for acct.provider tok
       Some(cs) -> cs
       None -> return Err "Big attachments can be sent as links from Google and Microsoft accounts, or through Dropbox, Box or Nextcloud (Settings › Mail)"
-  mut last = os_monotonic_ms ()
+  mut last = os_monotonic_ms
   cstore.upload (Path path_s) fn (sent:u64, total:u64)
-    if (sent < total) and (((os_monotonic_ms ()) - last) < 250)
+    if (sent < total) and ((os_monotonic_ms - last) < 250)
       return ()
-    last = os_monotonic_ms ()
+    last = os_monotonic_ms
     _report_upload t path_s (Dict { "state": json.from_str "uploading", "name": json.from_str name, "size": json.from_i64 size, "sent": json.from_i64 (trunc_i64 sent), "total": json.from_i64 (trunc_i64 total) })
 
 ## ── Store Unit Tests ──────────────────────────────────────────────────────────

@@ -87,28 +87,28 @@ static mut G_CEF_DISABLED: bool = false
 def _on_frame_tick _a:Array[ui_js.Val] -> ui_js.Val
   dt_s = if G_FRAME_ANIM >= 0 and ui_core.alive G_FRAME_ANIM then ui_core.peek_num G_FRAME_ANIM "frameTime" else 0.016
   scroll_active = bridge.step_web_scroll dt_s
-  bridge.pump ()
+  bridge.pump
   if G_FRAME_ANIM >= 0 and ui_core.alive G_FRAME_ANIM
-    if not scroll_active and not (bridge.has_active_work ())
+    if not scroll_active and not bridge.has_active_work
       ui_core.write_raw G_FRAME_ANIM "running" (ui_js.bool false)
   ui_js.Val.Undef
 
 def _on_wake_hook -> ()
-  if (not G_CEF_DISABLED) and (bridge.should_prewarm_cef ())
-    WebBackend.init_async ()
-    bridge.ensure_pump_timer_running ()
-  bridge.pump_if_needed ()
-  if bridge.needs_pump_timer ()
-    bridge.ensure_pump_timer_running ()
+  if (not G_CEF_DISABLED) and bridge.should_prewarm_cef
+    WebBackend.init_async
+    bridge.ensure_pump_timer_running
+  bridge.pump_if_needed
+  if bridge.needs_pump_timer
+    bridge.ensure_pump_timer_running
 
 def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
-  if (not G_CEF_DISABLED) and (bridge.should_prewarm_cef ())
-    WebBackend.init_async ()
-  bridge.pump ()
-  if bridge.has_active_work ()
-    bridge.ensure_frame_anim_running ()
+  if (not G_CEF_DISABLED) and bridge.should_prewarm_cef
+    WebBackend.init_async
+  bridge.pump
+  if bridge.has_active_work
+    bridge.ensure_frame_anim_running
   if G_PUMP_TIMER >= 0 and ui_core.alive G_PUMP_TIMER
-    if not (bridge.needs_pump_timer ())
+    if not bridge.needs_pump_timer
       ui_core.write_raw G_PUMP_TIMER "running" (ui_js.bool false)
   ui_js.Val.Undef
 
@@ -116,7 +116,7 @@ def main -> ()
   unsafe
     ## Cap glibc thread arenas (M_ARENA_MAX = -8) to prevent 6-8 x 64 MiB retained arenas.
     _ = mallopt -8 2
-  wpc = WebBackend.process_check ()
+  wpc = WebBackend.process_check
   if wpc >= 0
     process.exit wpc
   lib.startup_mark "started"
@@ -140,12 +140,12 @@ def main -> ()
   multi_inst = (env.get "BENUI_MULTI_INSTANCE" ?? "") == "1"
   bypass_lock = is_sample or (not shot_abs.is_empty) or is_probe or multi_inst
 
-  instance.init_locks ()
-  accounts.init_locks ()
-  live_types.init_locks ()
-  mailstore.init_locks ()
-  data.init_locks ()
-  store.init_locks ()
+  instance.init_locks
+  accounts.init_locks
+  live_types.init_locks
+  mailstore.init_locks
+  data.init_locks
+  store.init_locks
 
   if let Some(req) = cli.launch_request
     print req.raw
@@ -156,17 +156,17 @@ def main -> ()
 
   if (not bypass_lock) and (not instance.claim)
     return ()
-  if instance.has_bus_lock ()
+  if instance.has_bus_lock
     env.set_env "BENUI_MULTI_INSTANCE" "1"
 
-  mailstore.mark_main_thread ()
+  mailstore.mark_main_thread
   G_CEF_DISABLED = (env.get "ALMANAC_CEF_DISABLE" ?? "") == "1"
   install_icons
   ## Eagerly initialize the Wayland wake pipe on the main thread before spawning
   ## workers so Store.queue wakes ui_scene.run immediately (<1 ms vs 50 ms timer).
-  ui.ui_wake_ui ()
-  store.set_ui_wake_cb (fn () -> () = ui.ui_wake_ui ())
-  WebBackend.set_ui_wake_cb (fn () -> () = ui.ui_wake_ui ())
+  ui.ui_wake_ui
+  store.set_ui_wake_cb (fn () -> () = ui.ui_wake_ui)
+  WebBackend.set_ui_wake_cb (fn () -> () = ui.ui_wake_ui)
   mut st = Store.default
   st.initialize
   st.drain_queue
@@ -174,30 +174,30 @@ def main -> ()
   if (not shot_abs.is_empty) and (not is_probe)
     env.set_env "BENUI_SCREENSHOT" shot_abs
 
-  ui_controls_basic.init ()
-  bridge.register_almanac ()
-  ui.qml_registry.register_all ()
+  ui_controls_basic.init
+  bridge.register_almanac
+  ui.qml_registry.register_all
 
-  win = ui_core.create "Main" (ui_core.root_ctx ()) -1
-  frame_anim = ui_core.create "FrameAnimation" (ui_core.root_ctx ()) win
+  win = ui_core.create "Main" ui_core.root_ctx -1
+  frame_anim = ui_core.create "FrameAnimation" ui_core.root_ctx win
   G_FRAME_ANIM = frame_anim
   bridge.set_frame_anim frame_anim
   _ = ui_core.connect frame_anim "triggered" _on_frame_tick false
-  pump_timer = ui_core.create "Timer" (ui_core.root_ctx ()) win
+  pump_timer = ui_core.create "Timer" ui_core.root_ctx win
   G_PUMP_TIMER = pump_timer
   bridge.set_pump_timer pump_timer
   ui_core.write_raw pump_timer "interval" (ui_js.num 50.0)
   ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
   ui_core.write_raw pump_timer "running" (ui_js.bool false)
   _ = ui_core.connect pump_timer "triggered" _on_pump_tick false
-  ui_scene.add_wake_hook (fn () -> () = _on_wake_hook ())
-  bridge.pump ()
-  if (not G_CEF_DISABLED) and (bridge.should_prewarm_cef ())
-    WebBackend.init_async ()
-  if bridge.has_active_work ()
-    bridge.ensure_frame_anim_running ()
-  if bridge.needs_pump_timer ()
-    bridge.ensure_pump_timer_running ()
+  ui_scene.add_wake_hook (fn () -> () = _on_wake_hook)
+  bridge.pump
+  if (not G_CEF_DISABLED) and bridge.should_prewarm_cef
+    WebBackend.init_async
+  if bridge.has_active_work
+    bridge.ensure_frame_anim_running
+  if bridge.needs_pump_timer
+    bridge.ensure_pump_timer_running
   if not (env.args.contains "--background") and not (env.args.contains "--hidden")
     ui_core.set_value win "visible" (ui_js.bool true)
 

@@ -1021,7 +1021,7 @@ def _cef_base_release obj:i64 -> ()
 def _rc_add b:i64 -> ()
   if b == 0
     return ()
-  st = _state ()
+  st = _state
   _lock_rc st
   unsafe
     sz = ffi.read_i64 b 0
@@ -1032,7 +1032,7 @@ def _rc_add b:i64 -> ()
 def _rc_release b:i64 -> i32
   if b == 0
     return 0
-  st = _state ()
+  st = _state
   mut nr: i64 = 0
   mut sz: i64 = 0
   mut kind: i64 = 0
@@ -1075,7 +1075,7 @@ def _rc_release b:i64 -> i32
 def _rc_one b:i64 -> i32
   if b == 0
     return 0
-  st = _state ()
+  st = _state
   _lock_rc st
   mut r: i64 = 0
   unsafe
@@ -1087,7 +1087,7 @@ def _rc_one b:i64 -> i32
 def _rc_at_least_one b:i64 -> i32
   if b == 0
     return 0
-  st = _state ()
+  st = _state
   _lock_rc st
   mut r: i64 = 0
   unsafe
@@ -1172,7 +1172,7 @@ pub def cef_browser_switches -> Array[String]
   ["disable-gpu", "disable-gpu-compositing", "in-process-gpu", "disable-dev-shm-usage", "disable-background-networking", "disable-component-update", "disable-default-apps", "disable-extensions", "disable-sync", "no-first-run", "allow-running-insecure-content"]
 
 pub def reset_saved_signals_for_test -> ()
-  st = _state ()
+  st = _state
   _flag_store st S_HAVE_SAVED_TERM 0
   _flag_store st S_HAVE_SAVED_INT 0
   unsafe
@@ -1180,10 +1180,10 @@ pub def reset_saved_signals_for_test -> ()
     ffi.memset (_sget st S_SAVED_INT) 0 SIGACTION_SIZE
 
 pub def save_app_signals_for_test -> ()
-  _save_app_signals (_state ())
+  _save_app_signals _state
 
 pub def restore_app_signals_for_test -> ()
-  _restore_app_signals (_state ())
+  _restore_app_signals _state
 
 ## ── App + BrowserProcessHandler Callbacks ────────────────────────────────────
 
@@ -1199,7 +1199,7 @@ def _app_before_cmd _a:i64 process_type:i64 cmd:i64 -> ()
     fn_app = ffi.read_i64 cmd 152
   if fn_app == 0
     return ()
-  for sw in (cef_browser_switches ())
+  for sw in cef_browser_switches
     cs = _cef_str_new sw
     if cs != 0
       unsafe
@@ -1268,7 +1268,7 @@ def _app_get_bph a:i64 -> i64
   bph
 
 def _bph_ctx_init _bph:i64 -> ()
-  st = _state ()
+  st = _state
   _restore_app_signals st
 
 def _ensure_app st:i64 -> ()
@@ -1499,13 +1499,23 @@ def _measure_script ew:i64 -> String
   s += "if(b&&b.scrollWidth>w)w=Math.ceil(b.scrollWidth);"
   s += "for(var fiw=0;fiw<ifs.length;fiw++){try{var frw=ifs[fiw].getBoundingClientRect();if(frw.width>0&&frw.height>0&&Math.ceil(frw.right)>w)w=Math.ceil(frw.right);}catch(e){}}"
   s += "var out=[];"
-  s += "function addLinks(doc,ox,oy){if(!doc)return;var as=doc.querySelectorAll('a[href]');"
-  s += "for(var i=0;i<as.length&&out.length<256;i++){"
-  s += "var a=as[i],q=a.getBoundingClientRect();"
-  s += "if(q.width>1&&q.height>1){"
-  s += "var href=a.getAttribute('href')||'';"
-  s += "out.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(href));"
-  s += "}}}"
+  s += "function addLinks(doc,ox,oy){if(!doc)return;"
+  s += "function pushEl(el,href){if(out.length>=256||!href)return;var q=el.getBoundingClientRect();"
+  s += "if(q.width>1&&q.height>1){var tip=el.getAttribute('title')||el.getAttribute('aria-label')||'';"
+  s += "out.push(Math.round(q.left+ox)+','+Math.round(q.top+oy)+','+Math.round(q.width)+','+Math.round(q.height)+','+encodeURIComponent(href)+','+encodeURIComponent(tip));}}"
+  s += "var as=doc.querySelectorAll('a[href]');"
+  s += "for(var i=0;i<as.length&&out.length<256;i++){var a=as[i],href=a.getAttribute('href')||'';"
+  s += "if(!href||href==='#'){"
+  s += "if(a.hasAttribute('data-det'))href='almanac:details/'+a.getAttribute('data-det');"
+  s += "else if(a.hasAttribute('data-all'))href='almanac:all/'+a.getAttribute('data-all');"
+  s += "else if(a.hasAttribute('data-toggle'))href='almanac:toggle/'+a.getAttribute('data-toggle');"
+  s += "else if(a.hasAttribute('data-unlock'))href='almanac:unlock/'+a.getAttribute('data-unlock');"
+  s += "else if(a.hasAttribute('data-redecrypt'))href='almanac:decrypt/'+a.getAttribute('data-redecrypt');"
+  s += "}pushEl(a,href);}"
+  s += "var rows=doc.querySelectorAll('.row[data-toggle]');"
+  s += "for(var r=0;r<rows.length&&out.length<256;r++){var rw=rows[r];pushEl(rw,'almanac:toggle/'+rw.getAttribute('data-toggle'));}"
+  s += "var phs=doc.querySelectorAll('.pdfhead[data-pdf]');"
+  s += "for(var p=0;p<phs.length&&out.length<256;p++){var ph=phs[p],pm=ph.closest?ph.closest('.msg[data-i]'):null,msgIdx=pm?(pm.getAttribute('data-i')||'0'):'0';pushEl(ph,'almanac:pdf/'+msgIdx+'/'+ph.getAttribute('data-pdf'));}}"
   s += "addLinks(document,window.scrollX,window.scrollY);"
   s += "for(var fi2=0;fi2<ifs.length&&out.length<256;fi2++){try{"
   s += "var f2=ifs[fi2],fr=f2.getBoundingClientRect();"
@@ -1635,7 +1645,7 @@ def _parse_words_msg st:i64 e:i64 msg:String -> ()
   target_fld = if (_eget e E_STATE) == ST_READY then E_WORDS else E_METRIC_WORDS
   mut vec = _eget e target_fld
   if vec == 0
-    vec = _rtvec_new ()
+    vec = _rtvec_new
     _eset e target_fld vec
   mut pos: i64 = p_id + 1
   n = msg.length
@@ -1709,7 +1719,7 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
     tw = ew
   if tw > max_w
     tw = max_w
-  links = _rtvec_new ()
+  links = _rtvec_new
   mut pos = p + 1
   n = t.length
   while pos < n and (_rtvec_len links) < 256
@@ -1736,11 +1746,14 @@ def _parse_metric_title st:i64 e:i64 t:String -> ()
     ly = _parse_i64_prefix item[(c1 + 1):c2]
     lw = _parse_i64_prefix item[(c2 + 1):c3]
     lh = _parse_i64_prefix item[(c3 + 1):c4]
-    href = _percent_decode item[(c4 + 1):]
+    c5 = _find_byte item 44 (c4 + 1)
+    href = if c5 >= 0 then (_percent_decode item[(c4 + 1):c5]) else (_percent_decode item[(c4 + 1):])
+    tip = if c5 >= 0 then (_percent_decode item[(c5 + 1):]) else ""
     if not href.is_empty
       if _trace_on st
         eprint "CEF_TRACE link id=${_eget e E_ID} rect=$lx,$ly,${lw}x$lh href=$href"
-      _rtvec_push st links lx ly lw lh href
+      packed = if tip.is_empty then href else "$href${_percent_decode "%01"}$tip"
+      _rtvec_push st links lx ly lw lh packed
   if _trace_on st
     eprint "CEF_TRACE title id=${_eget e E_ID} h=$h w=$tw ew=$ew max_h=$max_h max_w=$max_w sc=$sc links=${_rtvec_len links}"
   _rtvec_free (_eget e E_METRIC_LINKS)
@@ -1765,7 +1778,7 @@ def _sub_entry_id sub_h:i64 base_sz:i64 -> i64
 def _rh_get_view_rect self_p:i64 _b:i64 r:i64 -> ()
   if r == 0
     return ()
-  st = _state ()
+  st = _state
   if (_flag_load st S_SHUTTING_DOWN) != 0
     unsafe
       ffi.write_i32 r 0 0
@@ -1799,7 +1812,7 @@ def _rh_get_view_rect self_p:i64 _b:i64 r:i64 -> ()
 def _rh_get_screen_info self_p:i64 _b:i64 si:i64 -> i32
   if si == 0
     return 0
-  st = _state ()
+  st = _state
   mut w: i64 = 600
   mut h: i64 = 240
   mut sc: i64 = 1
@@ -1964,7 +1977,7 @@ def _load_entry_in_browser st:i64 browser:i64 id:i64 sc:i64 force_dark:bool is_d
 def _task_exec_load self_p:i64 -> ()
   if self_p == 0
     return ()
-  st = _state ()
+  st = _state
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
   mut bid: i64 = 0
@@ -2007,7 +2020,7 @@ def _task_exec_load self_p:i64 -> ()
 def _task_exec_js self_p:i64 -> ()
   if self_p == 0
     return ()
-  st = _state ()
+  st = _state
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
   mut bid: i64 = 0
@@ -2178,7 +2191,7 @@ def _paint_has_content_below_240 e:i64 -> bool
   false
 
 def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i64 buffer:i64 width_i32:i32 height_i32:i32 -> ()
-  st = _state ()
+  st = _state
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
   w = width_i32 as i64
@@ -2296,7 +2309,7 @@ def _rh_on_paint self_p:i64 browser:i64 ptype:i32 _dirty_cnt:i64 _dirty_rects:i6
     _exec_main_frame_js browser "if(window.__almExtractWords)window.__almExtractWords();"
 
 def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
-  st = _state ()
+  st = _state
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return ()
   t = _cef_str_to_u8 title
@@ -2419,7 +2432,7 @@ def _disp_on_title self_p:i64 browser:i64 title:i64 -> ()
       _exec_main_frame_js browser (_post_resize_commit_script eid commit_ew commit_th)
 
 def _disp_on_console self_p:i64 browser:i64 _lvl:i32 message:i64 _src:i64 _line:i32 -> i32
-  st = _state ()
+  st = _state
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return 1
   m = _cef_str_to_u8 message
@@ -2481,7 +2494,7 @@ def _set_browser_zoom browser:i64 sc:i64 -> ()
 def _life_after_created self_p:i64 browser:i64 -> ()
   if browser == 0
     return ()
-  st = _state ()
+  st = _state
   mut bid: i64 = 0
   unsafe
     fn_id = ffi.read_i64 browser 120
@@ -2513,7 +2526,7 @@ def _life_after_created self_p:i64 browser:i64 -> ()
     _set_browser_zoom browser sc
 
 def _life_before_close self_p:i64 _browser:i64 -> ()
-  st = _state ()
+  st = _state
   mut cl: i64 = 0
   unsafe
     cl = ffi.read_i64 self_p (SZ_LIFE_H + 16)
@@ -2552,7 +2565,7 @@ def _inject_measure_on_frame self_p:i64 browser:i64 frame:i64 -> ()
       is_m = ffi.call1_i32 fn_im frame
   if is_m == 0
     return ()
-  st = _state ()
+  st = _state
   mut sc: i64 = 1
   mut ew: i64 = 600
   mut force_dark = false
@@ -2612,7 +2625,7 @@ def _load_on_error self_p:i64 _browser:i64 frame:i64 code_i32:i32 _err_text:i64 
       is_m = ffi.call1_i32 fn_im frame
   if is_m == 0
     return ()
-  st = _state ()
+  st = _state
   eid = _sub_entry_id self_p SZ_LOAD_H
   _lock_mu st
   e = _find_entry_locked st eid
@@ -2743,7 +2756,7 @@ def _res_cancel self_p:i64 -> ()
 def _factory_create _self_p:i64 _b:i64 _f:i64 _scheme:i64 request:i64 -> i64
   if request == 0
     return 0
-  st = _state ()
+  st = _state
   mut url_cs: i64 = 0
   unsafe
     fn_gu = ffi.read_i64 request 48
@@ -3262,7 +3275,7 @@ def _ensure_cef_ready st:i64 -> bool
   true
 
 def _cef_init_thread _arg:i64 -> i64
-  st = _state ()
+  st = _state
   _ = _ensure_cef_ready st
   _flag_store st S_CEF_INIT_DONE 1
   _pump_impl st
@@ -3437,7 +3450,7 @@ def _merge_word_rects wvec:i64 idxs:Array[i64] max_rects:i64 -> Array[i64]
 ## ── Public Almanac WebBackend API ────────────────────────────────────────────
 
 pub def process_check -> i32
-  st = _state ()
+  st = _state
   _load_args st
   if not (_is_cef_subprocess st)
     return -1
@@ -3454,15 +3467,15 @@ pub def process_check -> i32
   -1
 
 pub def init -> bool
-  st = _state ()
+  st = _state
   _ensure_cef_ready st
 
 pub def init_async -> ()
-  st = _state ()
+  st = _state
   _start_cef_init_async st
 
 pub def begin_frame -> ()
-  st = _state ()
+  st = _state
   _lock_mu st
   _sset st S_FRAME ((_sget st S_FRAME) + 1)
   _evict_locked st
@@ -3481,7 +3494,7 @@ pub def render_scaled html:String width:i64 scale:i64 bg_argb:i64 force_dark:boo
 pub def render_scaled_with_base base_key:i64 html:String width:i64 scale:i64 bg_argb:i64 force_dark:bool = false -> i64
   if html.is_empty or width <= 0 or base_key == 0
     return 0
-  st = _state ()
+  st = _state
   if (_flag_load st S_CEF_FAILED) != 0
     return -1
   _start_cef_init_async st
@@ -3532,7 +3545,7 @@ pub def render_scaled_with_base base_key:i64 html:String width:i64 scale:i64 bg_
         dropped = _entries_remove_idx_locked st idx
         _entry_free st dropped
       idx -= 1
-    e = _entry_new ()
+    e = _entry_new
     if e != 0
       nid = _sget st S_NEXT_ID
       _sset st S_NEXT_ID (nid + 1)
@@ -3564,7 +3577,7 @@ pub def base_key_of html:String bg_argb:i64 force_dark:bool = false -> i64
 pub def touch handle:i64 -> ()
   if handle <= 0
     return ()
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   if e != 0
@@ -3574,7 +3587,7 @@ pub def touch handle:i64 -> ()
 pub def find_ready_with_base base_key:i64 width:i64 scale:i64 -> i64
   if base_key == 0 or width <= 0
     return 0
-  st = _state ()
+  st = _state
   if (_flag_load st S_CEF_FAILED) != 0
     return 0
   mut w = width
@@ -3607,7 +3620,7 @@ pub def find_ready_scaled html:String width:i64 scale:i64 bg_argb:i64 force_dark
 pub def best_ready_with_base base_key:i64 scale:i64 -> i64
   if base_key == 0
     return 0
-  st = _state ()
+  st = _state
   if (_flag_load st S_CEF_FAILED) != 0
     return 0
   mut sc = scale
@@ -3644,7 +3657,7 @@ pub def best_ready_for_base html:String bg_argb:i64 scale:i64 force_dark:bool = 
   best_ready_with_base base_key scale
 
 pub def state handle:i64 -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   mut res: i64 = -1
@@ -3660,7 +3673,7 @@ pub def state handle:i64 -> i64
   res
 
 pub def width handle:i64 -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   res = if e != 0 then (_eget e E_SNAP_W) else 0
@@ -3668,7 +3681,7 @@ pub def width handle:i64 -> i64
   res
 
 pub def height handle:i64 -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   res = if e != 0 then (_eget e E_SNAP_H) else 0
@@ -3676,7 +3689,7 @@ pub def height handle:i64 -> i64
   res
 
 pub def scale handle:i64 -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   mut res: i64 = 1
@@ -3688,7 +3701,7 @@ pub def scale handle:i64 -> i64
   res
 
 pub def pixels handle:i64 -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   mut res: i64 = 0
@@ -3698,7 +3711,7 @@ pub def pixels handle:i64 -> i64
   res
 
 pub def image_slot handle:i64 -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   mut res: i64 = -1
@@ -3708,7 +3721,7 @@ pub def image_slot handle:i64 -> i64
   res
 
 pub def image_registered handle:i64 -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   mut res: i64 = 0
@@ -3718,7 +3731,7 @@ pub def image_registered handle:i64 -> i64
   res
 
 pub def mark_image_registered handle:i64 -> ()
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   if e != 0 and (_eget e E_STATE) == ST_READY
@@ -3739,9 +3752,20 @@ pub def mark_image_registered handle:i64 -> ()
     _eflag_set e FL_IMG_REG true
   _unlock_mu st
 
-pub def link_at handle:i64 x:i64 y:i64 -> String
-  st = _state ()
-  mut href = ""
+def _split_link_txt raw:String -> (String, String)
+  sep = _find_byte raw 1 0
+  if sep >= 0
+    (raw[0:sep], raw[(sep + 1):])
+  else
+    (raw, "")
+
+pub def link_info_at handle:i64 x:i64 y:i64 -> (String, String, i64, i64, i64, i64)
+  st = _state
+  mut raw = ""
+  mut rx: i64 = 0
+  mut ry: i64 = 0
+  mut rw: i64 = 0
+  mut rh: i64 = 0
   _lock_mu st
   e = _find_entry_locked st handle
   if e != 0 and (_eget e E_STATE) == ST_READY
@@ -3767,14 +3791,25 @@ pub def link_at handle:i64 x:i64 y:i64 -> String
           unsafe
             sp = ffi.read_i64 items (off + 32)
             if sp != 0
-              href = ffi.read_cstr sp
+              raw = ffi.read_cstr sp
+          rx = lx
+          ry = ly
+          rw = lw
+          rh = lh
           break
         i += 1
   _unlock_mu st
-  href
+  if raw.is_empty
+    return ("", "", 0, 0, 0, 0)
+  parts = _split_link_txt raw
+  (parts.0, parts.1, rx, ry, rw, rh)
+
+pub def link_at handle:i64 x:i64 y:i64 -> String
+  info = link_info_at handle x y
+  info.0
 
 pub def select_text handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 -> String
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   idxs = _collect_selected_word_idxs e x0 y0 x1 y1
@@ -3783,7 +3818,7 @@ pub def select_text handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 -> String
   txt
 
 pub def select_rects handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 -> Array[i64]
-  st = _state ()
+  st = _state
   _lock_mu st
   e = _find_entry_locked st handle
   idxs = _collect_selected_word_idxs e x0 y0 x1 y1
@@ -3792,7 +3827,7 @@ pub def select_rects handle:i64 x0:i64 y0:i64 x1:i64 y1:i64 -> Array[i64]
   rs
 
 pub def word_at handle:i64 x:i64 y:i64 -> (String, Array[i64])
-  st = _state ()
+  st = _state
   mut txt = ""
   mut rect: Array[i64] = []
   _lock_mu st
@@ -3843,7 +3878,7 @@ pub def word_at handle:i64 x:i64 y:i64 -> (String, Array[i64])
   (txt, rect)
 
 pub def all_text handle:i64 -> String
-  st = _state ()
+  st = _state
   mut txt = ""
   _lock_mu st
   e = _find_entry_locked st handle
@@ -3861,7 +3896,7 @@ pub def all_text handle:i64 -> String
   txt
 
 pub def all_rects handle:i64 -> Array[i64]
-  st = _state ()
+  st = _state
   mut rs: Array[i64] = []
   _lock_mu st
   e = _find_entry_locked st handle
@@ -3879,7 +3914,7 @@ pub def all_rects handle:i64 -> Array[i64]
   rs
 
 pub def take_evicted_slots -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   mask = _sget st S_EVICTED_SLOTS_MASK
   if mask != 0
@@ -3888,7 +3923,7 @@ pub def take_evicted_slots -> i64
   mask
 
 pub def has_pending_work -> bool
-  st = _state ()
+  st = _state
   if (_flag_load st S_SHUTTING_DOWN) != 0
     return false
   if (_flag_load st S_CEF_INIT_STARTED) != 0
@@ -3902,16 +3937,16 @@ pub def has_pending_work -> bool
   busy
 
 pub def revision -> i64
-  st = _state ()
+  st = _state
   _flag_load st S_REVISION
 
 pub def pump -> i64
-  st = _state ()
+  st = _state
   _pump_impl st
   _flag_load st S_REVISION
 
 pub def pending_current -> i64
-  st = _state ()
+  st = _state
   _lock_mu st
   cur_frame = _sget st S_FRAME
   ptr = _sget st S_ENTRIES_PTR
@@ -3931,7 +3966,7 @@ pub def pending_current -> i64
   n
 
 pub def wait_current timeout_ms:i64 -> ()
-  st = _state ()
+  st = _state
   start = _now_ms st
   _start_cef_init_async st
   while true
@@ -3939,7 +3974,7 @@ pub def wait_current timeout_ms:i64 -> ()
       if (_flag_load st S_CEF_FAILED) != 0
         return ()
       _pump_impl st
-      if (pending_current ()) == 0
+      if pending_current == 0
         return ()
     if ((_now_ms st) - start) >= timeout_ms
       return ()
@@ -3947,8 +3982,8 @@ pub def wait_current timeout_ms:i64 -> ()
       _ = ffi.call1_i32 (_sget st S_USLEEP) 10000
 
 pub def test_parse_metrics pane_w:i64 scale:i64 title:String -> (i64, i64, i64)
-  st = _state ()
-  e = _entry_new ()
+  st = _state
+  e = _entry_new
   if e == 0
     return (0, 0, 0)
   _eset e E_ID 1
@@ -3970,7 +4005,7 @@ pub def test_post_resize_script mid:i64 ew:i64 -> String
   _post_resize_commit_script mid ew 0
 
 pub def exit_clean code:i32 -> ()
-  st = _state ()
+  st = _state
   _flag_store st S_SHUTTING_DOWN 1
   _cleanup_run_cache_dir st
   unsafe

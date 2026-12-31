@@ -74,9 +74,9 @@ pub def wait_on -> bool
     on = detect
     set_state (if on then State.On else State.Off)
     return on
-  mut until = (os_monotonic_ms ()) + (15 * 1000)
+  mut until = os_monotonic_ms + (15 * 1000)
   while (STATE_NUM.load 0) == 1
-    if (os_monotonic_ms ()) >= until
+    if os_monotonic_ms >= until
       return false
     sync.sleep_ms 20
   (STATE_NUM.load 0) == 3
@@ -223,7 +223,7 @@ def _dbus_lib -> i64
 
 def _dbus_private_session -> i64
   _ = dbus.dbus_probe
-  h = _dbus_lib ()
+  h = _dbus_lib
   if h == 0
     return 0
   mut conn: i64 = 0
@@ -251,7 +251,7 @@ def _dbus_private_session -> i64
 def _dbus_close_private conn:i64 -> ()
   if conn == 0
     return ()
-  h = _dbus_lib ()
+  h = _dbus_lib
   if h == 0
     return ()
   unsafe
@@ -265,7 +265,7 @@ def _dbus_close_private conn:i64 -> ()
 def _dbus_add_match_on conn:i64 rule:String -> bool
   if conn == 0 or rule.is_empty
     return false
-  h = _dbus_lib ()
+  h = _dbus_lib
   if h == 0
     return false
   mut ok = true
@@ -296,7 +296,7 @@ def _dbus_add_match_on conn:i64 rule:String -> bool
 def _dbus_remove_match_on conn:i64 rule:String -> ()
   if conn == 0 or rule.is_empty
     return ()
-  h = _dbus_lib ()
+  h = _dbus_lib
   if h == 0
     return ()
   unsafe
@@ -319,7 +319,7 @@ def _dbus_remove_match_on conn:i64 rule:String -> ()
 def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bool)
   if conn == 0
     return (None, false)
-  h = _dbus_lib ()
+  h = _dbus_lib
   if h == 0
     return (None, false)
   mut fn_rw: i64 = 0
@@ -361,7 +361,7 @@ def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bo
 def _dbus_is_connected conn:i64 -> bool
   if conn == 0
     return false
-  h = _dbus_lib ()
+  h = _dbus_lib
   if h == 0
     return false
   mut ok = false
@@ -383,14 +383,14 @@ def _session_conn_get -> i64
     SESS_CONN = 0
     c = 0
   if c == 0
-    c = _dbus_private_session ()
+    c = _dbus_private_session
     SESS_CONN = c
   SESS_LOCK.unlock
   c
 
 def _session_call dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
   _ = SESS_CALL_LOCK.raw_lock
-  c = _session_conn_get ()
+  c = _session_conn_get
   if c == 0
     SESS_CALL_LOCK.unlock
     return Err "No session bus"
@@ -408,7 +408,7 @@ impl Client
   ## On the session bus (dedicated private connection for accounts RPC, never
   ## sharing libdbus's process-wide shared bus I/O path with signal/server loops).
   pub def session -> Result[Client, Error]
-    c = _session_conn_get ()
+    c = _session_conn_get
     if c == 0
       return Err (Error.Failed "No session bus")
     Ok (Client { raw_conn: c, address: "" })
@@ -495,7 +495,7 @@ impl Client
   pub def sign_in self provider:String id:String -> Result[json.Json, Error]
     rule = "type='signal',interface='$IFACE',member='SignInDone',path='$PATH'"
     rule_open = "type='signal',interface='$IFACE',member='SignInOpened',path='$PATH'"
-    sconn = if self.address.is_empty then _dbus_private_session () else 0
+    sconn = if self.address.is_empty then _dbus_private_session else 0
     if sconn != 0
       _ = _dbus_add_match_on sconn rule
       _ = _dbus_add_match_on sconn rule_open
@@ -503,7 +503,7 @@ impl Client
     ## clicking "Sign In Again" never blocks behind concurrent AccessToken calls on SESS_CONN.
     mut session_res: Result[String, Error] = Err (Error.Failed "No session bus")
     if self.address.is_empty
-      rconn = _dbus_private_session ()
+      rconn = _dbus_private_session
       if rconn != 0
         raw_res = _call_on rconn BUS_NAME PATH IFACE "SignIn" [provider, id] (30 * 1000)
         _dbus_close_private rconn
@@ -523,9 +523,9 @@ impl Client
       return Err e
     mut session = session_res.unwrap
     eprint "accounts: SignIn($provider) started (session=$session)"
-    deadline = (os_monotonic_ms ()) + ((11 * 60) * 1000)
+    deadline = os_monotonic_ms + ((11 * 60) * 1000)
     mut out: Option[json.Json] = None
-    while sconn != 0 and (os_monotonic_ms ()) < deadline
+    while sconn != 0 and os_monotonic_ms < deadline
       polled = _dbus_poll_signal_on sconn 500
       if let Some(sig) = polled.0
         if sig.member == "SignInOpened" and sig.path == PATH and sig.args.length >= 2 and sig.args[0] == session
@@ -558,7 +558,7 @@ impl Client
     r1 = "type='signal',interface='$IFACE',member='Changed'"
     r2 = "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='$BUS_NAME'"
     spawn fn ()
-      wconn = _dbus_private_session ()
+      wconn = _dbus_private_session
       if wconn == 0
         return ()
       _ = _dbus_add_match_on wconn r1
@@ -621,7 +621,7 @@ pub def purpose r:Resource -> String
 ## An access token for the service's account `id` (kept until shortly before it runs out).
 pub def token_with c:Client id:String purpose_s:String -> Result[String, Error]
   mut key = "$id\n$purpose_s"
-  now_ms = os_monotonic_ms ()
+  now_ms = os_monotonic_ms
   _ = TOKENS_LOCK.raw_lock
   mut hit = ""
   mut hi: i64 = 0
@@ -644,7 +644,7 @@ pub def token_with c:Client id:String purpose_s:String -> Result[String, Error]
   mut t = res.unwrap
   exp_s = trunc_i64 t.expires_in
   mut wait_s = if (exp_s - 120) > 30 then (exp_s - 120) else 30
-  mut until = (os_monotonic_ms ()) + (wait_s * 1000)
+  mut until = os_monotonic_ms + (wait_s * 1000)
   _ = TOKENS_LOCK.raw_lock
   mut updated = false
   mut wi: i64 = 0

@@ -81,14 +81,14 @@ def test_ui_js_linear_string_perf inout passed:i64 inout failed:i64 -> ()
   # 100 KB HTML email with thousands of <, >, ", & chars: must stay O(N) (<150ms) and zero O(N^2) RAM explosion!
   chunk = "<div class=\"msg\" style=\"color:#222;\"><p>Hello &amp; welcome to Almanac \"newsletter\" #12345!</p></div>\n"
   big = string.repeat chunk 1000
-  t0 = (time.now_millis ()).value
+  t0 = time.now_millis.value
   q = ui_js.json_stringify (ui_js.str big) ui_js.Val.Undef
-  t1 = (time.now_millis ()).value
+  t1 = time.now_millis.value
   esc1 = ui_js.call_method (ui_js.str big) "replace" [ui_js.new_regexp "&" "g", ui_js.str "&amp;"]
   esc2 = ui_js.call_method esc1 "replace" [ui_js.new_regexp "<" "g", ui_js.str "&lt;"]
   esc3 = ui_js.call_method esc2 "replace" [ui_js.new_regexp ">" "g", ui_js.str "&gt;"]
   esc4 = ui_js.call_method esc3 "replace" [ui_js.new_regexp "\"" "g", ui_js.str "&quot;"]
-  t2 = (time.now_millis ()).value
+  t2 = time.now_millis.value
   assert_true ((ui_js.to_str q).length > big.length) "json_stringify 100KB HTML succeeded" passed failed
   assert_true ((ui_js.to_str esc4).contains "&lt;div class=&quot;msg&quot;") "regex_replace 100KB HTML escaped accurately" passed failed
   assert_true ((t1 - t0) < 300) "json_stringify 100KB HTML fast (${t1 - t0}ms < 300ms)" passed failed
@@ -130,7 +130,7 @@ def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 inout 
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/rclick_menu.probe"
-  script = "wait 2200\npaint\nrclick 650 360\nwait 200\nshot rc_menu_open\nkey Escape\nwait 150\nshot rc_menu_esc\nrclick 650 360\nwait 200\nclick 700 400\nwait 200\nshot rc_select_all\nrclick 650 360\nwait 200\nshot rc_menu_with_sel\nclick 700 375\nwait 200\nclip_dump rc_copy_msg\nclick 330 430\nwait 450\nrclick 645 670\nwait 200\nshot rc_link_menu\nclick 700 710\nwait 200\nclip_dump rc_copy_link\nquit\n"
+  script = "size 960 1593\nwait 2200\npaint\nrclick 650 360\nwait 200\nshot rc_menu_open\nkey Escape\nwait 150\nshot rc_menu_esc\nrclick 650 360\nwait 200\nclick 700 400\nwait 200\nshot rc_select_all\nrclick 650 360\nwait 200\nshot rc_menu_with_sel\nclick 700 375\nwait 200\nclip_dump rc_copy_msg\nclick 330 430\nwait 450\nrclick 645 670\nwait 200\nshot rc_link_menu\nclick 700 710\nwait 200\nclip_dump rc_copy_link\nquit\n"
   _ = fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/rclick.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Right-click context menu probe exited 0" passed failed
@@ -149,10 +149,10 @@ def test_sample_bypasses_single_instance_lock bin:String inout passed:i64 inout 
   p2 = "$out_dir/lock_p2.probe"
   _ = fs.write_text (Path p1) "wait 1600\nquit\n"
   _ = fs.write_text (Path p2) "wait 1600\nquit\n"
-  t0 = (time.now_millis ()).value
+  t0 = time.now_millis.value
   cmd = "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"\$2/lock_p1.probe\" UIPROBE_OUT=\"\$2\" \"\$1\" --sample >\"\$2/lock1.log\" 2>&1 & P1=\$!; sleep 0.3; BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"\$2/lock_p2.probe\" UIPROBE_OUT=\"\$2\" \"\$1\" --sample >\"\$2/lock2.log\" 2>&1 & P2=\$!; wait \$P1; E1=\$?; wait \$P2; E2=\$?; echo \"\$E1:\$E2\""
   r = process.run_cmd "sh" ["-c", cmd, "_", bin, out_dir]
-  elapsed = (time.now_millis ()).value - t0
+  elapsed = time.now_millis.value - t0
   res = (r ?? "").trim
   log1 = (fs.read_text (Path "$out_dir/lock1.log")) ?? ""
   log2 = (fs.read_text (Path "$out_dir/lock2.log")) ?? ""
@@ -166,7 +166,7 @@ def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64
   _ = fs.mkdir_p out_dir
   _ = fs.remove_file (Path "$out_dir/cmp_detached.w1.png")
   probe = "$out_dir/compose_modes.probe"
-  script = "wait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 738 26\nwait 500\nshot cmp_detached\nquit\n"
+  script = "size 960 1593\nwait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 738 26\nwait 500\nshot cmp_detached\nquit\n"
   _ = fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/compose.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Compose modes probe exited 0" passed failed
@@ -221,7 +221,7 @@ def test_ui_always_load_remote_content bin:String inout passed:i64 inout failed:
 
   # Run 1: load_remote=false -> banner shown, 0 HTTP requests, then toggle ON in Settings -> Mail -> Viewing
   probe1 = "$out_dir/remote_run1.probe"
-  script1 = "wait 2200\npaint\nwait 350\nshot rem_blocked\nrclick 650 220\nwait 150\nclick 700 260\nwait 150\nrclick 650 220\nwait 150\nclick 700 235\nwait 150\nclip_dump rem_txt_blocked\nclick 20 22\nwait 200\nclick 60 56\nwait 200\nclick 230 100\nwait 300\nclick 360 520\nwait 250\nshot rem_settings_before\nclick 420 683\nwait 250\nshot rem_settings_after\nkey Escape\nwait 900\npaint\nwait 350\nshot rem_live_unblocked\nquit\n"
+  script1 = "size 960 1593\nwait 2200\npaint\nwait 350\nshot rem_blocked\nrclick 650 220\nwait 150\nclick 700 260\nwait 150\nrclick 650 220\nwait 150\nclick 700 235\nwait 150\nclip_dump rem_txt_blocked\nclick 20 22\nwait 200\nclick 60 56\nwait 200\nclick 230 100\nwait 300\nclick 360 520\nwait 250\nshot rem_settings_before\nclick 420 683\nwait 250\nshot rem_settings_after\nkey Escape\nwait 900\npaint\nwait 350\nshot rem_live_unblocked\nquit\n"
   _ = fs.write_text (Path probe1) script1
   r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" 2>\"\$3/rem1.err\"", "_", bin, probe1, out_dir, data_dir]
   assert_true r1.is_ok "Remote content run 1 exited 0" passed failed
@@ -249,7 +249,7 @@ def test_ui_fast_message_switch_latency bin:String inout passed:i64 inout failed
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/fast_switch.probe"
   err_log = "$out_dir/fast_switch.err"
-  script = "wait 2200\nclick 330 430\nwait 350\nclick 330 330\nwait 350\nclick 330 430\nwait 200\nshot fast_cached_garden\nquit\n"
+  script = "size 960 1593\nwait 2200\nclick 330 430\nwait 500\nclick 330 330\nwait 450\nclick 330 430\nwait 200\nshot fast_cached_garden\nquit\n"
   _ = fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_CEF_TRACE=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$4\"", "_", bin, probe, out_dir, err_log]
   assert_true r.is_ok "Fast message switch probe exited 0" passed failed
@@ -401,13 +401,13 @@ def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passed:i6
   zc = dbus.ZbusConn { bus_type: dbus.BUS_SESSION }
   claimed = dbus.request_name_with_flags zc wname RequestNameFlags.DoNotQueue
   if claimed.is_ok
-    t0 = (time.now_millis ()).value
+    t0 = time.now_millis.value
     r_show = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 6 \"\$1\" >\"\$3/wedged_show.log\" 2>&1", "_", bin, wdir, out_dir]
-    dt_show = (time.now_millis ()).value - t0
+    dt_show = time.now_millis.value - t0
     assert_true (r_show.is_ok and dt_show < 4000) "Second instance exits cleanly within bounded timeout when owner is unresponsive (dt=${dt_show}ms)" passed failed
-    t1 = (time.now_millis ()).value
+    t1 = time.now_millis.value
     r_open = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 6 \"\$1\" --open mail >\"\$3/wedged_open.log\" 2>&1", "_", bin, wdir, out_dir]
-    dt_open = (time.now_millis ()).value - t1
+    dt_open = time.now_millis.value - t1
     assert_true (r_open.is_ok and dt_open < 3500) "instance.forward exits cleanly within bounded timeout when owner is unresponsive (dt=${dt_open}ms)" passed failed
   _ = process.run_cmd "rm" ["-rf", wdir]
 
@@ -1240,57 +1240,57 @@ def _reset_reg_cfg -> ()
 def main -> ()
   home = env.get "HOME" ?? "/home/ben"
   bin = env.get "ALMANAC_TEST_BIN" ?? "$home/.local/bin/almanac"
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   mut passed: i64 = 0
   mut failed: i64 = 0
   test_ui_js_date_compare passed failed
   test_ui_js_linear_string_perf passed failed
   test_cli_calendar_events bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_no_regression_warnings bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_message_select_copy bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_no_plaintext_flash_on_html_click bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_rclick_context_menu_copy_and_link bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_sample_bypasses_single_instance_lock bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_compose_loads_all_modes bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_always_load_remote_content bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_fast_message_switch_latency bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_quoted_reply_strips_css_and_outlook_xml bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_pagination_past100_inbox_badge_and_pull_refresh bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_startup_no_dbus_deadlock_and_forward_timeout bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_idle_memory_stability_and_cef_sigill_guard bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_calendar_signed_out_banner bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_smooth_pane_resize_no_flicker bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_sign_in_again_and_oauth_client_validation bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_tall_iframe_message_no_240px_clip bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_hearth_accounts_sign_in_recovery bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_backed_inbox_counts_and_no_window_clobber bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_message_pane_zero_side_padding bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_contacts_sorted_sections_and_clean_empty_layout bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_mail_body_persistence_and_prefetch_guards bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_compose_clickable_opening_para_and_blue_quote_bar bin passed failed
-  _reset_reg_cfg ()
+  _reset_reg_cfg
   test_ui_compose_address_autocomplete bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0

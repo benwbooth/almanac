@@ -42,9 +42,9 @@ def _msg_sig m:Message -> String
   "${m.id}|${m.folder}|${m.date}|${m.subject}|${m.read}|${m.flagged}|${m.flag_color as i64}|${m.attachments.join ","}"
 
 test "conv_messages_batch_parity_and_known_uids_in_and_concurrent_reads"
-  data.init_locks ()
-  mailstore.init_locks ()
-  store.init_locks ()
+  data.init_locks
+  mailstore.init_locks
+  store.init_locks
   tmp_dir = "/tmp/almanac_test_scroll_perf"
   _ = fs.remove_dir_all (Path tmp_dir)
   _ = fs.mkdir_p tmp_dir
@@ -220,14 +220,14 @@ def _test_wake_cb -> ()
   _ = TEST_WAKE_HITS.fetch_add 1 0
 
 test "store_queue_triggers_immediate_wake_cb"
-  store.init_locks ()
+  store.init_locks
   TEST_WAKE_HITS.store 0 0
-  store.set_ui_wake_cb (fn () -> () = _test_wake_cb ())
+  store.set_ui_wake_cb (fn () -> () = _test_wake_cb)
   mut r = store.StoreRust.default_val
   r.persist = false
   r.db = data.Db.empty
   mut st = store.Store.from_rust r
-  assert (not (store.has_queued_ui ()))
+  assert (not store.has_queued_ui)
   assert_eq (TEST_WAKE_HITS.load 0) 0
   t = st.qt_thread
   spawn fn ()
@@ -239,7 +239,7 @@ test "store_queue_triggers_immediate_wake_cb"
     sync.sleep_ms 2
     waited += 2
   assert ((TEST_WAKE_HITS.load 0) >= 1)
-  assert (store.has_queued_ui ())
+  assert store.has_queued_ui
   st.drain_queue
-  assert (not (store.has_queued_ui ()))
+  assert (not store.has_queued_ui)
   assert_eq st.status_text "woken"

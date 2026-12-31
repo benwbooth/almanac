@@ -30,8 +30,8 @@ def _emails_of v:json.Json -> Array[String]
   v.as_array.unwrap.map (fn (x:json.Json) = x["email"].as_str.unwrap)
 
 test "autocomplete_contacts_and_mail_history_dedup_ranking"
-  data.init_locks ()
-  mailstore.init_locks ()
+  data.init_locks
+  mailstore.init_locks
   mut db = data.Db.empty
   db.accounts.push (Account { id: "local", name: "Me", email: "me@example.com", source: "local" })
   db.folders.push (Folder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox", path: "INBOX" })
@@ -73,9 +73,9 @@ test "autocomplete_contacts_and_mail_history_dedup_ranking"
   assert_eq res_reply[0]["name"] "Alex Reply"
 
 test "autocomplete_backed_sqlite_fresh_after_send_and_save"
-  data.init_locks ()
-  mailstore.init_locks ()
-  data.clear_people_cache ()
+  data.init_locks
+  mailstore.init_locks
+  data.clear_people_cache
   tmp_dir = "/tmp/almanac_test_autocomplete_backed"
   _ = fs.remove_dir_all (Path tmp_dir)
   _ = fs.mkdir_p tmp_dir
@@ -139,7 +139,7 @@ test "autocomplete_backed_sqlite_fresh_after_send_and_save"
   assert (after_save_z.contains "zane.reply@old.org")
 
   ## Explicit sync warm + async warm from dedicated read-only connection both preserve all people.
-  data.clear_people_cache ()
+  data.clear_people_cache
   db.warm_people_sync
   sync_z = _emails_of (db.email_suggestions "z")
   assert (sync_z.contains "zara.new@fresh.dev")
@@ -149,7 +149,7 @@ test "autocomplete_backed_sqlite_fresh_after_send_and_save"
   assert (sync_z.contains "zane.reply@old.org")
   assert (sync_z.contains "zoe@contacts.org")
 
-  data.clear_people_cache ()
+  data.clear_people_cache
   db.warm_people_async
   mut tries: i64 = 0
   while tries < 40
@@ -165,7 +165,7 @@ test "autocomplete_backed_sqlite_fresh_after_send_and_save"
   _ = fs.remove_dir_all (Path tmp_dir)
 
 test "autocomplete_outbox_and_own_address_invariants"
-  data.init_locks ()
+  data.init_locks
   mut db = data.Db.empty
   db.apply_import (Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "Gmail", email: "ben@x.com", source: "live:a" }], folders: [Folder { id: "f/in", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }, Folder { id: "f/sent", account: "live:a:mail", name: "Sent", kind: "sent", path: "Sent" }], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] })
   _ = db.add_messages [_mk_msg "f/in" 1 "Beth" "beth@y.org" "ben@x.com" "" "" 1000, _mk_msg "f/in" 2 "Shop" "shop@z.com" "ben@x.com" "" "" 2000]

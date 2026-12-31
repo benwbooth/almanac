@@ -326,13 +326,13 @@ def _test_sigterm_handler _sig:i32 -> ()
 test "webbackend_signal_restore_never_self_kills_on_cef_sig_dfl_and_preserves_handler"
   ## Verify CEF browser switches run software GPU in-process to prevent out-of-process
   ## GPU SIGTRAP crashes during zygote/SIGTERM shutdown.
-  switches = WebBackend.cef_browser_switches ()
+  switches = WebBackend.cef_browser_switches
   assert (switches.contains "disable-gpu")
   assert (switches.contains "disable-gpu-compositing")
   assert (switches.contains "in-process-gpu")
 
   TEST_SIG_HITS.store 0 0
-  WebBackend.reset_saved_signals_for_test ()
+  WebBackend.reset_saved_signals_for_test
   mut cur_after_dfl_save: i64 = 0
   mut cur_after_restore: i64 = 0
   mut handler_ptr: i64 = 0
@@ -353,20 +353,20 @@ test "webbackend_signal_restore_never_self_kills_on_cef_sig_dfl_and_preserves_ha
 
     ## 1) Saving while SIGTERM is SIG_DFL must NOT cache SIG_DFL or overwrite a later app handler.
     _ = ffi.call3_i32 fn_sa sigterm act_dfl 0
-    WebBackend.save_app_signals_for_test ()
+    WebBackend.save_app_signals_for_test
 
     handler_ptr = ffi.fn_ptr _test_sigterm_handler
     ffi.write_i64 act_custom 0 handler_ptr
     _ = ffi.call3_i32 fn_sa sigterm act_custom 0
-    WebBackend.restore_app_signals_for_test ()
+    WebBackend.restore_app_signals_for_test
     _ = ffi.call3_i32 fn_sa sigterm 0 cur
     cur_after_dfl_save = ffi.read_i64 cur 0
 
     ## 2) Save the real custom handler, simulate CEF resetting SIGTERM to SIG_DFL (0),
     ## then restore: must restore the handler WITHOUT sending kill(getpid(), SIGTERM).
-    WebBackend.save_app_signals_for_test ()
+    WebBackend.save_app_signals_for_test
     _ = ffi.call3_i32 fn_sa sigterm act_dfl 0
-    WebBackend.restore_app_signals_for_test ()
+    WebBackend.restore_app_signals_for_test
     _ = ffi.call3_i32 fn_sa sigterm 0 cur
     cur_after_restore = ffi.read_i64 cur 0
 
@@ -381,7 +381,7 @@ test "webbackend_signal_restore_never_self_kills_on_cef_sig_dfl_and_preserves_ha
   assert_eq cur_after_dfl_save handler_ptr
   assert_eq cur_after_restore handler_ptr
   assert_eq (TEST_SIG_HITS.load 0) 0
-  WebBackend.reset_saved_signals_for_test ()
+  WebBackend.reset_saved_signals_for_test
 
 test "apply_import_assigns_unique_ids_and_repair_zero_ids_fixes_legacy"
   mut db = data.Db.empty

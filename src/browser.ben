@@ -149,8 +149,8 @@ pub def launch exe:Path profile:Path url:String headless:bool -> Result[(u16, St
     _ = cmd.arg "--disable-gpu"
   _ = cmd.arg url
   (cmd.spawn.map_err (fn (e:String) = "Couldn't start ${exe.display}: $e"))?
-  mut until = (os_monotonic_ms ()) + (30 * 1000)
-  while (os_monotonic_ms ()) < until
+  mut until = os_monotonic_ms + (30 * 1000)
+  while os_monotonic_ms < until
     if let Some(p) = port_file profile
       return Ok p
     sync.sleep_ms 200
@@ -168,10 +168,10 @@ def attach_own b:Installed progress:fn (String) -> () -> Result[Page, String]
     _ = cmd.arg "chrome://inspect/#remote-debugging"
     _ = cmd.spawn
     progress "Your turn, in ${b.name}: on the page that just opened, tick “Allow remote debugging for this browser instance”. Almanac continues by itself."
-    mut until = (os_monotonic_ms ()) + ((10 * 60) * 1000)
+    mut until = os_monotonic_ms + ((10 * 60) * 1000)
     while (port_file dir).is_none
       check_cancel?
-      if (os_monotonic_ms ()) > until
+      if os_monotonic_ms > until
         return Err "Remote control wasn't turned on in ${b.name}. Try again, or use a separate window instead."
       sync.sleep_ms 700
   opt_pp = port_file dir
@@ -425,9 +425,9 @@ impl Page
     mut p = json.empty_obj
     p.set "url" (json.from_str target_url)
     _ = (self.call "Page.navigate" p)?
-    mut until = (os_monotonic_ms ()) + (40 * 1000)
+    mut until = os_monotonic_ms + (40 * 1000)
     sync.sleep_ms 600
-    while (os_monotonic_ms ()) < until
+    while os_monotonic_ms < until
       check_cancel?
       if (self.eval "document.readyState === 'complete' && document.body && document.body.innerText.length > 80").ok == (Some (json.from_bool true))
         break
@@ -508,12 +508,12 @@ impl Page
 
   ## Waits up to `secs` for `f` to become true.
   pub def wait self secs:u64 f:fn (Page) -> bool -> Result[bool, String]
-    mut until = (os_monotonic_ms ()) + ((trunc_i64 secs) * 1000)
+    mut until = os_monotonic_ms + ((trunc_i64 secs) * 1000)
     while true
       check_cancel?
       if f self
         return Ok true
-      if (os_monotonic_ms ()) > until
+      if os_monotonic_ms > until
         return Ok false
       sync.sleep_ms 400
     Ok false
@@ -548,8 +548,8 @@ def step page:Page progress:fn (String) -> () title:String manual:String done:fn
     progress "✓ $title"
     return Ok ()
   progress "$title: waiting for you in the browser window"
-  mut until = (os_monotonic_ms ()) + ((20 * 60) * 1000)
-  while (os_monotonic_ms ()) < until
+  mut until = os_monotonic_ms + ((20 * 60) * 1000)
+  while os_monotonic_ms < until
     page.banner "Your turn: $manual\n(Almanac carries on by itself once it's done.)" true
     if (page.wait (trunc_u64 2) done)?
       progress "✓ $title"
@@ -717,10 +717,10 @@ pub def setup_google known_project:String own_browser:bool progress:fn (String) 
         break
       p.tick_all
       sync.sleep_ms 500
-    mut until2 = (os_monotonic_ms ()) + ((15 * 60) * 1000)
+    mut until2 = os_monotonic_ms + ((15 * 60) * 1000)
     while true
       chk_ok = (p.eval "(() => { const b = __alm.all('input[type=checkbox]').filter(__alm.vis); return b.length > 0 && b.every(x => x.checked); })()").ok == (Some (json.from_bool true))
-      if chk_ok or ((os_monotonic_ms ()) >= until2)
+      if chk_ok or (os_monotonic_ms >= until2)
         break
       check_cancel?
       _ = p.eval "__alm.mark(__alm.all('input[type=checkbox]').filter(__alm.vis)[0] || null)"

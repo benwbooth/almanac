@@ -101,7 +101,7 @@ def _libcrypto -> i64
   h
 
 def _csym name:String -> i64
-  h = _libcrypto ()
+  h = _libcrypto
   if h == 0
     return 0
   unsafe
@@ -125,7 +125,7 @@ def _why_ssl -> String
       p = ffi.call1 fn_rsn err
       if p != 0
         reason = ffi.read_cstr p
-  _err_clear ()
+  _err_clear
   if reason.is_empty then "failed" else reason
 
 def _bio_mem_from_bytes bytes:Array[u8] -> (i64, i64)
@@ -264,7 +264,7 @@ pub def looks_encrypted attachments:Array[String] -> bool
     (low == "smime.p7m") or (low.ends_with ".p7m")
 
 pub def available -> bool
-  (_libcrypto ()) != 0
+  _libcrypto != 0
 
 ## The system's trusted certificate authorities.
 def ca_bundle -> Option[String]
@@ -357,7 +357,7 @@ def _read_certs_from_bytes bytes:Array[u8] -> Array[i64]
     if x == 0
       break
     out.push x
-  _err_clear ()
+  _err_clear
   _bio_free bio bp
   out
 
@@ -383,7 +383,7 @@ def _cert_to_pem x:i64 -> Option[String]
   fn_wp = _csym "PEM_write_bio_X509"
   if x == 0 or fn_wp == 0
     return None
-  bio = _bio_new_mem ()
+  bio = _bio_new_mem
   if bio == 0
     return None
   mut rc: i64 = 0
@@ -583,7 +583,7 @@ pub def verify raw:Array[u8] -> Option[Check]
   fn_in = _csym "X509_get_issuer_name"
   if fn_srp == 0 or fn_p7_ver == 0 or fn_p7_free == 0
     return _verify_error "OpenSSL S/MIME isn't available"
-  _err_clear ()
+  _err_clear
   (bio, bp) = _bio_mem_from_bytes raw
   if bio == 0
     return _verify_error "Out of memory"
@@ -598,7 +598,7 @@ pub def verify raw:Array[u8] -> Option[Check]
       ffi.free bcont_box
   _bio_free bio bp
   if p7 == 0
-    w = _why_ssl ()
+    w = _why_ssl
     if bcont != 0
       _bio_free bcont 0
     return _verify_error "The signature couldn't be read ($w)"
@@ -622,7 +622,7 @@ pub def verify raw:Array[u8] -> Option[Check]
   mut ok = false
   mut detail = ""
 
-  if let Some(ca) = ca_bundle ()
+  if let Some(ca) = ca_bundle
     if fn_st_new != 0 and fn_st_add != 0 and fn_st_free != 0
       mut store: i64 = 0
       unsafe
@@ -638,7 +638,7 @@ pub def verify raw:Array[u8] -> Option[Check]
           unsafe
             _ = ffi.call2 fn_st_purp store 4
         (bc1, bp1) = if bcont_bytes.is_empty then (0, 0) else _bio_mem_from_bytes bcont_bytes
-        _err_clear ()
+        _err_clear
         mut rc: i64 = 0
         unsafe
           rc = sext32 (ffi.call6 fn_p7_ver p7 0 store bc1 0 0)
@@ -649,7 +649,7 @@ pub def verify raw:Array[u8] -> Option[Check]
           trusted = true
           ok = true
         else
-          _err_clear ()
+          _err_clear
 
   if not ok
     if fn_st_new != 0 and fn_st_free != 0
@@ -658,7 +658,7 @@ pub def verify raw:Array[u8] -> Option[Check]
         store = ffi.call0 fn_st_new
       if store != 0
         (bc2, bp2) = if bcont_bytes.is_empty then (0, 0) else _bio_mem_from_bytes bcont_bytes
-        _err_clear ()
+        _err_clear
         ## PKCS7_NOVERIFY = 0x20
         mut rc: i64 = 0
         unsafe
@@ -670,7 +670,7 @@ pub def verify raw:Array[u8] -> Option[Check]
           ok = true
           detail = "The signer's certificate isn't from an authority this system trusts"
         else
-          detail = _why_ssl ()
+          detail = _why_ssl
 
   mut cn = ""
   mut fpr = ""
@@ -798,10 +798,10 @@ def _pkcs8_pem pkey:i64 password:String -> Result[Array[u8], String]
   fn_aes = _csym "EVP_aes_256_cbc"
   if fn_wp8 == 0 or fn_aes == 0
     return Err "OpenSSL PKCS8 writer unavailable"
-  bio = _bio_new_mem ()
+  bio = _bio_new_mem
   if bio == 0
     return Err "Out of memory"
-  _err_clear ()
+  _err_clear
   mut rc: i64 = 0
   unsafe
     ciph = ffi.call0 fn_aes
@@ -811,7 +811,7 @@ def _pkcs8_pem pkey:i64 password:String -> Result[Array[u8], String]
   bytes = if rc == 1 then _bio_read_all bio else []
   _bio_free bio 0
   if rc != 1
-    return Err (_why_ssl ())
+    return Err _why_ssl
   Ok bytes
 
 ## Your certificate and key from a .p12 / .pfx file (its password kept as
@@ -828,7 +828,7 @@ pub def import_p12 file_path:String password:String -> Result[Array[String], Str
   fn_xf = _csym "X509_free"
   if fn_d2i == 0 or fn_parse == 0 or fn_free == 0
     return Err "OpenSSL PKCS12 isn't available"
-  _err_clear ()
+  _err_clear
   (bio, bp) = _bio_mem_from_bytes der
   if bio == 0
     return Err unreadable
@@ -837,7 +837,7 @@ pub def import_p12 file_path:String password:String -> Result[Array[String], Str
     p12 = ffi.call2 fn_d2i bio 0
   _bio_free bio bp
   if p12 == 0
-    _err_clear ()
+    _err_clear
     return Err unreadable
 
   mut pkey: i64 = 0
@@ -854,18 +854,18 @@ pub def import_p12 file_path:String password:String -> Result[Array[String], Str
       ffi.write_i64 pk_box 0 0
       ffi.write_i64 crt_box 0 0
       ffi.write_i64 ca_box 0 0
-      _err_clear ()
+      _err_clear
       mut rc = sext32 (ffi.call5 fn_parse p12 cp pk_box crt_box ca_box)
       if rc != 1
-        first_err = _why_ssl ()
-        legacy_provider ()
+        first_err = _why_ssl
+        legacy_provider
         ffi.write_i64 pk_box 0 0
         ffi.write_i64 crt_box 0 0
         ffi.write_i64 ca_box 0 0
-        _err_clear ()
+        _err_clear
         rc = sext32 (ffi.call5 fn_parse p12 cp pk_box crt_box ca_box)
         if rc != 1
-          _err_clear ()
+          _err_clear
           parse_err = first_err
       if rc == 1
         parsed_ok = true
@@ -968,7 +968,7 @@ def clear_remembered -> ()
 
 def remembered addr:String -> Option[String]
   k = safe addr
-  now = os_monotonic_ms ()
+  now = os_monotonic_ms
   REM_LOCK.raw_lock
   mut found: Option[String] = None
   mut i: i64 = 0
@@ -983,7 +983,7 @@ def remembered addr:String -> Option[String]
 
 def remember addr:String pass:String -> ()
   k = safe addr
-  now = os_monotonic_ms ()
+  now = os_monotonic_ms
   REM_LOCK.raw_lock
   mut updated = false
   mut i: i64 = 0
@@ -1010,7 +1010,7 @@ def load_key path_str:String password:String -> Result[i64, String]
   fn_rpk = _csym "PEM_read_bio_PrivateKey"
   if fn_rpk == 0
     return Err "OpenSSL private key reader unavailable"
-  _err_clear ()
+  _err_clear
   (bio, bp) = _bio_mem_from_bytes pem
   if bio == 0
     return Err "Out of memory"
@@ -1020,7 +1020,7 @@ def load_key path_str:String password:String -> Result[i64, String]
     pkey = ffi.call4 fn_rpk bio 0 0 cp
     ffi.free cp
   _bio_free bio bp
-  _err_clear ()
+  _err_clear
   if pkey == 0
     return Err pgp.BAD_PASSPHRASE
   Ok pkey
@@ -1081,7 +1081,7 @@ pub def sign_detached data:Array[u8] signer:String -> Result[Array[u8], String]
       _ = ffi.call2 fn_skp extra c
 
   (in_bio, in_bp) = _bio_mem_from_bytes data
-  _err_clear ()
+  _err_clear
   ## CMS_DETACHED (0x40) | CMS_BINARY (0x80) = 0xC0
   mut cms: i64 = 0
   unsafe
@@ -1093,9 +1093,9 @@ pub def sign_detached data:Array[u8] signer:String -> Result[Array[u8], String]
   _x509_free cert
   _pkey_free pkey
   if cms == 0
-    return Err "Couldn't sign: ${_why_ssl ()}"
+    return Err "Couldn't sign: ${_why_ssl}"
 
-  out_bio = _bio_new_mem ()
+  out_bio = _bio_new_mem
   mut rc: i64 = 0
   unsafe
     rc = sext32 (ffi.call2 fn_i2d out_bio cms)
@@ -1104,7 +1104,7 @@ pub def sign_detached data:Array[u8] signer:String -> Result[Array[u8], String]
   unsafe
     _ = ffi.call1 fn_cf cms
   if rc != 1
-    return Err "Couldn't sign: ${_why_ssl ()}"
+    return Err "Couldn't sign: ${_why_ssl}"
   Ok der
 
 ## `data` encrypted (DER, enveloped-data) to each recipient and to `me`.
@@ -1145,7 +1145,7 @@ pub def encrypt_to data:Array[u8] recipients:Array[String] me:String -> Result[A
       _ = ffi.call2 fn_skp certs c
 
   (in_bio, in_bp) = _bio_mem_from_bytes data
-  _err_clear ()
+  _err_clear
   mut cms: i64 = 0
   unsafe
     ciph = ffi.call0 fn_aes
@@ -1156,9 +1156,9 @@ pub def encrypt_to data:Array[u8] recipients:Array[String] me:String -> Result[A
     unsafe
       _ = ffi.call2 fn_skpf certs fn_xf
   if cms == 0
-    return Err "Couldn't encrypt: ${_why_ssl ()}"
+    return Err "Couldn't encrypt: ${_why_ssl}"
 
-  out_bio = _bio_new_mem ()
+  out_bio = _bio_new_mem
   mut rc: i64 = 0
   unsafe
     rc = sext32 (ffi.call2 fn_i2d out_bio cms)
@@ -1167,7 +1167,7 @@ pub def encrypt_to data:Array[u8] recipients:Array[String] me:String -> Result[A
   unsafe
     _ = ffi.call1 fn_cf cms
   if rc != 1
-    return Err "Couldn't encrypt: ${_why_ssl ()}"
+    return Err "Couldn't encrypt: ${_why_ssl}"
   Ok der
 
 def _dec_err d:String -> Option[Decrypted]
@@ -1182,7 +1182,7 @@ pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
   k = (kind raw)?
   if k != Kind.Encrypted
     return None
-  mine = own_certificates ()
+  mine = own_certificates
   if mine.is_empty
     return _dec_err "No certificate of yours to read it with (Settings › Privacy › S/MIME)"
 
@@ -1192,7 +1192,7 @@ pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
   if fn_src == 0 or fn_dec == 0 or fn_cf == 0
     return _dec_err "OpenSSL CMS unavailable"
 
-  _err_clear ()
+  _err_clear
   (in_bio, in_bp) = _bio_mem_from_bytes raw
   if in_bio == 0
     return _dec_err "Out of memory"
@@ -1209,7 +1209,7 @@ pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
   if bcont != 0
     _bio_free bcont 0
   if cms == 0
-    return _dec_err "The message couldn't be read (${_why_ssl ()})"
+    return _dec_err "The message couldn't be read (${_why_ssl})"
 
   mut locked = false
   for entry in mine
@@ -1236,8 +1236,8 @@ pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
     if cert == 0
       _pkey_free pkey
       continue
-    out_bio = _bio_new_mem ()
-    _err_clear ()
+    out_bio = _bio_new_mem
+    _err_clear
     mut rc: i64 = 0
     unsafe
       rc = sext32 (ffi.call6 fn_dec cms pkey cert 0 out_bio 0)
@@ -1257,7 +1257,7 @@ pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
       if (kind plain).is_some_and (fn (pk:Kind) = pk != Kind.Encrypted)
         d.signature = verify plain
       return Some d
-    _err_clear ()
+    _err_clear
 
   unsafe
     _ = ffi.call1 fn_cf cms
@@ -1361,8 +1361,8 @@ def _add_ext cert:i64 issuer_cert:i64 nid:i64 val:String -> ()
 ## A throwaway certificate authority and a certificate for `email` from it,
 ## as a .p12 with `password` (made in process). Returns the .p12 path.
 def make_p12 dir:String email:String password:String -> String
-  ca_key = _gen_rsa_2048 ()
-  me_key = _gen_rsa_2048 ()
+  ca_key = _gen_rsa_2048
+  me_key = _gen_rsa_2048
   assert (ca_key != 0 and me_key != 0)
   ca_name = _build_name "Test CA" None
   ca = _build_x509 1 ca_name ca_name ca_key
@@ -1408,7 +1408,7 @@ def make_p12 dir:String email:String password:String -> String
     ffi.free cpw
     _ = ffi.call1 fn_skf chain
     assert (p12 != 0)
-    bio = _bio_new_mem ()
+    bio = _bio_new_mem
     rc = sext32 (ffi.call2 fn_i2d bio p12)
     assert_eq rc 1
     der = _bio_read_all bio
@@ -1438,10 +1438,10 @@ def _wrap_b64_76 data:Array[u8] -> String
 @test
 def test_signed_and_encrypted_mail_reads_back -> ()
   ONE_AT_A_TIME.raw_lock
-  if not available ()
+  if not available
     ONE_AT_A_TIME.unlock
     return ()
-  dir = _next_tempdir ()
+  dir = _next_tempdir
   p12 = make_p12 dir "me@example.org" "secret pw"
   assert_eq (import_p12 p12 "wrong").unwrap_err "That password isn't right for this file"
   assert_eq (import_p12 p12 "secret pw").unwrap ["me@example.org"]
@@ -1468,7 +1468,7 @@ def test_signed_and_encrypted_mail_reads_back -> ()
   d1 = (decrypt (_str_to_bytes raw_enc) None).unwrap
   assert_eq d1.state "ok"
   assert (d1.body.contains "Hello there")
-  clear_remembered ()
+  clear_remembered
   d2 = (decrypt (_str_to_bytes raw_enc) None).unwrap
   assert_eq d2.state "locked"
   d3 = (decrypt (_str_to_bytes raw_enc) (Some "secret pw")).unwrap

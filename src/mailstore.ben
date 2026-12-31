@@ -175,12 +175,12 @@ def _flush_ro_pool -> ()
 def _cur_tid -> i64
   mut t: i64 = 0
   unsafe
-    t = pthread_self ()
+    t = pthread_self
   t
 
 pub def mark_main_thread -> ()
   _ = CONN_LOCK.raw_lock
-  MAIN_TID = _cur_tid ()
+  MAIN_TID = _cur_tid
   CONN_LOCK.unlock
 
 def _open_fast_at path:Path -> Result[Connection, String]
@@ -204,7 +204,7 @@ def _ensure_schema path:Path -> ()
     READY_CONV_CACHE.store false 0
     THREAD_KEYS.store false 0
     PARTIAL_NEEDED_READY_PATH = ""
-    _flush_ro_pool ()
+    _flush_ro_pool
   if let Ok(mut c) = open_at path
     SCHEMA_READY_PATH = pstr
     c.close
@@ -446,7 +446,7 @@ pub def drop_hidden_text -> ()
   if state == (Some "done")
     return ()
   _t = Timed.new "taking hidden text out of the search (once, in the background)"
-  started = os_monotonic_ms ()
+  started = os_monotonic_ms
   mut last: i64 = state.and_then (fn (s:String) = s.to_i64) ?? 0
   mut looked: i64 = 0
   mut changed: i64 = 0
@@ -492,7 +492,7 @@ pub def drop_hidden_text -> ()
             looked += rows.length
             changed += fixes.length
             if (looked % 30000) < 300
-              eprint "almanac: hidden text: $looked looked at, $changed changed (${((os_monotonic_ms ()) - started) / 1000}s)"
+              eprint "almanac: hidden text: $looked looked at, $changed changed (${(os_monotonic_ms - started) / 1000}s)"
       else
         step_err = "query failed"
       c.close
@@ -509,7 +509,7 @@ pub def drop_hidden_text -> ()
     _ = c.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('hidden_text_2', 'done')" []
     c.close
   _t.finish
-  eprint "almanac: hidden text taken out of the search: $looked looked at, $changed changed, in ${((os_monotonic_ms ()) - started) / 1000}s"
+  eprint "almanac: hidden text taken out of the search: $looked looked at, $changed changed, in ${(os_monotonic_ms - started) / 1000}s"
 
 pub def unlink_previews -> i64
   mut path = db_path
@@ -1851,12 +1851,12 @@ pub def writing_finished -> ()
     _ = SAVING_WRITING.fetch_sub 1 0
 
 def wait_while_pending pending_only:bool -> ()
-  mut deadline = (os_monotonic_ms ()) + (30 * 1000)
+  mut deadline = os_monotonic_ms + (30 * 1000)
   while true
     busy = if pending_only then ((SAVING_PENDING.load 0) > 0) else ((SAVING_WRITING.load 0) > 0)
     if not busy
       break
-    now = os_monotonic_ms ()
+    now = os_monotonic_ms
     if now >= deadline
       break
     sync.sleep_ms 5
@@ -2797,14 +2797,14 @@ def test_list_read_time -> ()
     return ()
   mut dir = Path { raw: extracted.unwrap }
   mut c = (sqlite.open_with_flags (dir.join "mail.sqlite").display sqlite.SQLITE_OPEN_READONLY).unwrap
-  mut t = os_monotonic_ms ()
+  mut t = os_monotonic_ms
   nr = (c.query_row_opt "SELECT count(*) FROM (SELECT id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to FROM messages INDEXED BY messages_for_list)" []).unwrap
   mut n: i64 = _opt_row_int nr
-  eprint "list of $n: ${(os_monotonic_ms ()) - t}"
-  t = os_monotonic_ms ()
+  eprint "list of $n: ${os_monotonic_ms - t}"
+  t = os_monotonic_ms
   fr = (c.query_row_opt "SELECT count(*) FROM flag_colors" []).unwrap
   mut f: i64 = _opt_row_int fr
-  eprint "flag colours of $f: ${(os_monotonic_ms ()) - t}"
+  eprint "flag colours of $f: ${os_monotonic_ms - t}"
   c.close
 
 test "list_read_time"

@@ -64,7 +64,7 @@ def _libdbus_handle -> i64
 ## forwarding never share or contend on libdbus's process-wide shared bus I/O path.
 def _dbus_private_session -> i64
   _ = dbus.dbus_probe
-  h = _libdbus_handle ()
+  h = _libdbus_handle
   if h == 0
     return 0
   mut conn: i64 = 0
@@ -92,7 +92,7 @@ def _dbus_private_session -> i64
 def _dbus_close_private conn:i64 -> ()
   if conn == 0
     return ()
-  h = _libdbus_handle ()
+  h = _libdbus_handle
   if h == 0
     return ()
   unsafe
@@ -106,7 +106,7 @@ def _dbus_close_private conn:i64 -> ()
 def _dbus_request_name_on conn:i64 name:String raw_flags:i64 -> Result[RequestNameReply, String]
   if conn == 0 or name.is_empty
     return Err "D-Bus unavailable"
-  h = _libdbus_handle ()
+  h = _libdbus_handle
   if h == 0
     return Err "libdbus-1.so not available"
   mut rc: i64 = 0
@@ -147,7 +147,7 @@ def _dbus_request_name_on conn:i64 name:String raw_flags:i64 -> Result[RequestNa
   Err "request_name failed ($rc)"
 
 def _dbus_call_private dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
-  pconn = _dbus_private_session ()
+  pconn = _dbus_private_session
   if pconn == 0
     return Err "unable to connect to session dbus"
   mut msg = dbus.new_method_call dest path iface member
@@ -197,10 +197,10 @@ def _notify_existing name:String req:Option[String] -> ()
 ## Takes the name for this run. False when another Almanac already has it:
 ## that one has been asked to show its window, and this one should stop.
 pub def claim_req req:Option[String] -> bool
-  pconn = _dbus_private_session ()
+  pconn = _dbus_private_session
   if pconn == 0
     return true
-  name = bus_name ()
+  name = bus_name
   res = _dbus_request_name_on pconn name 4
   match res
     Ok(reply) ->
@@ -235,13 +235,13 @@ pub def has_bus_lock -> bool
 ## Hands an open request (`openRequest` JSON) to the Almanac already running
 ## for this data folder. False when none is (start one with it instead).
 pub def forward req:String -> bool
-  (_dbus_call_private (bus_name ()) "/Instance" "org.craft.Almanac.Instance" "Open" [req] 1500).is_ok
+  (_dbus_call_private bus_name "/Instance" "org.craft.Almanac.Instance" "Open" [req] 1500).is_ok
 
 ## Sign-in codes for Latch (`signin_codes`): a well-known name, since Latch
 ## doesn't know this data folder's instance name.
 def _recent_code host:String since:i64 -> String
   if let Some(f) = signin_codes.find host since
-    mut o = json.empty_obj ()
+    mut o = json.empty_obj
     o.set "code" (json.from_str f.code)
     o.set "from" (json.from_str f.r_from)
     o.set "subject" (json.from_str f.subject)
@@ -289,7 +289,7 @@ pub def serve show:fn () -> () open:fn (String) -> () -> ()
     mut fn_rw: i64 = 0
     mut fn_pop: i64 = 0
     mut fn_mr: i64 = 0
-    h = _libdbus_handle ()
+    h = _libdbus_handle
     unsafe
       if h != 0
         fn_rw = ffi.dlsym h "dbus_connection_read_write"
@@ -341,7 +341,7 @@ pub def serve show:fn () -> () open:fn (String) -> () -> ()
 
 @test
 def test_bus_name_format -> ()
-  bn = bus_name ()
+  bn = bus_name
   assert (bn.starts_with "org.craft.Almanac.Instance.d")
   assert_eq bn.length ("org.craft.Almanac.Instance.d".length + 16)
   assert_eq (_fnv1a64 "") (-3750763034362895579)

@@ -904,7 +904,7 @@ pub def sync_mail_lazy a:LiveAccount inout imp:Imported known_opt:Option[Dict[St
     mut folder_id = "$account/$path"
     imp.folders.push (Folder { id: folder_id, account: account, name: pretty, kind: kind, path: path })
     progress (counted "${a.name}: reading $pretty" folder_no folder_count)
-    mut began = os_monotonic_ms ()
+    mut began = os_monotonic_ms
     mut here_len: i64 = match known_opt
       Some(km) -> ((km.get folder_id).map (fn (u:Array[u32]) = u.length)) ?? 0
       None -> (uid_counts.get folder_id) ?? 0
@@ -1014,7 +1014,7 @@ pub def sync_mail_lazy a:LiveAccount inout imp:Imported known_opt:Option[Dict[St
       delta.marks.push (folder_id, mark)
     if whole and deep
       _deep_done_mark folder_id mark
-    mut took_ms = (os_monotonic_ms ()) - began
+    mut took_ms = os_monotonic_ms - began
     if took_ms > 2000
       eprint "almanac: checking $pretty (${mb.exists} messages) took ${_fmt_float ((took_ms as f64) / 1000.0) 1}s"
   imp.mail_delta = Some delta
@@ -1450,12 +1450,12 @@ def recheck_due account:String -> bool
   val = RECHECKED.get account
   RECHECK_LOCK.unlock
   match val
-    Some(t) -> ((os_monotonic_ms ()) - t) >= RECHECK_EVERY
+    Some(t) -> (os_monotonic_ms - t) >= RECHECK_EVERY
     None -> true
 
 def recheck_done account:String -> ()
   RECHECK_LOCK.raw_lock
-  RECHECKED.insert account (os_monotonic_ms ())
+  RECHECKED.insert account os_monotonic_ms
   RECHECK_LOCK.unlock
 
 ## The first UID of the newest RECENT_FLAGS messages here.
@@ -1875,10 +1875,10 @@ impl Job
     if self.lane == Lane.Opened
       return ()
     budget = trunc_u64 WAIT_FOR_OPENED
-    started = os_monotonic_ms ()
-    while ((OPENING.load 0) > (0 as u64)) and (((self.waited_ms.load 0) + (trunc_u64 ((os_monotonic_ms ()) - started))) < budget)
+    started = os_monotonic_ms
+    while ((OPENING.load 0) > (0 as u64)) and (((self.waited_ms.load 0) + (trunc_u64 (os_monotonic_ms - started))) < budget)
       sync.sleep_ms 100
-    waited = trunc_u64 ((os_monotonic_ms ()) - started)
+    waited = trunc_u64 (os_monotonic_ms - started)
     if waited >= (500 as u64)
       total_w = (self.waited_ms.fetch_add waited 0) + waited
       eprint "almanac: ${self.label}: waited ${_fmt_float (((trunc_i64 waited) as f64) / 1000.0) 1} s for opened messages (${_fmt_float (((trunc_i64 total_w) as f64) / 1000.0) 1} s in all)"
@@ -1982,7 +1982,7 @@ impl Job
             s.logout
             return Ok ()
           pset = (uids.map (fn (u:u32) = "$u")).join ","
-          piece_started = os_monotonic_ms ()
+          piece_started = os_monotonic_ms
           mut fetched: Array[ImapFetch] = []
           match s.uid_fetch pset qstr
             Ok(fs_list) -> fetched = fs_list
@@ -1999,7 +1999,7 @@ impl Job
                   texts.push (_build_fetched_text raw id whole)
           if self.lane != Lane.Opened and total_bytes > 0
             _ = downloaded_today self.a.id (trunc_u64 total_bytes)
-          took = (os_monotonic_ms ()) - piece_started
+          took = os_monotonic_ms - piece_started
           if (took / 1000) >= 10
             eprint "almanac: ${self.label}: ${uids.length} message(s), ${total_bytes / 1024} KB, took ${_fmt_float ((took as f64) / 1000.0) 1} s"
           done_n = trunc_i64 ((self.done.fetch_add (trunc_u64 uids.length) 0) + (trunc_u64 uids.length))
@@ -2169,7 +2169,7 @@ def _parse_addr_list raw_list:String -> Result[Array[(String, String)], String]
   Ok out
 
 def _rand_boundary tag:String -> String
-  "----=_Almanac_${tag}_${os_monotonic_ms ()}"
+  "----=_Almanac_${tag}_${os_monotonic_ms}"
 
 def _mime_text_part ct:String body:String -> Array[u8]
   enc = _wrap_b64 (encoding.base64_encode body)
@@ -2290,7 +2290,7 @@ pub def build_message a:LiveAccount m:OutMsg -> Result[BuiltMsg, String]
   hdrs += "Date: ${_rfc2822_now}\r\n"
   msg_id = if m.message_id.is_empty
     dom = (sender_addr.split "@").last ?? "almanac.local"
-    "<almanac.${os_monotonic_ms ()}@$dom>"
+    "<almanac.${os_monotonic_ms}@$dom>"
   else
     m.message_id
   hdrs += "Message-ID: $msg_id\r\n"
@@ -2624,11 +2624,11 @@ pub def sync_lazy a:LiveAccount known_opt:Option[Dict[String, Array[u32]]] marks
   imp.source = a.source
   imp.server_truth = true
   mut errors: Array[String] = []
-  started = os_monotonic_ms ()
+  started = os_monotonic_ms
   if not a.imap_host.is_empty
     if let Err(e) = sync_mail_lazy a imp known_opt marks all progress fresh false
       errors.push "Mail: $e"
-  mail_ms = (os_monotonic_ms ()) - started
+  mail_ms = os_monotonic_ms - started
   if (a.provider == oauth.GOOGLE) or (a.provider == oauth.MICROSOFT)
     match token a Resource.Data
       Err(e) ->
@@ -2658,7 +2658,7 @@ pub def sync_lazy a:LiveAccount known_opt:Option[Dict[String, Array[u32]]] marks
         if not a.carddav_url.is_empty
           if let Err(e) = sync_contacts a d imp progress
             errors.push "Contacts: $e"
-  eprint "ALMANAC-CHECK ${a.name}: full check ${(os_monotonic_ms ()) - started} ms (mail $mail_ms ms, calendars and contacts ${((os_monotonic_ms ()) - started) - mail_ms} ms)"
+  eprint "ALMANAC-CHECK ${a.name}: full check ${os_monotonic_ms - started} ms (mail $mail_ms ms, calendars and contacts ${(os_monotonic_ms - started) - mail_ms} ms)"
   (imp, errors)
 
 ## Checks the sign-in quickly (mail first, then calendars).
