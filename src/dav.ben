@@ -84,46 +84,18 @@ pub struct Item
   data: String
 
 def entity name:String -> String
-  _mv4 = do
-    _ms0 = name
-    mut _mf1 = false
-    mut _mres2: Option[String] = None
-    if not _mf1
-      if (_ms0 == "amp")
-        _mf1 = true
-        _mres2 = Some ("&")
-    if not _mf1
-      if (_ms0 == "lt")
-        _mf1 = true
-        _mres2 = Some ("<")
-    if not _mf1
-      if (_ms0 == "gt")
-        _mf1 = true
-        _mres2 = Some (">")
-    if not _mf1
-      if (_ms0 == "quot")
-        _mf1 = true
-        _mres2 = Some ("\"")
-    if not _mf1
-      if (_ms0 == "apos")
-        _mf1 = true
-        _mres2 = Some ("'")
-    if not _mf1
-      mut n = _ms0
-      if ((n.starts_with "#x") or (n.starts_with "#X"))
-        _mf1 = true
-        _mres2 = Some ((((_ben_from_str_radix_u32 n[2:] (16 as i64)).ok.and_then char.from_u32).map (fn (_s) = "$_s")) ?? "")
-    if not _mf1
-      mut n = _ms0
-      if (n.starts_with "#")
-        _mf1 = true
-        _prs3 = n[1:].parse[u32]
-        _mres2 = Some ((((if (_prs3.is_some) == true then Ok (_prs3.unwrap) else Err "parse error").ok.and_then char.from_u32).map (fn (_s) = "$_s")) ?? "")
-    if not _mf1
-      _mf1 = true
-      _mres2 = Some ("")
-    _mres2.unwrap
-  _mv4
+  match name
+    "amp" -> "&"
+    "lt" -> "<"
+    "gt" -> ">"
+    "quot" -> "\""
+    "apos" -> "'"
+    mut n if (n.starts_with "#x") or (n.starts_with "#X") ->
+      (((_ben_from_str_radix_u32 n[2:] (16 as i64)).ok.and_then char.from_u32).map (fn (_s) = "$_s")) ?? ""
+    mut n if n.starts_with "#" ->
+      parsed = n[1:].parse[u32]
+      (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok.and_then char.from_u32).map (fn (_s) = "$_s")) ?? ""
+    _ -> ""
 
 def _local_name qname:String -> String
   parts = xml.split_qname qname
@@ -239,10 +211,10 @@ pub def join base:String href:String -> String
   if href.starts_with "/"
     "${base[:host_end]}$href"
   else
-    _rfi25 = str_rfind base "/"
-    mut dir = (((if _rfi25 >= 0 then Some _rfi25 else None).filter (fn (i) = i >= host_end)).map (fn (i) = base[:(i + 1)])) ?? base
-    _fmt26 = if (dir.ends_with "/") == true then "" else "/"
-    "$dir$_fmt26$href"
+    found_idx = str_rfind base "/"
+    mut dir = (((if found_idx >= 0 then Some found_idx else None).filter (fn (i) = i >= host_end)).map (fn (i) = base[:(i + 1)])) ?? base
+    formatted = if (dir.ends_with "/") == true then "" else "/"
+    "$dir$formatted$href"
 
 def xml_escape s:String -> String
   ((s.replace "&" "&amp;").replace "<" "&lt;").replace ">" "&gt;"
@@ -261,7 +233,7 @@ impl Dav
     ]
     if let Some(d) = depth
       req_hdrs.push "Depth: $d"
-    if (not body.is_empty) and (not (headers.any (fn (_cp0) = _cp0.0.eq_ignore_ascii_case "content-type")))
+    if (not body.is_empty) and (not (headers.any (fn (pair) = pair.0.eq_ignore_ascii_case "content-type")))
       req_hdrs.push "Content-Type: application/xml; charset=utf-8"
     for h in headers
       req_hdrs.push "${h.0}: ${h.1}"
@@ -290,54 +262,45 @@ impl Dav
     mut candidates = [base]
     candidates.push (join base "/.well-known/$kind")
     for url in candidates
-      _le30 = self.propfind url "0" "<d:current-user-principal/>$home_xml"
-      if _le30.is_err
+      let Ok(mut resps) = self.propfind url "0" "<d:current-user-principal/>$home_xml" else
         continue
-      mut resps = (_le30.unwrap)
-      _call31 = resps.find_map fn (r)
+      call_res = resps.find_map fn (r)
         (r.props.get home_prop).filter (fn (h) = not h.is_empty)
-      _ifl32 = _call31
-      if (_ifl32.is_some)
-        mut h = (_ifl32.unwrap)
+      if let Some(mut h) = call_res
         return Ok (join url h)
-      _call33 = resps.find_map fn (r)
+      call_res_2 = resps.find_map fn (r)
         (r.props.get "current-user-principal").filter (fn (h) = not h.is_empty)
-      _ifl34 = _call33
-      if (_ifl34.is_some)
-        mut p = (_ifl34.unwrap)
+      if let Some(mut p) = call_res_2
         mut principal = join url p
         mut resps = (self.propfind principal "0" home_xml)?
-        _call35 = resps.find_map fn (r)
+        target = resps.find_map fn (r)
           (r.props.get home_prop).filter (fn (h) = not h.is_empty)
-        _ifl36 = _call35
-        if (_ifl36.is_some)
-          mut h = (_ifl36.unwrap)
+        if (target.is_some)
+          mut h = (target.unwrap)
           return Ok (join principal h)
-    _fmt37 = if (kind == "caldav") == true then "calendars" else "address books"
-    Err "Could not find the $_fmt37 on $base"
+    formatted = if (kind == "caldav") == true then "calendars" else "address books"
+    Err "Could not find the $formatted on $base"
 
   pub def calendars self base:String -> Result[Array[Collection], String]
     mut home = (self.home base "caldav")?
     mut resps = (self.propfind home "1" "<d:resourcetype/><d:displayname/><ic:calendar-color/><c:supported-calendar-component-set/><cs:getctag/>")?
-    _call38 = resps.filter fn (r)
+    call_res = resps.filter fn (r)
       r.resourcetypes.any (fn (t) = t == "calendar")
-    _call39 = _call38.filter fn (r)
+    call_res_2 = call_res.filter fn (r)
       r.components.is_empty or (r.components.any (fn (c) = c == "VEVENT"))
-    _call41 = _call39.map fn (r)
+    call_res_3 = call_res_2.map fn (r)
       mut color = (r.props.get "calendar-color") ?? ""
-      _opt40 = (r.props.get "displayname").filter (fn (n) = not n.is_empty)
-      Collection { url: join home r.href, name: _opt40 ?? "Calendar", color: if (color.length >= 7) == true then "${color[:7]}" else "" }
-    Ok _call41
+      Collection { url: join home r.href, name: ((r.props.get "displayname").filter (fn (n) = not n.is_empty)) ?? "Calendar", color: if (color.length >= 7) == true then "${color[:7]}" else "" }
+    Ok call_res_3
 
   pub def address_books self base:String -> Result[Array[Collection], String]
     mut home = (self.home base "carddav")?
     mut resps = (self.propfind home "1" "<d:resourcetype/><d:displayname/><cs:getctag/>")?
-    _call42 = resps.filter fn (r)
+    call_res = resps.filter fn (r)
       r.resourcetypes.any (fn (t) = t == "addressbook")
-    _call44 = _call42.map fn (r)
-      _opt43 = (r.props.get "displayname").filter (fn (n) = not n.is_empty)
-      Collection { url: join home r.href, name: _opt43 ?? "Contacts", color: "" }
-    Ok _call44
+    call_res_2 = call_res.map fn (r)
+      Collection { url: join home r.href, name: ((r.props.get "displayname").filter (fn (n) = not n.is_empty)) ?? "Contacts", color: "" }
+    Ok call_res_2
 
   ## Events in a calendar between two UTC times ("20250101T000000Z").
   pub def events self url:String from_utc:String to_utc:String -> Result[Array[Item], String]
@@ -345,17 +308,17 @@ impl Dav
     mut (status, text, _) = (self.request "REPORT" url (Some "1") body [])?
     if status >= 400
       return Err "$url: HTTP $status"
-    _call45 = (parse_multistatus text).filter_map fn (r:Resp)
+    call_res = (parse_multistatus text).filter_map fn (r:Resp)
       mut data = ((r.props.get "calendar-data").filter (fn (d:String) = d.contains "BEGIN:VCALENDAR"))?
       Some (Item { href: join url r.href, etag: (r.props.get "getetag") ?? "", data: data })
-    Ok _call45
+    Ok call_res
 
   ## Every card in an address book (listed first, then fetched in batches).
   pub def cards self url:String -> Result[Array[Item], String]
     mut list = (self.propfind url "1" "<d:getetag/><d:getcontenttype/><d:resourcetype/>")?
-    _call46 = list.filter fn (r)
+    call_res = list.filter fn (r)
       not (r.resourcetypes.any (fn (t) = (t == "collection") or (t == "addressbook")))
-    mut hrefs: Array[String] = (_call46.map (fn (r) = r.href)).filter (fn (h) = not h.is_empty)
+    mut hrefs: Array[String] = (call_res.map (fn (r) = r.href)).filter (fn (h) = not h.is_empty)
     mut out: Array[Item] = []
     for chunk in hrefs.chunks 100
       mut refs: String = chunk.map (fn (h) = "<d:href>${xml_escape h}</d:href>")
@@ -364,8 +327,7 @@ impl Dav
       if status >= 400
         return Err "$url: HTTP $status"
       for r in parse_multistatus text
-        if let Some(_ifb47) = (r.props.get "address-data").filter (fn (d:String) = d.contains "BEGIN:VCARD")
-          mut data = _ifb47
+        if let Some(mut data) = (r.props.get "address-data").filter (fn (d:String) = d.contains "BEGIN:VCARD")
           out.push (Item { href: join url r.href, etag: (r.props.get "getetag") ?? "", data: data })
     Ok out
 
@@ -378,50 +340,18 @@ impl Dav
     else
       headers.push ("If-Match", etag)
     mut (status, _, hdrs) = (self.request "PUT" href None data headers)?
-    _mv51 = do
-      _ms48 = status
-      mut _mf49 = false
-      mut _mres50: Option[Result[String, String]] = None
-      if not _mf49
-        if ((_ms48 >= 200) and (_ms48 <= 299))
-          _mf49 = true
-          _mres50 = Some (Ok ((hdrs.get "etag") ?? ""))
-      if not _mf49
-        if (_ms48 == 412)
-          _mf49 = true
-          _mres50 = Some (Err "It was changed somewhere else first. Sync again to see the newest version.")
-      if not _mf49
-        mut s = _ms48
-        _mf49 = true
-        _mres50 = Some (Err "The server refused the change (HTTP $s)")
-      _mres50.unwrap
-    _mv51
+    match status
+      200..=299 -> Ok ((hdrs.get "etag") ?? "")
+      412 -> Err "It was changed somewhere else first. Sync again to see the newest version."
+      mut s -> Err "The server refused the change (HTTP $s)"
 
   pub def delete self href:String etag:String -> Result[(), String]
     mut headers: Array[(String, String)] = if (etag.is_empty) == true then [] else [("If-Match", etag)]
     mut (status, _, _) = (self.request "DELETE" href None "" headers)?
-    _mv55 = do
-      _ms52 = status
-      mut _mf53 = false
-      mut _mres54: Option[Result[(), String]] = None
-      if not _mf53
-        if ((_ms52 >= 200) and (_ms52 <= 299))
-          _mf53 = true
-          _mres54 = Some (Ok ())
-      if not _mf53
-        if (_ms52 == 404)
-          _mf53 = true
-          _mres54 = Some (Ok ())
-      if not _mf53
-        if (_ms52 == 412)
-          _mf53 = true
-          _mres54 = Some (Err "It was changed somewhere else first. Sync again to see the newest version.")
-      if not _mf53
-        mut s = _ms52
-        _mf53 = true
-        _mres54 = Some (Err "The server refused to delete it (HTTP $s)")
-      _mres54.unwrap
-    _mv55
+    match status
+      200..=299 | 404 -> Ok ()
+      412 -> Err "It was changed somewhere else first. Sync again to see the newest version."
+      mut s -> Err "The server refused to delete it (HTTP $s)"
 
 
 @test

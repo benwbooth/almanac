@@ -53,28 +53,24 @@ pub def parse_autoconfig xml:String email:String -> Option[LiveAccount]
   mut smtp_port = out_b.1
   if imap_host.is_empty or smtp_host.is_empty
     return None
-  mut _su13 = LiveAccount.default
-  _su13.email = email
-  _su13.name = email
-  _su13.username = if user.is_empty then email else user
-  _su13.imap_host = imap_host
-  _su13.imap_port = imap_port
-  _su13.smtp_host = smtp_host
-  _su13.smtp_port = smtp_port
-  _su13.incoming = incoming
-  Some _su13
+  mut updated = LiveAccount.default
+  updated.email = email
+  updated.name = email
+  updated.username = if user.is_empty then email else user
+  updated.imap_host = imap_host
+  updated.imap_port = imap_port
+  updated.smtp_host = smtp_host
+  updated.smtp_port = smtp_port
+  updated.incoming = incoming
+  Some updated
 
 ## The domain's mail hosts (MX records), most preferred first, asked over
 ## DNS-over-HTTPS (only the domain is sent).
 def mx_hosts domain:String -> Array[String]
-  _le14 = get "https://dns.google/resolve?name=$domain&type=MX"
-  if _le14.is_none
+  let Some(mut body) = get "https://dns.google/resolve?name=$domain&type=MX" else
     return []
-  mut body = _le14.unwrap
-  _le15 = json.try_parse body
-  if _le15.is_err
+  let Ok(mut v) = json.try_parse body else
     return []
-  mut v = _le15.unwrap
   mut pairs: Array[(i64, String)] = []
   for item in (v.get "Answer").items
     d = (item.get "data").to_str.trim
@@ -95,82 +91,70 @@ def mx_hosts domain:String -> Array[String]
 ## A provider recognised by where its mail goes: the address of one of its
 ## own users, whose settings Almanac knows.
 pub def provider_for_mx mx:String -> Option[String]
-  _ca19 = do
+  mut cond = do
     mut s: String = "google.com"
     (mx == s) or (mx.ends_with ".$s")
-  mut _sc21 = _ca19
-  if not _sc21
-    _ca20 = do
+  if not cond
+    cond = do
       mut s: String = "googlemail.com"
       (mx == s) or (mx.ends_with ".$s")
-    _sc21 = _ca20
-  if (_sc21 and true)
+  if (cond and true)
     Some "gmail.com"
   else
-    _ca22 = do
+    mut cond_2 = do
       mut s: String = "outlook.com"
       (mx == s) or (mx.ends_with ".$s")
-    mut _sc24 = _ca22
-    if not _sc24
-      _ca23 = do
+    if not cond_2
+      cond_2 = do
         mut s: String = "office365.us"
         (mx == s) or (mx.ends_with ".$s")
-      _sc24 = _ca23
-    if (_sc24 and true)
+    if (cond_2 and true)
       Some "outlook.com"
     else
-      _ca25 = do
+      mut cond_3 = do
         mut s: String = "icloud.com"
         (mx == s) or (mx.ends_with ".$s")
-      mut _sc27 = _ca25
-      if not _sc27
-        _ca26 = do
+      if not cond_3
+        cond_3 = do
           mut s: String = "me.com"
           (mx == s) or (mx.ends_with ".$s")
-        _sc27 = _ca26
-      if (_sc27 and true)
+      if (cond_3 and true)
         Some "icloud.com"
       else
-        _ca28 = do
+        mut cond_4 = do
           mut s: String = "messagingengine.com"
           (mx == s) or (mx.ends_with ".$s")
-        mut _sc30 = _ca28
-        if not _sc30
-          _ca29 = do
+        if not cond_4
+          cond_4 = do
             mut s: String = "fastmail.com"
             (mx == s) or (mx.ends_with ".$s")
-          _sc30 = _ca29
-        if (_sc30 and true)
+        if (cond_4 and true)
           Some "fastmail.com"
         else
-          _ca31 = do
+          mut cond_5 = do
             mut s: String = "protonmail.ch"
             (mx == s) or (mx.ends_with ".$s")
-          mut _sc33 = _ca31
-          if not _sc33
-            _ca32 = do
+          if not cond_5
+            cond_5 = do
               mut s: String = "proton.me"
               (mx == s) or (mx.ends_with ".$s")
-            _sc33 = _ca32
-          if (_sc33 and true)
+          if (cond_5 and true)
             Some "proton.me"
           else
-            _ca34 = do
+            mut cond_6 = do
               mut s: String = "zoho.com"
               (mx == s) or (mx.ends_with ".$s")
-            mut _sc36 = _ca34
-            if not _sc36
-              _ca35 = do
+            if not cond_6
+              cond_6 = do
                 mut s: String = "zoho.eu"
                 (mx == s) or (mx.ends_with ".$s")
-              _sc36 = _ca35
-            if (_sc36 and true)
+            if (cond_6 and true)
               Some "zoho.com"
             else
-              _ca37 = do
+              arg_val = do
                 mut s: String = "yahoodns.net"
                 (mx == s) or (mx.ends_with ".$s")
-              if (_ca37 and true)
+              if (arg_val and true)
                 Some "yahoo.com"
               else
                 None
@@ -181,15 +165,11 @@ pub def discover email:String -> Option[(LiveAccount, String)]
   mut domain = if at_p.length >= 2 then at_p[at_p.length - 1].trim.to_lower else ""
   if domain.is_empty or (not (domain.contains "."))
     return None
-  for _for38 in [("https://autoconfig.$domain/mail/config-v1.1.xml", "the provider's settings"), ("https://$domain/.well-known/autoconfig/mail/config-v1.1.xml", "the provider's settings"), ("https://autoconfig.thunderbird.net/v1.1/$domain", "Mozilla's provider list")]
-    mut url = _for38.0
-    mut how = _for38.1
-    if let Some(_ifb39) = (get url).and_then (fn (x:String) = parse_autoconfig x email)
-      mut a = _ifb39
+  for (mut url, mut how) in [("https://autoconfig.$domain/mail/config-v1.1.xml", "the provider's settings"), ("https://$domain/.well-known/autoconfig/mail/config-v1.1.xml", "the provider's settings"), ("https://autoconfig.thunderbird.net/v1.1/$domain", "Mozilla's provider list")]
+    if let Some(mut a) = (get url).and_then (fn (x:String) = parse_autoconfig x email)
       return Some (a, "$how")
   for mx in mx_hosts domain
-    if let Some(_ifb40) = provider_for_mx mx
-      mut provider = _ifb40
+    if let Some(mut provider) = provider_for_mx mx
       mut a = live.preset "x@$provider"
       a.email = email
       a.name = email
@@ -198,8 +178,7 @@ pub def discover email:String -> Option[(LiveAccount, String)]
     mut segs = mx.split "."
     if segs.length >= 2
       mut host_domain = "${segs[segs.length - 2]}.${segs[segs.length - 1]}"
-      if let Some(_ifb41) = (get "https://autoconfig.thunderbird.net/v1.1/$host_domain").and_then (fn (x:String) = parse_autoconfig x email)
-        mut a = _ifb41
+      if let Some(mut a) = (get "https://autoconfig.thunderbird.net/v1.1/$host_domain").and_then (fn (x:String) = parse_autoconfig x email)
         return Some (a, "the domain's mail host ($mx)")
   None
 

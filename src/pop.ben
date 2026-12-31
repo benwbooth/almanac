@@ -98,10 +98,9 @@ pub def uid_of uidl:String -> u32
   for b in uidl.bytes
     h = (h ^ (trunc_u32 b))
     h = h * 0x01000193
-  _mx3 = h & 0x7fffffff
-  _mx4 = 1
-  _tv5 = if (_mx3 > _mx4) == true then _mx3 else _mx4
-  _tv5
+  max_val = h & 0x7fffffff
+  max_val_2 = 1
+  if (max_val > max_val_2) == true then max_val else max_val_2
 
 ## Downloads new mail into the account's Inbox (the newest `limit`, or all).
 pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all:bool progress:fn (String) -> () -> Result[(), String]
@@ -114,7 +113,7 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
   mut pop = (Pop.connect a.imap_host a.imap_port a.username pass)?
   mut list = pop.uidl?
   mut here: Set[u32] = ((known.get folder_id).map (fn (v:Array[u32]) = v)) ?? Set {}
-  mut new: Array[(u32, String)] = list.filter (fn (_cp0) = not (here.contains (uid_of _cp0.1)))
+  mut new: Array[(u32, String)] = list.filter (fn (pair) = not (here.contains (uid_of pair.1)))
   new.sort_by (fn (x, y) = if (y.0 < x.0) == true then -1 else (if (y.0 > x.0) == true then 1 else 0))
   if not all
     new.truncate 400
@@ -122,10 +121,10 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
   fs.mkdir_p dir
   mut delta = MailDelta.default_val
   mut total = new.length
-  for _for6 in new.enumerate
-    mut i = _for6.0
-    mut n = (_for6.1).0
-    mut uidl = (_for6.1).1
+  for entry in new.enumerate
+    mut i = entry.0
+    mut n = (entry.1).0
+    mut uidl = (entry.1).1
     if (total > 20) and ((i % 20) == 0)
       progress (live.counted "${a.name}: downloading messages" i total)
     mut raw = (pop.retr n)?
@@ -133,26 +132,26 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
     mut file = dir.join "$uid.eml"
     fs.write_text file raw
     mut p = mime.parse raw
-    mut _su7 = Message.default
-    _su7.folder = folder_id
-    _su7.source = a.source
-    _su7.uid = uid
-    _su7.from_name = p.from_name
-    _su7.from_email = p.from_email
-    _su7.to = p.to
-    _su7.cc = p.cc
-    _su7.subject = p.subject
-    _su7.date = p.date
-    _su7.body = p.body
-    _su7.html = p.html
-    _su7.invite = p.invite
-    _su7.attachments = p.attachments
-    _su7.message_id = p.message_id
-    _su7.in_reply_to = p.in_reply_to
-    _su7.references = p.references
-    _su7.reply_to = p.reply_to
-    _su7.raw_ref = "mbox:${file.display}:0:${raw.length}"
-    delta.new.push _su7
+    mut updated = Message.default
+    updated.folder = folder_id
+    updated.source = a.source
+    updated.uid = uid
+    updated.from_name = p.from_name
+    updated.from_email = p.from_email
+    updated.to = p.to
+    updated.cc = p.cc
+    updated.subject = p.subject
+    updated.date = p.date
+    updated.body = p.body
+    updated.html = p.html
+    updated.invite = p.invite
+    updated.attachments = p.attachments
+    updated.message_id = p.message_id
+    updated.in_reply_to = p.in_reply_to
+    updated.references = p.references
+    updated.reply_to = p.reply_to
+    updated.raw_ref = "mbox:${file.display}:0:${raw.length}"
+    delta.new.push updated
   pop.quit
   imp.mail_delta = Some delta
   Ok ()

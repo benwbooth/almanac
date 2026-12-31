@@ -65,7 +65,7 @@ const SENTENCES: i64 = 3
 const CHARS: i64 = 280
 ## The gist of a message from its plain text, or its HTML when there's none.
 pub def gist body:String html:String -> String
-  _ifv0 = do
+  mut text = do
     if not body.trim.is_empty
       body
     elif not html.trim.is_empty
@@ -73,7 +73,6 @@ pub def gist body:String html:String -> String
     else
       return ""
       ()
-  mut text = _ifv0
   mut kept = heart_lines text
   mut joined = tidy (kept.join " ")
   if joined.is_empty
@@ -110,10 +109,9 @@ def without_html_quotes html:String -> String
   mut lower = html.to_lower
   mut r_end = html.length
   for marker in ["class=\"gmail_quote", "id=\"appendonsend", "id=\"divrplyfwdmsg", "class=\"yahoo_quoted", "id=\"stopspelling"]
-    if let Some(_ifb1) = lower.find marker
-      mut at = _ifb1
-      _rfi2 = str_rfind lower[:at] "<"
-      mut start = (if _rfi2 >= 0 then Some _rfi2 else None) ?? at
+    if let Some(mut at) = lower.find marker
+      found_idx = str_rfind lower[:at] "<"
+      mut start = (if found_idx >= 0 then Some found_idx else None) ?? at
       r_end = if (r_end < start) == true then r_end else start
   mut html = html[:r_end]
   mut lower = lower[:r_end]
@@ -127,29 +125,19 @@ def without_html_quotes html:String -> String
     while true
       mut open = _find_str_from lower "<blockquote" j
       mut close = _find_str_from lower "</blockquote" j
-      _m3 = (open, close)
-      mut _mf4 = false
-      if not _mf4
-        if ((_m3.0.is_some) and (_m3.1.is_some))
-          mut o = (_m3.0.unwrap)
-          mut c = (_m3.1.unwrap)
-          if (o < c)
-            _mf4 = true
-            depth += 1
-            j = o + 1
-      if not _mf4
-        if ((_m3.1.is_some))
-          mut c = (_m3.1.unwrap)
-          _mf4 = true
-          _ss5 = 1
-          depth = if (depth > _ss5) == true then (depth - _ss5) else 0
+      match (open, close)
+        (Some(mut o), Some(mut c)) if o < c ->
+          depth += 1
+          j = o + 1
+        (_, Some(mut c)) ->
+          lhs_val = 1
+          depth = if (depth > lhs_val) == true then (depth - lhs_val) else 0
           j = ((_find_str_from lower ">" c).map (fn (x) = x + 1)) ?? lower.length
           if depth == 0
             break
-      if not _mf4
-        _mf4 = true
-        j = lower.length
-        break
+        _ ->
+          j = lower.length
+          break
     i = j
   if i < html.length
     parts.push html[i:]
@@ -162,18 +150,15 @@ def ends_here line:String next:String -> bool
   if (((((l == "--") or (l == "—")) or (l == "––")) or (low.starts_with "-----original message")) or (low.starts_with "---------- forwarded message")) or ((l.length >= 8) and ((_ben_utf8_chars l).all (fn (c:String) = (c == "_") or (c == "-"))))
     return true
   mut two = "$low ${next.trim.to_lower}"
-  for _for6 in [("on ", "wrote:"), ("am ", "schrieb"), ("le ", "a écrit"), ("el ", "escribió"), ("il ", "ha scritto"), ("op ", "geschreven:")]
-    mut start = _for6.0
-    mut r_end = _for6.1
+  for (mut start, mut r_end) in [("on ", "wrote:"), ("am ", "schrieb"), ("le ", "a écrit"), ("el ", "escribió"), ("il ", "ha scritto"), ("op ", "geschreven:")]
     if (low.starts_with start) and ((low.trim_end.ends_with r_end) or (((two.contains r_end) and (not (low.contains "."))) and (l.length < 140)))
       return true
-  mut _sc8 = (((low.starts_with "from:") or (low.starts_with "von:")) or (low.starts_with "de:"))
-  if _sc8
-    _blk7 = do
+  mut cond = (((low.starts_with "from:") or (low.starts_with "von:")) or (low.starts_with "de:"))
+  if cond
+    cond = do
       mut n = next.trim.to_lower
       ((((n.starts_with "sent:") or (n.starts_with "date:")) or (n.starts_with "to:")) or (n.starts_with "gesendet:")) or (n.starts_with "envoyé")
-    _sc8 = _blk7
-  if (_sc8 and true)
+  if (cond and true)
     return true
   for footer in ["sent from my ", "get outlook for", "reply to this email directly", "you are receiving this because", "view it on github", "unsubscribe", "manage notifications", "manage your notification", "you received this message because", "to unsubscribe", "this email was sent to", "if you no longer wish", "view this email in your browser", "update your preferences"]
     if low.starts_with footer
@@ -209,9 +194,7 @@ def sign_off line:String -> bool
 def heart_lines text:String -> Array[String]
   mut lines: Array[String] = str_lines text
   mut kept: Array[String] = []
-  for _for12 in lines.enumerate
-    mut k = _for12.0
-    mut line = _for12.1
+  for (mut k, mut line) in lines.enumerate
     mut next = (lines.get (k + 1)) ?? ""
     if (ends_here line next) or ((sign_off line) and (not kept.is_empty))
       break
@@ -257,26 +240,21 @@ def first_sentences s:String -> String
   mut count = 0
   mut r_end = chars.length
   mut word_start = 0
-  for _for15 in chars.enumerate
-    mut i = _for15.0
-    mut c = _for15.1
+  for (mut i, mut c) in chars.enumerate
     if c.is_whitespace
       word_start = i + 1
       continue
     mut next_space = (chars.get (i + 1)).is_none_or (fn (n:String) = n.is_whitespace)
-    _ifl16 = c
-    if ((_ifl16 == ".") or (_ifl16 == "!") or (_ifl16 == "?"))
+    if let "." | "!" | "?" = c
       if (next_space and true)
         mut word: String = chars[word_start:i]
-        mut _sc19 = (not word.is_empty)
-        if _sc19
-          _call18 = (_ben_utf8_chars word).all fn (x:String)
-            _asc17 = x
-            ((if (_asc17.is_empty) == true then -1 else (str_byte_at _asc17 0)) >= 48) and ((if (_asc17.is_empty) == true then -1 else (str_byte_at _asc17 0)) <= 57)
-          _sc19 = _call18
-        mut listish = _sc19
-        _ms20 = word.to_lower
-        mut short = (_ms20 == "e.g") or (_ms20 == "i.e") or (_ms20 == "etc") or (_ms20 == "vs") or (_ms20 == "mr") or (_ms20 == "mrs") or (_ms20 == "dr") or (_ms20 == "approx")
+        mut cond = (not word.is_empty)
+        if cond
+          cond = (_ben_utf8_chars word).all fn (x:String)
+            ch = x
+            ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)
+        mut listish = cond
+        mut short = word.to_lower is "e.g" | "i.e" | "etc" | "vs" | "mr" | "mrs" | "dr" | "approx"
         if ((not listish) and (not short)) and (not word.is_empty)
           count += 1
           if count == SENTENCES
@@ -286,9 +264,9 @@ def first_sentences s:String -> String
   mut o_chars = _ben_utf8_chars out
   if o_chars.length > CHARS
     mut cut: String = o_chars[:CHARS].join ""
-    _rfi21 = str_rfind cut " "
-    mut at = if _rfi21 >= 0 then _rfi21 else cut.length
-    _fmt22 = _trim_end_punct (cut[:at].replace ":" "")
+    found_idx = str_rfind cut " "
+    mut at = if found_idx >= 0 then found_idx else cut.length
+    formatted = _trim_end_punct (cut[:at].replace ":" "")
     out = "${_trim_end_punct cut[:at]}…"
   out
 

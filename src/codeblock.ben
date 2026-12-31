@@ -230,8 +230,7 @@ def syntax_for lang:String -> SyntaxReference
 ## name (coloured as JavaScript).
 pub def language_name lang:String -> String
   mut l = lang.trim.to_lower
-  _ifl2 = l
-  if ((_ifl2 == "ts") or (_ifl2 == "tsx") or (_ifl2 == "typescript"))
+  if let "ts" | "tsx" | "typescript" = l
     return "TypeScript"
   shown_name (syntax_for lang).name
 
@@ -414,22 +413,22 @@ def text_of html:String -> String
   mut out = ""
   mut in_tag = false
   for c in _ben_utf8_chars html
-    mut _mf7 = false
-    if not _mf7
+    mut matched = false
+    if not matched
       if (c == "<")
-        _mf7 = true
+        matched = true
         in_tag = true
-    if not _mf7
+    if not matched
       if (c == ">")
         if (in_tag)
-          _mf7 = true
+          matched = true
           in_tag = false
-    if not _mf7
+    if not matched
       if (not in_tag)
-        _mf7 = true
+        matched = true
         out += c
-    if not _mf7
-      _mf7 = true
+    if not matched
+      matched = true
       ()
   decode out
 
@@ -450,12 +449,10 @@ def decode s:String -> String
   while let Some(i) = rest.find "&"
     out += rest[:i]
     mut after = rest[i:]
-    _le8 = (after.find ";").filter (fn (e) = e <= 10)
-    if _le8.is_none
+    let Some(mut r_end) = (after.find ";").filter (fn (e) = e <= 10) else
       out += "&"
       rest = after[1:]
       continue
-    mut r_end = _le8.unwrap
     mut name = after[1:r_end]
     mut ch: Option[String] = match name
       "amp" -> Some "&"
@@ -495,9 +492,9 @@ def cell_text inner:String -> String
       mut open_end = ((lower[s:].find ">").map (fn (i) = (s + i) + 1)) ?? lower.length
       mut close = ((lower[open_end:].find "</p>").map (fn (i) = open_end + i)) ?? lower.length
       lines.push (br_lines inner[open_end:close])
-      _mn14 = close + 4
-      _mn15 = lower.length
-      at = if (_mn14 < _mn15) == true then _mn14 else _mn15
+      min_val = close + 4
+      min_val_2 = lower.length
+      at = if (min_val < min_val_2) == true then min_val else min_val_2
   else
     lines.push (br_lines inner)
   lines.join "\n"
@@ -515,14 +512,12 @@ def editor_blocks html:String -> Array[(i64, i64, String, String)]
   mut out = []
   mut at = 0
   while let Some(s) = (lower[at:].find "<table").map (fn (i) = at + i)
-    _le16 = (lower[s:].find "</table>").map (fn (i) = (s + i) + "</table>".length)
-    if _le16.is_none
+    let Some(mut e) = (lower[s:].find "</table>").map (fn (i) = (s + i) + "</table>".length) else
       break
-    mut e = (_le16.unwrap)
     mut t = lower[s:e]
     mut is_code = ([LIGHT.label_bg, DARK.label_bg].any (fn (bg) = t.contains "bgcolor=\"$bg\"")) and ([LIGHT.code_bg, DARK.code_bg].any (fn (bg) = t.contains "bgcolor=\"$bg\""))
     if is_code and (not (t[6:].contains "<table"))
-      _blk17 = do
+      mut cells: Array[(i64, i64)] = do
         mut v = []
         mut c = 0
         while let Some(td) = (t[c:].find "<td").map (fn (i) = c + i)
@@ -531,7 +526,6 @@ def editor_blocks html:String -> Array[(i64, i64, String, String)]
           v.push (s + open_end, s + close)
           c = close
         v
-      mut cells: Array[(i64, i64)] = _blk17
       if cells.length == 2
         mut lang = (text_of html[cells[0].0:cells[0].1]).trim
         mut code = cell_text html[cells[1].0:cells[1].1]
@@ -548,11 +542,7 @@ pub def refresh html:String dark:bool -> Option[String]
     return None
   mut out = ""
   mut last = 0
-  for _for18 in blocks
-    mut s = _for18.0
-    mut e = _for18.1
-    mut lang = _for18.2
-    mut code = _for18.3
+  for (mut s, mut e, mut lang, mut code) in blocks
     out += html[last:s]
     out += with_mark lang code (fn (l, c) = editor_block l c dark) (fn (l, c) = editor_block l c dark)
     last = e
@@ -563,8 +553,7 @@ pub def refresh html:String dark:bool -> Option[String]
 ## code (or in the language) and left out of the colouring.
 def with_mark lang:String code:String make:fn (String, String) -> String _plain:fn (String, String) -> String -> String
   mut MARK: String = "\u{e000}"
-  if let Some(_ifb19) = code.find MARK
-    mut i = _ifb19
+  if let Some(mut i) = code.find MARK
     mut clean = code.replacen MARK "" 1
     mut built = make lang clean
     mut chars_before = ((_ben_utf8_chars code[:i]).filter (fn (c:String) = c != "\n")).length
@@ -591,11 +580,11 @@ def _utf8_step_at s:String pos:i64 -> i64
 ## Puts the mark into a made block's code after `chars` characters of text
 ## (on line `line`).
 def place_mark block:String chars:i64 line:i64 -> String
-  _rfi20 = str_rfind block "<td"
+  found_idx = str_rfind block "<td"
   mut cell: i64 = 0
-  if _rfi20 >= 0
-    if let Some(gt) = block[_rfi20:].find ">"
-      cell = _rfi20 + gt + 1
+  if found_idx >= 0
+    if let Some(gt) = block[found_idx:].find ">"
+      cell = found_idx + gt + 1
   mut count = 0
   mut para = 0
   mut i = cell
@@ -645,11 +634,7 @@ pub def for_sending html:String -> String
     return html
   mut out = ""
   mut last = 0
-  for _for23 in blocks
-    mut s = _for23.0
-    mut e = _for23.1
-    mut lang = _for23.2
-    mut code = _for23.3
+  for (mut s, mut e, mut lang, mut code) in blocks
     out += html[last:s]
     out += sent_block lang (code.replace "\u{e000}" "")
     last = e
@@ -666,17 +651,13 @@ pub def for_editing html:String dark:bool -> String
   mut last = 0
   mut at = 0
   while let Some(s) = (lower[at:].find "<pre").map (fn (i) = at + i)
-    _le24 = (lower[s:].find "</pre>").map (fn (i) = (s + i) + 6)
-    if _le24.is_none
+    let Some(mut e) = (lower[s:].find "</pre>").map (fn (i) = (s + i) + 6) else
       break
-    mut e = (_le24.unwrap)
     mut inner = lower[s:e]
-    if let Some(_ifb25) = inner.find "<code"
-      mut c = _ifb25
+    if let Some(mut c) = inner.find "<code"
       mut tag_end = ((inner[c:].find ">").map (fn (i) = c + i)) ?? c
       mut tag = inner[c:tag_end]
-      if let Some(_ifb26) = tag.find "language-"
-        mut l = _ifb26
+      if let Some(mut l) = tag.find "language-"
         mut lang = ""
         rest_tag = tag[l + 9:]
         for ch in _ben_utf8_chars rest_tag
@@ -685,23 +666,21 @@ pub def for_editing html:String dark:bool -> String
           if not is_ok
             break
           lang += ch
-        _mv27 = do
-          match lang
-            "csharp" -> "C#"
-            "cpp" -> "C++"
-            "plain-text" -> "Plain Text"
-            _ ->
-              mut other = lang
-              other
-        mut lang = _mv27
+        mut lang = match lang
+          "csharp" -> "C#"
+          "cpp" -> "C++"
+          "plain-text" -> "Plain Text"
+          _ ->
+            mut other = lang
+            other
         mut code_html = html[(s + tag_end) + 1:e - 6]
-        _ss28 = code_html
-        _sfx29 = "</code>"
-        _call32 = (if (_ss28.ends_with _sfx29) == true then Some _ss28[0:(_ss28.length - _sfx29.length)] else None).or_else fn ()
-          _ss30 = code_html
-          _sfx31 = "</CODE>"
-          if (_ss30.ends_with _sfx31) == true then Some _ss30[0:(_ss30.length - _sfx31.length)] else None
-        mut code_html = _call32 ?? code_html
+        lhs_val = code_html
+        suffix_str = "</code>"
+        call_res = (if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None).or_else fn ()
+          lhs_val_2 = code_html
+          suffix_str_2 = "</CODE>"
+          if (lhs_val_2.ends_with suffix_str_2) == true then Some lhs_val_2[0:(lhs_val_2.length - suffix_str_2.length)] else None
+        mut code_html = call_res ?? code_html
         out += html[last:s]
         out += editor_block lang (br_lines code_html) dark
         last = e
@@ -835,25 +814,23 @@ pub def looks_like_markdown t:String -> bool
       return true
     if (((l.starts_with "# ") or (l.starts_with "## ")) or (l.starts_with "### ")) or (l.starts_with "> ")
       signs += 2
-    mut _sc46 = ((l.starts_with "- ") or (l.starts_with "* "))
-    if not _sc46
-      mut _sc45 = (l.length > 2)
-      if _sc45
-        _so38 = l
-        _dlm39 = ". "
-        _soi40 = str_index_of _so38 _dlm39
-        _call44 = (if _soi40 >= 0 then Some (_so38[0:_soi40], _so38[(_soi40 + _dlm39.length):]) else None).is_some_and fn (_cp0)
-          mut n = _cp0.0
-          mut _sc43 = (not n.is_empty)
-          if _sc43
-            _call42 = (_ben_utf8_chars n).all fn (c:String)
-              _asc41 = c
-              ((if (_asc41.is_empty) == true then -1 else (str_byte_at _asc41 0)) >= 48) and ((if (_asc41.is_empty) == true then -1 else (str_byte_at _asc41 0)) <= 57)
-            _sc43 = _call42
-          _sc43
-        _sc45 = _call44
-      _sc46 = _sc45
-    if (_sc46 and true)
+    mut cond = ((l.starts_with "- ") or (l.starts_with "* "))
+    if not cond
+      mut cond_2 = (l.length > 2)
+      if cond_2
+        split_src = l
+        delim = ". "
+        split_idx = str_index_of split_src delim
+        cond_2 = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).is_some_and fn (pair)
+          mut n = pair.0
+          mut cond_3 = (not n.is_empty)
+          if cond_3
+            cond_3 = (_ben_utf8_chars n).all fn (c:String)
+              ch = c
+              ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) >= 48) and ((if (ch.is_empty) == true then -1 else (str_byte_at ch 0)) <= 57)
+          cond_3
+      cond = cond_2
+    if (cond and true)
       signs += 1
     if ((l.contains "**") or (l.contains "](http")) or ((l.matches "`").length >= 2)
       signs += 1
@@ -861,8 +838,8 @@ pub def looks_like_markdown t:String -> bool
 
 @test
 def test_list_syntaxes -> ()
-  _fmt47 = KNOWN_SYNTAXES.join " | "
-  eprint "$_fmt47"
+  formatted = KNOWN_SYNTAXES.join " | "
+  eprint "$formatted"
 
 test "list_syntaxes"
   test_list_syntaxes
@@ -894,8 +871,8 @@ test "code_is_coloured_and_comes_back_out"
 
 @test
 def test_sent_as_pre_code_and_opened_again_as_a_block -> ()
-  _fmt48 = editor_block "rust" "fn main() {\n    let a = 1 < 2;\n}" false
-  mut editor = "<p>hi</p>$_fmt48"
+  formatted = editor_block "rust" "fn main() {\n    let a = 1 < 2;\n}" false
+  mut editor = "<p>hi</p>$formatted"
   mut sent = for_sending editor
   assert ((sent.contains "<pre") and (sent.contains "class=\"language-rust\""))
   assert (sent.contains "&lt;")

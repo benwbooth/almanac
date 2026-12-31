@@ -768,8 +768,7 @@ def imap_connect a:LiveAccount -> Result[ImapSession, String]
 
 def folder_kind name:String attrs:Array[String] -> String
   for at in attrs
-    _m15 = (_trim_start_matches at "\\").to_lower
-    match _m15
+    match (_trim_start_matches at "\\").to_lower
       "sent" -> return "sent"
       "drafts" -> return "drafts"
       "trash" -> return "trash"
@@ -897,11 +896,11 @@ pub def sync_mail_lazy a:LiveAccount inout imp:Imported known_opt:Option[Dict[St
       i += 1
   mut uid_counts: Dict[String, i64] = if known_opt.is_none then (mailstore.known_uid_counts a.source) else (Dict {})
   mut folder_count = folders.length
-  for _for29 in folders.enumerate
-    mut folder_no = _for29.0
-    mut path = (_for29.1).0
-    mut pretty = (_for29.1).1
-    mut kind = (_for29.1).2
+  for entry in folders.enumerate
+    mut folder_no = entry.0
+    mut path = (entry.1).0
+    mut pretty = (entry.1).1
+    mut kind = (entry.1).2
     mut folder_id = "$account/$path"
     imp.folders.push (Folder { id: folder_id, account: account, name: pretty, kind: kind, path: path })
     progress (counted "${a.name}: reading $pretty" folder_no folder_count)
@@ -1313,9 +1312,7 @@ def quick_check a:LiveAccount inout imp:Imported known_opt:Option[Dict[String, A
   mut fresh: Array[Array[Message]] = []
   mut whole: Array[bool] = [true; plans.length]
   mut rechecked = false
-  for _for72 in plans.enumerate
-    k = _for72.0
-    p = _for72.1
+  for (k, p) in plans.enumerate
     fresh.push []
     mut here_set: Dict[u32, bool] = Dict {}
     if let Some(hlist) = known_lazy.get p.id
@@ -1433,9 +1430,7 @@ def quick_check a:LiveAccount inout imp:Imported known_opt:Option[Dict[String, A
   imp.accounts.push (Account { id: account, name: a.name, email: a.email, source: a.source })
   for item in folders
     imp.folders.push (Folder { id: "$account/${item.0}", account: account, name: item.1, kind: item.2, path: item.0 })
-  for _for84 in fresh.enumerate
-    k = _for84.0
-    msgs = _for84.1
+  for (k, msgs) in fresh.enumerate
     if whole[k]
       delta.marks.push (plans[k].id, plans[k].now)
     if let Some(hand_over) = batch
@@ -1515,9 +1510,7 @@ const FLAG_BITS: Array[String] = ["\$MailFlagBit0", "\$MailFlagBit1", "\$MailFla
 def flag_color flags:Array[String] -> u8
   mut c = 0
   mut any = false
-  for _for87 in FLAG_BITS.enumerate
-    i = _for87.0
-    k = _for87.1
+  for (i, k) in FLAG_BITS.enumerate
     if flags.any (fn (f:String) = f.contains k)
       c = c | (1 << i)
       any = true
@@ -2060,11 +2053,11 @@ pub def mail_op_many a:LiveAccount folder_path:String uids_in:Array[u32] op:Mail
       bits = trunc_i64 (color ?? (trunc_u8 0))
       mut set_on: Array[String] = []
       mut set_off: Array[String] = []
-      for _cp1 in FLAG_BITS.enumerate
-        if on and ((bits & (1 << _cp1.0)) != 0)
-          set_on.push _cp1.1
+      for pair in FLAG_BITS.enumerate
+        if on and ((bits & (1 << pair.0)) != 0)
+          set_on.push pair.1
         else
-          set_off.push _cp1.1
+          set_off.push pair.1
       if not set_off.is_empty
         _ = s.uid_store set "-FLAGS (${set_off.join " "})"
       if not set_on.is_empty

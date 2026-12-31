@@ -96,7 +96,7 @@ impl Node
     self.children.find (fn (c:Node) = c.name == name)
 
   pub def attr self name:String -> Option[String]
-    (self.attrs.find (fn (_cp0) = _cp0.0 == name)).map (fn (_cp0) = _cp0.1)
+    (self.attrs.find (fn (pair) = pair.0 == name)).map (fn (pair) = pair.1)
 
   ## The text of the first element named `name` below ("" if none).
   pub def text_of self name:String -> String
@@ -145,8 +145,8 @@ def esc s:String -> String
   (((s.replace "&" "&amp;").replace "<" "&lt;").replace ">" "&gt;").replace "\"" "&quot;"
 
 def basic user:String pass:String -> String
-  _fmt16 = encoding.base64_encode "$user:$pass".bytes
-  "Basic $_fmt16"
+  formatted = encoding.base64_encode "$user:$pass".bytes
+  "Basic $formatted"
 
 def _ews_post url:String user:String pass:String xml_body:String -> Result[(i64, String), String]
   opts = http_client.default_options 120000
@@ -191,8 +191,8 @@ pub def ews_url_in xml_src:String -> Option[String]
   mut doc = (parse xml_src)?
   mut protocols = doc.list "Protocol"
   for kind in ["EXCH", "EXPR", "WEB"]
-    if let Some(_ifb26) = protocols.find (fn (p:Node) = (p.text_of "Type") == kind)
-      mut u = _ifb26.text_of "EwsUrl"
+    if let Some(inner_val) = protocols.find (fn (p:Node) = (p.text_of "Type") == kind)
+      mut u = inner_val.text_of "EwsUrl"
       if not u.is_empty
         return Some u
   None
@@ -266,8 +266,7 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
   for s in special
     id_tags.push "<t:DistinguishedFolderId Id=\"${s.0}\"/>"
   mut ids = id_tags.join ""
-  if let Ok(_ifb36) = call a "<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape><m:FolderIds>$ids</m:FolderIds></m:GetFolder>"
-    mut doc = _ifb36
+  if let Ok(mut doc) = call a "<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape><m:FolderIds>$ids</m:FolderIds></m:GetFolder>"
     fids = doc.list "FolderId"
     mut fi: i64 = 0
     while fi < fids.length and fi < special.length
@@ -305,10 +304,7 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
   mut dir = (data.data_dir.join "ews").join (_safe_acct a.id)
   _ = fs.mkdir_p dir
   mut delta = MailDelta.default_val
-  for _for47 in folders
-    mut path = _for47.0
-    mut name = _for47.1
-    mut kind = _for47.2
+  for (mut path, mut name, mut kind) in folders
     mut folder_id = "$account/$path"
     mut pretty = if (kind == "inbox") == true then "Inbox" else name
     imp.folders.push (Folder { id: folder_id, account: account, name: pretty, kind: kind, path: path })
@@ -317,10 +313,9 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
     mut offset = 0
     while true
       mut doc = (call a "<m:FindItem Traversal=\"Shallow\"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties>\n                       <t:FieldURI FieldURI=\"message:IsRead\"/><t:FieldURI FieldURI=\"item:Flag\"/></t:AdditionalProperties></m:ItemShape>\n                       <m:IndexedPageItemView MaxEntriesReturned=\"500\" Offset=\"$offset\" BasePoint=\"Beginning\"/>\n                       <m:SortOrder><t:FieldOrder Order=\"Descending\"><t:FieldURI FieldURI=\"item:DateTimeReceived\"/></t:FieldOrder></m:SortOrder>\n                       <m:ParentFolderIds><t:FolderId Id=\"${esc path}\"/></m:ParentFolderIds></m:FindItem>")?
-      _call49 = (doc.list "Message").filter_map fn (m)
-        _ts48 = (((m.child "ItemId")?).attr "Id")?
-        Some ("$_ts48", (m.text_of "IsRead") == "true", (m.text_of "FlagStatus") == "Flagged")
-      mut page: Array[(String, bool, bool)] = _call49
+      mut page: Array[(String, bool, bool)] = (doc.list "Message").filter_map fn (m)
+        ts_val = (((m.child "ItemId")?).attr "Id")?
+        Some ("$ts_val", (m.text_of "IsRead") == "true", (m.text_of "FlagStatus") == "Flagged")
       mut n = page.length
       items.extend page
       mut last = (((doc.find "RootFolder").and_then (fn (r) = r.attr "IncludesLastItemInRange")).map (fn (v) = v == "true")) ?? true
@@ -340,10 +335,7 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
       for uid in here.keys
         if not (on_server.has uid)
           delta.gone.push (folder_id, uid)
-    for _for51 in items
-      mut id = _for51.0
-      mut read = _for51.1
-      mut flagged = _for51.2
+    for (mut id, mut read, mut flagged) in items
       mut uid = pop.uid_of id
       if here.has uid
         delta.flags.push (folder_id, uid, read, flagged, data.NO_COLOR)
@@ -359,8 +351,8 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
       if total > 25
         progress (live.counted "${a.name}: $pretty: downloading messages" ci total)
       mut w_tags: Array[String] = []
-      for _cp0 in chunk
-        w_tags.push "<t:ItemId Id=\"${esc _cp0.0}\"/>"
+      for pair in chunk
+        w_tags.push "<t:ItemId Id=\"${esc pair.0}\"/>"
       mut wanted = w_tags.join ""
       mut doc = (call a "<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:IncludeMimeContent>true</t:IncludeMimeContent></m:ItemShape><m:ItemIds>$wanted</m:ItemIds></m:GetItem>")?
       msgs_node = doc.list "Message"
@@ -381,28 +373,28 @@ pub def sync a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] all
         mut file = dir.join "$uid.eml"
         _ = fs.write_text file (libc.bytes_to_string raw)
         mut p = mime.parse raw
-        mut _su55 = Message.default
-        _su55.folder = folder_id
-        _su55.source = a.source
-        _su55.uid = uid
-        _su55.from_name = p.from_name
-        _su55.from_email = p.from_email
-        _su55.to = p.to
-        _su55.cc = p.cc
-        _su55.subject = p.subject
-        _su55.date = p.date
-        _su55.body = p.body
-        _su55.html = p.html
-        _su55.invite = p.invite
-        _su55.attachments = p.attachments
-        _su55.message_id = p.message_id
-        _su55.in_reply_to = p.in_reply_to
-        _su55.references = p.references
-        _su55.reply_to = p.reply_to
-        _su55.read = read
-        _su55.flagged = flagged
-        _su55.raw_ref = "mbox:${file.display}:0:${raw.length}"
-        delta.new.push _su55
+        mut updated = Message.default
+        updated.folder = folder_id
+        updated.source = a.source
+        updated.uid = uid
+        updated.from_name = p.from_name
+        updated.from_email = p.from_email
+        updated.to = p.to
+        updated.cc = p.cc
+        updated.subject = p.subject
+        updated.date = p.date
+        updated.body = p.body
+        updated.html = p.html
+        updated.invite = p.invite
+        updated.attachments = p.attachments
+        updated.message_id = p.message_id
+        updated.in_reply_to = p.in_reply_to
+        updated.references = p.references
+        updated.reply_to = p.reply_to
+        updated.read = read
+        updated.flagged = flagged
+        updated.raw_ref = "mbox:${file.display}:0:${raw.length}"
+        delta.new.push updated
       ci = c_end
   save_ids a.id
   imp.mail_delta = Some delta

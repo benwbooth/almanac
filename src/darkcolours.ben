@@ -84,197 +84,175 @@ def hex c:Rgb -> String
 ## `#abc`, `#aabbcc`, `#aabbccdd`, `rgb(…)`, `rgba(…)` or a common colour name.
 def parse s:String -> Option[Rgb]
   mut s = s.trim.to_lower
-  _sp0 = s
-  _pfx1 = "#"
-  _ifl2 = if (_sp0.starts_with _pfx1) == true then Some _sp0[_pfx1.length:] else None
-  if (_ifl2.is_some)
-    mut h = (_ifl2.unwrap)
-    _mv13 = do
-      _m3 = h.length
-      match _m3
+  text = s
+  prefix_str = "#"
+  if let Some(mut h) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
+    return do
+      match h.length
         3 ->
-          _ca4 = do
+          arg_val = do
             mut i: i64 = 0
             mut len: i64 = 1
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          _ca5 = do
+          arg_val_2 = do
             mut i: i64 = 1
             mut len: i64 = 1
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          _ca6 = do
+          arg_val_3 = do
             mut i: i64 = 2
             mut len: i64 = 1
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          Some ((_ca4?) * 17, (_ca5?) * 17, (_ca6?) * 17)
+          Some ((arg_val?) * 17, (arg_val_2?) * 17, (arg_val_3?) * 17)
         6 ->
-          _ca7 = do
+          arg_val_4 = do
             mut i: i64 = 0
             mut len: i64 = 2
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          _ca8 = do
+          arg_val_5 = do
             mut i: i64 = 2
             mut len: i64 = 2
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          _ca9 = do
+          arg_val_6 = do
             mut i: i64 = 4
             mut len: i64 = 2
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          Some (_ca7?, _ca8?, _ca9?)
+          Some (arg_val_4?, arg_val_5?, arg_val_6?)
         8 ->
-          _ca10 = do
+          arg_val_7 = do
             mut i: i64 = 0
             mut len: i64 = 2
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          _ca11 = do
+          arg_val_8 = do
             mut i: i64 = 2
             mut len: i64 = 2
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          _ca12 = do
+          arg_val_9 = do
             mut i: i64 = 4
             mut len: i64 = 2
             (_ben_from_str_radix_u8 h[i:i + len] (16 as i64)).ok
-          Some (_ca10?, _ca11?, _ca12?)
+          Some (arg_val_7?, arg_val_8?, arg_val_9?)
         _ -> None
-    return _mv13
   if s.starts_with "rgb"
-    _so14 = s
-    _dlm15 = "("
-    _soi16 = str_index_of _so14 _dlm15
-    mut inner = _ben_trim_end_matches ((if _soi16 >= 0 then Some (_so14[0:_soi16], _so14[(_soi16 + _dlm15.length):]) else None)?).1 ")"
+    split_src = s
+    delim = "("
+    split_idx = str_index_of split_src delim
+    mut inner = _ben_trim_end_matches ((if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None)?).1 ")"
     s_sp = (inner.replace "," " ").replace "/" " "
     mut raw_parts: Array[String] = s_sp.split " "
     mut parts: Array[String] = raw_parts.filter (fn (p:String) = not p.is_empty)
     if parts.length < 3
       return None
-    mut _sc18 = (parts.length >= 4)
-    if _sc18
-      _prs17 = (_ben_trim_end_matches parts[3] "%").parse[f64]
-      _sc18 = (((if (_prs17.is_some) == true then Ok (_prs17.unwrap) else Err "parse error").map (fn (a) = a == 0.0)) ?? false)
-    if (_sc18 and true)
+    mut cond = (parts.length >= 4)
+    if cond
+      parsed = (_ben_trim_end_matches parts[3] "%").parse[f64]
+      cond = (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map (fn (a) = a == 0.0)) ?? false)
+    if (cond and true)
       return None
-    _tmp26 = fn (p:String) -> Option[u8]
-      _ss19 = p
-      _sfx20 = "%"
-      _ifl21 = if (_ss19.ends_with _sfx20) == true then Some _ss19[0:(_ss19.length - _sfx20.length)] else None
-      if (_ifl21.is_some)
-        mut pc = (_ifl21.unwrap)
-        _prs22 = pc.parse[f64]
-        _tv23 = (if (_prs22.is_some) == true then Ok (_prs22.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
-        _tv23
+    helper = fn (p:String) -> Option[u8]
+      lhs_val = p
+      suffix_str = "%"
+      if let Some(mut pc) = if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+        parsed_2 = pc.parse[f64]
+        (if (parsed_2.is_some) == true then Ok (parsed_2.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
       else
-        _prs24 = p.parse[f64]
-        _tv25 = (if (_prs24.is_some) == true then Ok (_prs24.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
-        _tv25
-    _ca34 = do
+        parsed_3 = p.parse[f64]
+        (if (parsed_3.is_some) == true then Ok (parsed_3.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
+    arg_val_10 = do
       mut p: String = parts[0]
-      _ss27 = p
-      _sfx28 = "%"
-      _ifl29 = if (_ss27.ends_with _sfx28) == true then Some _ss27[0:(_ss27.length - _sfx28.length)] else None
-      if (_ifl29.is_some)
-        mut pc = (_ifl29.unwrap)
-        _prs30 = pc.parse[f64]
-        _tv31 = (if (_prs30.is_some) == true then Ok (_prs30.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
-        _tv31
+      lhs_val_2 = p
+      suffix_str_2 = "%"
+      if let Some(mut pc) = if (lhs_val_2.ends_with suffix_str_2) == true then Some lhs_val_2[0:(lhs_val_2.length - suffix_str_2.length)] else None
+        parsed_4 = pc.parse[f64]
+        (if (parsed_4.is_some) == true then Ok (parsed_4.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
       else
-        _prs32 = p.parse[f64]
-        _tv33 = (if (_prs32.is_some) == true then Ok (_prs32.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
-        _tv33
-    _ca42 = do
+        parsed_5 = p.parse[f64]
+        (if (parsed_5.is_some) == true then Ok (parsed_5.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
+    arg_val_11 = do
       mut p: String = parts[1]
-      _ss35 = p
-      _sfx36 = "%"
-      _ifl37 = if (_ss35.ends_with _sfx36) == true then Some _ss35[0:(_ss35.length - _sfx36.length)] else None
-      if (_ifl37.is_some)
-        mut pc = (_ifl37.unwrap)
-        _prs38 = pc.parse[f64]
-        _tv39 = (if (_prs38.is_some) == true then Ok (_prs38.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
-        _tv39
+      lhs_val_3 = p
+      suffix_str_3 = "%"
+      if let Some(mut pc) = if (lhs_val_3.ends_with suffix_str_3) == true then Some lhs_val_3[0:(lhs_val_3.length - suffix_str_3.length)] else None
+        parsed_6 = pc.parse[f64]
+        (if (parsed_6.is_some) == true then Ok (parsed_6.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
       else
-        _prs40 = p.parse[f64]
-        _tv41 = (if (_prs40.is_some) == true then Ok (_prs40.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
-        _tv41
-    _ca50 = do
+        parsed_7 = p.parse[f64]
+        (if (parsed_7.is_some) == true then Ok (parsed_7.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
+    arg_val_12 = do
       mut p: String = parts[2]
-      _ss43 = p
-      _sfx44 = "%"
-      _ifl45 = if (_ss43.ends_with _sfx44) == true then Some _ss43[0:(_ss43.length - _sfx44.length)] else None
-      if (_ifl45.is_some)
-        mut pc = (_ifl45.unwrap)
-        _prs46 = pc.parse[f64]
-        _tv47 = (if (_prs46.is_some) == true then Ok (_prs46.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
-        _tv47
+      lhs_val_4 = p
+      suffix_str_4 = "%"
+      if let Some(mut pc) = if (lhs_val_4.ends_with suffix_str_4) == true then Some lhs_val_4[0:(lhs_val_4.length - suffix_str_4.length)] else None
+        parsed_8 = pc.parse[f64]
+        (if (parsed_8.is_some) == true then Ok (parsed_8.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round ((if (v < 0.0) == true then 0.0 else (if (v > 100.0) == true then 100.0 else v)) * 2.55)))
       else
-        _prs48 = p.parse[f64]
-        _tv49 = (if (_prs48.is_some) == true then Ok (_prs48.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
-        _tv49
-    return Some (_ca34?, _ca42?, _ca50?)
-  _mv51 = do
-    match s
-      "black" -> (0, 0, 0)
-      "white" -> (255, 255, 255)
-      "gray" -> (128, 128, 128)
-      "grey" -> (128, 128, 128)
-      "darkgray" -> (169, 169, 169)
-      "darkgrey" -> (169, 169, 169)
-      "dimgray" -> (105, 105, 105)
-      "dimgrey" -> (105, 105, 105)
-      "silver" -> (192, 192, 192)
-      "lightgray" -> (211, 211, 211)
-      "lightgrey" -> (211, 211, 211)
-      "whitesmoke" -> (245, 245, 245)
-      "gainsboro" -> (220, 220, 220)
-      "red" -> (255, 0, 0)
-      "darkred" -> (128, 0, 0)
-      "maroon" -> (128, 0, 0)
-      "green" -> (0, 128, 0)
-      "darkgreen" -> (0, 100, 0)
-      "blue" -> (0, 0, 255)
-      "navy" -> (0, 0, 128)
-      "darkblue" -> (0, 0, 128)
-      "purple" -> (128, 0, 128)
-      "teal" -> (0, 128, 128)
-      "olive" -> (128, 128, 0)
-      "yellow" -> (255, 255, 0)
-      "lightyellow" -> (255, 255, 224)
-      "orange" -> (255, 165, 0)
-      "brown" -> (165, 42, 42)
-      "ivory" -> (255, 255, 240)
-      "beige" -> (245, 245, 220)
-      "aliceblue" -> (240, 248, 255)
-      "lightblue" -> (173, 216, 230)
-      _ -> return None
-  mut named = _mv51
+        parsed_9 = p.parse[f64]
+        (if (parsed_9.is_some) == true then Ok (parsed_9.unwrap) else Err "parse error").ok.map (fn (v) = trunc_u8 (math_round (if (v < 0.0) == true then 0.0 else (if (v > 255.0) == true then 255.0 else v))))
+    return Some (arg_val_10?, arg_val_11?, arg_val_12?)
+  mut named = match s
+    "black" -> (0, 0, 0)
+    "white" -> (255, 255, 255)
+    "gray" -> (128, 128, 128)
+    "grey" -> (128, 128, 128)
+    "darkgray" -> (169, 169, 169)
+    "darkgrey" -> (169, 169, 169)
+    "dimgray" -> (105, 105, 105)
+    "dimgrey" -> (105, 105, 105)
+    "silver" -> (192, 192, 192)
+    "lightgray" -> (211, 211, 211)
+    "lightgrey" -> (211, 211, 211)
+    "whitesmoke" -> (245, 245, 245)
+    "gainsboro" -> (220, 220, 220)
+    "red" -> (255, 0, 0)
+    "darkred" -> (128, 0, 0)
+    "maroon" -> (128, 0, 0)
+    "green" -> (0, 128, 0)
+    "darkgreen" -> (0, 100, 0)
+    "blue" -> (0, 0, 255)
+    "navy" -> (0, 0, 128)
+    "darkblue" -> (0, 0, 128)
+    "purple" -> (128, 0, 128)
+    "teal" -> (0, 128, 128)
+    "olive" -> (128, 128, 0)
+    "yellow" -> (255, 255, 0)
+    "lightyellow" -> (255, 255, 224)
+    "orange" -> (255, 165, 0)
+    "brown" -> (165, 42, 42)
+    "ivory" -> (255, 255, 240)
+    "beige" -> (245, 245, 220)
+    "aliceblue" -> (240, 248, 255)
+    "lightblue" -> (173, 216, 230)
+    _ -> return None
   Some named
 
 def luminance c:Rgb -> f64
-  _tmp52 = fn (v:u8)
+  helper = fn (v:u8)
     mut v = ((trunc_i64 v) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  _ca53 = do
+  arg_val = do
     mut v: u8 = c.0
     mut v = ((trunc_i64 v) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  _ca54 = do
+  arg_val_2 = do
     mut v: u8 = c.1
     mut v = ((trunc_i64 v) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  _ca55 = do
+  arg_val_3 = do
     mut v: u8 = c.2
     mut v = ((trunc_i64 v) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  ((0.2126 * _ca53) + (0.7152 * _ca54)) + (0.0722 * _ca55)
+  ((0.2126 * arg_val) + (0.7152 * arg_val_2)) + (0.0722 * arg_val_3)
 
 ## WCAG contrast, 1 to 21.
 def ratio a:Rgb b:Rgb -> f64
@@ -283,22 +261,21 @@ def ratio a:Rgb b:Rgb -> f64
 
 def to_hsl c:Rgb -> (f64, f64, f64)
   mut (r, g, b) = (((trunc_i64 c.0) as f64) / 255.0, ((trunc_i64 c.1) as f64) / 255.0, ((trunc_i64 c.2) as f64) / 255.0)
-  _mx56 = if (r > g) == true then r else g
-  _mn57 = if (r < g) == true then r else g
-  mut (max, min) = (if (_mx56 > b) == true then _mx56 else b, if (_mn57 < b) == true then _mn57 else b)
+  max_val = if (r > g) == true then r else g
+  min_val = if (r < g) == true then r else g
+  mut (max, min) = (if (max_val > b) == true then max_val else b, if (min_val < b) == true then min_val else b)
   mut l = (max + min) / 2.0
   if max == min
     return (0.0, 0.0, l)
   mut d = max - min
   mut s = if (l > 0.5) == true then (d / ((2.0 - max) - min)) else (d / (max + min))
-  _ifv58 = do
+  mut h = do
     if max == r
       ((g - b) / d) + (if (g < b) == true then 6.0 else 0.0)
     elif max == g
       ((b - r) / d) + 2.0
     else
       ((r - g) / d) + 4.0
-  mut h = _ifv58
   (h / 6.0, s, l)
 
 def from_hsl h:f64 s:f64 l:f64 -> Rgb
@@ -308,13 +285,13 @@ def from_hsl h:f64 s:f64 l:f64 -> Rgb
     return (v, v, v)
   mut q = if (l < 0.5) == true then (l * (1.0 + s)) else ((l + s) - (l * s))
   mut p = (2.0 * l) - q
-  _tmp61 = fn (t_in:f64)
+  helper = fn (t_in:f64)
     mut t = t_in
     if t < 0.0
       t += 1.0
     if t > 1.0
       t -= 1.0
-    _ifv59 = do
+    mut v = do
       if t < (1.0 / 6.0)
         p + (((q - p) * 6.0) * t)
       elif t < 0.5
@@ -323,16 +300,15 @@ def from_hsl h:f64 s:f64 l:f64 -> Rgb
         p + (((q - p) * ((2.0 / 3.0) - t)) * 6.0)
       else
         p
-    mut v = _ifv59
-    _cl60 = math_round (v * 255.0)
-    trunc_u8 (if (_cl60 < 0.0) == true then 0.0 else (if (_cl60 > 255.0) == true then 255.0 else _cl60))
-  _ca64 = do
+    clamped_in = math_round (v * 255.0)
+    trunc_u8 (if (clamped_in < 0.0) == true then 0.0 else (if (clamped_in > 255.0) == true then 255.0 else clamped_in))
+  arg_val = do
     mut t: f64 = h + (1.0 / 3.0)
     if t < 0.0
       t += 1.0
     if t > 1.0
       t -= 1.0
-    _ifv62 = do
+    mut v = do
       if t < (1.0 / 6.0)
         p + (((q - p) * 6.0) * t)
       elif t < 0.5
@@ -341,16 +317,15 @@ def from_hsl h:f64 s:f64 l:f64 -> Rgb
         p + (((q - p) * ((2.0 / 3.0) - t)) * 6.0)
       else
         p
-    mut v = _ifv62
-    _cl63 = math_round (v * 255.0)
-    trunc_u8 (if (_cl63 < 0.0) == true then 0.0 else (if (_cl63 > 255.0) == true then 255.0 else _cl63))
-  _ca67 = do
+    clamped_in_2 = math_round (v * 255.0)
+    trunc_u8 (if (clamped_in_2 < 0.0) == true then 0.0 else (if (clamped_in_2 > 255.0) == true then 255.0 else clamped_in_2))
+  arg_val_2 = do
     mut t: f64 = h
     if t < 0.0
       t += 1.0
     if t > 1.0
       t -= 1.0
-    _ifv65 = do
+    mut v = do
       if t < (1.0 / 6.0)
         p + (((q - p) * 6.0) * t)
       elif t < 0.5
@@ -359,16 +334,15 @@ def from_hsl h:f64 s:f64 l:f64 -> Rgb
         p + (((q - p) * ((2.0 / 3.0) - t)) * 6.0)
       else
         p
-    mut v = _ifv65
-    _cl66 = math_round (v * 255.0)
-    trunc_u8 (if (_cl66 < 0.0) == true then 0.0 else (if (_cl66 > 255.0) == true then 255.0 else _cl66))
-  _ca70 = do
+    clamped_in_3 = math_round (v * 255.0)
+    trunc_u8 (if (clamped_in_3 < 0.0) == true then 0.0 else (if (clamped_in_3 > 255.0) == true then 255.0 else clamped_in_3))
+  arg_val_3 = do
     mut t: f64 = h - (1.0 / 3.0)
     if t < 0.0
       t += 1.0
     if t > 1.0
       t -= 1.0
-    _ifv68 = do
+    mut v = do
       if t < (1.0 / 6.0)
         p + (((q - p) * 6.0) * t)
       elif t < 0.5
@@ -377,10 +351,9 @@ def from_hsl h:f64 s:f64 l:f64 -> Rgb
         p + (((q - p) * ((2.0 / 3.0) - t)) * 6.0)
       else
         p
-    mut v = _ifv68
-    _cl69 = math_round (v * 255.0)
-    trunc_u8 (if (_cl69 < 0.0) == true then 0.0 else (if (_cl69 > 255.0) == true then 255.0 else _cl69))
-  (_ca64, _ca67, _ca70)
+    clamped_in_4 = math_round (v * 255.0)
+    trunc_u8 (if (clamped_in_4 < 0.0) == true then 0.0 else (if (clamped_in_4 > 255.0) == true then 255.0 else clamped_in_4))
+  (arg_val, arg_val_2, arg_val_3)
 
 ## Text: kept if it's readable on the dark page, otherwise the same hue made
 ## light (mirrored lightness, then lighter until it reads well).
@@ -388,14 +361,14 @@ def text_colour c:Rgb page:Rgb -> Option[Rgb]
   if (ratio c page) >= 4.5
     return None
   mut (h, s, l) = to_hsl c
-  _mx71 = 1.0 - l
-  _mx72 = 0.6
-  mut l2 = if (_mx71 > _mx72) == true then _mx71 else _mx72
+  max_val = 1.0 - l
+  max_val_2 = 0.6
+  mut l2 = if (max_val > max_val_2) == true then max_val else max_val_2
   mut out = from_hsl h s l2
   while ((ratio out page) < 7.0) and (l2 < 1.0)
-    _mn73 = l2 + 0.02
-    _mn74 = 1.0
-    l2 = if (_mn73 < _mn74) == true then _mn73 else _mn74
+    min_val = l2 + 0.02
+    min_val_2 = 1.0
+    l2 = if (min_val < min_val_2) == true then min_val else min_val_2
     out = from_hsl h s l2
   Some out
 
@@ -424,40 +397,34 @@ def _replace_caps re:regex.Regex text:String cb:fn (regex.Captures) -> String ->
 ## The HTML with its colours adapted for a dark page (`page`, e.g. "#1e1e1e"),
 ## and what each adapted colour was (adapted hex → original hex) for `restore`.
 pub def adapt html:String page:String -> (String, Dict[String, String])
-  _le75 = parse page
-  if _le75.is_none
+  let Some(mut page) = parse page else
     return (html, Dict {})
-  mut page = (_le75.unwrap)
   mut css = (regex.Regex.new "(?i)(^|[;\"'\\s{])(background-color|background|color)(\\s*:\\s*)(#[0-9a-f]{3,8}\\b|rgba?\\([^)]*\\)|[a-z]+\\b)").unwrap
   mut attr = (regex.Regex.new "(?i)(\\s)(bgcolor|color)(\\s*=\\s*[\"']?)(#?[0-9a-f]{6}\\b|#[0-9a-f]{3}\\b|[a-z]+\\b)").unwrap
   mut taken: Set[String] = Set {}
   for re in [css, attr]
     for c in re.captures_iter html
       mut v = "${c[4]}"
-      mut _sc78 = ((not (v.starts_with "#")) and (v.length == 6))
-      if _sc78
-        _call77 = (_ben_utf8_chars v).all fn (ch:String)
-          _asc76 = ch
-          (((if (_asc76.is_empty) == true then -1 else (str_byte_at _asc76 0)) >= 48) and ((if (_asc76.is_empty) == true then -1 else (str_byte_at _asc76 0)) <= 57)) or (((if (_asc76.is_empty) == true then -1 else (str_byte_at _asc76 0)) >= 65) and ((if (_asc76.is_empty) == true then -1 else (str_byte_at _asc76 0)) <= 70)) or (((if (_asc76.is_empty) == true then -1 else (str_byte_at _asc76 0)) >= 97) and ((if (_asc76.is_empty) == true then -1 else (str_byte_at _asc76 0)) <= 102))
-        _sc78 = _call77
-      mut v = if (_sc78) == true then "#$v" else v
-      if let Some(_ifb79) = parse v
-        mut rgb = _ifb79
+      mut cond = ((not (v.starts_with "#")) and (v.length == 6))
+      if cond
+        cond = (_ben_utf8_chars v).all fn (ch:String)
+          ch_2 = ch
+          (((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) >= 48) and ((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) <= 57)) or (((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) >= 65) and ((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) <= 70)) or (((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) >= 97) and ((if (ch_2.is_empty) == true then -1 else (str_byte_at ch_2 0)) <= 102))
+      mut v = if (cond) == true then "#$v" else v
+      if let Some(mut rgb) = parse v
         taken.insert (hex rgb)
   mut back: Dict[String, String] = Dict {}
   mut chosen: Dict[(String, bool), String] = Dict {}
-  _tmp84 = fn (value:String, is_background:bool) -> Option[String]
-    mut _sc82 = ((not (value.starts_with "#")) and (value.length == 6))
-    if _sc82
-      _call81 = (_ben_utf8_chars value).all fn (ch:String)
-        _asc80 = ch
-        (((if (_asc80.is_empty) == true then -1 else (str_byte_at _asc80 0)) >= 48) and ((if (_asc80.is_empty) == true then -1 else (str_byte_at _asc80 0)) <= 57)) or (((if (_asc80.is_empty) == true then -1 else (str_byte_at _asc80 0)) >= 65) and ((if (_asc80.is_empty) == true then -1 else (str_byte_at _asc80 0)) <= 70)) or (((if (_asc80.is_empty) == true then -1 else (str_byte_at _asc80 0)) >= 97) and ((if (_asc80.is_empty) == true then -1 else (str_byte_at _asc80 0)) <= 102))
-      _sc82 = _call81
-    mut v = if (_sc82) == true then "#$value" else value
+  helper = fn (value:String, is_background:bool) -> Option[String]
+    mut cond_2 = ((not (value.starts_with "#")) and (value.length == 6))
+    if cond_2
+      cond_2 = (_ben_utf8_chars value).all fn (ch:String)
+        ch_3 = ch
+        (((if (ch_3.is_empty) == true then -1 else (str_byte_at ch_3 0)) >= 48) and ((if (ch_3.is_empty) == true then -1 else (str_byte_at ch_3 0)) <= 57)) or (((if (ch_3.is_empty) == true then -1 else (str_byte_at ch_3 0)) >= 65) and ((if (ch_3.is_empty) == true then -1 else (str_byte_at ch_3 0)) <= 70)) or (((if (ch_3.is_empty) == true then -1 else (str_byte_at ch_3 0)) >= 97) and ((if (ch_3.is_empty) == true then -1 else (str_byte_at ch_3 0)) <= 102))
+    mut v = if (cond_2) == true then "#$value" else value
     mut rgb = (parse v)?
     mut key = (hex rgb, is_background)
-    if let Some(_ifb83) = chosen.get key
-      mut done = _ifb83
+    if let Some(mut done) = chosen.get key
       return Some done
     mut out = if (is_background) == true then ((background_colour rgb page)?) else ((text_colour rgb page)?)
     mut step = 0
@@ -470,7 +437,7 @@ pub def adapt html:String page:String -> (String, Dict[String, String])
     back.insert h (hex rgb)
     chosen.insert key h
     Some h
-  mut pick = _tmp84
+  mut pick = helper
   mut html = _replace_caps css html fn (c:regex.Captures) -> String
     mut bg = (c.get_str 2).to_lower.starts_with "background"
     match pick (c.get_str 4) bg
@@ -513,8 +480,8 @@ test "black_text_turns_light_and_comes_back"
 def test_light_backgrounds_turn_dark_and_come_back -> ()
   mut html = "<table bgcolor=\"#ffffff\"><tr><td style=\"background-color: rgb(252, 252, 252)\">x</td><td style=\"background:#222\">y</td></tr></table>"
   mut (dark, back) = adapt html PAGE
-  _ts91 = ((regex.Regex.new "bgcolor=\"(#[0-9a-f]{6})\"").unwrap.captures dark).unwrap.get_str 1
-  mut bg = "$_ts91"
+  ts_val = ((regex.Regex.new "bgcolor=\"(#[0-9a-f]{6})\"").unwrap.captures dark).unwrap.get_str 1
+  mut bg = "$ts_val"
   assert ((luminance (parse bg).unwrap) < 0.05)
   assert (dark.contains "background:#222")
   mut restored = restore dark back

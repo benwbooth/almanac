@@ -53,10 +53,7 @@ def _arg_after args:Array[String] name:String offset:i64 -> Option[String]
 ## `openRequest` takes ({event, start} / {newEvent}).
 pub def launch_request -> Option[json.Json]
   mut args: Array[String] = os_args ()
-  _ifl3 = (_arg_after args "--open-event" 1, _arg_after args "--open-event" 2)
-  if (_ifl3.0.is_some) and (_ifl3.1.is_some)
-    mut id_s = _ifl3.0.unwrap
-    mut start = _ifl3.1.unwrap
+  if let (Some(mut id_s), Some(mut start)) = (_arg_after args "--open-event" 1, _arg_after args "--open-event" 2)
     mut id: i64 = (id_s.parse[i64])?
     _ = (parse_dt start)?
     return Some (Dict { "event": id, "start": start, "at": now_ms () })
@@ -73,8 +70,8 @@ pub def launch_request -> Option[json.Json]
 ## attachments keep only files that exist.
 pub def compose_from_mailto link:String -> json.Json
   mut rest = if link.length >= 7 and link[0:7].to_lower == "mailto:" then link[7:] else link
-  _soi16 = str_index_of rest "?"
-  mut (to, query) = if _soi16 >= 0 then (rest[0:_soi16], rest[(_soi16 + 1):]) else (rest, "")
+  split_idx = str_index_of rest "?"
+  mut (to, query) = if split_idx >= 0 then (rest[0:split_idx], rest[(split_idx + 1):]) else (rest, "")
   mut to_list: Array[String] = split_addrs (pct_decode to)
   mut cc: Array[String] = []
   mut bcc: Array[String] = []
@@ -82,8 +79,8 @@ pub def compose_from_mailto link:String -> json.Json
   mut body = ""
   mut files: Array[String] = []
   for kv in (query.split "&").filter (fn (kv:String) = not kv.is_empty)
-    _soi19 = str_index_of kv "="
-    mut (k, val_raw) = if _soi19 >= 0 then (kv[0:_soi19], kv[(_soi19 + 1):]) else (kv, "")
+    split_idx_2 = str_index_of kv "="
+    mut (k, val_raw) = if split_idx_2 >= 0 then (kv[0:split_idx_2], kv[(split_idx_2 + 1):]) else (kv, "")
     mut v = pct_decode val_raw
     match (pct_decode k).to_lower
       "to" -> to_list.extend (split_addrs v)
@@ -136,10 +133,8 @@ pub def run -> bool
   if args.any (fn (a:String) = a == "--help" or a == "-h")
     print "Almanac — Mail, Calendar and Contacts (almanac 0.1.0)\n\nUsage:\n  almanac [OPTIONS]\n\nOptions:\n  --events FROM TO         Print local [FROM, TO) events as JSON\n  --open-event ID START    Open an event at START\n  --new-event DATE         Open the new-event editor on DATE\n  --compose MAILTO         Open compose window from mailto: URI\n  --open SECTION           Start on mail, calendar, or contacts\n  --sample                 Run with built-in sample data\n  --theme MODE             Force light, dark, or system theme\n  --screenshot FILE        Save window screenshot to FILE and exit\n  --version, -V            Print version\n  --help, -h               Show this help"
     return true
-  _le26 = args.position (fn (a:String) = a == "--events")
-  if _le26.is_none
+  let Some(mut i) = args.position (fn (a:String) = a == "--events") else
     return false
-  mut i = _le26.unwrap
   mut r_from = if (i + 1) < args.length then args[i + 1] else ""
   mut to = if (i + 2) < args.length then args[i + 2] else ""
   match events_json r_from to
@@ -215,9 +210,9 @@ def test_mailto_fields -> ()
   _ = fs.mkdir_p "${dir.display}"
   mut f = dir.join "a b.pdf"
   _ = fs.write_bytes "${f.display}" [trunc_u8 120]
-  _fmt39 = "${f.display}".replace " " "%20"
-  _fmt40 = "${f.display}".replace " " "%20"
-  mut link = "MAILTO:a@b.org,c%20d@e.org?cc=x@y.org&bcc=z@w.org,q@r.org&subject=Hi%20%26%20bye%2B&body=L1%0D%0AL2&attach=$_fmt39&attachment=file://$_fmt40&attach=/nope/missing"
+  formatted = "${f.display}".replace " " "%20"
+  formatted_2 = "${f.display}".replace " " "%20"
+  mut link = "MAILTO:a@b.org,c%20d@e.org?cc=x@y.org&bcc=z@w.org,q@r.org&subject=Hi%20%26%20bye%2B&body=L1%0D%0AL2&attach=$formatted&attachment=file://$formatted_2&attach=/nope/missing"
   mut v = compose_from_mailto link
   assert_eq (v["to"].as_str ?? "") "a@b.org, c d@e.org"
   assert_eq (v["cc"].as_str ?? "") "x@y.org"

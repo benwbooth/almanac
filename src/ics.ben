@@ -62,18 +62,16 @@ def _ben_utf8_chars s:String -> Array[String]
     i = end
   out
 def weekday s:String -> Option[Weekday]
-  _mv1 = do
-    _m0 = s.to_upper
-    match _m0
-      "MO" -> Weekday.Mon
-      "TU" -> Weekday.Tue
-      "WE" -> Weekday.Wed
-      "TH" -> Weekday.Thu
-      "FR" -> Weekday.Fri
-      "SA" -> Weekday.Sat
-      "SU" -> Weekday.Sun
-      _ -> return None
-  Some _mv1
+  match_val = match s.to_upper
+    "MO" -> Weekday.Mon
+    "TU" -> Weekday.Tue
+    "WE" -> Weekday.Wed
+    "TH" -> Weekday.Thu
+    "FR" -> Weekday.Fri
+    "SA" -> Weekday.Sat
+    "SU" -> Weekday.Sun
+    _ -> return None
+  Some match_val
 
 ## "2TU" → (2, Tue); "-1FR" → (-1, Fri); "MO" → (0, Mon)
 def byday_item s_in:String -> Option[(i64, Weekday)]
@@ -94,10 +92,10 @@ def byday_item s_in:String -> Option[(i64, Weekday)]
   wd = (weekday s[split:])?
   Some (n, wd)
 
-def _pad2 n:i64 -> String
+def pad2 n:i64 -> String
   if n < 10 then "0$n" else "$n"
 
-def _pad4 n:i64 -> String
+def pad4 n:i64 -> String
   mut s = "$n"
   while s.length < 4
     s = "0$s"
@@ -106,17 +104,17 @@ def _pad4 n:i64 -> String
 def _fmt_ndt_compact t:NaiveDateTime -> String
   d = t.date
   tm = t.time
-  "${_pad4 d.year}${_pad2 d.month}${_pad2 d.day}T${_pad2 tm.hour}${_pad2 tm.minute}${_pad2 tm.second}"
+  "${pad4 d.year}${pad2 d.month}${pad2 d.day}T${pad2 tm.hour}${pad2 tm.minute}${pad2 tm.second}"
 
 def _fmt_ndt_date t:NaiveDateTime -> String
   d = t.date
-  "${_pad4 d.year}${_pad2 d.month}${_pad2 d.day}"
+  "${pad4 d.year}${pad2 d.month}${pad2 d.day}"
 
 def _fmt_now_utc_compact -> String
   u = datetime.Utc.now
   d = u.date
   t = u.time
-  "${_pad4 d.year}${_pad2 d.month}${_pad2 d.day}T${_pad2 t.hour}${_pad2 t.minute}${_pad2 t.second}Z"
+  "${pad4 d.year}${pad2 d.month}${pad2 d.day}T${pad2 t.hour}${pad2 t.minute}${pad2 t.second}Z"
 
 def _split_once s:String sep:String -> (String, String)
   if let Some(i) = s.find sep
@@ -599,17 +597,17 @@ impl IcsEvent
 
 def mail_addr v:String -> String
   mut v = v.trim
-  _sp47 = v
-  _pfx48 = "mailto:"
-  _call51 = (if (_sp47.starts_with _pfx48) == true then Some _sp47[_pfx48.length:] else None).or_else fn ()
-    _sp49 = v
-    _pfx50 = "MAILTO:"
-    if (_sp49.starts_with _pfx50) == true then Some _sp49[_pfx50.length:] else None
-  _call51 ?? v
+  text = v
+  prefix_str = "mailto:"
+  call_res = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).or_else fn ()
+    text_2 = v
+    prefix_str_2 = "MAILTO:"
+    if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None
+  call_res ?? v
 
 ## METHOD of a calendar object (REQUEST, REPLY, CANCEL…), "" for plain events.
 pub def calendar_method text:String -> String
-  (((content_lines text).find (fn (_cp0) = _cp0.0 == "METHOD")).map (fn (_cp0) = _cp0.2.trim.to_upper)) ?? ""
+  (((content_lines text).find (fn (pair) = pair.0 == "METHOD")).map (fn (pair) = pair.2.trim.to_upper)) ?? ""
 
 pub def parse_vevents text:String -> Array[IcsEvent]
   mut out: Array[IcsEvent] = []
@@ -784,8 +782,7 @@ def dt_lines name:String t:NaiveDateTime zone:String all_day:bool -> String
 
 def event_lines f:EventFields -> Array[String]
   mut l = ["UID:${f.uid}", "DTSTAMP:${_fmt_now_utc_compact}"]
-  if let Some(_ifb75) = f.recurrence_id
-    mut r = _ifb75
+  if let Some(mut r) = f.recurrence_id
     l.push (dt_lines "RECURRENCE-ID" r f.zone f.all_day)
   l.push (dt_lines "DTSTART" f.start f.zone f.all_day)
   l.push (dt_lines "DTEND" f.r_end f.zone f.all_day)
@@ -800,34 +797,32 @@ def event_lines f:EventFields -> Array[String]
     l.push "RRULE:${f.rrule}"
   if f.recurrence_id.is_none
     for x in f.exdates
-      if let Some(_ifb76) = data.parse_dt x
-        mut t = _ifb76
+      if let Some(mut t) = data.parse_dt x
         l.push (dt_lines "EXDATE" t f.zone f.all_day)
   if not f.organizer.is_empty
     l.push "ORGANIZER:mailto:${f.organizer}"
   for _a in f.attendees
     mut a = _a
-    _ifv79 = do
+    mut cn = do
       if a.name.is_empty
         ""
       else
-        _fmt78 = a.name.replace "\"" ""
-        ";CN=\"$_fmt78\""
-    mut cn = _ifv79
+        formatted = a.name.replace "\"" ""
+        ";CN=\"$formatted\""
     mut st = if (a.status.is_empty) == true then "NEEDS-ACTION" else a.status
     l.push "ATTENDEE$cn;ROLE=REQ-PARTICIPANT;PARTSTAT=$st;RSVP=TRUE:mailto:${a.email}"
   for m in f.alarms
     l.push "BEGIN:VALARM"
     l.push "ACTION:DISPLAY"
     l.push "DESCRIPTION:${escape f.title}"
-    _ifv80 = do
+    branch_val = do
       if m == 0
         "TRIGGER:PT0S"
       elif m < 0
         "TRIGGER:PT${-m}M"
       else
         "TRIGGER:-PT${m}M"
-    l.push _ifv80
+    l.push branch_val
     l.push "END:VALARM"
   l
 
@@ -990,10 +985,7 @@ def b64 v:String -> Array[u8]
 
 pub def parse_vcard text:String -> VCard
   mut c = VCard.default_val
-  for _for92 in content_lines text
-    mut name = _for92.0
-    mut params = _for92.1
-    mut value = _for92.2
+  for (mut name, mut params, mut value) in content_lines text
     mut label = "other"
     if let Some(t) = param params "TYPE"
       for x in t.split ","
@@ -1095,8 +1087,7 @@ def card_lines c:Contact uid:String -> Array[String]
   if not c.notes.is_empty
     l.push "NOTE:${escape c.notes}"
   if not c.photo.is_empty
-    if let Ok(_ifb100) = fs.read_bytes c.photo
-      mut bytes = _ifb100
+    if let Ok(mut bytes) = fs.read_bytes c.photo
       mut bs_s = ""
       for bv in bytes
         bs_s += str_from_byte (bv as i64)

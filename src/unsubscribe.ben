@@ -111,13 +111,10 @@ pub def r_header headers:String name:String -> Option[String]
       continue
     if out.is_some
       break
-    _so1 = line
-    _dlm2 = ":"
-    _soi3 = str_index_of _so1 _dlm2
-    _ifl4 = if _soi3 >= 0 then Some (_so1[0:_soi3], _so1[(_soi3 + _dlm2.length):]) else None
-    if (_ifl4.is_some)
-      mut k = ((_ifl4.unwrap)).0
-      mut v = ((_ifl4.unwrap)).1
+    split_src = line
+    delim = ":"
+    split_idx = str_index_of split_src delim
+    if let Some((mut k, mut v)) = if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None
       if k.trim.eq_ignore_ascii_case name
         out = Some v.trim
   out
@@ -153,8 +150,7 @@ pub def list_headers raw:Array[u8] -> String
     return ""
   mut out = ""
   for name in ["List-Id", "List-Unsubscribe", "List-Unsubscribe-Post"]
-    if let Some(_ifb6) = r_header text name
-      mut v = _ifb6
+    if let Some(mut v) = r_header text name
       out += "$name: $v\r\n"
   out
 
@@ -178,33 +174,23 @@ pub def parse raw:Array[u8] from_email:String -> Option[ListInfo]
   if not info.can_unsubscribe
     return None
   mut list_id = (r_header text "List-Id") ?? ""
-  _mv13 = do
-    _rfi8 = str_rfind list_id ">"
-    _ms9 = (list_id.find "<", if _rfi8 >= 0 then Some _rfi8 else None)
-    mut _mf10 = false
-    mut _mres11: Option[(String, String)] = None
-    if not _mf10
-      if ((_ms9.0.is_some) and (_ms9.1.is_some))
-        mut a = (_ms9.0.unwrap)
-        mut b = (_ms9.1.unwrap)
-        if (b > a)
-          _mf10 = true
-          _ts12 = _ben_trim_end_matches (_ben_trim_start_matches list_id[:a].trim "\"") "\""
-          _mres11 = Some (("$_ts12", list_id[a + 1:b].trim.to_lower))
-    if not _mf10
-      _mf10 = true
-      _mres11 = Some (("", list_id.trim.to_lower))
-    _mres11.unwrap
-  mut (name, id) = _mv13
+  match_val = do
+    found_idx = str_rfind list_id ">"
+    match (list_id.find "<", if found_idx >= 0 then Some found_idx else None)
+      (Some(mut a), Some(mut b)) if b > a ->
+        ts_val = _ben_trim_end_matches (_ben_trim_start_matches list_id[:a].trim "\"") "\""
+        ("$ts_val", list_id[a + 1:b].trim.to_lower)
+      _ -> ("", list_id.trim.to_lower)
+  mut (name, id) = match_val
   info.key = if (id.is_empty) == true then from_email.trim.to_lower else id
-  _ifv14 = do
+  branch_val = do
     if not name.is_empty
       name
     elif not id.is_empty
       id
     else
       from_email
-  info.list = _ifv14
+  info.list = branch_val
   Some info
 
 ## The message's own unsubscribe link, for mail that leaves out the
@@ -295,23 +281,19 @@ pub def one_click url:String -> Result[(), String]
 ## A mailto: address taken apart: (to, subject, body).
 pub def parse_mailto mailto:String -> (String, String, String)
   mut rest = _ben_trim_start_matches (_ben_trim_start_matches mailto "mailto:") "MAILTO:"
-  _so38 = rest
-  _dlm39 = "?"
-  _soi40 = str_index_of _so38 _dlm39
-  mut (to, query) = (if _soi40 >= 0 then Some (_so38[0:_soi40], _so38[(_soi40 + _dlm39.length):]) else None) ?? (rest, "")
+  split_src = rest
+  delim = "?"
+  split_idx = str_index_of split_src delim
+  mut (to, query) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None) ?? (rest, "")
   mut subject = ""
   mut body = ""
   for kv in query.split "&"
-    _so41 = kv
-    _dlm42 = "="
-    _soi43 = str_index_of _so41 _dlm42
-    _ifl44 = if _soi43 >= 0 then Some (_so41[0:_soi43], _so41[(_soi43 + _dlm42.length):]) else None
-    if (_ifl44.is_some)
-      mut k = ((_ifl44.unwrap)).0
-      mut v = ((_ifl44.unwrap)).1
+    split_src_2 = kv
+    delim_2 = "="
+    split_idx_2 = str_index_of split_src_2 delim_2
+    if let Some((mut k, mut v)) = if split_idx_2 >= 0 then Some (split_src_2[0:split_idx_2], split_src_2[(split_idx_2 + delim_2.length):]) else None
       mut v = decode v
-      _m45 = k.to_lower
-      match _m45
+      match k.to_lower
         "subject" ->
           subject = v
         "body" ->
@@ -327,26 +309,15 @@ def decode s:String -> String
   mut out: Array[u8] = []
   mut i = 0
   while i < bytes.length
-    _m46 = bytes[i]
-    mut _mf47 = false
-    if not _mf47
-      if (_m46 == 37)
-        if ((i + 2) < bytes.length)
-          _mf47 = true
-          if let Ok(_ifb48) = _ben_from_str_radix_u8 s[i + 1:i + 3] (16 as i64)
-            mut b = _ifb48
-            out.push b
-            i += 3
-            continue
-          out.push 37
-    if not _mf47
-      if (_m46 == 43)
-        _mf47 = true
-        out.push 32
-    if not _mf47
-      mut b = _m46
-      _mf47 = true
-      out.push b
+    match bytes[i]
+      37 if (i + 2) < bytes.length ->
+        if let Ok(mut b) = _ben_from_str_radix_u8 s[i + 1:i + 3] (16 as i64)
+          out.push b
+          i += 3
+          continue
+        out.push 37
+      43 -> out.push 32
+      mut b -> out.push b
     i += 1
   libc.bytes_to_string out
 
@@ -382,7 +353,7 @@ def test_one_click_posts_the_form -> ()
   listener = (TcpListener.bind "127.0.0.1:0").unwrap
   addr_str = listener.local_addr.unwrap.to_string
   mut url = "http://$addr_str/u/abc"
-  _sp53 = fn ()
+  task = fn ()
     mut stream = listener.accept.unwrap
     mut line = ""
     (stream.read_line line).unwrap
@@ -407,7 +378,7 @@ def test_one_click_posts_the_form -> ()
     (stream.write_all "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap
     stream.close
     (line, libc.bytes_to_string body, cookie)
-  mut got = spawn _sp53
+  mut got = spawn task
   (_one_click_post url).expect "unsubscribed"
   mut (line, body, cookie) = got.join.unwrap
   assert (line.starts_with "POST /u/abc ")

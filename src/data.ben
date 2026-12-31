@@ -152,8 +152,7 @@ struct Ids
 impl Ids
   def of inout self name:String -> u32
     mut h = hash_lower name
-    if let Some(_ifb50) = self.index.get h
-      mut i = _ifb50
+    if let Some(mut i) = self.index.get h
       return i
     mut i = trunc_u32 self.names.length
     self.names.push name
@@ -256,8 +255,7 @@ impl SaveJob
   ## Writes the mail, then data.json (as `Db::save`). Whether the mail was saved.
   pub def run self -> bool
     mut mail_saved = mailstore.save_with self.messages self.saved
-    if let Some(_ifb0) = self.json
-      mut text = _ifb0
+    if let Some(mut text) = self.json
       mut dir = data_dir
       fs.mkdir_p dir
       mut tmp = dir.join "data.json.tmp"
@@ -547,21 +545,15 @@ pub def partial_wanted source:String folders:Array[Folder] -> Array[Wanted]
   mut filled = mailstore.fill_from_copies source
   if filled > 0
     eprint "almanac: $filled message(s) filled in from their copies in other folders (not downloaded again)"
-  _tmp1 = fn (k:String)
+  helper = fn (k:String)
     (["inbox", "sent", "drafts", "archive", "other", "junk", "trash"].position (fn (x) = x == k)) ?? 4
   mut by_id: Dict[String, Folder] = folders.map (fn (f:Folder) = (f.id, f))
-  _call3 = (mailstore.partial_ids_with_message_id source).filter_map fn (_cp0)
-    mut id = _cp0.0
-    mut folder = _cp0.1
-    mut uid = _cp0.2
-    mut date = _cp0.3
-    mut mid = _cp0.4
+  mut list: Array[(i64, i64, Wanted, String)] = (mailstore.partial_ids_with_message_id source).filter_map fn ((mut id, mut folder, mut uid, mut date, mut mid))
     mut f = (by_id.get folder)?
-    _ca2 = do
+    arg_val = do
       mut k: String = f.kind
       (["inbox", "sent", "drafts", "archive", "other", "junk", "trash"].position (fn (x) = x == k)) ?? 4
-    Some (_ca2, -date, (id, f.path, uid), mid)
-  mut list: Array[(i64, i64, Wanted, String)] = _call3
+    Some (arg_val, -date, (id, f.path, uid), mid)
   list.sort_by (fn (a, b) = if ((a.0, a.1) < (b.0, b.1)) == true then -1 else (if ((a.0, a.1) > (b.0, b.1)) == true then 1 else 0))
   mut seen = _empty_set_str ()
   (list.filter (fn (x:(i64, i64, Wanted, String)) = x.3.is_empty or (seen.insert x.3))).map (fn (x:(i64, i64, Wanted, String)) = x.2)
@@ -715,13 +707,13 @@ def _push_addr p_in:String inout out:Array[(String, String)] -> ()
   p = p_in.trim
   if p.is_empty
     return ()
-  _rfi4 = str_rfind p "<"
-  _rfi5 = str_rfind p ">"
+  found_idx = str_rfind p "<"
+  found_idx_2 = str_rfind p ">"
   mut name = ""
   mut email = _ben_trim_end_matches (_ben_trim_start_matches p "\"") "\""
-  if _rfi4 >= 0 and _rfi5 > _rfi4
-    name = (_ben_trim_end_matches (_ben_trim_start_matches p[0:_rfi4].trim "\"") "\"").trim
-    email = p[(_rfi4 + 1):_rfi5].trim
+  if found_idx >= 0 and found_idx_2 > found_idx
+    name = (_ben_trim_end_matches (_ben_trim_start_matches p[0:found_idx].trim "\"") "\"").trim
+    email = p[(found_idx + 1):found_idx_2].trim
   if (email.contains "@") and (not (email.contains " "))
     out.push (name, email)
 
@@ -846,30 +838,30 @@ impl Subscription
   pub def default_val -> Subscription = Subscription.default
 
 pub def sample_attachment name:String -> Option[Array[u8]]
-  _tmp13 = fn (top:String, bottom:String, sun:String)
+  helper = fn (top:String, bottom:String, sun:String)
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"400\" viewBox=\"0 0 640 400\"><defs><linearGradient id=\"s\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"$top\"/><stop offset=\"1\" stop-color=\"$bottom\"/></linearGradient></defs><rect width=\"640\" height=\"400\" fill=\"url(#s)\"/><circle cx=\"470\" cy=\"150\" r=\"54\" fill=\"$sun\" opacity=\"0.9\"/><path d=\"M0 300 L140 210 L260 280 L380 190 L520 270 L640 220 L640 400 L0 400 Z\" fill=\"#2b3a2e\" opacity=\"0.85\"/></svg>".into_bytes
   match name
     "Sunset.jpg" ->
-      _ca14 = do
+      arg_val = do
         mut top: String = "#ff9a5a"
         mut bottom: String = "#7a3ca8"
         mut sun: String = "#ffd27a"
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"400\" viewBox=\"0 0 640 400\"><defs><linearGradient id=\"s\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"$top\"/><stop offset=\"1\" stop-color=\"$bottom\"/></linearGradient></defs><rect width=\"640\" height=\"400\" fill=\"url(#s)\"/><circle cx=\"470\" cy=\"150\" r=\"54\" fill=\"$sun\" opacity=\"0.9\"/><path d=\"M0 300 L140 210 L260 280 L380 190 L520 270 L640 220 L640 400 L0 400 Z\" fill=\"#2b3a2e\" opacity=\"0.85\"/></svg>".into_bytes
-      Some _ca14
+      Some arg_val
     "Lake.jpg" ->
-      _ca15 = do
+      arg_val_2 = do
         mut top: String = "#9fd8f5"
         mut bottom: String = "#1e5d8c"
         mut sun: String = "#ffffff"
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"400\" viewBox=\"0 0 640 400\"><defs><linearGradient id=\"s\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"$top\"/><stop offset=\"1\" stop-color=\"$bottom\"/></linearGradient></defs><rect width=\"640\" height=\"400\" fill=\"url(#s)\"/><circle cx=\"470\" cy=\"150\" r=\"54\" fill=\"$sun\" opacity=\"0.9\"/><path d=\"M0 300 L140 210 L260 280 L380 190 L520 270 L640 220 L640 400 L0 400 Z\" fill=\"#2b3a2e\" opacity=\"0.85\"/></svg>".into_bytes
-      Some _ca15
+      Some arg_val_2
     "Trail.jpg" ->
-      _ca16 = do
+      arg_val_3 = do
         mut top: String = "#cfe8b0"
         mut bottom: String = "#3d6b35"
         mut sun: String = "#fff3b0"
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"400\" viewBox=\"0 0 640 400\"><defs><linearGradient id=\"s\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"$top\"/><stop offset=\"1\" stop-color=\"$bottom\"/></linearGradient></defs><rect width=\"640\" height=\"400\" fill=\"url(#s)\"/><circle cx=\"470\" cy=\"150\" r=\"54\" fill=\"$sun\" opacity=\"0.9\"/><path d=\"M0 300 L140 210 L260 280 L380 190 L520 270 L640 220 L640 400 L0 400 Z\" fill=\"#2b3a2e\" opacity=\"0.85\"/></svg>".into_bytes
-      Some _ca16
+      Some arg_val_3
     "Agenda.pdf" ->
       Some [37, 80, 68, 70, 45, 49, 46, 52, 10, 49, 32, 48, 32, 111, 98, 106, 60, 60, 47, 84, 121, 112, 101, 47, 67, 97, 116, 97, 108, 111, 103, 47, 80, 97, 103, 101, 115, 32, 50, 32, 48, 32, 82, 62, 62, 101, 110, 100, 111, 98, 106, 10, 50, 32, 48, 32, 111, 98, 106, 60, 60, 47, 84, 121, 112, 101, 47, 80, 97, 103, 101, 115, 47, 75, 105, 100, 115, 91, 51, 32, 48, 32, 82, 93, 47, 67, 111, 117, 110, 116, 32, 49, 62, 62, 101, 110, 100, 111, 98, 106, 10, 10, 51, 32, 48, 32, 111, 98, 106, 60, 60, 47, 84, 121, 112, 101, 47, 80, 97, 103, 101, 47, 80, 97, 114, 101, 110, 116, 32, 50, 32, 48, 32, 82, 47, 77, 101, 100, 105, 97, 66, 111, 120, 91, 48, 32, 48, 32, 53, 57, 53, 32, 52, 50, 48, 93, 47, 67, 111, 110, 116, 101, 110, 116, 115, 32, 52, 32, 48, 32, 82, 47, 82, 101, 115, 111, 117, 114, 99, 101, 115, 60, 60, 47, 70, 111, 110, 116, 60, 60, 47, 70, 49, 32, 53, 32, 48, 32, 82, 62, 62, 62, 62, 62, 62, 101, 110, 100, 111, 98, 106, 10, 10, 52, 32, 48, 32, 111, 98, 106, 60, 60, 47, 76, 101, 110, 103, 116, 104, 32, 50, 51, 48, 62, 62, 115, 116, 114, 101, 97, 109, 10, 66, 84, 32, 47, 70, 49, 32, 50, 54, 32, 84, 102, 32, 53, 48, 32, 51, 53, 48, 32, 84, 100, 32, 40, 80, 114, 111, 106, 101, 99, 116, 32, 107, 105, 99, 107, 111, 102, 102, 32, 45, 32, 97, 103, 101, 110, 100, 97, 41, 32, 84, 106, 32, 69, 84, 10, 66, 84, 32, 47, 70, 49, 32, 49, 53, 32, 84, 102, 32, 53, 48, 32, 51, 48, 48, 32, 84, 100, 32, 40, 49, 46, 32, 71, 111, 97, 108, 115, 32, 97, 110, 100, 32, 116, 105, 109, 101, 108, 105, 110, 101, 41, 32, 84, 106, 32, 69, 84, 10, 10, 66, 84, 32, 47, 70, 49, 32, 49, 53, 32, 84, 102, 32, 53, 48, 32, 50, 55, 48, 32, 84, 100, 32, 40, 50, 46, 32, 66, 117, 100, 103, 101, 116, 41, 32, 84, 106, 32, 69, 84, 10, 66, 84, 32, 47, 70, 49, 32, 49, 53, 32, 84, 102, 32, 53, 48, 32, 50, 52, 48, 32, 84, 100, 32, 40, 51, 46, 32, 87, 104, 111, 32, 111, 119, 110, 115, 32, 116, 104, 101, 32, 108, 97, 117, 110, 99, 104, 32, 99, 104, 101, 99, 107, 108, 105, 115, 116, 41, 32, 84, 106, 32, 69, 84, 10, 66, 84, 32, 47, 70, 49, 32, 49, 53, 32, 84, 102, 32, 53, 48, 32, 50, 49, 48, 32, 84, 100, 32, 40, 52, 46, 32, 81, 117, 101, 115, 116, 105, 111, 110, 115, 41, 32, 84, 106, 32, 69, 84, 10, 101, 110, 100, 115, 116, 114, 101, 97, 109, 32, 101, 110, 100, 111, 98, 106, 10, 10, 53, 32, 48, 32, 111, 98, 106, 60, 60, 47, 84, 121, 112, 101, 47, 70, 111, 110, 116, 47, 83, 117, 98, 116, 121, 112, 101, 47, 84, 121, 112, 101, 49, 47, 66, 97, 115, 101, 70, 111, 110, 116, 47, 72, 101, 108, 118, 101, 116, 105, 99, 97, 62, 62, 101, 110, 100, 111, 98, 106, 10, 116, 114, 97, 105, 108, 101, 114, 60, 60, 47, 82, 111, 111, 116, 32, 49, 32, 48, 32, 82, 62, 62, 10, 37, 37, 69, 79, 70, 10].to_vec
     _ ->
@@ -886,8 +878,7 @@ pub def thread_key subject:String -> String
         cut = Some p.length
         break
     match cut
-      Some(n) ->
-        mut n = n
+      Some(mut n) ->
         s = s[n:].trim_start
       None ->
         break
@@ -1036,9 +1027,9 @@ pub def fetch_window plan:WindowPlan offset:i64 count:i64 counted:bool -> (Array
 def fetch_window_rows_res plan:WindowPlan offset:i64 count:i64 counted:bool -> Result[(Array[Array[Message]], i64, i64), String]
   if plan.filter.is_some
     mut whole = whole_list plan
-    _mn33 = offset + count
-    _mn34 = whole.rows.length
-    mut r_end = if (_mn33 < _mn34) == true then _mn33 else _mn34
+    min_val = offset + count
+    min_val_2 = whole.rows.length
+    mut r_end = if (min_val < min_val_2) == true then min_val else min_val_2
     mut slice = if (offset >= 0) and (offset < r_end) then whole.rows[offset:r_end] else []
     mut msg_ids: Array[i64] = []
     mut conv_pairs: Array[(String, String)] = []
@@ -1084,15 +1075,11 @@ def fetch_window_rows_res plan:WindowPlan offset:i64 count:i64 counted:bool -> R
   mut args: Array[Arg] = plan.folders.map (fn (f:String) = Arg.Text f)
   mut base = "folder IN ($marks)"
   mut unread = if (counted) == true then ((mailstore.count_res "$base AND read = 0" args)?) else -1
-  _mv36 = do
-    _m35 = plan.unread_or
-    match _m35
-      Some(keep) ->
-        mut keep = keep
-        args.push (Arg.Integer keep)
-        "$base AND (read = 0 OR id = ?${args.length})"
-      None -> base
-  mut filter = _mv36
+  mut filter = match plan.unread_or
+    Some(mut keep) ->
+      args.push (Arg.Integer keep)
+      "$base AND (read = 0 OR id = ?${args.length})"
+    None -> base
   mut total = if (counted) == true then ((mailstore.count_res filter args)?) else -1
   mut order = if (plan.ascending) == true then "date ASC, id ASC" else "date DESC, id DESC"
   mut groups = ((mailstore.rows_res filter args order (trunc_i64 count) (trunc_i64 offset))?).map (fn (m) = [m])
@@ -1129,11 +1116,8 @@ static mut WL_ROWS: Array[ListItem] = []
 static mut WL_UNREAD: i64 = 0
 
 def whole_list plan:WindowPlan -> WholeList
-  _le37 = plan.filter
-  if _le37.is_none
+  let Some((mut filter, mut args)) = plan.filter else
     return WholeList { rows: [], unread: 0 }
-  mut filter = ((_le37.unwrap)).0
-  mut args = ((_le37.unwrap)).1
   mut hits = if (plan.hits_key.is_empty) == true then [] else (server_hits plan.hits_key)
   mut arg_parts: Array[String] = []
   for a in args
@@ -1167,54 +1151,40 @@ def whole_list plan:WindowPlan -> WholeList
     return WholeList { rows: [], unread: 0 }
   mut _t = Timed.new (if (plan.search.is_some) == true then "working out a search whole" else "working out a list whole")
   mut (msg_order, conv_order) = mailstore.list_orders plan.sort_by plan.ascending
-  _ifv46 = do
-    _ifl40 = plan.cond
-    if (_ifl40.is_some)
-      mut cond = ((_ifl40.unwrap)).0
-      mut args = ((_ifl40.unwrap)).1
-      _ifv42 = do
+  mut whole = do
+    if let Some((mut cond, mut args)) = plan.cond
+      branch_val = do
         if hits.is_empty
           (cond, args)
         else
           mut a = args
-          _opt41 = Ok (json.arr (hits.map (fn (id:i64) -> String = "$id")))
-          a.push (Arg.Text (_opt41 ?? "[]"))
+          a.push (Arg.Text ((Ok (json.arr (hits.map (fn (id:i64) -> String = "$id")))) ?? "[]"))
           ("(($cond) OR m.id IN (SELECT value FROM json_each(?#${a.length})))", a)
-      mut (cond, args) = _ifv42
+      mut (cond, args) = branch_val
       mut must = if (hits.is_empty) == true then plan.must else (plan.must.filter (fn (m:String) = m.starts_with "t."))
       mut (rows, unread) = mailstore.query_rows plan.folders cond args must plan.unread_or plan.threaded plan.ascending
-      _mv43 = do
-        match rows
-          mailstore.SearchRows.Messages(ids) ->
-            mut ids = ids
-            ids.map ListItem.Message
-          mailstore.SearchRows.Conversations(cs) ->
-            mut cs = cs
-            cs.map (fn (_cp0) = ListItem.Conversation _cp0.0 _cp0.1)
-      mut rows = _mv43
+      mut rows = match rows
+        mailstore.SearchRows.Messages(mut ids) ->
+          ids.map ListItem.Message
+        mailstore.SearchRows.Conversations(mut cs) ->
+          cs.map (fn ((a, b)) = ListItem.Conversation a b)
       WholeList { rows: rows, unread: unread }
-    elif let Some(_ifb44) = plan.search
-      mut expr = _ifb44
+    elif let Some(mut expr) = plan.search
       mut (rows, unread) = mailstore.search_rows plan.folders expr hits plan.unread_or plan.threaded plan.ascending
-      _mv45 = do
-        match rows
-          mailstore.SearchRows.Messages(ids) ->
-            mut ids = ids
-            ids.map ListItem.Message
-          mailstore.SearchRows.Conversations(cs) ->
-            mut cs = cs
-            cs.map (fn (_cp0) = ListItem.Conversation _cp0.0 _cp0.1)
-      mut rows = _mv45
+      mut rows = match rows
+        mailstore.SearchRows.Messages(mut ids) ->
+          ids.map ListItem.Message
+        mailstore.SearchRows.Conversations(mut cs) ->
+          cs.map (fn ((a, b)) = ListItem.Conversation a b)
       WholeList { rows: rows, unread: unread }
     elif plan.threaded
-      mut rows = (mailstore.filtered_conv_page filter args conv_order 0 9223372036854775807).map (fn (_cp0) = ListItem.Conversation _cp0.0 _cp0.1)
+      mut rows = (mailstore.filtered_conv_page filter args conv_order 0 9223372036854775807).map (fn ((a, b)) = ListItem.Conversation a b)
       mut (_, unread) = mailstore.filtered_conv_count filter args
       WholeList { rows: rows, unread: unread }
     else
       mut rows = (mailstore.row_ids filter args msg_order).map ListItem.Message
       mut unread = mailstore.count "$filter AND read = 0" args
       WholeList { rows: rows, unread: unread }
-  mut whole = _ifv46
   WL_LOCK.raw_lock
   WL_KEY = key
   WL_HAS = true
@@ -1230,34 +1200,25 @@ pub def position_in plan:WindowPlan id:i64 msg:Option[(String, i64)] -> i64
   if plan.filter.is_some
     mut whole = whole_list plan
     mut conv = if (plan.threaded) == true then (mailstore.conv_of id) else None
-    _tmp47 = fn (r)
+    helper = fn (r)
       match r
-        ListItem.Message(m) ->
-          mut m = m
+        ListItem.Message(mut m) ->
           m == id
-        ListItem.Conversation(f, t) ->
-          mut f = f
-          mut t = t
-          conv.is_some_and (fn (_cp0) = (_cp0.0 == f) and (_cp0.1 == t))
-    _call48 = whole.rows.position fn (r)
+        ListItem.Conversation(mut f, mut t) ->
+          conv.is_some_and (fn ((a, b)) = (a == f) and (b == t))
+    call_res = whole.rows.position fn (r)
       match r
-        ListItem.Message(m) ->
-          mut m = m
+        ListItem.Message(mut m) ->
           m == id
-        ListItem.Conversation(f, t) ->
-          mut f = f
-          mut t = t
-          conv.is_some_and (fn (_cp0) = (_cp0.0 == f) and (_cp0.1 == t))
-    return (_call48.map (fn (p) = trunc_i64 p)) ?? -1
+        ListItem.Conversation(mut f, mut t) ->
+          conv.is_some_and (fn ((a, b)) = (a == f) and (b == t))
+    return (call_res.map (fn (p) = trunc_i64 p)) ?? -1
   if plan.threaded
     if not mailstore.conversations_ready
       return -1
     return (mailstore.conv_position plan.folders plan.unread_or plan.ascending id) ?? -1
-  _le49 = msg
-  if _le49.is_none
+  let Some((mut folder, mut date)) = msg else
     return -1
-  mut folder = ((_le49.unwrap)).0
-  mut date = ((_le49.unwrap)).1
   if not (plan.folders.contains folder)
     return -1
   mut marks = ((1..=plan.folders.length).map (fn (i) = "?$i")).join ","
@@ -1311,9 +1272,7 @@ pub def conversation_keys msgs:Array[Message] -> Dict[i64, String]
     by_subject.insert subj bs_list
   mut keys: Dict[u32, String] = Dict {}
   mut out: Dict[i64, String] = Dict {}
-  for _for58 in msgs.zip node
-    mut m = _for58.0
-    mut x = _for58.1
+  for (mut m, mut x) in msgs.zip node
     mut root = ids.find x
     mut key = if let Some(k) = keys.get root
       k
@@ -1957,10 +1916,9 @@ impl Db
           if ((html_version < 2) and (not m.html.is_empty)) or (m.html.is_empty and (not m.attachments.is_empty))
             messages[ri].partial = true
         ri += 1
-    _blk77 = do
+    mut conversations = do
       mut _t = Timed.new "grouping conversations (ahead)"
       conversation_keys messages
-    mut conversations = _blk77
     MailRead { messages: messages, moved: moved, restyled: restyled, conversations: conversations }
 
   ## The mail read in the background, put in place.
@@ -1972,17 +1930,13 @@ impl Db
     (self.strip_sample or read.moved) or read.restyled
 
   pub def load -> Db
-    if let Ok(_ifb78) = fs.read_text data_file
-      mut text = _ifb78
-      _blk79 = do
+    if let Ok(mut text) = fs.read_text data_file
+      mut parsed = do
         mut _t = Timed.new "reading data.json"
         match json.try_parse text
           Ok(doc) -> Db.from_json_doc doc
           Err(e) -> Err e
-      mut parsed = _blk79
-      _ifl80 = parsed
-      if (_ifl80.is_ok)
-        mut db = (_ifl80.unwrap)
+      if let Ok(mut db) = parsed
         mut from_json = db.messages
         db.messages = mailstore.load
         mut moved = db.messages.is_empty and (not from_json.is_empty)
@@ -2044,10 +1998,7 @@ impl Db
     db.accounts.push (Account { id: "local", name: "On My Computer", email: "", source: SOURCE_LOCAL })
     for kind in ["inbox", "drafts", "sent", "junk", "trash", "archive"]
       db.folders.push (Folder { id: "local/$kind", account: "local", name: kind_name kind, kind: kind, path: "" })
-    for _for81 in [("home", "Home", "#2f7cf6"), ("work", "Work", "#e8453c")]
-      mut id = _for81.0
-      mut name = _for81.1
-      mut color = _for81.2
+    for (mut id, mut name, mut color) in [("home", "Home", "#2f7cf6"), ("work", "Work", "#e8453c")]
       db.calendars.push (Calendar { id: id, name: name, color: color, visible: true, source: SOURCE_LOCAL, url: "", account: "" })
     db.ensure_birthdays_calendar
     db.next_id = 1000
@@ -2063,40 +2014,39 @@ impl Db
       return false
     mut limit = Db.sample.next_id
     self.messages.retain fn (m)
-      _ca82 = do
+      arg_val = do
         mut src: String = m.source
         (src == SOURCE_LOCAL) or src.is_empty
-      not (_ca82 and (m.id <= limit))
+      not (arg_val and (m.id <= limit))
     self.events.retain fn (e)
-      _ca83 = do
+      arg_val_2 = do
         mut src: String = e.source
         (src == SOURCE_LOCAL) or src.is_empty
-      not (_ca83 and (e.id <= limit))
+      not (arg_val_2 and (e.id <= limit))
     self.contacts.retain fn (c)
-      _ca84 = do
+      arg_val_3 = do
         mut src: String = c.source
         (src == SOURCE_LOCAL) or src.is_empty
-      not (_ca84 and (c.id <= limit))
+      not (arg_val_3 and (c.id <= limit))
     self.groups.retain fn (g)
-      _ca85 = do
+      arg_val_4 = do
         mut src: String = g.source
         (src == SOURCE_LOCAL) or src.is_empty
-      not (_ca85 and (["friends", "coworkers", "family"].contains g.id))
+      not (arg_val_4 and (["friends", "coworkers", "family"].contains g.id))
     self.calendars.retain (fn (c) = not ((c.source == SOURCE_LOCAL) and (c.id == "family")))
     if let Some(pos) = self.accounts.position (fn (a:Account) = a.id == "local")
       if self.accounts[pos].email == "me@example.com"
         self.accounts[pos].email = ""
     self.is_sample = false
-    _mx87 = self.next_id
-    _mx88 = 1000
-    self.next_id = if (_mx87 > _mx88) == true then _mx87 else _mx88
+    max_val = self.next_id
+    max_val_2 = 1000
+    self.next_id = if (max_val > max_val_2) == true then max_val else max_val_2
     true
 
   ## A message's text, formatted text and invitation: from memory if it's
   ## there (just arrived, or sample mail), otherwise from the database.
   pub def text_of self id:i64 -> (String, String, String)
-    if let Some(_ifb89) = (self.messages.find (fn (m:Message) = m.id == id)).filter (fn (m:Message) = mailstore.has_text m)
-      mut m = _ifb89
+    if let Some(mut m) = (self.messages.find (fn (m:Message) = m.id == id)).filter (fn (m:Message) = mailstore.has_text m)
       return (m.body, m.html, m.invite)
     (mailstore.text id) ?? ("", "", "")
 
@@ -2136,8 +2086,7 @@ impl Db
     mut dir = data_dir
     fs.mkdir_p dir
     mut mail_saved = mailstore.save self.messages
-    if let Ok(_ifb90) = Ok (self.to_json)
-      mut text = _ifb90
+    if let Ok(mut text) = Ok (self.to_json)
       mut tmp = dir.join "data.json.tmp"
       if (fs.write_text tmp text).is_ok
         fs.rename tmp data_file
@@ -2201,8 +2150,7 @@ impl Db
   ## A message: from memory if it's there (just changed or arrived), else
   ## from the database (unless it's waiting to be deleted there).
   pub def get self id:i64 -> Option[Message]
-    if let Some(_ifb93) = self.messages.find (fn (m:Message) = m.id == id)
-      mut m = _ifb93
+    if let Some(mut m) = self.messages.find (fn (m:Message) = m.id == id)
       return Some m
     if self.backed and (not (mailstore.is_tracked id))
       return mailstore.by_id id
@@ -2325,8 +2273,7 @@ impl Db
         q += " OR id IN (SELECT rowid FROM search WHERE search MATCH ?${args.length})"
       q += ")"
       sql += q
-    if let Some(_ifb113) = unread_or
-      mut k = _ifb113
+    if let Some(mut k) = unread_or
       args.push (Arg.Integer k)
       sql += " AND (read = 0 OR id = ?${args.length})"
     Some (sql, args)
@@ -2335,17 +2282,16 @@ impl Db
     mut kinds = self.folder_kinds
     mut q = lc query.trim
     mut hits_once = None
-    _tmp118 = fn (m:Message)
-      mut _sc117 = (self.message_in_k m selection (Some kinds))
-      if _sc117
-        mut _sc116 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
-        if not _sc116
-          _ca114 = do
+    helper = fn (m:Message)
+      mut cond = (self.message_in_k m selection (Some kinds))
+      if cond
+        mut cond_2 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
+        if not cond_2
+          arg_val = do
             hits_once ?? (if (q.is_empty) == true then None else (self.text_hits query))
-          _opt115 = _ca114.map (fn (h) = h.contains m.id)
-          _sc116 = (_opt115 ?? ((lc m.body).contains q))
-        _sc117 = _sc116
-      _sc117 and (unread_or.is_none_or (fn (k) = (not m.read) or (m.id == k)))
+          cond_2 = ((arg_val.map (fn (h) = h.contains m.id)) ?? ((lc m.body).contains q))
+        cond = cond_2
+      cond and (unread_or.is_none_or (fn (k) = (not m.read) or (m.id == k)))
     mut here_map: Dict[i64, bool] = Dict {}
     for m in self.messages
       here_map.insert m.id true
@@ -2354,16 +2300,14 @@ impl Db
       if not (here_map.contains_key tid)
         del_map.insert tid true
     mut dir = if (ascending) == true then "ASC" else "DESC"
-    _mv119 = do
-      match sort_by
-        "from" -> "lower(CASE WHEN from_name = '' THEN from_email ELSE from_name END) $dir, date DESC"
-        "subject" -> "lower(subject) $dir, date DESC"
-        "to" -> "lower(to_addr) $dir, date DESC"
-        "attachments" -> "(attachments <> '[]') $dir, date DESC"
-        "flags" -> "flagged $dir, date DESC"
-        "unread" -> "(read = 0) $dir, date DESC"
-        _ -> "date $dir, id $dir"
-    mut order = _mv119
+    mut order = match sort_by
+      "from" -> "lower(CASE WHEN from_name = '' THEN from_email ELSE from_name END) $dir, date DESC"
+      "subject" -> "lower(subject) $dir, date DESC"
+      "to" -> "lower(to_addr) $dir, date DESC"
+      "attachments" -> "(attachments <> '[]') $dir, date DESC"
+      "flags" -> "flagged $dir, date DESC"
+      "unread" -> "(read = 0) $dir, date DESC"
+      _ -> "date $dir, id $dir"
     mut extra = ""
     mut extra_args: Array[Arg] = []
     if not q.is_empty
@@ -2375,17 +2319,16 @@ impl Db
         extra_args.push (Arg.Text words)
         extra += " OR id IN (SELECT rowid FROM search WHERE search MATCH ?{M})"
       extra += ")"
-    if let Some(_ifb120) = unread_or
-      mut k = _ifb120
+    if let Some(mut k) = unread_or
       extra_args.push (Arg.Integer k)
       extra += " AND (read = 0 OR id = ?{K})"
-    _tmp122 = fn (base:String, args_in:Array[Arg]) -> (String, Array[Arg])
+    helper_2 = fn (base:String, args_in:Array[Arg]) -> (String, Array[Arg])
       mut args = args_in
       mut start = args.length
       mut sql = "($base)$extra"
       mut i = start
-      for _for121 in [("?{N}", ()), ("?{M}", ()), ("?{K}", ())]
-        mut mark = _for121.0
+      for entry in [("?{N}", ()), ("?{M}", ()), ("?{K}", ())]
+        mut mark = entry.0
         if sql.contains mark
           i += 1
           sql = sql.replace mark "?$i"
@@ -2393,17 +2336,17 @@ impl Db
       (sql, args)
     mut out: Array[Message] = []
     mut more = false
-    _m123 = self.selection_sql selection
-    mut _mf124 = false
-    if not _mf124
-      if (_m123.is_some)
-        mut base = ((_m123.unwrap)).0
-        mut args: Array[Arg] = ((_m123.unwrap)).1
-        _mf124 = true
+    scrutinee = self.selection_sql selection
+    mut matched = false
+    if not matched
+      if (scrutinee.is_some)
+        mut base = ((scrutinee.unwrap)).0
+        mut args: Array[Arg] = ((scrutinee.unwrap)).1
+        matched = true
         mut sql = "($base)$extra"
         mut i = args.length
-        for _for125 in [("?{N}", ()), ("?{M}", ()), ("?{K}", ())]
-          mut mark = _for125.0
+        for entry_2 in [("?{N}", ()), ("?{M}", ()), ("?{K}", ())]
+          mut mark = entry_2.0
           if sql.contains mark
             i += 1
             sql = sql.replace mark "?$i"
@@ -2416,67 +2359,63 @@ impl Db
         for rm in raw_out
           if (not (here_map.contains_key rm.id)) and (not (del_map.contains_key rm.id))
             out.push rm
-    if not _mf124
-      if (_m123.is_none)
-        _mf124 = true
-        _ca128 = do
+    if not matched
+      if (scrutinee.is_none)
+        matched = true
+        arg_val_2 = do
           mut base: String = "1"
           mut args: Array[Arg] = []
           mut start = args.length
           mut sql = "($base)$extra"
           mut i = start
-          for _for127 in [("?{N}", ()), ("?{M}", ()), ("?{K}", ())]
-            mut mark = _for127.0
+          for entry_3 in [("?{N}", ()), ("?{M}", ()), ("?{K}", ())]
+            mut mark = entry_3.0
             if sql.contains mark
               i += 1
               sql = sql.replace mark "?$i"
           args.extend extra_args
           (sql, args)
-        mut (filter, args) = _ca128
+        mut (filter, args) = arg_val_2
         out = []
         more = false
         mut offset = 0
         while (out.length <= limit) and (offset < 200000)
           mut chunk = mailstore.rows filter args order 2000 offset
           mut n = chunk.length
-          _call135 = chunk.filter fn (m)
-            mut _sc134 = ((not (here_map.contains_key m.id)) and (not (del_map.contains_key m.id)))
-            if _sc134
-              _ca133 = do
+          call_res = chunk.filter fn (m)
+            mut cond_3 = ((not (here_map.contains_key m.id)) and (not (del_map.contains_key m.id)))
+            if cond_3
+              cond_3 = do
                 mut m: Message = m
-                mut _sc132 = (self.message_in_k m selection (Some kinds))
-                if _sc132
-                  mut _sc131 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
-                  if not _sc131
-                    _ca129 = do
+                mut cond_4 = (self.message_in_k m selection (Some kinds))
+                if cond_4
+                  mut cond_5 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
+                  if not cond_5
+                    arg_val_3 = do
                       hits_once ?? (if (q.is_empty) == true then None else (self.text_hits query))
-                    _opt130 = _ca129.map (fn (h) = h.contains m.id)
-                    _sc131 = (_opt130 ?? ((lc m.body).contains q))
-                  _sc132 = _sc131
-                _sc132 and (unread_or.is_none_or (fn (k) = (not m.read) or (m.id == k)))
-              _sc134 = _ca133
-            _sc134
-          out.extend _call135
+                    cond_5 = ((arg_val_3.map (fn (h) = h.contains m.id)) ?? ((lc m.body).contains q))
+                  cond_4 = cond_5
+                cond_4 and (unread_or.is_none_or (fn (k) = (not m.read) or (m.id == k)))
+            cond_3
+          out.extend call_res
           offset += trunc_i64 n
           if n < 2000
             break
           more = true
-    _call141 = self.messages.filter fn (m:Message)
-      _ca140 = do
+    call_res_2 = self.messages.filter fn (m:Message)
+      do
         mut m: Message = m
-        mut _sc139 = (self.message_in_k m selection (Some kinds))
-        if _sc139
-          mut _sc138 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
-          if not _sc138
-            _ca136 = do
+        mut cond_6 = (self.message_in_k m selection (Some kinds))
+        if cond_6
+          mut cond_7 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
+          if not cond_7
+            arg_val_4 = do
               hits_once ?? (if (q.is_empty) == true then None else (self.text_hits query))
-            _opt137 = _ca136.map (fn (h) = h.contains m.id)
-            _sc138 = (_opt137 ?? ((lc m.body).contains q))
-          _sc139 = _sc138
-        _sc139 and (unread_or.is_none_or (fn (k) = (not m.read) or (m.id == k)))
-      _ca140
-    out.extend _call141
-    _tmp142 = fn (m:Message) -> (i64, String)
+            cond_7 = ((arg_val_4.map (fn (h) = h.contains m.id)) ?? ((lc m.body).contains q))
+          cond_6 = cond_7
+        cond_6 and (unread_or.is_none_or (fn (k) = (not m.read) or (m.id == k)))
+    out.extend call_res_2
+    helper_3 = fn (m:Message) -> (i64, String)
       match sort_by
         "from" ->
           (0, lc (if (m.from_name.is_empty) == true then m.from_email else m.from_name))
@@ -2493,9 +2432,9 @@ impl Db
         _ ->
           (m.date, "")
     out.sort_by fn (a, b)
-      _ifv153 = do
+      mut k = do
         if (ascending and true)
-          _ca147 = do
+          arg_val_5 = do
             mut m: Message = a
             match sort_by
               "from" ->
@@ -2512,7 +2451,7 @@ impl Db
                 (~(trunc_i64 m.read), "")
               _ ->
                 (m.date, "")
-          _ca148 = do
+          arg_val_6 = do
             mut m: Message = b
             match sort_by
               "from" ->
@@ -2529,10 +2468,9 @@ impl Db
                 (~(trunc_i64 m.read), "")
               _ ->
                 (m.date, "")
-          _tv149 = if (_ca147 < _ca148) == true then -1 else (if (_ca147 > _ca148) == true then 1 else 0)
-          _tv149
+          if (arg_val_5 < arg_val_6) == true then -1 else (if (arg_val_5 > arg_val_6) == true then 1 else 0)
         else
-          _ca150 = do
+          arg_val_7 = do
             mut m: Message = b
             match sort_by
               "from" ->
@@ -2549,7 +2487,7 @@ impl Db
                 (~(trunc_i64 m.read), "")
               _ ->
                 (m.date, "")
-          _ca151 = do
+          arg_val_8 = do
             mut m: Message = a
             match sort_by
               "from" ->
@@ -2566,13 +2504,10 @@ impl Db
                 (~(trunc_i64 m.read), "")
               _ ->
                 (m.date, "")
-          _tv152 = if (_ca150 < _ca151) == true then -1 else (if (_ca150 > _ca151) == true then 1 else 0)
-          _tv152
-      mut k = _ifv153
-      _ord154 = k
-      _ord155 = if (_ord154 != 0) == true then _ord154 else (if (b.date < a.date) == true then -1 else (if (b.date > a.date) == true then 1 else 0))
-      _tv156 = if (_ord155 != 0) == true then _ord155 else (if (b.id < a.id) == true then -1 else (if (b.id > a.id) == true then 1 else 0))
-      _tv156
+          if (arg_val_7 < arg_val_8) == true then -1 else (if (arg_val_7 > arg_val_8) == true then 1 else 0)
+      cmp_ord = k
+      cmp_ord_2 = if (cmp_ord != 0) == true then cmp_ord else (if (b.date < a.date) == true then -1 else (if (b.date > a.date) == true then 1 else 0))
+      if (cmp_ord_2 != 0) == true then cmp_ord_2 else (if (b.id < a.id) == true then -1 else (if (b.id > a.id) == true then 1 else 0))
     if out.length > limit
       more = true
       out.truncate limit
@@ -2581,38 +2516,28 @@ impl Db
   ## The list a page at a time, from the database (see `message_page`).
   def message_page_backed self selection:String query:String threaded:bool sort_by:String ascending:bool unread_only:bool keep:i64 limit:i64 -> json.Json
     mut unread_or = if (unread_only) == true then Some keep else None
-    _mx157 = 50
-    mut want = ((if (limit > _mx157) == true then limit else _mx157) * (if (threaded) == true then 2 else 1)) + 1
-    mut _lres158 = None
+    max_val = 50
+    mut want = ((if (limit > max_val) == true then limit else max_val) * (if (threaded) == true then 2 else 1)) + 1
+    mut match_result = None
     while true
       mut (msgs, more) = self.query_messages selection query unread_or sort_by ascending want
-      _ifv163 = do
+      mut groups: Array[Array[i64]] = do
         if (threaded and true)
           mut keys = conversation_keys msgs
           mut order: Array[Array[i64]] = []
           mut at: Dict[String, i64] = Dict {}
-          for _for159 in msgs.enumerate
-            mut i = _for159.0
-            mut m = _for159.1
-            _m160 = keys.get m.id
-            mut _mf161 = false
-            if not _mf161
-              if (_m160.is_some)
-                mut k = (_m160.unwrap)
-                if (not k.is_empty)
-                  _mf161 = true
-                  _m162 = at.get k
-                  match _m162
-                    Some(g) ->
-                      mut grp = order[g]
-                      grp.push i
-                      order[g] = grp
-                    None ->
-                      at.insert k order.length
-                      order.push [i]
-            if not _mf161
-              _mf161 = true
-              order.push [i]
+          for (mut i, mut m) in msgs.enumerate
+            match keys.get m.id
+              Some(mut k) if not k.is_empty ->
+                match at.get k
+                  Some(g) ->
+                    mut grp = order[g]
+                    grp.push i
+                    order[g] = grp
+                  None ->
+                    at.insert k order.length
+                    order.push [i]
+              _ -> order.push [i]
           order
         else
           mut ungrouped: Array[Array[i64]] = []
@@ -2621,129 +2546,102 @@ impl Db
             ungrouped.push [ui]
             ui += 1
           ungrouped
-      mut groups: Array[Array[i64]] = _ifv163
       if ((groups.length > limit) or (not more)) or (want > ((limit * 32) + 64))
-        _lres158 = Some ((msgs, more, groups))
+        match_result = Some ((msgs, more, groups))
         break
       want *= 2
-    mut (msgs, more, groups) = _lres158.unwrap
-    _ifv170 = do
+    mut (msgs, more, groups) = match_result.unwrap
+    mut counted: Option[Array[String]] = do
       if not query.trim.is_empty
         None
       else
-        _sp164 = selection
-        _pfx165 = "folder:"
-        _ifl166 = if (_sp164.starts_with _pfx165) == true then Some _sp164[_pfx165.length:] else None
-        if (_ifl166.is_some)
-          mut f = (_ifl166.unwrap)
+        text = selection
+        prefix_str = "folder:"
+        if let Some(mut f) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
           Some ["$f"]
         else
-          _sp167 = selection
-          _pfx168 = "kind:"
-          _ifl169 = (if (_sp167.starts_with _pfx168) == true then Some _sp167[_pfx168.length:] else None).filter (fn (k) = (not (["vip", "flagged", "unread"].contains k)) and (not (k.starts_with "flag")))
-          if (_ifl169.is_some)
-            mut k = (_ifl169.unwrap)
+          text_2 = selection
+          prefix_str_2 = "kind:"
+          if let Some(mut k) = (if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None).filter (fn (k) = (not (["vip", "flagged", "unread"].contains k)) and (not (k.starts_with "flag")))
             Some (self.folders_of_kind [k])
           else
             None
-    mut counted: Option[Array[String]] = _ifv170
-    _mv203 = do
-      _ms171 = (counted, self.selection_sql selection)
-      mut _mf172 = false
-      mut _mres173: Option[(i64, i64)] = None
-      if not _mf172
-        if ((_ms171.0.is_some))
-          mut folders = (_ms171.0.unwrap)
-          _mf172 = true
-          mut c = self.mail_counts
-          _tmp176 = fn (i:i64)
-            _mx174 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
-            _mx175 = 0
-            trunc_i64 (if (_mx174 > _mx175) == true then _mx174 else _mx175)
-          _ifv201 = do
-            if (unread_only and true)
-              _ca191 = do
-                mut i: i64 = 1
-                _mx189 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
-                _mx190 = 0
-                trunc_i64 (if (_mx189 > _mx190) == true then _mx189 else _mx190)
-              _ca194 = do
-                mut i: i64 = 1
-                _mx192 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
-                _mx193 = 0
-                trunc_i64 (if (_mx192 > _mx193) == true then _mx192 else _mx193)
-              (_ca191, _ca194)
-            else
-              _ca197 = do
-                mut i: i64 = 0
-                _mx195 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
-                _mx196 = 0
-                trunc_i64 (if (_mx195 > _mx196) == true then _mx195 else _mx196)
-              _ca200 = do
-                mut i: i64 = 1
-                _mx198 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
-                _mx199 = 0
-                trunc_i64 (if (_mx198 > _mx199) == true then _mx198 else _mx199)
-              (_ca197, _ca200)
-          _mres173 = Some (_ifv201)
-      if not _mf172
-        if ((_ms171.0.is_none) and (_ms171.1.is_some))
-          mut base = ((_ms171.1.unwrap)).0
-          mut args = ((_ms171.1.unwrap)).1
-          if (query.trim.is_empty)
-            _mf172 = true
-            mut all = mailstore.count base args
-            mut unread = mailstore.count "($base) AND read = 0" args
-            _mres173 = Some ((trunc_i64 all, trunc_i64 unread))
-      if not _mf172
-        _mf172 = true
-        _call202 = groups.filter fn (g)
+    match_val = match (counted, self.selection_sql selection)
+      (Some(mut folders), _) ->
+        mut c = self.mail_counts
+        helper = fn (i:i64)
+          max_val_2 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
+          max_val_3 = 0
+          trunc_i64 (if (max_val_2 > max_val_3) == true then max_val_2 else max_val_3)
+        if (unread_only and true)
+          arg_val = do
+            mut i: i64 = 1
+            max_val_4 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
+            max_val_5 = 0
+            trunc_i64 (if (max_val_4 > max_val_5) == true then max_val_4 else max_val_5)
+          arg_val_2 = do
+            mut i: i64 = 1
+            max_val_6 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
+            max_val_7 = 0
+            trunc_i64 (if (max_val_6 > max_val_7) == true then max_val_6 else max_val_7)
+          (arg_val, arg_val_2)
+        else
+          arg_val_3 = do
+            mut i: i64 = 0
+            max_val_8 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
+            max_val_9 = 0
+            trunc_i64 (if (max_val_8 > max_val_9) == true then max_val_8 else max_val_9)
+          arg_val_4 = do
+            mut i: i64 = 1
+            max_val_10 = ((folders.filter_map (fn (f) = c.by_folder.get f)).map (fn (v) = if (i == 0) == true then v.0 else v.1)).sum
+            max_val_11 = 0
+            trunc_i64 (if (max_val_10 > max_val_11) == true then max_val_10 else max_val_11)
+          (arg_val_3, arg_val_4)
+      (None, Some((mut base, mut args))) if query.trim.is_empty ->
+        mut all = mailstore.count base args
+        mut unread = mailstore.count "($base) AND read = 0" args
+        (trunc_i64 all, trunc_i64 unread)
+      _ ->
+        call_res = groups.filter fn (g)
           g.any (fn (i) = not msgs[i].read)
-        _mres173 = Some ((groups.length, _call202.length))
-      _mres173.unwrap
-    mut (all, unread) = _mv203
-    _mx204 = 1
-    _mn205 = groups.length
-    _mn206 = if (limit > _mx204) == true then limit else _mx204
-    mut shown = if (_mn205 < _mn206) == true then _mn205 else _mn206
+        (groups.length, call_res.length)
+    mut (all, unread) = match_val
+    max_val_12 = 1
+    min_val = groups.length
+    min_val_2 = if (limit > max_val_12) == true then limit else max_val_12
+    mut shown = if (min_val < min_val_2) == true then min_val else min_val_2
     mut rows_groups: Array[Array[i64]] = groups.take shown
-    mut _sc208 = (keep > 0)
-    if _sc208
-      _call207 = rows_groups.any fn (g:Array[i64])
+    mut cond = (keep > 0)
+    if cond
+      call_res_2 = rows_groups.any fn (g:Array[i64])
         g.any (fn (i) = msgs[i].id == keep)
-      _sc208 = (not _call207)
-    if (_sc208 and true)
-      _call209 = groups.find fn (g)
+      cond = (not call_res_2)
+    if (cond and true)
+      call_res_3 = groups.find fn (g)
         g.any (fn (i) = msgs[i].id == keep)
-      _ifl210 = _call209
-      if (_ifl210.is_some)
-        mut g = (_ifl210.unwrap)
+      if let Some(mut g) = call_res_3
         rows_groups.push g
     mut show_folder = (selection.starts_with "kind:") and (self.accounts.length > 1)
-    _call211 = rows_groups.map fn (g:Array[i64])
+    mut out: Array[json.Json] = rows_groups.map fn (g:Array[i64])
       mut group: Array[Message] = g.map (fn (i) = msgs[i])
       mut row = self.list_row group show_folder
       if (threaded and true)
         row["count"] = group.length
         row["ids"] = group.map (fn (x:Message) = x.id)
       row
-    mut out: Array[json.Json] = _call211
-    _ifv219 = do
+    mut total = do
       if not more
-        _mx212 = groups.length
-        _mx213 = out.length
-        _tv214 = if (_mx212 > _mx213) == true then _mx212 else _mx213
-        _tv214
+        max_val_13 = groups.length
+        max_val_14 = out.length
+        if (max_val_13 > max_val_14) == true then max_val_13 else max_val_14
       else
         mut estimate = if (threaded and (not msgs.is_empty)) == true then ((trunc_i32 (math_round ((((trunc_i64 all) as f64) * ((trunc_i64 groups.length) as f64)) / ((trunc_i64 msgs.length) as f64)))) as i64) else all
-        _mx215 = groups.length
-        _mx216 = if (estimate > _mx215) == true then estimate else _mx215
-        _mx217 = out.length + 1
-        _tv218 = if (_mx216 > _mx217) == true then _mx216 else _mx217
-        _tv218
-    mut total = _ifv219
-    _mx220 = out.length
-    Dict { "rows": out, "total": total, "all": if (all > _mx220) == true then all else _mx220, "unread": unread, "countsMessages": true }
+        max_val_15 = groups.length
+        max_val_16 = if (estimate > max_val_15) == true then estimate else max_val_15
+        max_val_17 = out.length + 1
+        if (max_val_16 > max_val_17) == true then max_val_16 else max_val_17
+    max_val_18 = out.length
+    Dict { "rows": out, "total": total, "all": if (all > max_val_18) == true then all else max_val_18, "unread": unread, "countsMessages": true }
 
   pub def vip_count_query self -> Option[(String, Array[Arg])]
     if self.vips.is_empty
@@ -2776,22 +2674,16 @@ impl Db
     else
       mut _t = Timed.new "counting mail"
       (fc, cf) = mailstore.folder_counts_and_colors
-      for _for226 in fc
-        mut folder = _for226.0
-        mut total = _for226.1
-        mut unread = _for226.2
-        mut flagged = _for226.3
+      for (mut folder, mut total, mut unread, mut flagged) in fc
         c.by_folder.insert folder (total, unread, [flagged, 0, 0, 0, 0, 0, 0])
-      for _for227 in cf
-        mut folder = _for227.0
-        mut color = _for227.1
+      for (mut folder, mut color) in cf
         if let Some(prev) = c.by_folder.get folder
           mut arr = prev.2
           arr[0] -= 1
           arr[trunc_i64 color] += 1
           c.by_folder.insert folder (prev.0, prev.1, arr)
       if not self.vips.is_empty
-        c.vip = ((self.selection_sql "kind:vip").map (fn (_cp0) = mailstore.count _cp0.0 _cp0.1)) ?? 0
+        c.vip = ((self.selection_sql "kind:vip").map (fn ((a, b)) = mailstore.count a b)) ?? 0
       _ = DB_COUNTS_LOCK.raw_lock
       DB_COUNTS_PATH = cur_path
       DB_COUNTS_SAVES = saves
@@ -2829,19 +2721,17 @@ impl Db
     mut kinds = self.folder_kinds
     mut smart = [("kind:inbox", "Inbox", "inbox"), ("kind:vip", "VIPs", "star"), ("kind:flagged", "Flagged", "flag"), ("kind:drafts", "Drafts", "draft"), ("kind:sent", "Sent", "send"), ("kind:junk", "Junk", "junk"), ("kind:trash", "Trash", "trash"), ("kind:archive", "Archive", "archive")]
     mut by_color = [0; 7]
-    for _for253 in c.by_folder
-      _k253 = _for253.0
-      _v253 = _for253.1
-      _fk253 = (kinds.get _k253) ?? "other"
-      if _fk253 != "trash"
-        for _for248 in _v253.2.enumerate
-          by_color[_for248.0] += _for248.1
-    mut colors: Array[json.Json] = (by_color.enumerate.filter (fn (_cp0) = _cp0.1 > 0)).map (fn (_cp0) = Dict { "id": "kind:flag${_cp0.0}", "color": _cp0.0, "name": FLAG_NAMES[_cp0.0], "badge": _cp0.1 })
+    for (folder_key, v_val) in c.by_folder
+      fk_val = (kinds.get folder_key) ?? "other"
+      if fk_val != "trash"
+        for entry in v_val.2.enumerate
+          by_color[entry.0] += entry.1
+    mut colors: Array[json.Json] = (by_color.enumerate.filter (fn (pair) = pair.1 > 0)).map (fn (pair) = Dict { "id": "kind:flag${pair.0}", "color": pair.0, "name": FLAG_NAMES[pair.0], "badge": pair.1 })
     mut smart_out: Array[json.Json] = []
-    for _cp0 in smart
-      id = _cp0.0
-      name = _cp0.1
-      icon = _cp0.2
+    for pair in smart
+      id = pair.0
+      name = pair.1
+      icon = pair.2
       k = id[5:]
       mut badge: i64 = 0
       if k == "vip"
@@ -2864,11 +2754,10 @@ impl Db
         v.set "colors" (json.from_array colors)
       smart_out.push v
     mut smart: Array[json.Json] = smart_out
-    _call256 = self.accounts.map fn (a:Account)
+    mut accounts: Array[json.Json] = self.accounts.map fn (a:Account)
       acct_folders = self.folders.filter (fn (f:Folder) = f.account == a.id)
       mut folders: Array[json.Json] = build_sidebar_folder_tree a.id acct_folders (fn (fid:String) -> i64 = ((c.by_folder.get fid).map (fn (v) = v.1)) ?? 0)
       Dict { "id": a.id, "name": a.name, "email": a.email, "source": a.source, "folders": folders }
-    mut accounts: Array[json.Json] = _call256
     mut smart_boxes: Array[json.Json] = self.smart_mailboxes.map (fn (s:SmartMailbox) = Dict { "id": "smart:${s.id}", "name": s.name, "icon": "gear", "badge": 0, "smartId": s.id })
     Dict { "smart": smart, "smartBoxes": smart_boxes, "accounts": accounts, "outbox": self.outbox.length, "vipCount": self.vips.length }
 
@@ -2876,11 +2765,9 @@ impl Db
   ## earlier messages (by the Message-IDs it refers to) and the later ones
   ## replying to any of them.
   def thread_backed self selection:String id:i64 -> json.Json
-    _le257 = self.get id
-    if _le257.is_none
+    let Some(mut m) = self.get id else
       return []
-    mut m = (_le257.unwrap)
-    _tmp263 = fn (known:Array[String], r_from:i64) -> Array[Message]
+    helper = fn (known:Array[String], r_from:i64) -> Array[Message]
       if known.is_empty
         return []
       if mailstore.thread_keys_ready
@@ -2896,9 +2783,9 @@ impl Db
       for k in known
         args.push (Arg.Text "%$k%")
         ors.push "in_reply_to LIKE ?${args.length} OR refs LIKE ?${args.length}"
-      _fmt261 = ors.join " OR "
-      mailstore.rows "date >= ?1 AND ($_fmt261)" args "date ASC" 500 0
-    mut replies = _tmp263
+      formatted = ors.join " OR "
+      mailstore.rows "date >= ?1 AND ($formatted)" args "date ASC" 500 0
+    mut replies = helper
     mut search_t = Timed.new "thread: search"
     mut cands: Array[Message] = []
     mut known: Array[String] = []
@@ -2937,16 +2824,16 @@ impl Db
       if let Some(root) = k.first
         look.push root
       if not m.message_id.is_empty
-        _ts273 = _ben_trim_end_matches (_ben_trim_start_matches m.message_id.trim "<") ">"
-        look.push _ts273
+        ts_val = _ben_trim_end_matches (_ben_trim_start_matches m.message_id.trim "<") ">"
+        look.push ts_val
       look.dedup
       cands.extend (replies look oldest)
       known = look
     mut ids: Array[i64] = cands.map (fn (x:Message) = x.id)
     ids.sort
     ids.dedup
-    _mx274 = (cands.map (fn (x:Message) = x.date)).max ?? m.date
-    mut newest = if _mx274 > m.date then _mx274 else m.date
+    max_val = (cands.map (fn (x:Message) = x.date)).max ?? m.date
+    mut newest = if max_val > m.date then max_val else m.date
     TB_LOCK.raw_lock
     TB_HAS = true
     TB_SEL = selection
@@ -3010,113 +2897,85 @@ impl Db
 
   ## `message_in`, with the folder kinds looked up in `kinds` when given.
   def message_in_k self m:Message selection:String kinds:Option[Dict[String, String]] -> bool
-    _tmp276 = fn (f:String) -> String
+    helper = fn (f:String) -> String
       match kinds
-        Some(k) ->
-          mut k = k
+        Some(mut k) ->
           (k.get f) ?? "other"
         None ->
           self.folder_kind f
-    _sp277 = selection
-    _pfx278 = "smart:"
-    _ifl279 = if (_sp277.starts_with _pfx278) == true then Some _sp277[_pfx278.length:] else None
-    if (_ifl279.is_some)
-      mut id = (_ifl279.unwrap)
+    text = selection
+    prefix_str = "smart:"
+    if let Some(mut id) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
       return self.in_smart_mailbox m id
-    _sp280 = selection
-    _pfx281 = "kind:"
-    _ifl282 = if (_sp280.starts_with _pfx281) == true then Some _sp280[_pfx281.length:] else None
-    if (_ifl282.is_some)
-      mut kind = (_ifl282.unwrap)
-      _mv297 = do
-        _ms283 = kind
-        mut _mf284 = false
-        mut _mres285: Option[bool] = None
-        if not _mf284
-          if (_ms283 == "vip")
-            _mf284 = true
-            mut _sc287 = (self.is_vip m.from_email)
-            if _sc287
-              _ca286 = do
-                mut f: String = m.folder
-                match kinds
-                  Some(k) ->
-                    mut k = k
-                    (k.get f) ?? "other"
-                  None ->
-                    self.folder_kind f
-              _sc287 = (not (["trash", "junk"].contains _ca286))
-            _mres285 = Some (_sc287)
-        if not _mf284
-          if (_ms283 == "flagged")
-            _mf284 = true
-            mut _sc289 = m.flagged
-            if _sc289
-              _ca288 = do
-                mut f: String = m.folder
-                match kinds
-                  Some(k) ->
-                    mut k = k
-                    (k.get f) ?? "other"
-                  None ->
-                    self.folder_kind f
-              _sc289 = (_ca288 != "trash")
-            _mres285 = Some (_sc289)
-        if not _mf284
-          mut k = _ms283
-          if (k.starts_with "flag")
-            _mf284 = true
-            mut _sc291 = m.flagged
-            if _sc291
-              _ca290 = do
-                mut f: String = m.folder
-                match kinds
-                  Some(k) ->
-                    mut k = k
-                    (k.get f) ?? "other"
-                  None ->
-                    self.folder_kind f
-              _sc291 = (_ca290 != "trash")
-            mut _sc293 = _sc291
-            if _sc293
-              _prs292 = k[4:].parse[u8]
-              _sc293 = (((if (_prs292.is_some) == true then Ok (_prs292.unwrap) else Err "parse error").map (fn (c) = c == m.flag_color)) ?? false)
-            _mres285 = Some (_sc293)
-        if not _mf284
-          if (_ms283 == "unread")
-            _mf284 = true
-            mut _sc295 = (not m.read)
-            if _sc295
-              _ca294 = do
-                mut f: String = m.folder
-                match kinds
-                  Some(k) ->
-                    mut k = k
-                    (k.get f) ?? "other"
-                  None ->
-                    self.folder_kind f
-              _sc295 = (_ca294 == "inbox")
-            _mres285 = Some (_sc295)
-        if not _mf284
-          mut k = _ms283
-          _mf284 = true
-          _ca296 = do
+    text_2 = selection
+    prefix_str_2 = "kind:"
+    if let Some(mut kind) = if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None
+      match kind
+        "vip" ->
+          mut cond = (self.is_vip m.from_email)
+          if cond
+            arg_val = do
+              mut f: String = m.folder
+              match kinds
+                Some(mut k) ->
+                  (k.get f) ?? "other"
+                None ->
+                  self.folder_kind f
+            cond = (not (["trash", "junk"].contains arg_val))
+          cond
+        "flagged" ->
+          mut cond_2 = m.flagged
+          if cond_2
+            arg_val_2 = do
+              mut f: String = m.folder
+              match kinds
+                Some(mut k) ->
+                  (k.get f) ?? "other"
+                None ->
+                  self.folder_kind f
+            cond_2 = (arg_val_2 != "trash")
+          cond_2
+        mut k if k.starts_with "flag" ->
+          mut cond_3 = m.flagged
+          if cond_3
+            arg_val_3 = do
+              mut f: String = m.folder
+              match kinds
+                Some(mut k) ->
+                  (k.get f) ?? "other"
+                None ->
+                  self.folder_kind f
+            cond_3 = (arg_val_3 != "trash")
+          mut cond_4 = cond_3
+          if cond_4
+            parsed = k[4:].parse[u8]
+            cond_4 = (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").map (fn (c) = c == m.flag_color)) ?? false)
+          cond_4
+        "unread" ->
+          mut cond_5 = (not m.read)
+          if cond_5
+            arg_val_4 = do
+              mut f: String = m.folder
+              match kinds
+                Some(mut k) ->
+                  (k.get f) ?? "other"
+                None ->
+                  self.folder_kind f
+            cond_5 = (arg_val_4 == "inbox")
+          cond_5
+        mut k ->
+          arg_val_5 = do
             mut f: String = m.folder
             match kinds
-              Some(k) ->
-                mut k = k
+              Some(mut k) ->
                 (k.get f) ?? "other"
               None ->
                 self.folder_kind f
-          _mres285 = Some (_ca296 == k)
-        _mres285.unwrap
-      _mv297
+          arg_val_5 == k
     else
-      _sp298 = selection
-      _pfx299 = "folder:"
-      _ifl300 = if (_sp298.starts_with _pfx299) == true then Some _sp298[_pfx299.length:] else None
-      if (_ifl300.is_some)
-        mut f = (_ifl300.unwrap)
+      text_3 = selection
+      prefix_str_3 = "folder:"
+      if let Some(mut f) = if (text_3.starts_with prefix_str_3) == true then Some text_3[prefix_str_3.length:] else None
         m.folder == f
       else
         false
@@ -3131,43 +2990,39 @@ impl Db
     for m in self.messages
       if not m.read
         folder_unread.insert m.folder (((folder_unread.get m.folder) ?? 0) + 1)
-      for _for301 in smart.enumerate
-        mut i = _for301.0
-        mut id = (_for301.1).0
-        mut _sc303 = (not m.read)
-        if not _sc303
-          _ca302 = do
+      for entry in smart.enumerate
+        mut i = entry.0
+        mut id = (entry.1).0
+        mut cond = (not m.read)
+        if not cond
+          cond = do
             mut id: String = id
             ((id == "kind:flagged") or (id == "kind:drafts")) or (id == "kind:vip")
-          _sc303 = _ca302
-        if _sc303 and (self.message_in_k m id (Some kinds))
+        if cond and (self.message_in_k m id (Some kinds))
           counts[i] += 1
     mut by_color = [0; 7]
     for m in self.messages.filter (fn (m:Message) = m.flagged and ((kinds.get m.folder) != (Some "trash")))
-      _mn304 = trunc_i64 m.flag_color
-      _mn305 = 6
-      by_color[if (_mn304 < _mn305) == true then _mn304 else _mn305] += 1
-    mut colors: Array[json.Json] = (by_color.enumerate.filter (fn (_cp0) = _cp0.1 > 0)).map (fn (_cp0) = Dict { "id": "kind:flag${_cp0.0}", "color": _cp0.0, "name": FLAG_NAMES[_cp0.0], "badge": _cp0.1 })
-    _call306 = (smart.zip counts).map fn (_cp0)
-      mut id = (_cp0.0).0
-      mut name = (_cp0.0).1
-      mut icon = (_cp0.0).2
-      mut count = _cp0.1
+      min_val = trunc_i64 m.flag_color
+      min_val_2 = 6
+      by_color[if (min_val < min_val_2) == true then min_val else min_val_2] += 1
+    mut colors: Array[json.Json] = (by_color.enumerate.filter (fn (pair) = pair.1 > 0)).map (fn (pair) = Dict { "id": "kind:flag${pair.0}", "color": pair.0, "name": FLAG_NAMES[pair.0], "badge": pair.1 })
+    mut smart: Array[json.Json] = (smart.zip counts).map fn (pair)
+      mut id = (pair.0).0
+      mut name = (pair.0).1
+      mut icon = (pair.0).2
+      mut count = pair.1
       mut v = Dict { "id": id, "name": name, "icon": icon, "badge": count }
       if id == "kind:flagged"
         v.set "colors" (json.from_array colors)
       v
-    mut smart: Array[json.Json] = _call306
-    _call308 = self.accounts.map fn (a:Account)
+    mut accounts: Array[json.Json] = self.accounts.map fn (a:Account)
       acct_folders = self.folders.filter (fn (f:Folder) = f.account == a.id)
       mut folders: Array[json.Json] = build_sidebar_folder_tree a.id acct_folders (fn (fid:String) -> i64 = (folder_unread.get fid) ?? 0)
       Dict { "id": a.id, "name": a.name, "email": a.email, "source": a.source, "folders": folders }
-    mut accounts: Array[json.Json] = _call308
-    _call309 = self.smart_mailboxes.map fn (s:SmartMailbox)
+    mut smart_boxes: Array[json.Json] = self.smart_mailboxes.map fn (s:SmartMailbox)
       mut sel = "smart:${s.id}"
       mut n = (self.messages.filter (fn (m:Message) = self.message_in m sel)).length
       Dict { "id": sel, "name": s.name, "icon": "gear", "badge": n, "smartId": s.id }
-    mut smart_boxes: Array[json.Json] = _call309
     Dict { "smart": smart, "smartBoxes": smart_boxes, "accounts": accounts, "outbox": self.outbox.length, "vipCount": self.vips.length }
 
   ## Runs `f` with the conversation of every message (see conversation_keys).
@@ -3194,12 +3049,11 @@ impl Db
   pub def conversation_of self id:i64 -> String
     if self.backed
       mut thread = self.thread_backed "" id
-      _call315 = thread.as_array.map fn (l:Array[json.Json])
+      call_res = thread.as_array.map fn (l:Array[json.Json])
         l.filter_map (fn (m:json.Json) = m["id"].as_i64)
-      mut ids: Array[i64] = _call315 ?? []
+      mut ids: Array[i64] = call_res ?? []
       mut msgs: Array[Message] = ids.filter_map (fn (i) = self.get i)
-      _opt316 = (conversation_keys msgs).get id
-      return _opt316 ?? "#$id"
+      return ((conversation_keys msgs).get id) ?? "#$id"
     c = self.conversation_map
     (c.get id) ?? "#$id"
 
@@ -3212,27 +3066,23 @@ impl Db
     mut flat = self.messages_flat selection query
     if not threaded
       return flat
-    _le319 = flat
-    if not ((_le319.as_array.is_some))
+    let json.Json.Array(mut items) = flat else
       return flat
-    mut items = (_le319.as_array.unwrap)
     mut order: Array[String] = []
     mut groups: Dict[String, Array[json.Json]] = Dict {}
     c = self.conversation_map
     mut keys: Array[String] = items.map (fn (it) = (it["id"].as_i64.and_then (fn (id) = c.get id)) ?? "")
-    for _for323 in items.zip keys
-      mut it = _for323.0
-      mut key = _for323.1
+    for (mut it, mut key) in items.zip keys
       if not (groups.contains_key key)
         order.push key
       mut grp = (groups.get key) ?? []
       grp.push it
       groups.insert key grp
-    _call326 = order.map fn (k:String)
-      _rmk324 = k
-      _rmv325 = groups.get _rmk324
-      _ = groups.remove _rmk324
-      mut g = _rmv325 ?? []
+    call_res = order.map fn (k:String)
+      rem_key = k
+      rem_val = groups.get rem_key
+      _ = groups.remove rem_key
+      mut g = rem_val ?? []
       mut head = g[0]
       mut ids: Array[i64] = g.filter_map (fn (m:json.Json) = m["id"].as_i64)
       head["count"] = g.length
@@ -3242,17 +3092,15 @@ impl Db
       head["flagColor"] = ((g.find (fn (m:json.Json) = m["flagged"].as_bool ?? false)).map (fn (m:json.Json) = m["flagColor"])) ?? 0
       head["attachments"] = g.any (fn (m:json.Json) = m["attachments"].as_bool ?? false)
       head
-    json.from_array _call326
+    json.from_array call_res
 
   ## The whole conversation a message belongs to (within the same mailbox
   ## selection), oldest first.
   pub def thread self selection:String id:i64 -> json.Json
     if self.backed
       return self.thread_backed selection id
-    _le327 = self.messages.find (fn (m:Message) = m.id == id)
-    if _le327.is_none
+    let Some(mut m) = self.messages.find (fn (m:Message) = m.id == id) else
       return []
-    mut m = (_le327.unwrap)
     mut key = self.conversation_of m.id
     mut kinds = self.folder_kinds
     c = self.conversation_map
@@ -3262,10 +3110,10 @@ impl Db
     json.from_array (list.map (fn (m:Message) = self.message_json_with_text m (self.text_of m.id) need_gist))
 
   pub def mail_folders self -> json.Json
-    _call330 = self.folders.map fn (f:Folder)
+    call_res = self.folders.map fn (f:Folder)
       mut account = ((self.accounts.find (fn (a:Account) = a.id == f.account)).map (fn (a:Account) = a.name)) ?? ""
       Dict { "id": f.id, "name": f.name, "account": account, "kind": f.kind }
-    json.from_array _call330
+    json.from_array call_res
 
   pub def move_to_folder inout self id:i64 folder:String -> ()
     if (self.folder folder).is_none
@@ -3290,15 +3138,13 @@ impl Db
     mut q = lc query.trim
     mut kinds = self.folder_kinds
     mut hits_once = None
-    _call335 = (self.messages.filter (fn (m:Message) = self.message_in_k m selection (Some kinds))).filter fn (m:Message)
-      mut _sc334 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
-      if not _sc334
-        _ca332 = do
+    mut list: Array[Message] = (self.messages.filter (fn (m:Message) = self.message_in_k m selection (Some kinds))).filter fn (m:Message)
+      mut cond = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
+      if not cond
+        arg_val = do
           hits_once ?? (if (q.is_empty) == true then None else (self.text_hits query))
-        _opt333 = _ca332.map (fn (h) = h.contains m.id)
-        _sc334 = (_opt333 ?? ((lc m.body).contains q))
-      _sc334
-    mut list: Array[Message] = _call335
+        cond = ((arg_val.map (fn (h) = h.contains m.id)) ?? ((lc m.body).contains q))
+      cond
     _sort_msgs_by_date_desc list
 
   ## One row of the message list (a message, or with `group` a conversation
@@ -3306,9 +3152,9 @@ impl Db
   def list_row self group:Array[Message] show_folder:bool -> json.Json
     mut m = group[0]
     mut folder = self.folder m.folder
-    _call336 = folder.and_then fn (f)
+    call_res = folder.and_then fn (f)
       self.accounts.find (fn (a:Account) = a.id == f.account)
-    mut account = (_call336.map (fn (a:Account) = a.name)) ?? ""
+    mut account = (call_res.map (fn (a:Account) = a.name)) ?? ""
     Dict { "id": m.id, "fromName": if (m.from_name.is_empty) == true then m.from_email else m.from_name, "fromEmail": m.from_email, "to": m.to, "subject": if (m.subject.is_empty) == true then "(No Subject)" else m.subject, "preview": self.preview_of m, "date": m.date * 1000, "read": group.all (fn (x:Message) = x.read), "flagged": group.any (fn (x:Message) = x.flagged), "flagColor": ((group.find (fn (x:Message) = x.flagged)).map (fn (x:Message) = x.flag_color)) ?? 0, "attachments": group.any (fn (x:Message) = not x.attachments.is_empty), "vip": self.is_vip m.from_email, "muted": self.is_muted m, "remind": m.remind_at > 0, "account": if (show_folder) == true then account else "" }
 
   ## The message list, a page at a time: the first `limit` rows of a mailbox
@@ -3317,15 +3163,13 @@ impl Db
   def window_folders self selection:String query:String sort_by:String -> Option[Array[String]]
     if ((not self.backed) or (not query.trim.is_empty)) or (not ((sort_by == "date") or sort_by.is_empty))
       return None
-    _sp337 = selection
-    _pfx338 = "folder:"
-    _ifl339 = if (_sp337.starts_with _pfx338) == true then Some _sp337[_pfx338.length:] else None
-    if (_ifl339.is_some)
-      mut f = (_ifl339.unwrap)
+    text = selection
+    prefix_str = "folder:"
+    if let Some(mut f) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
       return Some ["$f"]
-    _sp340 = selection
-    _pfx341 = "kind:"
-    mut k = (if (_sp340.starts_with _pfx341) == true then Some _sp340[_pfx341.length:] else None)?
+    text_2 = selection
+    prefix_str_2 = "kind:"
+    mut k = (if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None)?
     if (["vip", "flagged", "unread"].contains k) or (k.starts_with "flag")
       return None
     Some (self.folders_of_kind [k])
@@ -3342,15 +3186,13 @@ impl Db
       return None
     if not mailstore.conversations_ready
       return None
-    _sp342 = selection
-    _pfx343 = "folder:"
-    _ifl344 = if (_sp342.starts_with _pfx343) == true then Some _sp342[_pfx343.length:] else None
-    if (_ifl344.is_some)
-      mut f = (_ifl344.unwrap)
+    text = selection
+    prefix_str = "folder:"
+    if let Some(mut f) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
       return Some ["$f"]
-    _sp345 = selection
-    _pfx346 = "kind:"
-    mut k = (if (_sp345.starts_with _pfx346) == true then Some _sp345[_pfx346.length:] else None)?
+    text_2 = selection
+    prefix_str_2 = "kind:"
+    mut k = (if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None)?
     if (["vip", "flagged", "unread"].contains k) or (k.starts_with "flag")
       return None
     Some (self.folders_of_kind [k])
@@ -3365,16 +3207,13 @@ impl Db
     mut show_folder = (selection.starts_with "kind:") and (self.accounts.length > 1)
     mut unread_or = if (unread_only) == true then Some keep else None
     mut sort = if (sort_by.is_empty) == true then "date" else sort_by
-    if let Some(_ifb347) = self.window_folders selection query sort_by
-      mut folders = _ifb347
+    if let Some(mut folders) = self.window_folders selection query sort_by
       return Some (WindowPlan { folders: folders, filter: None, sort_by: sort, ascending: ascending, generation: self.generation, threaded: threaded, unread_or: unread_or, show_folder: show_folder, search: None, token: -1, words: [], cond: None, hits_key: "", must: [] })
     mut filter = (self.list_filter selection query unread_or)?
     if ((query.has_operators query) and ((sort_by == "date") or sort_by.is_empty)) and mailstore.conversations_ready
       mut node = query.parse query
       mut base = self.search_folders selection "x" sort_by
-      _ifl348 = base
-      if (_ifl348.is_some)
-        mut folders = (_ifl348.unwrap)
+      if let Some(mut folders) = base
         if node.places
           folders = self.folders.map (fn (f:Folder) = f.id)
         mut args = []
@@ -3382,34 +3221,22 @@ impl Db
         mut words = node.marks.flatten
         return Some (WindowPlan { folders: folders, filter: Some filter, sort_by: sort, ascending: ascending, generation: self.generation, threaded: threaded, unread_or: unread_or, show_folder: show_folder or node.places, search: None, token: -1, words: words, cond: Some (cond, args), hits_key: query.trim, must: _arr_chain node.thread_filter node.must_match })
     mut search = (self.search_folders selection query sort_by).map (fn (f) = (f, mailstore.search_expr query))
-    _mv352 = do
-      _ms349 = search
-      mut _mf350 = false
-      mut _mres351 = None
-      if not _mf350
-        if (_ms349.is_some)
-          mut f = ((_ms349.unwrap)).0
-          mut expr = ((_ms349.unwrap)).1
-          _mf350 = true
-          _mres351 = Some ((f, Some expr))
-      if not _mf350
-        if (_ms349.is_none)
-          _mf350 = true
-          _mres351 = Some (([], None))
-      _mres351.unwrap
-    mut (folders, search) = _mv352
+    match_val = match search
+      Some((mut f, mut expr)) -> (f, Some expr)
+      None -> ([], None)
+      _ -> panic "non-exhaustive match"
+    mut (folders, search) = match_val
     Some (WindowPlan { folders: folders, filter: Some filter, sort_by: sort, ascending: ascending, generation: self.generation, threaded: threaded, unread_or: unread_or, show_folder: show_folder, search: search, token: -1, words: searchhl.words query, cond: None, hits_key: search ?? "", must: [] })
 
   ## The list's rows from what `fetch_window` read.
   pub def window_rows self plan:WindowPlan groups:Array[Array[Message]] -> Array[json.Json]
-    _call353 = (groups.filter (fn (g:Array[Message]) = not g.is_empty)).map fn (g:Array[Message])
+    (groups.filter (fn (g:Array[Message]) = not g.is_empty)).map fn (g:Array[Message])
       mut group: Array[Message] = g
       mut row = self.list_row group plan.show_folder
       if plan.threaded
         row["count"] = group.length
         row["ids"] = group.map (fn (x:Message) = x.id)
       row
-    _call353
 
   ## Rows `offset`… of the message list (newest first), and how many there
   ## are in all: read a page at a time, however far down. With conversations
@@ -3423,10 +3250,8 @@ impl Db
   ## The row of message `id` in that list (how many rows come before it), or
   ## -1 when it isn't in it or the list can't be read a page at a time.
   pub def list_position self selection:String query:String threaded:bool sort_by:String ascending:bool unread_only:bool id:i64 -> i64
-    _le354 = self.window_plan selection query threaded sort_by ascending unread_only id
-    if _le354.is_none
+    let Some(mut plan) = self.window_plan selection query threaded sort_by ascending unread_only id else
       return -1
-    mut plan = (_le354.unwrap)
     position_in plan id ((self.get id).map (fn (m) = (m.folder, m.date)))
 
   ## How many messages of a mailbox come before message `id` in the list
@@ -3435,15 +3260,10 @@ impl Db
   pub def rows_before self selection:String query:String sort_by:String ascending:bool unread_only:bool id:i64 -> i64
     if ((not self.backed) or (not query.trim.is_empty)) or ((sort_by != "date") and (not sort_by.is_empty))
       return -1
-    _le355 = self.get id
-    if _le355.is_none
+    let Some(mut m) = self.get id else
       return -1
-    mut m = (_le355.unwrap)
-    _le356 = self.selection_sql selection
-    if _le356.is_none
+    let Some((mut base, mut args)) = self.selection_sql selection else
       return -1
-    mut base = ((_le356.unwrap)).0
-    mut args = ((_le356.unwrap)).1
     mut unread = if (unread_only) == true then " AND read = 0" else ""
     args.push (Arg.Integer id)
     if (mailstore.count "($base)$unread AND id = ?${args.length}" args) == 0
@@ -3483,24 +3303,21 @@ impl Db
       groups = filtered_groups
     mut total = groups.length
     mut n = if (limit < total) == true then limit else total
-    _tmp364 = fn (g)
+    helper = fn (g)
       g.any (fn (i) = msgs[i].id == keep)
-    _call365 = groups.position fn (g)
+    call_res = groups.position fn (g)
       g.any (fn (i) = msgs[i].id == keep)
-    _ifl366 = _call365
-    if (_ifl366.is_some)
-      mut k = (_ifl366.unwrap)
-      _mx367 = k + 1
-      n = if (n > _mx367) == true then n else _mx367
+    if let Some(mut k) = call_res
+      max_val = k + 1
+      n = if (n > max_val) == true then n else max_val
     mut show_folder = (selection.starts_with "kind:") and (self.accounts.length > 1)
-    _call368 = groups[:n].map fn (g)
+    mut out: Array[json.Json] = groups[:n].map fn (g)
       mut group: Array[Message] = g.map (fn (i) = msgs[i])
       mut row = self.list_row group show_folder
       if (threaded and true)
         row["count"] = group.length
         row["ids"] = group.map (fn (x:Message) = x.id)
       row
-    mut out: Array[json.Json] = _call368
     Dict { "rows": out, "total": total, "all": rows.all, "unread": rows.unread }
 
   ## A mailbox's rows, grouped into conversations (when `threaded`) and sorted.
@@ -3510,42 +3327,32 @@ impl Db
     while idx_i < self.messages.length
       id_to_idx.insert self.messages[idx_i].id idx_i
       idx_i += 1
-    _blk371 = do
+    mut list = do
       mut _t = Timed.new "finding the mailbox's messages"
       self.matching selection query
-    mut list = _blk371
-    _ifv377 = do
+    mut groups: Array[Array[Message]] = do
       if (threaded and true)
         c = self.conversation_map
         mut keys: Array[String] = list.map (fn (m) = (c.get m.id) ?? "")
         mut order: Array[Array[Message]] = []
         mut at: Dict[String, i64] = Dict {}
-        for _for374 in list.zip keys
-          mut m = _for374.0
-          mut key = _for374.1
-          _m375 = at.get key
-          mut _mf376 = false
-          if not _mf376
-            if (_m375.is_some)
-              mut i = (_m375.unwrap)
-              if (not key.is_empty)
-                _mf376 = true
-                mut grp = order[i]
-                grp.push m
-                order[i] = grp
-          if not _mf376
-            _mf376 = true
-            at.insert key order.length
-            order.push [m]
+        for (mut m, mut key) in list.zip keys
+          match at.get key
+            Some(mut i) if not key.is_empty ->
+              mut grp = order[i]
+              grp.push m
+              order[i] = grp
+            _ ->
+              at.insert key order.length
+              order.push [m]
         order
       else
         list.map (fn (m) = [m])
-    mut groups: Array[Array[Message]] = _ifv377
     mut all = groups.length
-    _call378 = groups.filter fn (g:Array[Message])
+    call_res = groups.filter fn (g:Array[Message])
       g.any (fn (m:Message) = not m.read)
-    mut unread = _call378.length
-    _tmp382 = fn (s_in:String)
+    mut unread = call_res.length
+    helper = fn (s_in:String)
       mut s = s_in.trim.to_lower
       while true
         mut before = s.length
@@ -3555,10 +3362,10 @@ impl Db
         if s.length == before
           return s
       s
-    mut bare = _tmp382
+    mut bare = helper
     if not ((sort_by == "date") and (not ascending))
-      _call385 = groups.map fn (g:Array[Message])
-        _ca384 = do
+      mut keyed: Array[((i64, String), Array[Message])] = groups.map fn (g:Array[Message])
+        arg_val = do
           mut m = g[0]
           match sort_by
             "from" ->
@@ -3575,10 +3382,9 @@ impl Db
               (trunc_i64 (g.any (fn (x:Message) = not x.read)), "")
             _ ->
               (m.date, "")
-        (_ca384, g)
-      mut keyed: Array[((i64, String), Array[Message])] = _call385
+        (arg_val, g)
       keyed.sort_by (fn (a, b) = if (ascending) == true then (if (a.0 < b.0) == true then -1 else (if (a.0 > b.0) == true then 1 else 0)) else (if (b.0 < a.0) == true then -1 else (if (b.0 > a.0) == true then 1 else 0)))
-      groups = keyed.map (fn (_cp0) = _cp0.1)
+      groups = keyed.map (fn (pair) = pair.1)
     mut out_groups: Array[Array[i64]] = []
     for g in groups
       mut row_idxs: Array[i64] = []
@@ -3591,30 +3397,26 @@ impl Db
   def messages_flat self selection:String query:String -> json.Json
     mut q = lc query.trim
     mut hits_once = None
-    _call392 = (self.messages.filter (fn (m:Message) = self.message_in m selection)).filter fn (m:Message)
-      mut _sc391 = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
-      if not _sc391
-        _ca389 = do
+    mut list: Array[Message] = (self.messages.filter (fn (m:Message) = self.message_in m selection)).filter fn (m:Message)
+      mut cond = ((((q.is_empty or ((lc m.subject).contains q)) or ((lc m.from_name).contains q)) or ((lc m.from_email).contains q)) or ((lc m.to).contains q))
+      if not cond
+        arg_val = do
           hits_once ?? (if (q.is_empty) == true then None else (self.text_hits query))
-        _opt390 = _ca389.map (fn (h) = h.contains m.id)
-        _sc391 = (_opt390 ?? ((lc m.body).contains q))
-      _sc391
-    mut list: Array[Message] = _call392
+        cond = ((arg_val.map (fn (h) = h.contains m.id)) ?? ((lc m.body).contains q))
+      cond
     list.sort_by (fn (a, b) = if (b.date < a.date) == true then -1 else (if (b.date > a.date) == true then 1 else 0))
     mut show_folder = (selection.starts_with "kind:") and (self.accounts.length > 1)
-    _call394 = list.map fn (m:Message)
+    call_res = list.map fn (m:Message)
       mut folder = self.folder m.folder
-      _call393 = folder.and_then fn (f)
+      call_res_2 = folder.and_then fn (f)
         self.accounts.find (fn (a:Account) = a.id == f.account)
-      mut account = (_call393.map (fn (a:Account) = a.name)) ?? ""
+      mut account = (call_res_2.map (fn (a:Account) = a.name)) ?? ""
       Dict { "id": m.id, "fromName": if (m.from_name.is_empty) == true then m.from_email else m.from_name, "fromEmail": m.from_email, "to": m.to, "subject": if (m.subject.is_empty) == true then "(No Subject)" else m.subject, "preview": self.preview_of m, "date": m.date * 1000, "read": m.read, "flagged": m.flagged, "flagColor": m.flag_color, "attachments": not m.attachments.is_empty, "vip": self.is_vip m.from_email, "muted": self.is_muted m, "remind": m.remind_at > 0, "account": if (show_folder) == true then account else "" }
-    json.from_array _call394
+    json.from_array call_res
 
   pub def message self id:i64 -> json.Json
-    _m395 = self.get id
-    match _m395
-      Some(m) ->
-        mut m = m
+    match self.get id
+      Some(mut m) ->
         self.message_json m
       None ->
         json.null_val
@@ -3633,33 +3435,27 @@ impl Db
   ## Messages of a live account still waiting for their text: inbox
   ## first, newest first.
   pub def partial_messages self source:String -> Array[Wanted]
-    _tmp397 = fn (k:String)
+    helper = fn (k:String)
       (["inbox", "sent", "drafts", "archive", "other", "junk", "trash"].position (fn (x) = x == k)) ?? 4
     if self.backed
       mut here: Set[i64] = self.messages.map (fn (m:Message) = m.id)
-      _call398 = (mailstore.partial_ids source).filter fn (_cp0)
-        mut id = _cp0.0
+      call_res = (mailstore.partial_ids source).filter fn (pair)
+        mut id = pair.0
         not (here.contains id)
-      _call400 = (_arr_chain _call398 ((self.messages.filter (fn (m:Message) = (((m.source == source) and m.partial) and (m.uid > 0)) and m.preview.is_empty)).map (fn (m:Message) = (m.id, m.folder, m.uid, m.date)))).filter_map fn (_cp0)
-        mut id = _cp0.0
-        mut folder = _cp0.1
-        mut uid = _cp0.2
-        mut date = _cp0.3
+      mut list: Array[(i64, i64, Wanted)] = (_arr_chain call_res ((self.messages.filter (fn (m:Message) = (((m.source == source) and m.partial) and (m.uid > 0)) and m.preview.is_empty)).map (fn (m:Message) = (m.id, m.folder, m.uid, m.date)))).filter_map fn ((mut id, mut folder, mut uid, mut date))
         mut f = (self.folder folder)?
-        _ca399 = do
+        arg_val = do
           mut k: String = f.kind
           (["inbox", "sent", "drafts", "archive", "other", "junk", "trash"].position (fn (x) = x == k)) ?? 4
-        Some (_ca399, -date, (id, f.path, uid))
-      mut list: Array[(i64, i64, Wanted)] = _call400
+        Some (arg_val, -date, (id, f.path, uid))
       list.sort_by (fn (a, b) = if ((a.0, a.1) < (b.0, b.1)) == true then -1 else (if ((a.0, a.1) > (b.0, b.1)) == true then 1 else 0))
       return list.map (fn (x:(i64, i64, Wanted)) = x.2)
-    _call402 = (self.messages.filter (fn (m:Message) = (((m.source == source) and m.partial) and (m.uid > 0)) and m.preview.is_empty)).filter_map fn (m:Message)
+    mut list: Array[(i64, i64, Wanted)] = (self.messages.filter (fn (m:Message) = (((m.source == source) and m.partial) and (m.uid > 0)) and m.preview.is_empty)).filter_map fn (m:Message)
       mut f = (self.folder m.folder)?
-      _ca401 = do
+      arg_val_2 = do
         mut k: String = f.kind
         (["inbox", "sent", "drafts", "archive", "other", "junk", "trash"].position (fn (x) = x == k)) ?? 4
-      Some (_ca401, -m.date, (m.id, f.path, m.uid))
-    mut list: Array[(i64, i64, Wanted)] = _call402
+      Some (arg_val_2, -m.date, (m.id, f.path, m.uid))
     list.sort_by (fn (a, b) = if ((a.0, a.1) < (b.0, b.1)) == true then -1 else (if ((a.0, a.1) > (b.0, b.1)) == true then 1 else 0))
     list.map (fn (x:(i64, i64, Wanted)) = x.2)
 
@@ -3692,10 +3488,8 @@ impl Db
   ## checks, which see the server as it is now.
   pub def apply_late_mail inout self src:String imp:Imported -> Array[i64]
     mut _t = Timed.new "applying older mail"
-    _le404 = imp.mail_delta
-    if _le404.is_none
+    let Some(mut delta) = imp.mail_delta else
       return []
-    mut delta = (_le404.unwrap)
     mut folders: Dict[String, bool] = Dict {}
     for f in self.folders
       folders.insert f.id true
@@ -3703,9 +3497,7 @@ impl Db
     for g in delta.gone
       if folders.contains_key g.0
         gone.insert g true
-    for _for405 in delta.marks
-      mut f = _for405.0
-      mut m = _for405.1
+    for (mut f, mut m) in delta.marks
       if folders.contains_key f
         self.folder_marks.insert f m
     if not gone.is_empty
@@ -3718,20 +3510,12 @@ impl Db
         mut list: Array[(String, u32)] = gone.keys
         mailstore.remove src (Gone.Uids list)
     mut index: Dict[(String, u32), i64] = Dict {}
-    for _for406 in self.messages.enumerate.filter (fn (_cp0) = (_cp0.1.source == src) and (_cp0.1.uid > 0))
-      mut i = _for406.0
-      mut m = _for406.1
+    for (mut i, mut m) in self.messages.enumerate.filter (fn (pair) = (pair.1.source == src) and (pair.1.uid > 0))
       index.insert (m.folder, m.uid) i
     mut elsewhere = []
     mut flags = self.unguarded_flags src delta.started delta.flags
-    for _for407 in flags
-      mut folder = _for407.0
-      mut uid = _for407.1
-      mut read = _for407.2
-      mut flagged = _for407.3
-      mut color = _for407.4
-      if let Some(_ifb408) = index.get (folder, uid)
-        mut i = _ifb408
+    for (mut folder, mut uid, mut read, mut flagged, mut color) in flags
+      if let Some(mut i) = index.get (folder, uid)
         self.messages[i].read = read
         self.messages[i].flagged = flagged
         if color != NO_COLOR
@@ -3739,21 +3523,18 @@ impl Db
       elif self.backed
         elsewhere.push (folder, uid, read, flagged, color)
     mailstore.update_flags src elsewhere
-    _call409 = delta.new.map fn (m_in:Message)
+    mut new: Array[Message] = delta.new.map fn (m_in:Message)
       mut m = m_in
       m.source = src
       m
-    mut new: Array[Message] = _call409
     self.add_messages new
 
   ## UI-thread-only late-mail application (zero SQLite I/O; caller ran `preapply_delta_sqlite`
   ## on the worker thread). Returns `(new_ids, elsewhere_flags)` for background flag persistence.
   pub def apply_late_mail_ui inout self src:String imp:Imported -> (Array[i64], Array[(String, u32, bool, bool, u8)])
     mut _t = Timed.new "applying older mail"
-    _le404 = imp.mail_delta
-    if _le404.is_none
+    let Some(mut delta) = imp.mail_delta else
       return ([], [])
-    mut delta = (_le404.unwrap)
     mut folders: Dict[String, bool] = Dict {}
     for f in self.folders
       folders.insert f.id true
@@ -3761,9 +3542,7 @@ impl Db
     for g in delta.gone
       if folders.contains_key g.0
         gone.insert g true
-    for _for405 in delta.marks
-      mut f = _for405.0
-      mut m = _for405.1
+    for (mut f, mut m) in delta.marks
       if folders.contains_key f
         self.folder_marks.insert f m
     if not gone.is_empty
@@ -3773,31 +3552,22 @@ impl Db
           kept_late.push m
       self.messages = kept_late
     mut index: Dict[(String, u32), i64] = Dict {}
-    for _for406 in self.messages.enumerate.filter (fn (_cp0) = (_cp0.1.source == src) and (_cp0.1.uid > 0))
-      mut i = _for406.0
-      mut m = _for406.1
+    for (mut i, mut m) in self.messages.enumerate.filter (fn (pair) = (pair.1.source == src) and (pair.1.uid > 0))
       index.insert (m.folder, m.uid) i
     mut elsewhere: Array[(String, u32, bool, bool, u8)] = []
     mut flags = self.unguarded_flags src delta.started delta.flags
-    for _for407 in flags
-      mut folder = _for407.0
-      mut uid = _for407.1
-      mut read = _for407.2
-      mut flagged = _for407.3
-      mut color = _for407.4
-      if let Some(_ifb408) = index.get (folder, uid)
-        mut i = _ifb408
+    for (mut folder, mut uid, mut read, mut flagged, mut color) in flags
+      if let Some(mut i) = index.get (folder, uid)
         self.messages[i].read = read
         self.messages[i].flagged = flagged
         if color != NO_COLOR
           self.messages[i].flag_color = color
       elif self.backed
         elsewhere.push (folder, uid, read, flagged, color)
-    _call409 = delta.new.map fn (m_in:Message)
+    mut new: Array[Message] = delta.new.map fn (m_in:Message)
       mut m = m_in
       m.source = src
       m
-    mut new: Array[Message] = _call409
     ids = self.add_messages_ui new
     (ids, elsewhere)
 
@@ -3895,27 +3665,22 @@ impl Db
   ## The live-account folders a mailbox selection shows (folder id, server
   ## path, account), for loading older mail and searching on the server.
   pub def live_folders_for self selection:String -> Array[(String, String, LiveAccount)]
-    _call416 = self.folders.filter fn (f:Folder)
-      _sp410 = selection
-      _pfx411 = "folder:"
-      _ifl412 = if (_sp410.starts_with _pfx411) == true then Some _sp410[_pfx411.length:] else None
-      if (_ifl412.is_some)
-        mut id = (_ifl412.unwrap)
+    call_res = self.folders.filter fn (f:Folder)
+      text = selection
+      prefix_str = "folder:"
+      if let Some(mut id) = if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None
         f.id == id
       else
-        _sp413 = selection
-        _pfx414 = "kind:"
-        _ifl415 = if (_sp413.starts_with _pfx414) == true then Some _sp413[_pfx414.length:] else None
-        if (_ifl415.is_some)
-          mut kind = (_ifl415.unwrap)
+        text_2 = selection
+        prefix_str_2 = "kind:"
+        if let Some(mut kind) = if (text_2.starts_with prefix_str_2) == true then Some text_2[prefix_str_2.length:] else None
           f.kind == kind
         else
           false
-    _call417 = _call416.filter_map fn (f:Folder)
+    call_res.filter_map fn (f:Folder)
       mut source = ((self.accounts.find (fn (a:Account) = a.id == f.account)).map (fn (a:Account) = a.source))?
       mut acct = (self.live_for_source source)?
       Some (f.id, f.path, acct)
-    _call417
 
   ## UIDs already here for each folder of a live account (for syncing changes).
   pub def known_uids self source:String -> Dict[String, Array[u32]]
@@ -3939,29 +3704,12 @@ impl Db
       mut source = (folder.split ":mail/").first ?? ""
       mut here = ((self.messages.filter (fn (m:Message) = (m.folder == folder) and (m.uid > 0))).map (fn (m:Message) = m.uid)).min
       mut saved = mailstore.lowest_uid source folder
-      _mv421 = do
-        _ms418 = (here, saved)
-        mut _mf419 = false
-        mut _mres420: Option[u32] = None
-        if not _mf419
-          if ((_ms418.0.is_some))
-            mut h = (_ms418.0.unwrap)
-            mut s = _ms418.1
-            if (s > 0)
-              _mf419 = true
-              _mres420 = Some (if (h < s) == true then h else s)
-        if not _mf419
-          if ((_ms418.0.is_some))
-            mut h = (_ms418.0.unwrap)
-            _mf419 = true
-            _mres420 = Some (h)
-        if not _mf419
-          if ((_ms418.0.is_none))
-            mut s = _ms418.1
-            _mf419 = true
-            _mres420 = Some (s)
-        _mres420.unwrap
-      return _mv421
+      return match (here, saved)
+        (Some(mut h), mut s) if s > 0 ->
+          if (h < s) == true then h else s
+        (Some(mut h), _) -> h
+        (None, mut s) -> s
+        _ -> panic "non-exhaustive match"
     ((self.messages.filter (fn (m:Message) = (m.folder == folder) and (m.uid > 0))).map (fn (m:Message) = m.uid)).min ?? 0
 
   ## Index into `self.messages` for mutating message `id` in place.
@@ -4041,38 +3789,27 @@ impl Db
   ## the sync (begun at `started`) can't have seen yet. Guards such a sync
   ## is past are dropped.
   def unguarded_flags inout self src:String started:i64 rows:Array[(String, u32, bool, bool, u8)] -> Array[(String, u32, bool, bool, u8)]
-    _tmp425 = fn (g:FlagGuard)
-      _mv424 = do
-        _m423 = g.pushed
-        match _m423
-          Some(p) ->
-            mut p = p
-            p <= started
-          None -> ((os_monotonic_ms ()) - g.changed) > FLAG_GUARD_MAX
-      _mv424
+    helper = fn (g:FlagGuard)
+      match g.pushed
+        Some(mut p) ->
+          p <= started
+        None -> ((os_monotonic_ms ()) - g.changed) > FLAG_GUARD_MAX
     self.flag_guards.retain fn (k, g)
-      mut _sc429 = (k.0 != src)
-      if not _sc429
-        _ca428 = do
+      mut cond = (k.0 != src)
+      if not cond
+        arg_val = do
           mut g: FlagGuard = g
-          _mv427 = do
-            _m426 = g.pushed
-            match _m426
-              Some(p) ->
-                mut p = p
-                p <= started
-              None -> ((os_monotonic_ms ()) - g.changed) > FLAG_GUARD_MAX
-          _mv427
-        _sc429 = (not _ca428)
-      _sc429
+          match g.pushed
+            Some(mut p) ->
+              p <= started
+            None -> ((os_monotonic_ms ()) - g.changed) > FLAG_GUARD_MAX
+        cond = (not arg_val)
+      cond
     if self.flag_guards.is_empty
       return rows
     mut guards = self.flag_guards
-    _call430 = rows.filter fn (_cp0)
-      mut folder = _cp0.0
-      mut uid = _cp0.1
+    rows.filter fn ((mut folder, mut uid))
       not (guards.contains_key (src, folder, uid))
-    _call430
 
   pub def set_read inout self id:i64 read:bool -> bool
     if let Some(i) = self.msg_idx id
@@ -4094,20 +3831,16 @@ impl Db
 
   ## Folder of the given kind in the same account as `folder_id`, made if missing.
   def sibling_folder inout self folder_id:String kind:String -> String
-    _opt439 = (self.folder folder_id).map (fn (f) = f.account)
-    mut account = _opt439 ?? "local"
-    if let Some(_ifb440) = self.folders.find (fn (f:Folder) = (f.account == account) and (f.kind == kind))
-      mut f = _ifb440
+    mut account = ((self.folder folder_id).map (fn (f) = f.account)) ?? "local"
+    if let Some(mut f) = self.folders.find (fn (f:Folder) = (f.account == account) and (f.kind == kind))
       return f.id
     mut id = "$account/$kind"
     self.folders.push (Folder { id: id, account: account, name: kind_name kind, kind: kind, path: "" })
     id
 
   pub def move_to inout self id:i64 kind:String -> ()
-    _le441 = (self.get id).map (fn (m) = m.folder)
-    if _le441.is_none
+    let Some(mut folder) = (self.get id).map (fn (m) = m.folder) else
       return ()
-    mut folder = (_le441.unwrap)
     mut target = self.sibling_folder folder kind
     if let Some(i) = self.msg_idx id
       if self.messages[i].folder != target
@@ -4115,10 +3848,8 @@ impl Db
       self.messages[i].folder = target
 
   pub def delete_message inout self id:i64 -> ()
-    _le443 = self.get id
-    if _le443.is_none
+    let Some(mut m) = self.get id else
       return ()
-    mut m = (_le443.unwrap)
     if (self.folder_kind m.folder) == "trash"
       self.remove_message id
     else
@@ -4167,11 +3898,10 @@ impl Db
   def birthday_events self -> Array[Event]
     if not (self.calendars.any (fn (c:Calendar) = c.id == BIRTHDAYS))
       return []
-    _call447 = self.contacts.filter_map fn (c:Contact)
+    self.contacts.filter_map fn (c:Contact)
       mut d = (datetime.NaiveDate.parse_from_str c.birthday.trim "%Y-%m-%d").ok?
       mut s = (d.and_hms_opt 0 0 0)?
       Some (Event { id: -c.id, calendar: BIRTHDAYS, title: "${display_name c}'s Birthday", start: fmt_dt s, r_end: fmt_dt (s + (datetime.Duration.days 1)), all_day: true, location: "", notes: "", rrule: "FREQ=YEARLY", source: SOURCE_LOCAL, tz: "", exdates: [], uid: "", href: "", etag: "", raw: "", alarms: [], attendees: [], organizer: "", notes_html: "", url: "", recurrence_id: "" })
-    _call447
 
   pub def ensure_birthdays_calendar inout self -> ()
     if not (self.calendars.any (fn (c:Calendar) = c.id == BIRTHDAYS))
@@ -4201,13 +3931,10 @@ impl Db
 
   ## Occurrences of `e` overlapping local [from, to): (local start, local end, wall start).
   def expand e:Event r_from:NaiveDateTime to:NaiveDateTime -> Array[(NaiveDateTime, NaiveDateTime, NaiveDateTime)]
-    _le449 = (parse_dt e.start, parse_dt e.r_end)
-    if not (((_le449.0.is_some) and (_le449.1.is_some)))
+    let (Some(mut s), Some(mut en)) = (parse_dt e.start, parse_dt e.r_end) else
       return []
-    mut s = (_le449.0.unwrap)
-    mut en = (_le449.1.unwrap)
-    _mx450 = Duration.seconds (en.to_utc_secs - s.to_utc_secs)
-    mut dur = if _mx450.num_seconds > 0 then _mx450 else (Duration.seconds 0)
+    max_val = Duration.seconds (en.to_utc_secs - s.to_utc_secs)
+    mut dur = if max_val.num_seconds > 0 then max_val else (Duration.seconds 0)
     mut zone = if (e.all_day) == true then "" else e.tz
     mut wall_from = ((tz.from_local r_from zone).sub_duration (datetime.Duration.days 1)).sub_duration dur
     mut wall_to = (tz.from_local to zone).add_duration (datetime.Duration.days 1)
@@ -4235,160 +3962,135 @@ impl Db
     for e in _arr_chain self.events birthdays
       if not ((((lc e.title).contains q) or ((lc e.location).contains q)) or ((lc e.notes).contains q))
         continue
-      _le454 = self.calendars.find (fn (c:Calendar) = c.id == e.calendar)
-      if _le454.is_none
+      let Some(mut cal) = self.calendars.find (fn (c:Calendar) = c.id == e.calendar) else
         continue
-      mut cal = (_le454.unwrap)
       mut next = (Db.expand e now (now + (datetime.Duration.days 800))).first
-      _call456 = next.or_else fn ()
-        _le455 = (parse_dt e.start, parse_dt e.r_end)
-        if not (((_le455.0.is_some) and (_le455.1.is_some)))
+      mut hit = next.or_else fn ()
+        let (Some(mut s), Some(mut en)) = (parse_dt e.start, parse_dt e.r_end) else
           return None
-        mut s = (_le455.0.unwrap)
-        mut en = (_le455.1.unwrap)
         mut zone = if (e.all_day) == true then "" else e.tz
         Some (tz.to_local s zone, tz.to_local en zone, s)
-      mut hit = _call456
-      _le457 = hit
-      if _le457.is_none
+      let Some((mut ls, mut le, mut wall)) = hit else
         continue
-      mut ls = ((_le457.unwrap)).0
-      mut le = ((_le457.unwrap)).1
-      mut wall = ((_le457.unwrap)).2
-      _abs458 = (ls.to_utc_secs - now.to_utc_secs) / 60
-      hits.push (if (_abs458 < 0) == true then -_abs458 else _abs458, self.event_json e cal ls le wall)
+      abs_val = (ls.to_utc_secs - now.to_utc_secs) / 60
+      hits.push (if (abs_val < 0) == true then -abs_val else abs_val, self.event_json e cal ls le wall)
     hits.sort_by_key (fn (h) = h.0)
     json.from_array ((hits.take 50).map (fn (h:(i64, json.Json)) = h.1))
 
   ## Events (with repeats expanded) overlapping local [from, to).
   pub def events self r_from:String to:String -> json.Json
-    _le459 = (parse_dt r_from, parse_dt to)
-    if not (((_le459.0.is_some) and (_le459.1.is_some)))
+    let (Some(mut r_from), Some(mut to)) = (parse_dt r_from, parse_dt to) else
       return []
-    mut r_from = (_le459.0.unwrap)
-    mut to = (_le459.1.unwrap)
     mut out: Array[(NaiveDateTime, bool, json.Json)] = []
     mut birthdays = self.birthday_events
     for e in _arr_chain self.events birthdays
-      _le460 = self.calendars.find (fn (c:Calendar) = c.id == e.calendar)
-      if _le460.is_none
+      let Some(mut cal) = self.calendars.find (fn (c:Calendar) = c.id == e.calendar) else
         continue
-      mut cal = (_le460.unwrap)
       if not cal.visible
         continue
-      for _for461 in Db.expand e r_from to
-        mut ls = _for461.0
-        mut le = _for461.1
-        mut wall = _for461.2
+      for (mut ls, mut le, mut wall) in Db.expand e r_from to
         out.push (ls, e.all_day, self.event_json e cal ls le wall)
     out.sort_by fn (a, b)
-      _ord462 = if (b.1 < a.1) == true then -1 else (if (b.1 > a.1) == true then 1 else 0)
-      if _ord462 != 0 then _ord462 else (a.0.cmp b.0)
-    json.from_array (out.map (fn (_cp0) = _cp0.2))
+      cmp_ord = if (b.1 < a.1) == true then -1 else (if (b.1 > a.1) == true then 1 else 0)
+      if cmp_ord != 0 then cmp_ord else (a.0.cmp b.0)
+    json.from_array (out.map (fn (pair) = pair.2))
 
   ## Saves an event from the editor. Times arrive as wall times in the
   ## chosen zone ("tz", empty = floating). Returns the event id.
   pub def save_event inout self v:json.Json -> i64
-    _tmp463 = fn (k:String)
+    helper = fn (k:String)
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    _tmp464 = fn (k:String)
+    helper_2 = fn (k:String)
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
     mut id = ((v.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0
-    _opt465 = self.events.find (fn (e:Event) = (e.id == id) and (id != 0))
-    mut ev = _opt465 ?? (Event { id: 0, calendar: "", title: "", start: "", r_end: "", all_day: false, location: "", notes: "", rrule: "", source: SOURCE_LOCAL, tz: "", exdates: [], uid: "", href: "", etag: "", raw: "", alarms: [], attendees: [], organizer: "", notes_html: "", url: "", recurrence_id: "" })
-    _ca466 = do
+    mut ev = (self.events.find (fn (e:Event) = (e.id == id) and (id != 0))) ?? (Event { id: 0, calendar: "", title: "", start: "", r_end: "", all_day: false, location: "", notes: "", rrule: "", source: SOURCE_LOCAL, tz: "", exdates: [], uid: "", href: "", etag: "", raw: "", alarms: [], attendees: [], organizer: "", notes_html: "", url: "", recurrence_id: "" })
+    arg_val = do
       mut k: String = "calendar"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    ev.calendar = _ca466
-    _ca467 = do
+    ev.calendar = arg_val
+    arg_val_2 = do
       mut k: String = "title"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    _ifv471 = do
-      _ca469 = do
+    branch_val = do
+      arg_val_3 = do
         mut k: String = "title"
         ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-      if _ca469.trim.is_empty
+      if arg_val_3.trim.is_empty
         "New Event"
       else
-        _ca470 = do
+        do
           mut k: String = "title"
           ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-        _ca470
-    ev.title = _ifv471
-    _ca472 = do
+    ev.title = branch_val
+    arg_val_4 = do
       mut k: String = "start"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    ev.start = _ca472
-    _ca473 = do
+    ev.start = arg_val_4
+    arg_val_5 = do
       mut k: String = "end"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    ev.r_end = _ca473
-    _ca474 = do
+    ev.r_end = arg_val_5
+    arg_val_6 = do
       mut k: String = "allDay"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
-    ev.all_day = _ca474
-    _ca475 = do
+    ev.all_day = arg_val_6
+    arg_val_7 = do
       mut k: String = "location"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    ev.location = _ca475
+    ev.location = arg_val_7
     if (v.get_opt "notesHtml").is_some
-      _ca476 = do
+      arg_val_8 = do
         mut k: String = "notesHtml"
         ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-      mut html = notes_body _ca476
-      _ca477 = do
+      mut html = notes_body arg_val_8
+      arg_val_9 = do
         mut k: String = "notes"
         ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-      ev.notes_html = if (_ca477.trim.is_empty or (not (has_formatting html))) == true then "" else html
+      ev.notes_html = if (arg_val_9.trim.is_empty or (not (has_formatting html))) == true then "" else html
     else
-      _ca478 = do
+      arg_val_10 = do
         mut k: String = "notes"
         ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-      if ev.notes != _ca478
+      if ev.notes != arg_val_10
         ev.notes_html = ""
-    _ca479 = do
+    arg_val_11 = do
       mut k: String = "notes"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    ev.notes = _ca479
-    _ca480 = do
+    ev.notes = arg_val_11
+    arg_val_12 = do
       mut k: String = "rrule"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    if ev.rrule != _ca480
+    if ev.rrule != arg_val_12
       ev.exdates.clear
-    _ca481 = do
+    arg_val_13 = do
       mut k: String = "rrule"
       ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-    ev.rrule = _ca481
-    _ifv484 = do
+    ev.rrule = arg_val_13
+    branch_val_2 = do
       if ev.all_day
         ""
       else
-        _ca483 = do
+        arg_val_14 = do
           mut k: String = "tz"
           ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-        tz.canonical _ca483
-    ev.tz = _ifv484
-    if let Some(_ifb485) = (v.get_opt "alarms").and_then (fn (_jv:json.Json) = _jv.as_array)
-      mut a = _ifb485
+        tz.canonical arg_val_14
+    ev.tz = branch_val_2
+    if let Some(mut a) = (v.get_opt "alarms").and_then (fn (_jv:json.Json) = _jv.as_array)
       ev.alarms = a.filter_map (fn (_jv:json.Json) = _jv.as_i64)
-    if let Some(_ifb486) = (v.get_opt "attendees").and_then (fn (_jv:json.Json) = _jv.as_array)
-      mut a = _ifb486
+    if let Some(mut a) = (v.get_opt "attendees").and_then (fn (_jv:json.Json) = _jv.as_array)
       mut old = ev.attendees
-      _call487 = a.filter_map fn (x:json.Json)
+      call_res = a.filter_map fn (x:json.Json)
         ((x.as_str.map (fn (_s) = _s.trim)).filter (fn (x) = x.contains "@")).map (fn (_s) = "$_s")
-      _call488 = _call487.map fn (email)
+      call_res_2 = call_res.map fn (email)
         mut (name, addr) = mime.split_address email
         (old.find (fn (o:Attendee) = o.email.eq_ignore_ascii_case addr)) ?? (Attendee { email: addr, name: name, status: "NEEDS-ACTION" })
-      ev.attendees = _call488
+      ev.attendees = call_res_2
       if (not ev.attendees.is_empty) and ev.organizer.is_empty
-        _ca489 = do
+        arg_val_15 = do
           mut k: String = "organizer"
           ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
-        ev.organizer = _ca489
-    _ifl490 = (parse_dt ev.start, parse_dt ev.r_end)
-    if ((_ifl490.0.is_some) and (_ifl490.1.is_some))
-      mut st = (_ifl490.0.unwrap)
-      mut en = (_ifl490.1.unwrap)
+        ev.organizer = arg_val_15
+    if let (Some(mut st), Some(mut en)) = (parse_dt ev.start, parse_dt ev.r_end)
       if en < st
         ev.r_end = fmt_dt (st.add_duration (datetime.Duration.hours 1))
     if not (self.calendars.any (fn (c:Calendar) = (c.id == ev.calendar) and (c.id != BIRTHDAYS)))
@@ -4411,10 +4113,8 @@ impl Db
 
   pub def save_event_scoped inout self v:json.Json occurrence:String scope:String -> Array[i64]
     mut id = ((v.get_opt "id").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0
-    _le493 = self.events.find (fn (e:Event) = e.id == id)
-    if _le493.is_none
+    let Some(mut master) = self.events.find (fn (e:Event) = e.id == id) else
       return [self.save_event v]
-    mut master = (_le493.unwrap)
     if (master.rrule.is_empty or occurrence.is_empty) or (scope == "all")
       return [self.save_event v]
     if scope == "this"
@@ -4447,25 +4147,16 @@ impl Db
   ## Drag to move / resize. Times are this computer's local times; for a
   ## repeating event `scope` is "this" or "all".
   pub def move_event inout self id:i64 occurrence:String new_start:String new_end:String scope:String -> Array[i64]
-    _le496 = self.events.find (fn (e:Event) = e.id == id)
-    if _le496.is_none
+    let Some(mut e) = self.events.find (fn (e:Event) = e.id == id) else
       return []
-    mut e = (_le496.unwrap)
     mut zone = if (e.all_day) == true then "" else e.tz
-    _le497 = (parse_dt new_start, parse_dt new_end)
-    if not (((_le497.0.is_some) and (_le497.1.is_some)))
+    let (Some(mut ns), Some(mut ne)) = (parse_dt new_start, parse_dt new_end) else
       return []
-    mut ns = (_le497.0.unwrap)
-    mut ne = (_le497.1.unwrap)
     mut ws = tz.from_local ns zone
     mut we = tz.from_local ne zone
     mut v = Dict { "id": e.id, "calendar": e.calendar, "title": e.title, "allDay": e.all_day, "location": e.location, "notes": e.notes, "rrule": e.rrule, "tz": e.tz, "alarms": e.alarms, "start": fmt_dt ws, "end": fmt_dt we }
     if (not e.rrule.is_empty) and (scope != "this")
-      _ifl498 = (parse_dt occurrence, parse_dt e.start, parse_dt e.r_end)
-      if ((_ifl498.0.is_some) and (_ifl498.1.is_some) and (_ifl498.2.is_some))
-        mut occ = (_ifl498.0.unwrap)
-        mut s0 = (_ifl498.1.unwrap)
-        mut e0 = (_ifl498.2.unwrap)
+      if let (Some(mut occ), Some(mut s0), Some(mut e0)) = (parse_dt occurrence, parse_dt e.start, parse_dt e.r_end)
         mut d_start = Duration.seconds (ws.to_utc_secs - occ.to_utc_secs)
         mut occ_len = Duration.seconds (e0.to_utc_secs - s0.to_utc_secs)
         mut new_len = Duration.seconds (we.to_utc_secs - ws.to_utc_secs)
@@ -4477,13 +4168,11 @@ impl Db
   ## The series an event belongs to and its changed occurrences.
   pub def series self id:i64 -> Option[(Event, Array[Event])]
     mut e = (self.events.find (fn (e:Event) = e.id == id))?
-    _ifv501 = do
+    mut master = do
       if e.recurrence_id.is_empty
         e
       else
-        _opt500 = self.events.find (fn (m:Event) = ((m.uid == e.uid) and (m.calendar == e.calendar)) and m.recurrence_id.is_empty)
-        _opt500 ?? e
-    mut master = _ifv501
+        (self.events.find (fn (m:Event) = ((m.uid == e.uid) and (m.calendar == e.calendar)) and m.recurrence_id.is_empty)) ?? e
     mut overrides = self.events.filter (fn (o:Event) = (((o.uid == master.uid) and (o.calendar == master.calendar)) and (not o.recurrence_id.is_empty)) and (o.id != master.id))
     Some (master, overrides)
 
@@ -4522,19 +4211,17 @@ impl Db
 
   ## Ends a repeating event before the given occurrence ("Delete All Future Events").
   pub def end_series_before inout self id:i64 wall:String -> ()
-    _le503 = parse_dt wall
-    if _le503.is_none
+    let Some(mut t) = parse_dt wall else
       return ()
-    mut t = (_le503.unwrap)
     if let Some(ei) = self.events.position (fn (e:Event) = e.id == id)
       mut until = t.sub_duration (datetime.Duration.seconds 1)
       mut utc = tz.wall_to_utc until self.events[ei].tz
-      _call505 = (self.events[ei].rrule.split ";").filter fn (p)
+      call_res = (self.events[ei].rrule.split ";").filter fn (p)
         mut k = ((p.split "=").first ?? "").to_upper
         ((k != "UNTIL") and (k != "COUNT")) and (not p.is_empty)
-      mut parts: Array[String] = _call505.map (fn (_s) = "$_s")
-      _fmt506 = utc.and_utc.format "%Y%m%dT%H%M%SZ"
-      parts.push "UNTIL=$_fmt506"
+      mut parts: Array[String] = call_res.map (fn (_s) = "$_s")
+      formatted = utc.and_utc.format "%Y%m%dT%H%M%SZ"
+      parts.push "UNTIL=$formatted"
       self.events[ei].rrule = parts.join ";"
 
   pub def groups_json self -> json.Json
@@ -4550,11 +4237,10 @@ impl Db
 
   pub def contacts self group:String query:String -> json.Json
     mut q = lc query.trim
-    _call507 = self.contacts.filter fn (c:Contact)
+    call_res = self.contacts.filter fn (c:Contact)
       (group.is_empty or ((group.starts_with "smart-") and (self.in_smart_group c group))) or (c.groups.any (fn (g:String) = g == group))
-    _call508 = _call507.filter fn (c:Contact)
+    mut list: Array[Contact] = call_res.filter fn (c:Contact)
       (((q.is_empty or ((lc (display_name c)).contains q)) or ((lc c.company).contains q)) or (c.emails.any (fn (e:Labeled) = (lc e.value).contains q))) or (c.phones.any (fn (p:Labeled) = p.value.contains q))
-    mut list: Array[Contact] = _call508
     mut by_first = self.settings.contacts_sort_first
     mut last_first = self.settings.contacts_last_first
     list.sort_by_key (fn (c) = if (by_first) == true then (lc (display_name c)) else (sort_key c))
@@ -4570,16 +4256,14 @@ impl Db
     json.from_array out_rows
 
   pub def contact self id:i64 -> json.Json
-    _m511 = self.contacts.find (fn (c:Contact) = c.id == id)
-    match _m511
-      Some(c) ->
-        mut c = c
+    match self.contacts.find (fn (c:Contact) = c.id == id)
+      Some(mut c) ->
         mut v = (json.try_parse (_contact_to_json c)) ?? json.null_val
         v.set "name" (json.from_str (display_name c))
         v.set "isMe" (json.from_bool (self.my_card == c.id))
-        _call512 = c.groups.filter_map fn (g:String)
+        call_res = c.groups.filter_map fn (g:String)
           (self.groups.find (fn (x:Group) = x.id == g)).map (fn (x:Group) = x.name)
-        v.set "groupNames" (json.from_array (_call512.map json.from_str))
+        v.set "groupNames" (json.from_array (call_res.map json.from_str))
         v
       None ->
         json.null_val
@@ -4797,7 +4481,7 @@ impl Db
         o2 = if o1 != 0 then o1 else (if b.2 < a.2 then -1 else (if b.2 > a.2 then 1 else 0))
         o3 = if o2 != 0 then o2 else (if b.3 < a.3 then -1 else (if b.3 > a.3 then 1 else 0))
         if o3 != 0 then o3 else (if a.4.to_lower < b.4.to_lower then -1 else (if a.4.to_lower > b.4.to_lower then 1 else 0))
-      json.from_array ((found.take 12).map (fn (_cp0) = Dict { "name": _cp0.4, "email": _cp0.5 }))
+      json.from_array ((found.take 12).map (fn (pair) = Dict { "name": pair.4, "email": pair.5 }))
 
   pub def source_settings_idx inout self id:String -> i64
     if let Some(pos) = self.sources.position (fn (s:SourceSettings) = s.id == id)
@@ -4861,32 +4545,30 @@ impl Db
         self.messages.push m
     mut had_mail = if ui_only and self.backed then (not self.folders.is_empty) else ((self.message_count src) > 0)
     for m in self.messages.filter (fn (m:Message) = m.source == src)
-      _ca556 = do
+      arg_val = do
         mut m: Message = m
         if (m.uid > 0) == true then "${m.folder}#${m.uid}" else "${m.folder}#${m.date}#${m.subject}"
-      old_msgs.insert _ca556 (m.id, m.read, m.flagged)
+      old_msgs.insert arg_val (m.id, m.read, m.flagged)
       if m.remind_at > 0
-        _ca557 = do
+        arg_val_2 = do
           mut m: Message = m
           if (m.uid > 0) == true then "${m.folder}#${m.uid}" else "${m.folder}#${m.date}#${m.subject}"
-        old_remind.insert _ca557 m.remind_at
+        old_remind.insert arg_val_2 m.remind_at
       if not m.partial
-        _ca558 = do
+        arg_val_3 = do
           mut m: Message = m
           if (m.uid > 0) == true then "${m.folder}#${m.uid}" else "${m.folder}#${m.date}#${m.subject}"
-        old_text.insert _ca558 m
-    _call560 = (self.events.filter (fn (e:Event) = e.source == src)).map fn (e:Event)
-      _ca559 = do
+        old_text.insert arg_val_3 m
+    mut old_events: Dict[String, i64] = (self.events.filter (fn (e:Event) = e.source == src)).map fn (e:Event)
+      arg_val_4 = do
         mut e: Event = e
         "${e.calendar}#${e.uid}#${e.start}#${e.title}"
-      (_ca559, e.id)
-    mut old_events: Dict[String, i64] = _call560
-    _call562 = (self.contacts.filter (fn (c:Contact) = c.source == src)).map fn (c:Contact)
-      _ca561 = do
+      (arg_val_4, e.id)
+    mut old_cards: Dict[String, i64] = (self.contacts.filter (fn (c:Contact) = c.source == src)).map fn (c:Contact)
+      arg_val_5 = do
         mut c: Contact = c
         if (not c.href.is_empty) == true then c.href else "${c.uid}#${c.first}#${c.last}"
-      (_ca561, c.id)
-    mut old_cards: Dict[String, i64] = _call562
+      (arg_val_5, c.id)
     mut old_vis: Dict[String, bool] = (self.calendars.filter (fn (c:Calendar) = c.source == src)).map (fn (c:Calendar) = (c.id, c.visible))
     if not keep_mail
       self.accounts.retain (fn (a) = a.source != src)
@@ -4900,8 +4582,7 @@ impl Db
               window.insert m.folder m.uid
           else
             window.insert m.folder m.uid
-      if let Some(_ifb564) = imp.mail_delta.take
-        mut delta = _ifb564
+      if let Some(mut delta) = imp.mail_delta.take
         mut folders: Dict[String, bool] = Dict {}
         for f in imp.folders
           folders.insert f.id true
@@ -4927,19 +4608,11 @@ impl Db
           mut list: Array[(String, u32)] = gone.keys
           mailstore.remove src (Gone.Uids list)
         mut index: Dict[(String, u32), i64] = Dict {}
-        for _for565 in self.messages.enumerate.filter (fn (_cp0) = (_cp0.1.source == src) and (_cp0.1.uid > 0))
-          mut i = _for565.0
-          mut m = _for565.1
+        for (mut i, mut m) in self.messages.enumerate.filter (fn (pair) = (pair.1.source == src) and (pair.1.uid > 0))
           index.insert (m.folder, m.uid) i
         mut flags = self.unguarded_flags src delta.started delta.flags
-        for _for566 in flags
-          mut folder = _for566.0
-          mut uid = _for566.1
-          mut read = _for566.2
-          mut flagged = _for566.3
-          mut color = _for566.4
-          if let Some(_ifb567) = index.get (folder, uid)
-            mut i = _ifb567
+        for (mut folder, mut uid, mut read, mut flagged, mut color) in flags
+          if let Some(mut i) = index.get (folder, uid)
             self.messages[i].read = read
             self.messages[i].flagged = flagged
             if color != NO_COLOR
@@ -4960,9 +4633,8 @@ impl Db
           self.messages.push m
         imp.messages.clear
       else
-        _call568 = self.messages.filter fn (m:Message)
+        mut older: Array[Message] = self.messages.filter fn (m:Message)
           ((m.source == src) and (m.uid > 0)) and (((window.get m.folder).map (fn (low:u32) = m.uid < low)) ?? false)
-        mut older: Array[Message] = _call568
         self.messages.retain (fn (m) = m.source != src)
         self.messages.extend older
     if not keep_cals
@@ -5051,8 +4723,8 @@ impl Db
     self.events.extend imp.events
     self.contacts.extend imp.contacts
     self.groups.extend imp.groups
-    _ts586 = datetime.Local.now.format "%Y-%m-%d %H:%M"
-    mut now = "$_ts586"
+    ts_val = datetime.Local.now.format "%Y-%m-%d %H:%M"
+    mut now = "$ts_val"
     si = self.source_settings_idx src
     self.sources[si].last_import = now
     if not added_msgs.is_empty
@@ -5068,15 +4740,7 @@ impl Db
       db.folders.push (Folder { id: "local/$kind", account: "local", name: kind_name kind, kind: kind, path: "" })
     mut now = datetime.Local.now
     mut mails: Array[(String, String, String, String, i64, bool, bool, String)] = [("Riley Park", "riley@example.org", "Project kickoff on Thursday", "Hi,\n\nJust a reminder that the project kickoff is on Thursday at 10:00 in the large meeting room. Please bring your notes from last week and any questions you have about the timeline.\n\nI've attached the agenda in the shared folder.\n\nSee you there,\nRiley", 1, false, true, "inbox"), ("Sam Lee", "sam@example.net", "Weekend hike?", "Hey! The weather looks great for Saturday. Want to do the lake loop trail? We could start around 8 and be back by lunch.\n\nLet me know,\nSam", 3, false, false, "inbox"), ("Library Notices", "notices@library.example", "Your reserved book is ready", "Hello,\n\nThe item you reserved is now available for pickup at the front desk. It will be held for 7 days.\n\nThank you.", 6, true, false, "inbox"), ("Jordan Diaz", "jordan@example.com", "Re: Draft budget", "Thanks for sending this over. I made a few changes to the travel section and left comments on the second page. Overall it looks good to me.\n\n> Here's the first draft of the budget.\n\nJordan", 20, true, true, "inbox"), ("Alex Kim", "alex@example.org", "Photos from the trip", "Finally sorted through all the photos! I put the best ones in an album. The sunset ones came out really well.\n\nAlex", 27, true, false, "inbox"), ("Morgan Wu", "morgan@example.net", "Lunch next week", "Are you free for lunch on Tuesday or Wednesday next week? There's a new noodle place near the office I've been wanting to try.", 50, true, false, "inbox"), ("Taylor Brooks", "taylor@example.com", "Quarterly report numbers", "Hi team,\n\nThe quarterly numbers are in. Sales were up 8% compared to last quarter, mostly thanks to the spring campaign. Full details in the report.\n\nBest,\nTaylor", 75, true, false, "inbox"), ("Casey Rivera", "casey@example.org", "Book club: next pick", "Our next book club pick is a short mystery novel. Meeting is in three weeks at my place. Snacks welcome!", 130, true, false, "inbox"), ("Prize Desk", "winner@spam.example", "You may have won!!!", "Click here to claim your prize. This is definitely not junk.", 30, false, false, "junk"), ("Me", "me@example.com", "Notes for the meeting", "Points to bring up:\n- timeline\n- budget\n- who owns the launch checklist", 8, true, false, "drafts"), ("Me", "me@example.com", "Re: Lunch next week", "Wednesday works for me! See you at 12:30.", 48, true, false, "sent"), ("Drew Patel", "drew@example.com", "Old newsletter", "This month's newsletter: updates from the garden club and the spring plant swap.", 400, true, false, "archive")]
-    for _for587 in mails
-      mut name = _for587.0
-      mut email = _for587.1
-      mut subject = _for587.2
-      mut body = _for587.3
-      mut hours_ago = _for587.4
-      mut read = _for587.5
-      mut flagged = _for587.6
-      mut kind = _for587.7
+    for (mut name, mut email, mut subject, mut body, mut hours_ago, mut read, mut flagged, mut kind) in mails
       mut id = db.new_id
       mut to = if ((kind == "sent") or (kind == "drafts")) == true then "morgan@example.net" else "me@example.com"
       mut m0 = Message.default_val
@@ -5115,132 +4779,122 @@ impl Db
     m_nl.read = true
     m_nl.source = SOURCE_LOCAL
     db.messages.push m_nl
-    for _for589 in [("home", "Home", "#2f7cf6"), ("work", "Work", "#e8453c"), ("family", "Family", "#34a853"), ("birthdays", "Birthdays", "#9b59d0")]
-      mut id = _for589.0
-      mut name = _for589.1
-      mut color = _for589.2
+    for (mut id, mut name, mut color) in [("home", "Home", "#2f7cf6"), ("work", "Work", "#e8453c"), ("family", "Family", "#34a853"), ("birthdays", "Birthdays", "#9b59d0")]
       db.calendars.push (Calendar { id: id, name: name, color: color, visible: true, source: SOURCE_LOCAL, url: "", account: "" })
     mut today = now.naive_local.date
     mut monday = today.add_days (0 - (trunc_i64 today.weekday.num_days_from_monday))
-    _ca590 = do
+    arg_val = do
       mut d: NaiveDate = monday
       mut h: u32 = 9
       mut m: u32 = 30
       (d.and_hms_opt h m 0).unwrap
-    _ca591 = do
+    arg_val_2 = do
       mut d: NaiveDate = monday
       mut h: u32 = 9
       mut m: u32 = 45
       (d.and_hms_opt h m 0).unwrap
-    _ca592 = do
+    arg_val_3 = do
       mut d: NaiveDate = monday.add_days 3
       mut h: u32 = 10
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca593 = do
+    arg_val_4 = do
       mut d: NaiveDate = monday.add_days 3
       mut h: u32 = 11
       mut m: u32 = 30
       (d.and_hms_opt h m 0).unwrap
-    _ca594 = do
+    arg_val_5 = do
       mut d: NaiveDate = today.add_days 1
       mut h: u32 = 14
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca595 = do
+    arg_val_6 = do
       mut d: NaiveDate = today.add_days 1
       mut h: u32 = 15
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca596 = do
+    arg_val_7 = do
       mut d: NaiveDate = today.add_days 2
       mut h: u32 = 8
       mut m: u32 = 15
       (d.and_hms_opt h m 0).unwrap
-    _ca597 = do
+    arg_val_8 = do
       mut d: NaiveDate = today.add_days 2
       mut h: u32 = 9
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca598 = do
+    arg_val_9 = do
       mut d: NaiveDate = monday.add_days 1
       mut h: u32 = 18
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca599 = do
+    arg_val_10 = do
       mut d: NaiveDate = monday.add_days 1
       mut h: u32 = 19
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca600 = do
+    arg_val_11 = do
       mut d: NaiveDate = monday.add_days 5
       mut h: u32 = 18
       mut m: u32 = 30
       (d.and_hms_opt h m 0).unwrap
-    _ca601 = do
+    arg_val_12 = do
       mut d: NaiveDate = monday.add_days 5
       mut h: u32 = 21
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca602 = do
+    arg_val_13 = do
       mut d: NaiveDate = monday.add_days 5
       mut h: u32 = 8
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca603 = do
+    arg_val_14 = do
       mut d: NaiveDate = monday.add_days 5
       mut h: u32 = 12
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca604 = do
+    arg_val_15 = do
       mut d: NaiveDate = today.add_days 9
       mut h: u32 = 0
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca605 = do
+    arg_val_16 = do
       mut d: NaiveDate = today.add_days 12
       mut h: u32 = 0
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca606 = do
+    arg_val_17 = do
       mut d: NaiveDate = today.add_days (-6)
       mut h: u32 = 13
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca607 = do
+    arg_val_18 = do
       mut d: NaiveDate = today.add_days (-6)
       mut h: u32 = 16
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca608 = do
+    arg_val_19 = do
       mut d: NaiveDate = (today.with_day 1).unwrap
       mut h: u32 = 0
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca609 = do
+    arg_val_20 = do
       mut d: NaiveDate = ((today.with_day 1).unwrap).add_days 1
       mut h: u32 = 0
       mut m: u32 = 0
       (d.and_hms_opt h m 0).unwrap
-    _ca610 = do
+    arg_val_21 = do
       mut d: NaiveDate = today.add_days 7
       mut h: u32 = 12
       mut m: u32 = 30
       (d.and_hms_opt h m 0).unwrap
-    _ca611 = do
+    arg_val_22 = do
       mut d: NaiveDate = today.add_days 7
       mut h: u32 = 13
       mut m: u32 = 30
       (d.and_hms_opt h m 0).unwrap
-    mut events: Array[(String, String, NaiveDateTime, NaiveDateTime, bool, String, String)] = [("work", "Team stand-up", _ca590, _ca591, false, "Room 2", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"), ("work", "Project kickoff", _ca592, _ca593, false, "Large meeting room", ""), ("work", "Design review", _ca594, _ca595, false, "Video call", ""), ("home", "Dentist", _ca596, _ca597, false, "Main St Clinic", ""), ("home", "Yoga", _ca598, _ca599, false, "Studio", "FREQ=WEEKLY"), ("family", "Dinner with family", _ca600, _ca601, false, "", ""), ("family", "Lake hike", _ca602, _ca603, false, "Lake loop trail", ""), ("home", "Trip to the coast", _ca604, _ca605, true, "", ""), ("work", "Quarterly planning", _ca606, _ca607, false, "Board room", ""), ("home", "Pay rent", _ca608, _ca609, true, "", "FREQ=MONTHLY"), ("work", "Lunch with Morgan", _ca610, _ca611, false, "Noodle place", "")]
-    for _for612 in events
-      mut cal = _for612.0
-      mut title = _for612.1
-      mut s = _for612.2
-      mut e = _for612.3
-      mut all_day = _for612.4
-      mut loc = _for612.5
-      mut rrule = _for612.6
+    mut events: Array[(String, String, NaiveDateTime, NaiveDateTime, bool, String, String)] = [("work", "Team stand-up", arg_val, arg_val_2, false, "Room 2", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"), ("work", "Project kickoff", arg_val_3, arg_val_4, false, "Large meeting room", ""), ("work", "Design review", arg_val_5, arg_val_6, false, "Video call", ""), ("home", "Dentist", arg_val_7, arg_val_8, false, "Main St Clinic", ""), ("home", "Yoga", arg_val_9, arg_val_10, false, "Studio", "FREQ=WEEKLY"), ("family", "Dinner with family", arg_val_11, arg_val_12, false, "", ""), ("family", "Lake hike", arg_val_13, arg_val_14, false, "Lake loop trail", ""), ("home", "Trip to the coast", arg_val_15, arg_val_16, true, "", ""), ("work", "Quarterly planning", arg_val_17, arg_val_18, false, "Board room", ""), ("home", "Pay rent", arg_val_19, arg_val_20, true, "", "FREQ=MONTHLY"), ("work", "Lunch with Morgan", arg_val_21, arg_val_22, false, "Noodle place", "")]
+    for (mut cal, mut title, mut s, mut e, mut all_day, mut loc, mut rrule) in events
       mut id = db.new_id
       db.events.push (Event { id: id, calendar: cal, title: title, start: fmt_dt s, r_end: fmt_dt e, all_day: all_day, location: loc, notes: "", rrule: rrule, source: SOURCE_LOCAL, tz: "", exdates: [], uid: "", href: "", etag: "", raw: "", alarms: [], attendees: [], organizer: "", notes_html: "", url: "", recurrence_id: "" })
     if let Some(ei) = db.events.position (fn (e:Event) = e.title == "Design review")
@@ -5276,9 +4930,9 @@ impl Db
     m_sam.source = SOURCE_LOCAL
     db.messages.push m_sam
     mut friday = monday.add_days 4
-    _fmt615 = friday.format "%Y%m%d"
-    _fmt616 = friday.format "%Y%m%d"
-    mut invite = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:offsite-planning@example.com\r\nDTSTART:${_fmt615}T150000\r\nDTEND:${_fmt616}T160000\r\nSUMMARY:Offsite planning\r\nLOCATION:Room 4\r\nORGANIZER;CN=Taylor Brooks:mailto:taylor@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    formatted = friday.format "%Y%m%d"
+    formatted_2 = friday.format "%Y%m%d"
+    mut invite = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:offsite-planning@example.com\r\nDTSTART:${formatted}T150000\r\nDTEND:${formatted_2}T160000\r\nSUMMARY:Offsite planning\r\nLOCATION:Room 4\r\nORGANIZER;CN=Taylor Brooks:mailto:taylor@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
     mut id = db.new_id
     mut m_inv = Message.default_val
     m_inv.id = id
@@ -5293,19 +4947,10 @@ impl Db
     m_inv.source = SOURCE_LOCAL
     m_inv.invite = invite
     db.messages.push m_inv
-    for _for617 in [("friends", "Friends"), ("coworkers", "Coworkers"), ("family", "Family")]
-      mut id = _for617.0
-      mut name = _for617.1
+    for (mut id, mut name) in [("friends", "Friends"), ("coworkers", "Coworkers"), ("family", "Family")]
       db.groups.push (Group { id: id, name: name, source: SOURCE_LOCAL, url: "" })
     mut people: Array[(String, String, String, String, String, String, String)] = [("Alex", "Kim", "", "alex@example.org", "+1 555 0101", "friends", "1990-04-12"), ("Casey", "Rivera", "Book Club", "casey@example.org", "+1 555 0102", "friends", ""), ("Drew", "Patel", "Garden Club", "drew@example.com", "+1 555 0103", "", ""), ("Jordan", "Diaz", "Northwind Ltd", "jordan@example.com", "+1 555 0104", "coworkers", ""), ("Morgan", "Wu", "Northwind Ltd", "morgan@example.net", "+1 555 0105", "coworkers", ""), ("Riley", "Park", "Northwind Ltd", "riley@example.org", "+1 555 0106", "coworkers", "1987-09-30"), ("Sam", "Lee", "", "sam@example.net", "+1 555 0107", "friends", ""), ("Taylor", "Brooks", "Northwind Ltd", "taylor@example.com", "+1 555 0108", "coworkers", ""), ("Jamie", "Lee", "", "jamie@example.net", "+1 555 0109", "family", ""), ("Robin", "Lee", "", "robin@example.net", "+1 555 0110", "family", ""), ("Avery", "Nguyen", "City Library", "avery@library.example", "+1 555 0111", "", ""), ("Quinn", "Foster", "Foster Bakery", "quinn@example.com", "+1 555 0112", "friends", "")]
-    for _for618 in people
-      mut first = _for618.0
-      mut last = _for618.1
-      mut company = _for618.2
-      mut email = _for618.3
-      mut phone = _for618.4
-      mut group = _for618.5
-      mut bday = _for618.6
+    for (mut first, mut last, mut company, mut email, mut phone, mut group, mut bday) in people
       mut id = db.new_id
       db.contacts.push (Contact { id: id, first: first, last: last, company: company, job_title: "", emails: [Labeled { label: "home", value: email }], phones: [Labeled { label: "mobile", value: phone }], address: if (company.is_empty) == true then "" else "12 Example Street\nSpringfield", birthday: bday, notes: "", groups: if (group.is_empty) == true then [] else [group], source: SOURCE_LOCAL, uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
     mut soon = today.add_days 4
@@ -5319,9 +4964,9 @@ impl Db
 
   ## The live account a data source ("live:<id>") belongs to.
   pub def live_for_source self source:String -> Option[LiveAccount]
-    _sp620 = source
-    _pfx621 = "live:"
-    mut id = (if (_sp620.starts_with _pfx621) == true then Some _sp620[_pfx621.length:] else None)?
+    text = source
+    prefix_str = "live:"
+    mut id = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None)?
     self.live_account id
 
   ## For a message on a live account: (account, server folder, UID).
@@ -5368,7 +5013,7 @@ impl Db
     self.groups.retain (fn (g) = g.source != src)
 
   pub def live_json self -> json.Json
-    _call623 = self.live.map fn (a:LiveAccount)
+    call_res = self.live.map fn (a:LiveAccount)
       mut src = a.source
       mut drive_access = ""
       if a.provider == "google"
@@ -5376,7 +5021,7 @@ impl Db
           if let Ok(v) = json.try_parse t
             drive_access = ((v.pointer "/_extra/${a.id}:drive").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
       Dict { "id": a.id, "name": a.name, "email": a.email, "fullName": a.full_name, "username": a.username, "imapHost": a.imap_host, "imapPort": a.imap_port, "smtpHost": a.smtp_host, "smtpPort": a.smtp_port, "caldavUrl": a.caldav_url, "carddavUrl": a.carddav_url, "lastSync": a.last_sync, "lastError": a.last_error, "provider": a.provider, "clientId": a.client_id, "clientSecret": a.client_secret, "tenant": a.tenant, "hearth": a.hearth, "driveAccess": drive_access, "messages": self.message_count src, "events": (self.events.filter (fn (e:Event) = e.source == src)).length, "contacts": (self.contacts.filter (fn (c:Contact) = c.source == src)).length }
-    json.from_array _call623
+    json.from_array call_res
 
   ## Accounts that can send: live ones plus "On My Computer".
   pub def senders_json self -> json.Json
@@ -5386,35 +5031,33 @@ impl Db
 
   ## Which live account a message belongs to ("" if none).
   pub def message_account self id:i64 -> String
-    _call626 = (self.get id).and_then fn (m)
-      _sp624 = m.source
-      _pfx625 = "live:"
-      (if (_sp624.starts_with _pfx625) == true then Some _sp624[_pfx625.length:] else None).map (fn (_s) = "$_s")
-    _call626 ?? ""
+    call_res = (self.get id).and_then fn (m)
+      text = m.source
+      prefix_str = "live:"
+      (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).map (fn (_s) = "$_s")
+    call_res ?? ""
 
   ## How many messages came from a source.
   pub def message_count self source:String -> i64
     if self.backed
       mut prefix = "$source:"
-      _call629 = (self.mail_counts.by_folder.filter (fn (_cp0) = _cp0.0.starts_with prefix)).map fn (_cp0)
-        mut v = _cp0.1
-        _mx627 = v.0
-        _mx628 = 0
-        trunc_i64 (if (_mx627 > _mx628) == true then _mx627 else _mx628)
-      return _call629.sum
+      call_res = (self.mail_counts.by_folder.filter (fn (pair) = pair.0.starts_with prefix)).map fn (pair)
+        mut v = pair.1
+        max_val = v.0
+        max_val_2 = 0
+        trunc_i64 (if (max_val > max_val_2) == true then max_val else max_val_2)
+      return call_res.sum
     (self.messages.filter (fn (m:Message) = m.source == source)).length
 
   ## Records a message just sent from a live account in its Sent folder.
   pub def store_sent_live inout self account_id:String v:json.Json -> ()
-    _le630 = self.live_kind_path account_id "sent"
-    if _le630.is_none
+    extracted = self.live_kind_path account_id "sent"
+    if extracted.is_none
       self.store_outgoing v "sent"
       return ()
-    mut folder = ((_le630.unwrap)).0
-    _le631 = self.live_account account_id
-    if _le631.is_none
+    mut folder = ((extracted.unwrap)).0
+    let Some(mut a) = self.live_account account_id else
       return ()
-    mut a = (_le631.unwrap)
     mut id = self.new_id
     mut atts: Array[String] = []
     if let Some(a_arr) = (v.get_opt "attachments").and_then (fn (_jv:json.Json) = _jv.as_array)
@@ -5443,63 +5086,63 @@ impl Db
 
   ## vCard 3.0 text for the contacts in a group ("" = everyone).
   pub def export_vcards self group:String -> String
-    _tmp633 = fn (s_in:String)
+    helper = fn (s_in:String)
       mut s = s_in
       (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
     mut out = ""
-    _call634 = self.contacts.filter fn (c:Contact)
+    call_res = self.contacts.filter fn (c:Contact)
       group.is_empty or (c.groups.any (fn (g:String) = g == group))
-    for c in _call634
+    for c in call_res
       out += "BEGIN:VCARD\r\nVERSION:3.0\r\n"
-      _ca635 = do
+      arg_val = do
         mut s: String = c.last
         (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-      _ca636 = do
+      arg_val_2 = do
         mut s: String = c.first
         (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-      out += "N:$_ca635;$_ca636;;;\r\n"
-      _ca637 = do
+      out += "N:$arg_val;$arg_val_2;;;\r\n"
+      arg_val_3 = do
         mut s: String = display_name c
         (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-      out += "FN:$_ca637\r\n"
+      out += "FN:$arg_val_3\r\n"
       if not c.company.is_empty
-        _ca638 = do
+        arg_val_4 = do
           mut s: String = c.company
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        out += "ORG:$_ca638\r\n"
+        out += "ORG:$arg_val_4\r\n"
       if not c.job_title.is_empty
-        _ca639 = do
+        arg_val_5 = do
           mut s: String = c.job_title
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        out += "TITLE:$_ca639\r\n"
+        out += "TITLE:$arg_val_5\r\n"
       for e in c.emails
-        _ca640 = do
+        arg_val_6 = do
           mut s: String = e.label
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        _ca641 = do
+        arg_val_7 = do
           mut s: String = e.value
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        out += "EMAIL;TYPE=$_ca640:$_ca641\r\n"
+        out += "EMAIL;TYPE=$arg_val_6:$arg_val_7\r\n"
       for p in c.phones
-        _ca642 = do
+        arg_val_8 = do
           mut s: String = p.label
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        _ca643 = do
+        arg_val_9 = do
           mut s: String = p.value
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        out += "TEL;TYPE=$_ca642:$_ca643\r\n"
+        out += "TEL;TYPE=$arg_val_8:$arg_val_9\r\n"
       if not c.address.is_empty
-        _ca644 = do
+        arg_val_10 = do
           mut s: String = c.address
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        out += "ADR;TYPE=home:;;$_ca644;;;;\r\n"
+        out += "ADR;TYPE=home:;;$arg_val_10;;;;\r\n"
       if not c.birthday.is_empty
         out += "BDAY:${c.birthday}\r\n"
       if not c.notes.is_empty
-        _ca645 = do
+        arg_val_11 = do
           mut s: String = c.notes
           (((s.replace "\\" "\\\\").replace "\n" "\\n").replace "," "\\,").replace ";" "\\;"
-        out += "NOTE:$_ca645\r\n"
+        out += "NOTE:$arg_val_11\r\n"
       out += "END:VCARD\r\n"
     out
 
@@ -5511,7 +5154,7 @@ impl Db
       if ((v.first.is_empty and v.last.is_empty) and v.emails.is_empty) and v.org.is_empty
         continue
       mut id = self.new_id
-      self.contacts.push (Contact { id: id, first: v.first, last: v.last, company: v.org, job_title: v.title, emails: v.emails.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), phones: v.phones.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), address: v.address, birthday: v.birthday, notes: v.notes, groups: if (group.is_empty or (not (self.groups.any (fn (g:Group) = g.id == group)))) == true then [] else [group], source: SOURCE_LOCAL, uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
+      self.contacts.push (Contact { id: id, first: v.first, last: v.last, company: v.org, job_title: v.title, emails: v.emails.map (fn ((a, b)) = Labeled { label: a, value: b }), phones: v.phones.map (fn ((a, b)) = Labeled { label: a, value: b }), address: v.address, birthday: v.birthday, notes: v.notes, groups: if (group.is_empty or (not (self.groups.any (fn (g:Group) = g.id == group)))) == true then [] else [group], source: SOURCE_LOCAL, uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
       n += 1
     n
 
@@ -5540,10 +5183,8 @@ impl Db
       self.blocked.push e
 
   pub def toggle_muted inout self message_id:i64 -> ()
-    _le9 = self.get message_id
-    if _le9.is_none
+    let Some(mut m) = self.get message_id else
       return ()
-    mut m = _le9.unwrap
     key = if self.backed and (not m.message_id.trim.is_empty) then (_trim_angle m.message_id) else (self.conversation_of m.id)
     if self.muted.contains key
       self.muted.retain (fn (k) = k != key)
@@ -5593,10 +5234,8 @@ impl Db
       conds.any (fn (c:Condition) = self.message_matches m c)
 
   pub def in_smart_mailbox self m:Message id:String -> bool
-    _le3 = self.smart_mailboxes.find (fn (s:SmartMailbox) = s.id == id)
-    if _le3.is_none
+    let Some(mut sm) = self.smart_mailboxes.find (fn (s:SmartMailbox) = s.id == id) else
       return false
-    mut sm = _le3.unwrap
     if (not sm.include_trash) and (self.folders.any (fn (f:Folder) = (f.id == m.folder) and (f.kind == "trash")))
       return false
     self._all_or_any_msg m sm.conditions sm.match_all
@@ -5630,19 +5269,15 @@ impl Db
       conds.any (fn (c:Condition) = self.contact_matches ct c)
 
   pub def in_smart_group self ct:Contact id:String -> bool
-    _le8 = self.smart_groups.find (fn (s:SmartGroup) = s.id == id)
-    if _le8.is_none
+    let Some(mut g) = self.smart_groups.find (fn (s:SmartGroup) = s.id == id) else
       return false
-    mut g = _le8.unwrap
     self._all_or_any_contact ct g.conditions g.match_all
 
   pub def apply_rules inout self new_ids:Array[i64] -> Array[(i64, String, String)]
     mut out: Array[(i64, String, String)] = []
     for id in new_ids
-      _le14 = self.get id
-      if _le14.is_none
+      let Some(mut m) = self.get id else
         continue
-      mut m = _le14.unwrap
       mut in_inbox = self.folders.any (fn (f:Folder) = (f.id == m.folder) and (f.kind == "inbox"))
       if not in_inbox
         continue
@@ -5775,25 +5410,21 @@ impl Db
     groups.filter (fn (g:Array[i64]) = g.length > 1)
 
   pub def duplicates_json self -> json.Json
-    _call24 = self.duplicates.map fn (ids:Array[i64])
+    call_res = self.duplicates.map fn (ids:Array[i64])
       mut names: Array[String] = ids.filter_map (fn (id:i64) = (self.contacts.find (fn (c:Contact) = c.id == id)).map display_name)
       Dict { "ids": ids, "names": names }
-    json.from_array _call24
+    json.from_array call_res
 
   pub def merge_contacts inout self ids:Array[i64] -> Array[Contact]
     if ids.length < 2
       return []
-    _le25 = self.contacts.position (fn (c:Contact) = c.id == ids[0])
-    if _le25.is_none
+    let Some(mut pos) = self.contacts.position (fn (c:Contact) = c.id == ids[0]) else
       return []
-    mut pos = _le25.unwrap
     mut keep = self.contacts[pos]
     mut removed: Array[Contact] = []
     for id in ids[1:]
-      _le26 = self.contacts.find (fn (c:Contact) = c.id == id)
-      if _le26.is_none
+      let Some(mut o) = self.contacts.find (fn (c:Contact) = c.id == id) else
         continue
-      mut o = _le26.unwrap
       if keep.first.trim.is_empty
         keep.first = o.first
       if keep.last.trim.is_empty
@@ -5872,9 +5503,9 @@ impl Db
     None
 
   pub def outbox_json self -> json.Json
-    _call48 = self.outbox.map fn (o:Outgoing)
+    call_res = self.outbox.map fn (o:Outgoing)
       Dict { "id": o.id, "sendAt": o.send_at * 1000, "scheduled": o.scheduled, "to": o.payload["to"], "subject": o.payload["subject"] }
-    json.from_array _call48
+    json.from_array call_res
 
   pub def remind_me inout self id:i64 at:i64 -> ()
     if at > 0
@@ -5925,24 +5556,20 @@ impl Db
     mut now = datetime.Local.now.naive_local
     mut r_from = now.sub_duration (datetime.Duration.days 2)
     mut to = now.add_duration (datetime.Duration.days 8)
-    _le53 = self.events (fmt_dt r_from) (fmt_dt to)
-    if not (_le53.is_array)
+    extracted = self.events (fmt_dt r_from) (fmt_dt to)
+    if not (extracted.is_array)
       return []
-    mut list = _le53.as_array.unwrap
+    mut list = extracted.as_array.unwrap
     mut out: Array[(String, String, i64, String)] = []
     mut min10 = now.sub_duration (datetime.Duration.minutes 10)
     for e in list
       mut id = e["id"].as_i64 ?? 0
-      _le54 = self.events.find (fn (x:Event) = x.id == id)
-      if _le54.is_none
+      let Some(mut ev) = self.events.find (fn (x:Event) = x.id == id) else
         continue
-      mut ev = _le54.unwrap
       if ev.alarms.is_empty
         continue
-      _le55 = parse_dt (e["start"].as_str ?? "")
-      if _le55.is_none
+      let Some(mut start) = parse_dt (e["start"].as_str ?? "") else
         continue
-      mut start = _le55.unwrap
       for mins in ev.alarms
         mut at = start.sub_duration (datetime.Duration.minutes mins)
         mut key = "$id@${fmt_dt start}@$mins"
@@ -5965,9 +5592,7 @@ pub def events_from_resource text:String calendar:String source:String -> Array[
     mut rid = (e.recurrence_id.map fmt_dt) ?? ""
     out.push (Event { id: 0, calendar: calendar, title: if (e.title.is_empty) == true then "(No title)" else e.title, start: fmt_dt (e.start ?? ""), r_end: fmt_dt (e.r_end ?? ""), all_day: e.all_day, location: e.location, notes: e.notes, rrule: if (rid.is_empty) == true then e.rrule else "", source: source, tz: e.zone, exdates: if (rid.is_empty) == true then e.exdates else [], uid: e.uid, href: "", etag: "", raw: "", alarms: e.alarms, attendees: e.attendees, organizer: e.organizer, notes_html: e.notes_html, url: e.url, recurrence_id: rid })
   mut changed: Array[(String, String)] = (out.filter (fn (e:Event) = not e.recurrence_id.is_empty)).map (fn (e:Event) = (e.uid, e.recurrence_id))
-  for _for646 in changed
-    mut uid = _for646.0
-    mut rid = _for646.1
+  for (mut uid, mut rid) in changed
     if let Some(oi) = out.position (fn (m:Event) = ((m.uid == uid) and m.recurrence_id.is_empty) and (not m.rrule.is_empty))
       if not (out[oi].exdates.contains rid)
         out[oi].exdates.push rid
@@ -5976,7 +5601,7 @@ pub def events_from_resource text:String calendar:String source:String -> Array[
 ## A contact from a vCard (its picture is saved in the app's folder).
 pub def contact_from_vcard v:VCard groups:Array[String] source:String -> Contact
   mut photo = if (v.photo.is_empty) == true then "" else (ics.store_photo v.photo)
-  Contact { id: 0, first: v.first, last: v.last, company: v.org, job_title: v.title, emails: v.emails.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), phones: v.phones.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), address: v.address, birthday: v.birthday, notes: v.notes, groups: groups, source: source, uid: v.uid, href: "", etag: "", raw: "", nickname: v.nickname, urls: v.urls.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 }), photo: photo }
+  Contact { id: 0, first: v.first, last: v.last, company: v.org, job_title: v.title, emails: v.emails.map (fn ((a, b)) = Labeled { label: a, value: b }), phones: v.phones.map (fn ((a, b)) = Labeled { label: a, value: b }), address: v.address, birthday: v.birthday, notes: v.notes, groups: groups, source: source, uid: v.uid, href: "", etag: "", raw: "", nickname: v.nickname, urls: v.urls.map (fn ((a, b)) = Labeled { label: a, value: b }), photo: photo }
 
 def _trim_start_non_alnum s:String -> String
   mut i: i64 = 0
@@ -6338,14 +5963,12 @@ pub def guess_kind name:String -> String
 ## What's inside an editor page's <body> (its head, styles and page wrapper gone).
 pub def notes_body html:String -> String
   mut lower = html.to_lower
-  _call649 = (lower.find "<body").and_then fn (b)
+  call_res = (lower.find "<body").and_then fn (b)
     (lower[b:].find ">").map (fn (x) = (b + x) + 1)
-  _le650 = _call649
-  if _le650.is_none
+  let Some(mut open) = call_res else
     return html.trim
-  mut open = (_le650.unwrap)
-  _rfi651 = str_rfind lower "</body>"
-  mut close = ((if _rfi651 >= 0 then Some _rfi651 else None).filter (fn (c) = c >= open)) ?? html.length
+  found_idx = str_rfind lower "</body>"
+  mut close = ((if found_idx >= 0 then Some found_idx else None).filter (fn (c) = c >= open)) ?? html.length
   html[open:close].trim
 
 ## Whether HTML has formatting beyond plain paragraphs and line breaks.
@@ -6563,11 +6186,11 @@ def test_suggestions_come_from_the_whole_mail_history -> ()
   mut db = Db.empty
   db.apply_import (Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "me@x.com", source: "live:a" }], folders: [Folder { id: "f/in", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }, Folder { id: "f/sent", account: "live:a:mail", name: "Sent", kind: "sent", path: "Sent" }], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] })
   mut now = datetime.Utc.now.timestamp
-  _m1 = _sugg_msg "f/in" 1 "Jeffrey Kumagai" "jeff@band.org" "me@x.com" "" (now - (86400 * 4000))
-  _m2 = _sugg_msg "f/sent" 2 "Me" "me@x.com" "Jenny Park <jenny@school.edu>" "" (now - 86400)
-  _m3 = _sugg_msg "f/sent" 3 "Me" "me@x.com" "jenny@school.edu" "Jeffrey Kumagai <jeff@band.org>" (now - (86400 * 2))
-  _m4 = _sugg_msg "f/in" 4 "Newsletter" "news@shop.com" "me@x.com" "" now
-  db.add_messages [_m1, _m2, _m3, _m4]
+  scrutinee = _sugg_msg "f/in" 1 "Jeffrey Kumagai" "jeff@band.org" "me@x.com" "" (now - (86400 * 4000))
+  scrutinee_2 = _sugg_msg "f/sent" 2 "Me" "me@x.com" "Jenny Park <jenny@school.edu>" "" (now - 86400)
+  scrutinee_3 = _sugg_msg "f/sent" 3 "Me" "me@x.com" "jenny@school.edu" "Jeffrey Kumagai <jeff@band.org>" (now - (86400 * 2))
+  scrutinee_4 = _sugg_msg "f/in" 4 "Newsletter" "news@shop.com" "me@x.com" "" now
+  db.add_messages [scrutinee, scrutinee_2, scrutinee_3, scrutinee_4]
   mut v = db.email_suggestions "je"
   mut emails: Array[String] = v.as_array.unwrap.map (fn (x:json.Json) = x["email"].as_str.unwrap)
   assert_eq emails ["jenny@school.edu", "jeff@band.org"]
@@ -6589,11 +6212,11 @@ def test_my_own_address_doesnt_crowd_out_others -> ()
   mut emails: Array[String] = v.as_array.unwrap.map (fn (x:json.Json) = x["email"].as_str.unwrap)
   assert_eq emails ["beth@y.org", "ben@x.com"]
   assert_eq v[1]["name"] ""
-  mut _su659 = LiveAccount.default
-  _su659.email = "Ben@x.com"
-  _su659.name = "Gmail"
-  _su659.full_name = "Ben Booth"
-  db.live.push _su659
+  mut updated = LiveAccount.default
+  updated.email = "Ben@x.com"
+  updated.name = "Gmail"
+  updated.full_name = "Ben Booth"
+  db.live.push updated
   mut v = db.email_suggestions "booth"
   assert_eq v[0]["email"] "ben@x.com"
   assert_eq v[0]["name"] "Ben Booth"
@@ -6605,17 +6228,15 @@ test "my_own_address_doesnt_crowd_out_others"
 ## with text, most of it threaded by subject.
 pub def big_account -> Db
   mut db = Db.empty
-  _call661 = (0..60).map fn (i)
-    _mv660 = do
-      match i
-        0 -> "inbox"
-        1 -> "sent"
-        2 -> "archive"
-        3 -> "trash"
-        4 -> "junk"
-        _ -> "other"
-    Folder { id: "live:a:mail/F$i", account: "live:a:mail", name: "Folder $i", kind: _mv660, path: "F$i" }
-  mut folders: Array[Folder] = _call661
+  mut folders: Array[Folder] = (0..60).map fn (i)
+    match_val = match i
+      0 -> "inbox"
+      1 -> "sent"
+      2 -> "archive"
+      3 -> "trash"
+      4 -> "junk"
+      _ -> "other"
+    Folder { id: "live:a:mail/F$i", account: "live:a:mail", name: "Folder $i", kind: match_val, path: "F$i" }
   db.apply_import (Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "me@x.com", source: "live:a" }], folders: folders, messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] })
   mut body = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat 40
   mut html = "<html><body><table><tr><td>${body.repeat 4}</td></tr></table></body></html>"
@@ -6647,7 +6268,7 @@ def test_what_a_click_costs -> ()
   if (env.get "ALMANAC_BENCH_TEST").is_none
     return ()
   mut db = big_account
-  _tmp662 = fn (label:String, f:fn () -> ())
+  helper = fn (label:String, f:fn () -> ())
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
@@ -6659,91 +6280,83 @@ def test_what_a_click_costs -> ()
   db.forget_saved_text
   mailstore.save_for_test path db.messages saved
   mut id = db.messages[1000].id
-  _tmp663 = fn ()
+  helper_2 = fn ()
     db.set_read id true
     ()
-  _ca663 = do
+  do
     mut label: String = "mark read"
-    mut f: fn () -> () = _tmp663
+    mut f: fn () -> () = helper_2
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca663
-  _ca664 = do
+  do
     mut label: String = "save changes (sqlite)"
     mut f: fn () -> () = fn () = mailstore.save_for_test path db.messages saved
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca664
-  _tmp665 = fn ()
+  helper_3 = fn ()
     Ok (db.to_json)
     ()
-  _ca665 = do
+  do
     mut label: String = "data.json"
-    mut f: fn () -> () = _tmp665
+    mut f: fn () -> () = helper_3
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca665
-  _tmp666 = fn ()
+  helper_4 = fn ()
     db.message_page "kind:inbox" "" true "date" false false id 300
     ()
-  _ca666 = do
+  do
     mut label: String = "message list page"
-    mut f: fn () -> () = _tmp666
+    mut f: fn () -> () = helper_4
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca666
-  _tmp667 = fn ()
+  helper_5 = fn ()
     db.message_page "kind:inbox" "" true "date" false false id 300
     ()
-  _ca667 = do
+  do
     mut label: String = "message list page again"
-    mut f: fn () -> () = _tmp667
+    mut f: fn () -> () = helper_5
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca667
-  _tmp668 = fn ()
+  helper_6 = fn ()
     db.thread "kind:inbox" id
     ()
-  _ca668 = do
+  do
     mut label: String = "open conversation"
-    mut f: fn () -> () = _tmp668
+    mut f: fn () -> () = helper_6
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca668
-  _tmp669 = fn ()
+  helper_7 = fn ()
     db.mail_sidebar
     ()
-  _ca669 = do
+  do
     mut label: String = "sidebar counts"
-    mut f: fn () -> () = _tmp669
+    mut f: fn () -> () = helper_7
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca669
-  _tmp670 = fn ()
+  helper_8 = fn ()
     db.mail_folders
     ()
-  _ca670 = do
+  do
     mut label: String = "folder list"
-    mut f: fn () -> () = _tmp670
+    mut f: fn () -> () = helper_8
     mut s = os_monotonic_ms ()
     f
     eprint "$label ${_ben_fmt_float ((((trunc_i64 ((os_monotonic_ms ()) - s)) as f64) / 1000.0) * 1000.0) 1} ms"
     ()
-  _ca670
   fs.remove_file path
 
 test "what_a_click_costs"
@@ -6753,14 +6366,12 @@ test "what_a_click_costs"
 ## ALMANAC_COPY=/dir/with/mail.sqlite+data.json ALMANAC_ID=123 cargo test real_copy -- --ignored --nocapture
 @test
 def test_open_one_message_from_a_copy -> ()
-  _le671 = env.get "ALMANAC_COPY"
-  if _le671.is_none
+  let Some(mut r_from) = env.get "ALMANAC_COPY" else
     return ()
-  mut r_from = (_le671.unwrap)
-  _call673 = (env.get "ALMANAC_ID").and_then fn (v:String)
-    _prs672 = v.parse[i64]
-    (if (_prs672.is_some) == true then Ok (_prs672.unwrap) else Err "parse error").ok
-  mut id: i64 = _call673 ?? 0
+  call_res = (env.get "ALMANAC_ID").and_then fn (v:String)
+    parsed = v.parse[i64]
+    (if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok
+  mut id: i64 = call_res ?? 0
   mut dir = data_dir
   fs.mkdir_p dir
   for f in ["mail.sqlite", "data.json"]
@@ -6769,19 +6380,19 @@ def test_open_one_message_from_a_copy -> ()
   mut db = Db.load
   eprint "loaded ${db.messages.length} messages in ${(os_monotonic_ms ()) - t}"
   mut m = (db.messages.find (fn (m:Message) = m.id == id)).expect "no such message"
-  _fmt674 = (_ben_arr_take_str (_ben_utf8_chars m.preview) (60 as i64)).join ""
-  eprint "folder ${m.folder} subject ${m.subject} partial ${m.partial} preview $_fmt674"
+  formatted = (_ben_arr_take_str (_ben_utf8_chars m.preview) (60 as i64)).join ""
+  eprint "folder ${m.folder} subject ${m.subject} partial ${m.partial} preview $formatted"
   for sel in ["kind:inbox", "folder:${m.folder}"]
     mut t = os_monotonic_ms ()
     mut th = db.thread sel id
     mut list = th.as_array.unwrap
     eprint "thread in $sel: ${list.length} messages in ${(os_monotonic_ms ()) - t}"
     for x in list.take 5
-      _fmt675 = x["id"]
-      _fmt676 = (x["html"].as_str.map (fn (s:String) = s.length)) ?? 0
-      _fmt677 = (x["body"].as_str.map (fn (s:String) = s.length)) ?? 0
-      _fmt678 = x["partial"]
-      eprint "  id $_fmt675 html $_fmt676 body $_fmt677 partial $_fmt678"
+      formatted_2 = x["id"]
+      formatted_3 = (x["html"].as_str.map (fn (s:String) = s.length)) ?? 0
+      formatted_4 = (x["body"].as_str.map (fn (s:String) = s.length)) ?? 0
+      formatted_5 = x["partial"]
+      eprint "  id $formatted_2 html $formatted_3 body $formatted_4 partial $formatted_5"
   fs.remove_dir_all dir
 
 test "open_one_message_from_a_copy"
@@ -6791,10 +6402,8 @@ test "open_one_message_from_a_copy"
 ## ALMANAC_COPY=/dir/with/mail.sqlite+data.json cargo test change_costs -- --ignored --nocapture
 @test
 def test_change_costs_on_a_copy -> ()
-  _le679 = env.get "ALMANAC_COPY"
-  if _le679.is_none
+  let Some(mut r_from) = env.get "ALMANAC_COPY" else
     return ()
-  mut r_from = (_le679.unwrap)
   mut dir = data_dir
   fs.mkdir_p dir
   for f in ["mail.sqlite", "data.json"]
@@ -6808,150 +6417,137 @@ def test_change_costs_on_a_copy -> ()
   mut t = os_monotonic_ms ()
   mailstore.load
   eprint "  of which the message list: ${(os_monotonic_ms ()) - t}"
-  _tmp680 = fn (what:String, f:fn () -> ())
+  helper = fn (what:String, f:fn () -> ())
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
   mut id = ((db.messages.max_by_key (fn (m) = m.date)).map (fn (m) = m.id)) ?? 0
-  _tmp681 = fn ()
+  helper_2 = fn ()
     db.mail_sidebar
     ()
-  _ca681 = do
+  do
     mut what: String = "mail_sidebar"
-    mut f: fn () -> () = _tmp681
+    mut f: fn () -> () = helper_2
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca681
-  _tmp682 = fn ()
+  helper_3 = fn ()
     db.mail_folders
     ()
-  _ca682 = do
+  do
     mut what: String = "mail_folders"
-    mut f: fn () -> () = _tmp682
+    mut f: fn () -> () = helper_3
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca682
-  _tmp683 = fn ()
+  helper_4 = fn ()
     db.message_page "kind:inbox" "" true "date" false false id 200
     ()
-  _ca683 = do
+  do
     mut what: String = "message_page inbox"
-    mut f: fn () -> () = _tmp683
+    mut f: fn () -> () = helper_4
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca683
   db.generation += 1
-  _tmp684 = fn ()
+  helper_5 = fn ()
     db.message_page "kind:inbox" "" true "date" false false id 200
     ()
-  _ca684 = do
+  do
     mut what: String = "message_page inbox after a change"
-    mut f: fn () -> () = _tmp684
+    mut f: fn () -> () = helper_5
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca684
-  _tmp685 = fn ()
+  helper_6 = fn ()
     db.thread "kind:inbox" id
     ()
-  _ca685 = do
+  do
     mut what: String = "thread"
-    mut f: fn () -> () = _tmp685
+    mut f: fn () -> () = helper_6
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca685
-  _tmp686 = fn ()
+  helper_7 = fn ()
     db.save
     ()
-  _ca686 = do
+  do
     mut what: String = "save (first)"
-    mut f: fn () -> () = _tmp686
+    mut f: fn () -> () = helper_7
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca686
-  _tmp687 = fn ()
+  helper_8 = fn ()
     db.save
     ()
-  _ca687 = do
+  do
     mut what: String = "save (nothing changed)"
-    mut f: fn () -> () = _tmp687
+    mut f: fn () -> () = helper_8
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca687
-  _tmp688 = fn ()
+  helper_9 = fn ()
     (Ok (db.to_json)).unwrap
     ()
-  _ca688 = do
+  do
     mut what: String = "data.json text"
-    mut f: fn () -> () = _tmp688
+    mut f: fn () -> () = helper_9
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca688
-  _tmp689 = fn ()
+  helper_10 = fn ()
     db.known_uids ((db.live.first.map (fn (a:LiveAccount) = "live:${a.id}")) ?? "")
     ()
-  _ca689 = do
+  do
     mut what: String = "known_uids"
-    mut f: fn () -> () = _tmp689
+    mut f: fn () -> () = helper_10
     mut t = os_monotonic_ms ()
     f
     eprint "$what: ${(os_monotonic_ms ()) - t}"
     ()
-  _ca689
-  if let Some(_ifb690) = db.live.first
-    mut acct = _ifb690
+  if let Some(mut acct) = db.live.first
     mut src = "live:${acct.id}"
     mut imp = Imported { mail_delta: Some (MailDelta { started: 0, new: [], flags: (db.messages.filter (fn (m:Message) = (m.source == src) and (m.uid > 0))).map (fn (m:Message) = (m.folder, m.uid, m.read, m.flagged, m.flag_color)), gone: [], marks: [] }), source: src, accounts: db.accounts.filter (fn (a:Account) = a.source == src), folders: db.folders.filter (fn (f:Folder) = f.account.starts_with src), messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: ["calendars", "contacts"] }
     mut once = Some imp
-    _tmp691 = fn ()
+    helper_11 = fn ()
       db.apply_import once.take.unwrap
       ()
-    _ca691 = do
+    do
       mut what: String = "apply_import (a check with nothing new)"
-      mut f: fn () -> () = _tmp691
+      mut f: fn () -> () = helper_11
       mut t = os_monotonic_ms ()
       f
       eprint "$what: ${(os_monotonic_ms ()) - t}"
       ()
-    _ca691
-    _tmp692 = fn ()
+    helper_12 = fn ()
       db.partial_messages src
       ()
-    _ca692 = do
+    do
       mut what: String = "partial_messages"
-      mut f: fn () -> () = _tmp692
+      mut f: fn () -> () = helper_12
       mut t = os_monotonic_ms ()
       f
       eprint "$what: ${(os_monotonic_ms ()) - t}"
       ()
-    _ca692
-    _tmp693 = fn ()
+    helper_13 = fn ()
       db.save
       ()
-    _ca693 = do
+    do
       mut what: String = "save after the check"
-      mut f: fn () -> () = _tmp693
+      mut f: fn () -> () = helper_13
       mut t = os_monotonic_ms ()
       f
       eprint "$what: ${(os_monotonic_ms ()) - t}"
       ()
-    _ca693
   fs.remove_dir_all dir
 
 test "change_costs_on_a_copy"
@@ -6962,14 +6558,14 @@ def test_most_recently_written_to_comes_first -> ()
   mut db = Db.empty
   db.folders.push (Folder { id: "local/sent", account: "local", name: "Sent", kind: "sent", path: "" })
   db.folders.push (Folder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox", path: "" })
-  _ca694 = _sugg_msg "local/sent" 0 "" "me@x.com" "Sam Old <sam.old@x.com>" "" 100
-  _ca695 = _sugg_msg "local/sent" 0 "" "me@x.com" "Sam New <sam.new@x.com>" "" 300
-  _ca696 = _sugg_msg "local/inbox" 0 "" "sam.reader@x.com" "me@x.com" "" 500
-  mut dbm0 = _ca694
+  arg_val = _sugg_msg "local/sent" 0 "" "me@x.com" "Sam Old <sam.old@x.com>" "" 100
+  arg_val_2 = _sugg_msg "local/sent" 0 "" "me@x.com" "Sam New <sam.new@x.com>" "" 300
+  arg_val_3 = _sugg_msg "local/inbox" 0 "" "sam.reader@x.com" "me@x.com" "" 500
+  mut dbm0 = arg_val
   dbm0.id = 1
-  mut dbm1 = _ca695
+  mut dbm1 = arg_val_2
   dbm1.id = 2
-  mut dbm2 = _ca696
+  mut dbm2 = arg_val_3
   dbm2.id = 3
   db.messages = [dbm0, dbm1, dbm2]
   db.contacts.push (Contact { id: 0, first: "Sam", last: "Book", company: "", job_title: "", emails: [Labeled { label: "home", value: "sam.book@x.com" }], phones: [], address: "", birthday: "", notes: "", groups: [], source: "", uid: "", href: "", etag: "", raw: "", nickname: "", urls: [], photo: "" })
@@ -7058,10 +6654,7 @@ def test_copies_in_other_folders_are_filled_not_downloaded -> ()
   mut db = Db.default_val
   db.backed = true
   db.accounts.push (Account { id: "live:dup:mail", name: "Dup", email: "me@dup.example", source: src })
-  for _for698 in [("live:dup:mail/[Gmail]/All Mail", "archive", "[Gmail]/All Mail"), ("live:dup:mail/[Gmail]/Important", "other", "[Gmail]/Important")]
-    mut id = _for698.0
-    mut kind = _for698.1
-    mut path = _for698.2
+  for (mut id, mut kind, mut path) in [("live:dup:mail/[Gmail]/All Mail", "archive", "[Gmail]/All Mail"), ("live:dup:mail/[Gmail]/Important", "other", "[Gmail]/Important")]
     db.folders.push (Folder { id: id, account: "live:dup:mail", name: path, kind: kind, path: path })
   db.next_id = 800000
   mut (a, b) = (db.new_id, db.new_id)
@@ -7109,10 +6702,7 @@ def test_a_moved_message_never_keeps_its_old_number -> ()
   mut db = Db.default_val
   db.backed = true
   db.accounts.push (Account { id: "live:mv:mail", name: "Mv", email: "me@mv.example", source: src })
-  for _for700 in [("live:mv:mail/INBOX", "inbox", "INBOX"), ("live:mv:mail/[Gmail]/Trash", "trash", "[Gmail]/Trash")]
-    mut id = _for700.0
-    mut kind = _for700.1
-    mut path = _for700.2
+  for (mut id, mut kind, mut path) in [("live:mv:mail/INBOX", "inbox", "INBOX"), ("live:mv:mail/[Gmail]/Trash", "trash", "[Gmail]/Trash")]
     db.folders.push (Folder { id: id, account: "live:mv:mail", name: path, kind: kind, path: path })
   db.next_id = 810000
   mut a = db.new_id
@@ -7223,9 +6813,7 @@ def test_mail_read_from_the_database_as_needed -> ()
   mut db = Db.default_val
   db.backed = true
   db.accounts.push (Account { id: "live:bt:mail", name: "BT", email: "me@bt.example", source: src })
-  for _for703 in [(inbox, "inbox"), (trash, "trash")]
-    mut id = _for703.0
-    mut kind = _for703.1
+  for (mut id, mut kind) in [(inbox, "inbox"), (trash, "trash")]
     db.folders.push (Folder { id: id, account: "live:bt:mail", name: kind, kind: kind, path: kind })
   db.next_id = 500000
   for uid in 1..=30
@@ -7335,9 +6923,7 @@ def test_searches_come_from_the_index -> ()
   mut db = Db.default_val
   db.backed = true
   db.accounts.push (Account { id: "live:fs:mail", name: "FS", email: "me@fs.example", source: src })
-  for _for722 in [(inbox, "inbox"), (archive, "archive")]
-    mut id = _for722.0
-    mut kind = _for722.1
+  for (mut id, mut kind) in [(inbox, "inbox"), (archive, "archive")]
     db.folders.push (Folder { id: id, account: "live:fs:mail", name: kind, kind: kind, path: kind })
   db.next_id = 700000
   for uid in 1..=40
@@ -7450,36 +7036,27 @@ def test_window_timings -> ()
   db.backed = true
   eprint "load (with the one-time grouping): ${(os_monotonic_ms ()) - t} backed=${db.backed} folders=${db.folders.length}"
   mut cases: Array[(String, String, String, bool)] = [("kind:inbox", "", "date", false), ("kind:inbox", "invoice", "date", false), ("kind:inbox", "", "subject", false), ("kind:inbox", "", "date", true), ("kind:flagged", "", "date", false), ("kind:vip", "", "date", false)]
-  for _for733 in cases
-    mut sel = _for733.0
-    mut q = _for733.1
-    mut sort = _for733.2
-    mut asc = _for733.3
+  for (mut sel, mut q, mut sort, mut asc) in cases
     for threaded in [true, false]
       mut t = os_monotonic_ms ()
-      _le734 = db.list_window sel q threaded sort asc false 0 0 100
-      if _le734.is_none
+      let Some(mut first) = db.list_window sel q threaded sort asc false 0 0 100 else
         eprint "$sel q=$q sort=$sort asc=$asc threaded=$threaded: not paged"
         continue
-      mut first = (_le734.unwrap)
       mut total = first["total"].as_i64.unwrap
       mut first_t = (os_monotonic_ms ()) - t
-      _mx735 = total / 2
-      _mx736 = 0
-      mut at = trunc_i64 (if (_mx735 > _mx736) == true then _mx735 else _mx736)
+      max_val = total / 2
+      max_val_2 = 0
+      mut at = trunc_i64 (if (max_val > max_val_2) == true then max_val else max_val_2)
       mut t = os_monotonic_ms ()
       mut w = (db.list_window sel q threaded sort asc false 0 at 100).unwrap
       mut mid_t = (os_monotonic_ms ()) - t
       mut rows = w["rows"].as_array.unwrap
-      _mv738 = do
-        _m737 = rows.first.and_then (fn (r:json.Json) = r["id"].as_i64)
-        match _m737
-          Some(id) ->
-            mut id = id
-            mut t = os_monotonic_ms ()
-            (db.list_position sel q threaded sort asc false id, (os_monotonic_ms ()) - t)
-          None -> (-1, 0)
-      mut (pos, pos_t) = _mv738
+      match_val = match rows.first.and_then (fn (r:json.Json) = r["id"].as_i64)
+        Some(mut id) ->
+          mut t = os_monotonic_ms ()
+          (db.list_position sel q threaded sort asc false id, (os_monotonic_ms ()) - t)
+        None -> (-1, 0)
+      mut (pos, pos_t) = match_val
       eprint "$sel q=$q sort=$sort asc=$asc threaded=$threaded: total $total, first $first_t, middle $mid_t, position $pos (expected $at) $pos_t"
 
 test "window_timings"
@@ -7500,10 +7077,8 @@ def test_search_timings -> ()
     for sel in ["kind:inbox", "kind:archive"]
       for q in ["from:github is:unread", "subject:invoice after:2025/01/01", "\"thank you\"", "from:amazon", "is:unread", "has:attachment invoice", "invoice -from:amazon"]
         for threaded in [false, true]
-          _le739 = db.window_plan sel q threaded "date" false false 0
-          if _le739.is_none
+          let Some(mut plan) = db.window_plan sel q threaded "date" false false 0 else
             continue
-          mut plan = (_le739.unwrap)
           mut ms = []
           mut total = 0
           for _ in 0..2
@@ -7512,9 +7087,9 @@ def test_search_timings -> ()
             mut t = os_monotonic_ms ()
             total = (fetch_window p 0 100 true).1
             ms.push ((os_monotonic_ms ()) - t)
-          _fmt740 = if (threaded) == true then "conv" else "list"
-          _fmt741 = if (plan.cond.is_some) == true then "" else " old way"
-          eprint "query $sel $_fmt740 $q: $total rows, ${ms[0]} ms (warm ${ms[1]} ms)$_fmt741"
+          formatted = if (threaded) == true then "conv" else "list"
+          formatted_2 = if (plan.cond.is_some) == true then "" else " old way"
+          eprint "query $sel $formatted $q: $total rows, ${ms[0]} ms (warm ${ms[1]} ms)$formatted_2"
     return ()
   if (env.get "ALMANAC_HIDDEN_TEST").is_some
     mut t = os_monotonic_ms ()
@@ -7540,15 +7115,11 @@ def test_search_timings -> ()
     mut page = (db.list_window sel "" false "date" false false 0 0 100).unwrap
     mut ids: Array[i64] = page["rows"].as_array.unwrap.filter_map (fn (r:json.Json) = r["id"].as_i64)
     mailstore.index_thread_keys
-    for _for749 in ids.enumerate.take 40
-      mut i = _for749.0
-      mut id = _for749.1
+    for (mut i, mut id) in ids.enumerate.take 40
       mut s = if ((i % 2) == 0) == true then sel else "kind:archive"
       mut n = [0; 2]
       mut found = [[], []]
-      for _for750 in [false, true].enumerate
-        mut j = _for750.0
-        mut on = _for750.1
+      for (mut j, mut on) in [false, true].enumerate
         mailstore.THREAD_KEYS.store on 0
         mut t = db.thread s id
         mut a = t.as_array ?? []
@@ -7567,9 +7138,7 @@ def test_search_timings -> ()
         eprint "index made in ${(os_monotonic_ms ()) - t} ms"
       mut times: Array[i64] = []
       mut sizes = 0
-      for _for751 in ids.enumerate.take 40
-        mut i = _for751.0
-        mut id = _for751.1
+      for (mut i, mut id) in ids.enumerate.take 40
         mut s = if ((i % 2) == 0) == true then sel else "kind:archive"
         mut t = os_monotonic_ms ()
         sizes += ((db.thread s id).as_array.map (fn (a:Array[json.Json]) = a.length)) ?? 0
@@ -7585,10 +7154,8 @@ def test_search_timings -> ()
           mut q = word[:n]
           if q.ends_with " "
             continue
-          _le752 = db.window_plan sel q threaded "date" false false 0
-          if _le752.is_none
+          let Some(mut plan) = db.window_plan sel q threaded "date" false false 0 else
             continue
-          mut plan = (_le752.unwrap)
           mut old = plan
           old.search = None
           old.folders = []
@@ -7598,8 +7165,8 @@ def test_search_timings -> ()
           mut t = os_monotonic_ms ()
           mut (_, after_total, _) = fetch_window plan 0 100 true
           mut after = (os_monotonic_ms ()) - t
-          _fmt753 = if (plan.search.is_some) == true then "" else " old way"
-          line += " $q $before→$after ms ($before_total/$after_total$_fmt753)"
+          formatted_3 = if (plan.search.is_some) == true then "" else " old way"
+          line += " $q $before→$after ms ($before_total/$after_total$formatted_3)"
         eprint "$line"
 
 test "search_timings"
@@ -7608,16 +7175,16 @@ test "search_timings"
 @test
 def test_formatted_notes_are_kept_and_plain_ones_are_not -> ()
   mut d = Db.default_val
-  _ca754 = do
+  arg_val = do
     mut body: String = "<p>Bring the <span style=\" font-weight:700;\">plan</span></p>"
     "<!DOCTYPE HTML><html><head><style>p {}</style></head><body style=\"font-size:14px\">\n$body</body></html>"
-  mut id = d.save_event (Dict { "title": "A", "start": "2026-01-05T10:00", "end": "2026-01-05T11:00", "notes": "Bring the plan", "notesHtml": _ca754 })
+  mut id = d.save_event (Dict { "title": "A", "start": "2026-01-05T10:00", "end": "2026-01-05T11:00", "notes": "Bring the plan", "notesHtml": arg_val })
   mut e = (d.events.find (fn (e:Event) = e.id == id)).unwrap
   assert_eq e.notes_html "<p>Bring the <span style=\" font-weight:700;\">plan</span></p>"
-  _ca755 = do
+  arg_val_2 = do
     mut body: String = "<p style=\" margin-top:0px;\">Just words</p>"
     "<!DOCTYPE HTML><html><head><style>p {}</style></head><body style=\"font-size:14px\">\n$body</body></html>"
-  mut id = d.save_event (Dict { "id": id, "title": "A", "start": "2026-01-05T10:00", "end": "2026-01-05T11:00", "notes": "Just words", "notesHtml": _ca755 })
+  mut id = d.save_event (Dict { "id": id, "title": "A", "start": "2026-01-05T10:00", "end": "2026-01-05T11:00", "notes": "Just words", "notesHtml": arg_val_2 })
   assert_eq (d.events.find (fn (e:Event) = e.id == id)).unwrap.notes_html ""
 
 test "formatted_notes_are_kept_and_plain_ones_are_not"

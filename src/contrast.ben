@@ -126,34 +126,34 @@ def theme -> Dict[String, (String, String)]
   out
 
 def luminance hex:String -> f64
-  _tmp1 = fn (i:i64)
+  helper = fn (i:i64)
     mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  _ca2 = do
+  arg_val = do
     mut i: i64 = 1
     mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  _ca3 = do
+  arg_val_2 = do
     mut i: i64 = 3
     mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  _ca4 = do
+  arg_val_3 = do
     mut i: i64 = 5
     mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
     if v <= 0.04045
       v / 12.92
     else
       math_exp ((math_log ((v + 0.055) / 1.055)) * 2.4)
-  ((0.2126 * _ca2) + (0.7152 * _ca3)) + (0.0722 * _ca4)
+  ((0.2126 * arg_val) + (0.7152 * arg_val_2)) + (0.0722 * arg_val_3)
 
 ## WCAG contrast ratio, 1 (none) to 21 (black on white).
 def ratio a:String b:String -> f64
@@ -167,14 +167,9 @@ def test_every_text_colour_is_readable_on_its_backgrounds -> ()
   mut all = [main[:], ["hover", "sidebarSelected", "fieldIdle", "segmentOn", "accentSoft"]].concat
   mut rules: Array[(String, Array[String], f64)] = [("text", all, 7.0), ("secondary", all, 4.5), ("tertiary", main.to_vec, 4.5), ("accent", [main[:], ["accentSoft"]].concat, 4.5), ("accentInk", ["accentFill"], 4.5), ("toastText", ["toast"], 7.0), ("red", ["window", "card"], 3.0), ("orange", ["window", "card"], 3.0)]
   mut faint: Array[String] = []
-  for _for5 in rules
-    mut fg = _for5.0
-    mut bgs = _for5.1
-    mut need = _for5.2
+  for (mut fg, mut bgs, mut need) in rules
     for bg in bgs
-      for _for6 in [("dark", 0), ("light", 1)]
-        mut mode = _for6.0
-        mut pick = _for6.1
+      for (mut mode, mut pick) in [("dark", 0), ("light", 1)]
         fg_pair = match t.get fg
           Some(p) -> p
           None -> panic "no colour $fg in src/ui/Theme.ben (t len=${t.length})"

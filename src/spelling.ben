@@ -309,31 +309,31 @@ pub def check inout checker:Checker text:String grammar:bool -> Array[json.Json]
 ## Starts the checker (once), with the words the person taught it; each
 ## result goes to `deliver` as JSON {generation, lints}.
 pub def start learned:Array[String] deliver:fn (String) -> () -> ()
-  _mtx8 = WORKER
-  mut held = _mtx8.raw_lock
-  mut _held9 = true
+  lock = WORKER
+  mut held = lock.raw_lock
+  mut lock_held = true
   defer
-    if _held9
-      _mtx8.raw_store held
-      _mtx8.unlock
+    if lock_held
+      lock.raw_store held
+      lock.unlock
   if held.is_some
     return ()
-  _ch10 = make_chan[Job] 0
-  mut (tx, rx) = (_ch10, _ch10)
+  chan = make_chan[Job] 0
+  mut (tx, rx) = (chan, chan)
   held = Some tx
-  _sp16 = fn ()
+  task = fn ()
     mut cur_learned = learned
     mut lints = linter cur_learned
     while true
-      _rcv11 = rx.recv
-      if _rcv11.is_none
+      received = rx.recv
+      if received.is_none
         break
-      mut job = _rcv11.unwrap
+      mut job = received.unwrap
       while true
-        _trv13 = rx.try_recv
-        if _trv13.is_none
+        received_2 = rx.try_recv
+        if received_2.is_none
           break
-        mut next = _trv13.unwrap
+        mut next = received_2.unwrap
         match next
           Job.Learn(w) ->
             cur_learned.push w
@@ -349,7 +349,7 @@ pub def start learned:Array[String] deliver:fn (String) -> () -> ()
           payload = json.from_entries [("generation", json.from_i64 generation), ("lints", json.from_array found)]
           deliver (json.stringify payload)
     ()
-  spawn _sp16
+  spawn task
 
 pub def request generation:i64 text:String grammar:bool -> ()
   if let Some(tx) = WORKER.get

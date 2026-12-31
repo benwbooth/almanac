@@ -103,15 +103,12 @@ def color_for i:i64 -> String
 pub def thunderbird_profile -> Option[Path]
   mut h = home
   mut bases = [h.join ".thunderbird", h.join ".var/app/org.mozilla.Thunderbird/.thunderbird", h.join "snap/thunderbird/common/.thunderbird", h.join "Library/Thunderbird"]
-  if let Some(_ifb0) = appdata
-    mut a = _ifb0
+  if let Some(mut a) = appdata
     bases.insert 0 (a.join "Thunderbird")
   for base in bases
     mut ini = base.join "profiles.ini"
-    _le1 = fs.read_text ini
-    if _le1.is_err
+    let Ok(mut text) = fs.read_text ini else
       continue
-    mut text = (_le1.unwrap)
     mut install_default: Option[String] = None
     mut profiles: Array[(String, bool, bool)] = []
     mut section = ""
@@ -156,21 +153,15 @@ pub def thunderbird_profile -> Option[Path]
 ## user_pref("key", value); lines of prefs.js
 def read_prefs profile:Path -> Dict[String, String]
   mut out = Dict {}
-  _le16 = fs.read_text (profile.join "prefs.js")
-  if _le16.is_err
+  let Ok(mut text) = fs.read_text (profile.join "prefs.js") else
     return out
-  mut text = (_le16.unwrap)
   for line in str_lines text
-    _sp17 = line.trim
-    _pfx18 = "user_pref(\""
-    _le19 = if (_sp17.starts_with _pfx18) == true then Some _sp17[_pfx18.length:] else None
-    if _le19.is_none
+    text_2 = line.trim
+    prefix_str = "user_pref(\""
+    let Some(mut rest) = if (text_2.starts_with prefix_str) == true then Some text_2[prefix_str.length:] else None else
       continue
-    mut rest = (_le19.unwrap)
-    _le20 = rest.find "\","
-    if _le20.is_none
+    let Some(mut kend) = rest.find "\"," else
       continue
-    mut kend = (_le20.unwrap)
     mut key = "${rest[:kend]}"
     mut val = (_ben_trim_end_matches (_ben_trim_end_matches rest[kend + 2:].trim ";").trim ")").trim
     mut val = if (((val.starts_with "\"") and (val.ends_with "\"")) and (val.length >= 2)) == true then ((val[1:val.length - 1].replace "\\\"" "\"").replace "\\\\" "\\") else val
@@ -247,27 +238,24 @@ def pretty_folder rel:String -> String
 
 pub def import_thunderbird profile:Path progress:fn (String) -> () -> Result[Imported, String]
   mut src = "thunderbird"
-  mut _su26 = Imported.default
-  _su26.source = src
-  mut imp = _su26
+  mut updated = Imported.default
+  updated.source = src
+  mut imp = updated
   mut prefs = read_prefs profile
   mut servers: Array[(String, String, String)] = []
-  _dmap27 = prefs
-  for _dk28 in _dmap27.keys
-    mut k = _dk28
-    mut v = _dmap27[_dk28]
-    _sp29 = k
-    _pfx30 = "mail.server."
-    _call33 = (if (_sp29.starts_with _pfx30) == true then Some _sp29[_pfx30.length:] else None).and_then fn (r)
-      _ss31 = r
-      _sfx32 = ".directory-rel"
-      if (_ss31.ends_with _sfx32) == true then Some _ss31[0:(_ss31.length - _sfx32.length)] else None
-    _ifl34 = _call33
-    if (_ifl34.is_some)
-      mut key = (_ifl34.unwrap)
+  entries_2 = prefs
+  for key_2 in entries_2.keys
+    mut k = key_2
+    mut v = entries_2[key_2]
+    text = k
+    prefix_str = "mail.server."
+    call_res = (if (text.starts_with prefix_str) == true then Some text[prefix_str.length:] else None).and_then fn (r)
+      lhs_val = r
+      suffix_str = ".directory-rel"
+      if (lhs_val.ends_with suffix_str) == true then Some lhs_val[0:(lhs_val.length - suffix_str.length)] else None
+    if let Some(mut key) = call_res
       mut dir = v.replace "[ProfD]" ""
-      _opt35 = prefs.get "mail.server.$key.name"
-      mut name = _opt35 ?? dir
+      mut name = (prefs.get "mail.server.$key.name") ?? dir
       mut user = (prefs.get "mail.server.$key.userName") ?? ""
       servers.push (dir, name, user)
   if servers.is_empty
@@ -534,80 +522,73 @@ pub def import_thunderbird profile:Path progress:fn (String) -> () -> Result[Imp
       mut c = Contact.default
       c.groups = [group_id]
       c.source = src
-      if let Some(_ifb106) = (p.get "_vCard").filter (fn (v) = v.contains "BEGIN:VCARD")
-        mut vc = _ifb106
+      if let Some(mut vc) = (p.get "_vCard").filter (fn (v) = v.contains "BEGIN:VCARD")
         mut v = ics.parse_vcard vc
         c.first = v.first
         c.last = v.last
         c.company = v.org
         c.job_title = v.title
-        c.emails = v.emails.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 })
-        c.phones = v.phones.map (fn (_cp0) = Labeled { label: _cp0.0, value: _cp0.1 })
+        c.emails = v.emails.map (fn ((a, b)) = Labeled { label: a, value: b })
+        c.phones = v.phones.map (fn ((a, b)) = Labeled { label: a, value: b })
         c.address = v.address
         c.birthday = v.birthday
         c.notes = v.notes
         if c.first.is_empty and c.last.is_empty
-          _ca107 = do
+          arg_val = do
             mut k: String = "DisplayName"
             (p.get k) ?? ""
-          c.first = _ca107
+          c.first = arg_val
       else
-        _ca108 = do
+        arg_val_2 = do
           mut k: String = "FirstName"
           (p.get k) ?? ""
-        c.first = _ca108
-        _ca109 = do
+        c.first = arg_val_2
+        arg_val_3 = do
           mut k: String = "LastName"
           (p.get k) ?? ""
-        c.last = _ca109
+        c.last = arg_val_3
         if c.first.is_empty and c.last.is_empty
-          _ca110 = do
+          arg_val_4 = do
             mut k: String = "DisplayName"
             (p.get k) ?? ""
-          c.first = _ca110
-        _ca111 = do
+          c.first = arg_val_4
+        arg_val_5 = do
           mut k: String = "Company"
           (p.get k) ?? ""
-        c.company = _ca111
-        _ca112 = do
+        c.company = arg_val_5
+        arg_val_6 = do
           mut k: String = "JobTitle"
           (p.get k) ?? ""
-        c.job_title = _ca112
-        for _for113 in [("PrimaryEmail", "home"), ("SecondEmail", "other")]
-          mut k = _for113.0
-          mut label = _for113.1
-          _ca114 = do
+        c.job_title = arg_val_6
+        for (mut k, mut label) in [("PrimaryEmail", "home"), ("SecondEmail", "other")]
+          mut v = do
             mut k: String = k
             (p.get k) ?? ""
-          mut v = _ca114
           if not v.is_empty
             c.emails.push (Labeled { label: label, value: v })
-        for _for115 in [("CellularNumber", "mobile"), ("HomePhone", "home"), ("WorkPhone", "work")]
-          mut k = _for115.0
-          mut label = _for115.1
-          _ca116 = do
+        for (mut k, mut label) in [("CellularNumber", "mobile"), ("HomePhone", "home"), ("WorkPhone", "work")]
+          mut v = do
             mut k: String = k
             (p.get k) ?? ""
-          mut v = _ca116
           if not v.is_empty
             c.phones.push (Labeled { label: label, value: v })
-        _ca117 = do
+        arg_val_7 = do
           mut k: String = "HomeAddress"
           (p.get k) ?? ""
-        _ca118 = do
+        arg_val_8 = do
           mut k: String = "HomeCity"
           (p.get k) ?? ""
-        _ca119 = do
+        arg_val_9 = do
           mut k: String = "HomeZipCode"
           (p.get k) ?? ""
-        _ca120 = do
+        arg_val_10 = do
           mut k: String = "HomeCountry"
           (p.get k) ?? ""
-        c.address = ([_ca117, _ca118, _ca119, _ca120].filter (fn (s) = not s.is_empty)).join "\n"
-        _ca121 = do
+        c.address = ([arg_val_7, arg_val_8, arg_val_9, arg_val_10].filter (fn (s) = not s.is_empty)).join "\n"
+        arg_val_11 = do
           mut k: String = "Notes"
           (p.get k) ?? ""
-        c.notes = _ca121
+        c.notes = arg_val_11
       if ((c.first.is_empty and c.last.is_empty) and c.emails.is_empty) and c.company.is_empty
         continue
       imp.contacts.push c
@@ -624,27 +605,24 @@ pub def mailspring_dir -> Option[Path]
   None
 
 def find_accounts v:json.Json inout out:Array[(String, String, String)] -> ()
-  mut _mf123 = false
-  if not _mf123
+  mut matched = false
+  if not matched
     if (v.as_object.is_some)
       mut map = (v.as_object.unwrap)
-      _mf123 = true
-      _ifl124 = ((map.get "id").and_then (fn (_jv:json.Json) = _jv.as_str), (map.get "emailAddress").and_then (fn (_jv:json.Json) = _jv.as_str))
-      if ((_ifl124.0.is_some) and (_ifl124.1.is_some))
-        mut id = (_ifl124.0.unwrap)
-        mut email = (_ifl124.1.unwrap)
+      matched = true
+      if let (Some(mut id), Some(mut email)) = ((map.get "id").and_then (fn (_jv:json.Json) = _jv.as_str), (map.get "emailAddress").and_then (fn (_jv:json.Json) = _jv.as_str))
         mut label = ((map.get "label").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? email
         if not (out.any (fn (a:(String, String, String)) = a.0 == id))
           out.push (id, label, email)
       for x in map.values
         find_accounts x out
-  if not _mf123
+  if not matched
     if (v.as_array.is_some)
       mut a = (v.as_array.unwrap)
-      _mf123 = true
+      matched = true
       a.for_each (fn (x) = find_accounts x out)
-  if not _mf123
-    _mf123 = true
+  if not matched
+    matched = true
     ()
 
 def role_kind role:String path:String -> String
@@ -670,55 +648,33 @@ def s v:json.Json k:String -> String
   ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
 
 def people v:json.Json k:String -> String
-  _call126 = ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
-    _call125 = a.map fn (p:json.Json)
+  call_res = ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
+    call_res_2 = a.map fn (p:json.Json)
       mut (n, e) = (s p "name", s p "email")
       if n.is_empty
         e
       else
         "$n <$e>"
-    _call125.join ", "
-  _call126 ?? ""
+    call_res_2.join ", "
+  call_res ?? ""
 
 def find_vcard v:json.Json -> Option[String]
-  _mv130 = do
-    _ms127 = v
-    mut _mf128 = false
-    mut _mres129: Option[Option[String]] = None
-    if not _mf128
-      if (_ms127.as_str.is_some)
-        mut s = (_ms127.as_str.unwrap)
-        if (s.contains "BEGIN:VCARD")
-          _mf128 = true
-          _mres129 = Some (Some s)
-    if not _mf128
-      if (_ms127.as_object.is_some)
-        mut m = (_ms127.as_object.unwrap)
-        _mf128 = true
-        _mres129 = Some (m.values.find_map find_vcard)
-    if not _mf128
-      if (_ms127.as_array.is_some)
-        mut a = (_ms127.as_array.unwrap)
-        _mf128 = true
-        _mres129 = Some (a.find_map find_vcard)
-    if not _mf128
-      _mf128 = true
-      _mres129 = Some (None)
-    _mres129.unwrap
-  _mv130
+  match v
+    json.Json.String(mut s) if s.contains "BEGIN:VCARD" -> Some s
+    json.Json.Object(mut m) -> m.values.find_map find_vcard
+    json.Json.Array(mut a) -> a.find_map find_vcard
+    _ -> None
 
 pub def import_mailspring dir:Path progress:fn (String) -> () -> Result[Imported, String]
   mut src = "mailspring"
-  mut _su131 = Imported.default
-  _su131.source = src
-  mut imp = _su131
-  _opt132 = open_copy (dir.join "edgehill.db")
-  mut (conn, dest) = (if (_opt132.is_some) == true then Ok (_opt132.unwrap) else Err "Could not open Mailspring's database")?
+  mut updated = Imported.default
+  updated.source = src
+  mut imp = updated
+  opt_val = open_copy (dir.join "edgehill.db")
+  mut (conn, dest) = (if (opt_val.is_some) == true then Ok (opt_val.unwrap) else Err "Could not open Mailspring's database")?
   mut accts = []
-  if let Ok(_ifb133) = fs.read_text (dir.join "config.json")
-    mut text = _ifb133
-    if let Ok(_ifb134) = json.try_parse text
-      mut v = _ifb134
+  if let Ok(mut text) = fs.read_text (dir.join "config.json")
+    if let Ok(mut v) = json.try_parse text
       find_accounts v accts
   mut known_accounts: Array[String] = []
   progress "Reading Mailspring folders…"

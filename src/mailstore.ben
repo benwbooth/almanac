@@ -1808,10 +1808,10 @@ pub def save_for_test path:Path messages:Array[Message] inout saved:Dict[i64, u6
 
 ## Reads every message (at start-up).
 pub def load -> Array[Message]
-  _t0 = Timed.new "reading the message list"
+  t_val = Timed.new "reading the message list"
   mut list = (load_from db_path) ?? []
-  _t0.finish
-  _t1 = Timed.new "noting what's saved"
+  t_val.finish
+  t_val_2 = Timed.new "noting what's saved"
   mut s: Dict[i64, u64] = Dict {}
   for m in list
     s.insert m.id (fingerprint m)
@@ -1819,7 +1819,7 @@ pub def load -> Array[Message]
   SAVED_MAP = s
   SAVED_READY = true
   SAVED_LOCK.unlock
-  _t1.finish
+  t_val_2.finish
   list
 
 pub def saved_snapshot -> Dict[i64, u64]
@@ -2792,10 +2792,10 @@ test "saves_only_changes_and_reads_back"
 
 @test
 def test_list_read_time -> ()
-  _le200 = env.get "ALMANAC_REAL_DATA"
-  if _le200.is_none
+  extracted = env.get "ALMANAC_REAL_DATA"
+  if extracted.is_none
     return ()
-  mut dir = Path { raw: _le200.unwrap }
+  mut dir = Path { raw: extracted.unwrap }
   mut c = (sqlite.open_with_flags (dir.join "mail.sqlite").display sqlite.SQLITE_OPEN_READONLY).unwrap
   mut t = os_monotonic_ms ()
   nr = (c.query_row_opt "SELECT count(*) FROM (SELECT id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to FROM messages INDEXED BY messages_for_list)" []).unwrap

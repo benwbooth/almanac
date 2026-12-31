@@ -95,10 +95,8 @@ def open_lists html:String r_end:i64 -> Array[OpenList]
   mut i = 0
   while let Some(off) = html[i:r_end].find "<"
     mut at = i + off
-    _le0 = html[at:r_end].find ">"
-    if _le0.is_none
+    let Some(mut close) = html[at:r_end].find ">" else
       break
-    mut close = (_le0.unwrap)
     mut tag_text = html[at:(at + close) + 1]
     mut lower = tag_text.to_lower
     for t in ["ul", "ol"]
@@ -118,8 +116,8 @@ def list_indent tag:String -> Option[i64]
 ## The opening tag of a list at `indent` (bullets and numbers change by level, as in Apple Mail).
 def list_open tag:String indent:i64 -> String
   mut kinds: Array[String] = (if (tag == "ol") == true then ["decimal", "lower-alpha", "lower-roman"] else ["disc", "circle", "square"])
-  _mx3 = 1
-  mut kind = kinds[((if (indent > _mx3) == true then indent else _mx3) - 1) % 3]
+  max_val = 1
+  mut kind = kinds[((if (indent > max_val) == true then indent else max_val) - 1) % 3]
   "<$tag style=\"margin-top: 0px; margin-bottom: 0px; margin-left: 0px; margin-right: 0px; -qt-list-indent: $indent; list-style-type: $kind;\">"
 
 ## Removes lists left with nothing in them.
@@ -131,10 +129,8 @@ def drop_empty_lists html_in:String -> String
       mut r_from = 0
       while let Some(off) = (html[r_from:].find "<$t ").or_else (fn () = html[r_from:].find "<$t>")
         mut at = r_from + off
-        _le4 = html[at:].find ">"
-        if _le4.is_none
+        let Some(mut gt) = html[at:].find ">" else
           break
-        mut gt = (_le4.unwrap)
         mut after = (at + gt) + 1
         mut rest = html[after:]
         mut trimmed = rest.trim_start
@@ -209,7 +205,7 @@ pub def nest_list_item html:String deeper:bool -> Option[String]
   mut list = stack.last?
   mut item = "${html[start:r_end]}"
   mut (before, after) = (html[:start], html[r_end:])
-  _ifv5 = do
+  mut out = do
     if (deeper and true)
       mut level = list.indent + 1
       "$before${list_open list.tag level}$item</${list.tag}>$after"
@@ -219,7 +215,6 @@ pub def nest_list_item html:String deeper:bool -> Option[String]
       "$before</${list.tag}>$para${list.open}$after"
     else
       "$before</${list.tag}>$item${list.open}$after"
-  mut out = _ifv5
   mut out = merge_neighbours (drop_empty_lists out)
   Some (out.replace MARK "")
 
@@ -231,10 +226,8 @@ pub const CURSOR: String = "\u{E001}"
 ## A paragraph's quote level, from its `margin-left` in Qt's HTML (0: not quoted).
 def quote_level open_tag:String -> u32
   mut lower = open_tag.to_lower
-  _le6 = lower.find "margin-left:"
-  if _le6.is_none
+  let Some(mut at) = lower.find "margin-left:" else
     return (trunc_u32 0)
-  mut at = (_le6.unwrap)
   mut rest = lower[at + 12:].trim_start
   digs = _take_digits rest
   mut px: i64 = digs.parse[i64] ?? 0
@@ -245,8 +238,8 @@ def quote_level open_tag:String -> u32
 
 ## The open tag (`<p …>`) of the paragraph holding byte `at`, and where it starts.
 def paragraph_at lower:String at:i64 -> Option[(i64, i64)]
-  _rfi8 = str_rfind lower[:at] "<p"
-  mut start = (if _rfi8 >= 0 then Some _rfi8 else None)?
+  found_idx = str_rfind lower[:at] "<p"
+  mut start = (if found_idx >= 0 then Some found_idx else None)?
   if (not (_starts_space_or_gt lower[(start + 2):])) or (lower[start:at].contains "</p>")
     return None
   mut open_end = (start + ((lower[start:].find ">")?)) + 1
@@ -300,15 +293,13 @@ pub const END: String = "\u{E002}"
 def with_level tag:String level:u32 -> String
   mut px = (level as i64) * 18
   mut lower = tag.to_lower
-  if let Some(_ifb36) = lower.find "margin-left:"
-    mut at = _ifb36
+  if let Some(mut at) = lower.find "margin-left:"
     mut rest = tag[at + 12:]
     mut trimmed = rest.trim_start
     mut lead = rest.length - trimmed.length
     mut digits = (_take_digits trimmed).length
     "${tag[:(at + 12) + lead]}$px${rest[lead + digits:]}"
-  elif let Some(_ifb37) = lower.find "style=\""
-    mut at = _ifb37
+  elif let Some(mut at) = lower.find "style=\""
     "${tag[:at + 7]}margin-left:${px}px; ${tag[at + 7:]}"
   else
     "<p style=\"margin-left:${px}px;\"${tag[2:]}"
@@ -334,8 +325,8 @@ pub def change_quote html:String step:i32 -> Option[String]
       continue
     mut close = (at + ((lower[at:].find ">")?)) + 1
     mut tag = html[at:close]
-    _mx38 = ((quote_level tag) as i64) + (step as i64)
-    _lvl = if _mx38 > 0 then _mx38 else 0
+    max_val = ((quote_level tag) as i64) + (step as i64)
+    _lvl = if max_val > 0 then max_val else 0
     out += with_level tag (trunc_u32 _lvl)
     i = close
   out += html[i:]
@@ -345,26 +336,20 @@ pub def change_quote html:String step:i32 -> Option[String]
 ## with the blue bar at the left that mail apps show (one per level).
 pub def quotes_for_sending html:String -> String
   mut lower = html.to_lower
-  _le40 = lower.find "<body"
-  if _le40.is_none
+  let Some(mut body) = lower.find "<body" else
     return html
-  mut body = (_le40.unwrap)
-  _le41 = (lower[body:].find ">").map (fn (x) = (body + x) + 1)
-  if _le41.is_none
+  let Some(mut body_open) = (lower[body:].find ">").map (fn (x) = (body + x) + 1) else
     return html
-  mut body_open = (_le41.unwrap)
-  _rfi42 = str_rfind lower "</body>"
-  mut body_close = (if _rfi42 >= 0 then Some _rfi42 else None) ?? html.length
+  found_idx = str_rfind lower "</body>"
+  mut body_close = (if found_idx >= 0 then Some found_idx else None) ?? html.length
   mut out = html[:body_open]
   mut level: i64 = 0
   mut i = body_open
   mut quote = "<blockquote style=\"margin:0 0 0 0; padding-left:10px; border-left:2px solid #2f7cf6;\">"
   while i < body_close
-    _le43 = lower[i:body_close].find "<"
-    if _le43.is_none
+    let Some(mut off) = lower[i:body_close].find "<" else
       out += html[i:body_close]
       break
-    mut off = (_le43.unwrap)
     if off > 0
       out += html[i:i + off]
       i += off
@@ -440,8 +425,8 @@ def test_return_breaks_a_quote_and_keeps_formatting -> ()
   assert (out.contains "${P1}one <span style=\"font-weight:700;\">bo</span></p>")
   assert (out.contains "$CURSOR</p>$P1<span style=\"font-weight:700;\">ld</span> two</p>")
   mut cur = (out.find CURSOR).unwrap
-  _rfi51 = str_rfind out[:cur] "<p"
-  mut open = out[(if _rfi51 >= 0 then Some _rfi51 else None).unwrap:cur]
+  found_idx = str_rfind out[:cur] "<p"
+  mut open = out[(if found_idx >= 0 then Some found_idx else None).unwrap:cur]
   assert_eq (quote_level open) 0
   mut r_end = doc "${P1}line one$MARK</p>\n${P1}line two</p>"
   mut out = (split_quote r_end).unwrap
@@ -460,8 +445,8 @@ def test_quotes_are_sent_as_quotes -> ()
   assert_eq (sent.matches "</blockquote>").length 2
   mut q = (sent.find "<blockquote").unwrap
   assert ((sent[:q].contains "Reply") and (not (sent[:q].contains "one")))
-  _rfi52 = str_rfind sent "</blockquote>"
-  assert ((sent.find "after").unwrap > (if _rfi52 >= 0 then Some _rfi52 else None).unwrap)
+  found_idx = str_rfind sent "</blockquote>"
+  assert ((sent.find "after").unwrap > (if found_idx >= 0 then Some found_idx else None).unwrap)
   assert ((not (sent.contains "margin-left:18px")) and (not (sent.contains "margin-left:36px")))
   assert (sent.contains "border-left:2px solid #2f7cf6")
   mut plain = doc "${P0}Just text</p>"

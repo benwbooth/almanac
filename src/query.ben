@@ -93,15 +93,15 @@ const OPERATORS: Array[String] = ["from", "to", "cc", "bcc", "subject", "deliver
 ## query; plain words keep the quick search of words).
 pub def has_operators q:String -> bool
   (lex q).any fn (t:Tok)
-    mut _mr0: Option[bool] = Some false
-    mut _mm1 = false
-    if not _mm1
+    mut match_result: Option[bool] = Some false
+    mut matched = false
+    if not matched
       match t
         Tok.Word(_) ->
-          _mm1 = true
-          _mr0 = Some (true)
+          matched = true
+          match_result = Some (true)
         _ -> ()
-    not (_mr0 ?? false)
+    not (match_result ?? false)
 
 def lex q:String -> Array[Tok]
   mut out = []
@@ -112,57 +112,57 @@ def lex q:String -> Array[Tok]
     if c.is_whitespace
       i += 1
       continue
-    mut _mf2 = false
-    if not _mf2
+    mut matched = false
+    if not matched
       if (c == "(")
-        _mf2 = true
+        matched = true
         out.push Tok.Open
         i += 1
         continue
-    if not _mf2
+    if not matched
       if (c == ")")
-        _mf2 = true
+        matched = true
         out.push Tok.Close
         i += 1
         continue
-    if not _mf2
+    if not matched
       if (c == "{")
-        _mf2 = true
+        matched = true
         out.push Tok.OpenBrace
         i += 1
         continue
-    if not _mf2
+    if not matched
       if (c == "}")
-        _mf2 = true
+        matched = true
         out.push Tok.CloseBrace
         i += 1
         continue
-    if not _mf2
+    if not matched
       if (c == "\"")
-        _mf2 = true
+        matched = true
         mut r_end = ((chars[i + 1:].position (fn (c) = c == "\"")).map (fn (p) = (i + 1) + p)) ?? chars.length
         out.push (Tok.Phrase chars[i + 1:r_end])
-        _mn3 = r_end + 1
-        _mn4 = chars.length
-        i = if (_mn3 < _mn4) == true then _mn3 else _mn4
+        min_val = r_end + 1
+        min_val_2 = chars.length
+        i = if (min_val < min_val_2) == true then min_val else min_val_2
         continue
-    if not _mf2
+    if not matched
       if (c == "-")
         if ((((i + 1) < chars.length) and (not chars[i + 1].is_whitespace)) and (((i == 0) or chars[i - 1].is_whitespace) or (chars[i - 1] == "(")))
-          _mf2 = true
+          matched = true
           out.push Tok.Not
           i += 1
           continue
-    if not _mf2
-      _mf2 = true
+    if not matched
+      matched = true
       ()
     mut start = i
     while true
-      mut _sc6 = ((i < chars.length) and (not chars[i].is_whitespace))
-      if _sc6
-        _ms5 = chars[i]
-        _sc6 = (not ((_ms5 == "(") or (_ms5 == ")") or (_ms5 == "{") or (_ms5 == "}") or (_ms5 == "\"")))
-      if not (_sc6)
+      mut cond = ((i < chars.length) and (not chars[i].is_whitespace))
+      if cond
+        scrutinee = chars[i]
+        cond = (not ((scrutinee == "(") or (scrutinee == ")") or (scrutinee == "{") or (scrutinee == "}") or (scrutinee == "\"")))
+      if not (cond)
         break
       i += 1
     mut word: String = chars[start:i]
@@ -171,13 +171,10 @@ def lex q:String -> Array[Tok]
     elif word == "AND"
       ()
     else
-      _so7 = word
-      _dlm8 = ":"
-      _soi9 = str_index_of _so7 _dlm8
-      _ifl10 = (if _soi9 >= 0 then Some (_so7[0:_soi9], _so7[(_soi9 + _dlm8.length):]) else None).filter (fn (_cp0) = OPERATORS.contains _cp0.0.to_lower)
-      if (_ifl10.is_some)
-        mut op = ((_ifl10.unwrap)).0
-        mut rest = ((_ifl10.unwrap)).1
+      split_src = word
+      delim = ":"
+      split_idx = str_index_of split_src delim
+      if let Some((mut op, mut rest)) = (if split_idx >= 0 then Some (split_src[0:split_idx], split_src[(split_idx + delim.length):]) else None).filter (fn (pair) = OPERATORS.contains pair.0.to_lower)
         out.push (Tok.Op op.to_lower "$rest")
       else
         out.push (Tok.Word word)
@@ -230,12 +227,10 @@ impl Parser
   def r_and inout self field:Field -> Node
     mut parts = []
     while let Some(t) = self.peek
-      _ifl11 = t
-      if ((_ifl11 == Tok.Or) or (_ifl11 == Tok.Close) or (_ifl11 == Tok.CloseBrace))
+      if let Tok.Or | Tok.Close | Tok.CloseBrace = t
         break
       parts.push (self.unary field)
-    _m12 = parts.length
-    match _m12
+    match parts.length
       0 ->
         Node.True
       1 ->
@@ -250,133 +245,57 @@ impl Parser
     self.primary field
 
   def group inout self field:Field brace:bool -> Node
-    _ifv15 = do
+    mut inner = do
       if (brace and true)
         mut parts = []
         while let Some(t) = self.peek
-          _ifl13 = t
-          if (_ifl13 == Tok.CloseBrace)
+          if let Tok.CloseBrace = t
             break
-          _ifl14 = t
-          if (_ifl14 == Tok.Or)
+          if let Tok.Or = t
             self.next
             continue
           parts.push (self.unary field)
         Node.Or parts
       else
         self.r_or field
-    mut inner = _ifv15
     self.next
     inner
 
   def primary inout self field:Field -> Node
-    _mv22 = do
-      _ms16 = self.next
-      mut _mf17 = false
-      mut _mres18: Option[Node] = None
-      if not _mf17
-        if ((_ms16.is_some) and ((_ms16.unwrap) == Tok.Open))
-          _mf17 = true
-          _mres18 = Some (self.group field false)
-      if not _mf17
-        if ((_ms16.is_some) and ((_ms16.unwrap) == Tok.OpenBrace))
-          _mf17 = true
-          _mres18 = Some (self.group field true)
-      if not _mf17
-        match _ms16
-          Some(_vp19) ->
-            match _vp19
-              Tok.Phrase(p) ->
-                _mf17 = true
-                _mres18 = Some (text field p true)
-              _ -> ()
-          _ -> ()
-      if not _mf17
-        match _ms16
-          Some(_vp20) ->
-            match _vp20
-              Tok.Word(w) ->
-                _mf17 = true
-                _mres18 = Some (text field w false)
-              _ -> ()
-          _ -> ()
-      if not _mf17
-        match _ms16
-          Some(_vp21) ->
-            match _vp21
-              Tok.Op(op, value) ->
-                _mf17 = true
-                _mres18 = Some (self.operator op value)
-              _ -> ()
-          _ -> ()
-      if not _mf17
-        _mf17 = true
-        _mres18 = Some (Node.True)
-      _mres18.unwrap
-    _mv22
+    match self.next
+      Some(Tok.Open) -> self.group field false
+      Some(Tok.OpenBrace) -> self.group field true
+      Some(Tok.Phrase(p)) -> text field p true
+      Some(Tok.Word(w)) -> text field w false
+      Some(Tok.Op(op, value)) -> self.operator op value
+      _ -> Node.True
 
   def operator inout self op:String value:String -> Node
-    _mv23 = do
-      match op
-        "from" -> Some Field.From
-        "to" -> Some Field.To
-        "cc" -> Some Field.Cc
-        "bcc" -> Some Field.Bcc
-        "subject" -> Some Field.Subject
-        "deliveredto" -> Some Field.DeliveredTo
-        "list" -> Some Field.List
-        "filename" -> Some Field.Filename
-        "rfc822msgid" -> Some Field.MsgId
-        _ -> None
-    mut field = _mv23
-    if let Some(_ifb24) = field
-      mut f = _ifb24
+    mut field = match op
+      "from" -> Some Field.From
+      "to" -> Some Field.To
+      "cc" -> Some Field.Cc
+      "bcc" -> Some Field.Bcc
+      "subject" -> Some Field.Subject
+      "deliveredto" -> Some Field.DeliveredTo
+      "list" -> Some Field.List
+      "filename" -> Some Field.Filename
+      "rfc822msgid" -> Some Field.MsgId
+      _ -> None
+    if let Some(mut f) = field
       if value.is_empty
-        _mv34 = do
-          _ms25 = self.peek
-          mut _mf26 = false
-          mut _mres27: Option[Node] = None
-          if not _mf26
-            if ((_ms25.is_some) and ((_ms25.unwrap) == Tok.Open))
-              _mf26 = true
-              self.next
-              _mres27 = Some (self.group f false)
-          if not _mf26
-            if ((_ms25.is_some) and ((_ms25.unwrap) == Tok.OpenBrace))
-              _mf26 = true
-              self.next
-              _mres27 = Some (self.group f true)
-          if not _mf26
-            match _ms25
-              Some(_vp28) ->
-                match _vp28
-                  Tok.Phrase(_) ->
-                    _mf26 = true
-                    _mv33 = do
-                      _ms29 = self.next
-                      mut _mf30 = false
-                      mut _mres31: Option[Node] = None
-                      if not _mf30
-                        match _ms29
-                          Some(_vp32) ->
-                            match _vp32
-                              Tok.Phrase(p) ->
-                                _mf30 = true
-                                _mres31 = Some (text f p true)
-                              _ -> ()
-                          _ -> ()
-                      if not _mf30
-                        _mf30 = true
-                        _mres31 = Some (Node.True)
-                      _mres31.unwrap
-                    _mres27 = Some (_mv33)
-                  _ -> ()
-              _ -> ()
-          if not _mf26
-            _mf26 = true
-            _mres27 = Some (Node.True)
-          _mres27.unwrap
-        return _mv34
+        return match self.peek
+          Some(Tok.Open) ->
+            self.next
+            self.group f false
+          Some(Tok.OpenBrace) ->
+            self.next
+            self.group f true
+          Some(Tok.Phrase(_)) ->
+            match self.next
+              Some(Tok.Phrase(p)) -> text f p true
+              _ -> Node.True
+          _ -> Node.True
       return text f value false
     mut v = value.to_lower
     match op
@@ -391,36 +310,15 @@ impl Parser
           "snoozed" -> Node.Reminder
           _ -> Node.True
       "has" ->
-        _mv40 = do
-          _ms35 = v
-          mut _mf36 = false
-          mut _mres37 = None
-          if not _mf36
-            if (_ms35 == "attachment")
-              _mf36 = true
-              _mres37 = Some (Node.Attachment)
-          if not _mf36
-            if (_ms35 == "attachments")
-              _mf36 = true
-              _mres37 = Some (Node.Attachment)
-          if not _mf36
-            mut c = _ms35
-            if ((c.ends_with "-star") or (c.ends_with "-flag"))
-              _mf36 = true
-              mut colour = _ben_trim_end_matches (_ben_trim_end_matches c "-star") "-flag"
-              _mv39 = do
-                _m38 = ["red", "orange", "yellow", "green", "blue", "purple", "gray"].position (fn (x) = x == colour)
-                match _m38
-                  Some(i) ->
-                    mut i = i
-                    Node.Flagged (Some (trunc_u8 i))
-                  None -> Node.Flagged None
-              _mres37 = Some (_mv39)
-          if not _mf36
-            _mf36 = true
-            _mres37 = Some (Node.True)
-          _mres37.unwrap
-        _mv40
+        match v
+          "attachment" | "attachments" -> Node.Attachment
+          mut c if (c.ends_with "-star") or (c.ends_with "-flag") ->
+            mut colour = _ben_trim_end_matches (_ben_trim_end_matches c "-star") "-flag"
+            match ["red", "orange", "yellow", "green", "blue", "purple", "gray"].position (fn (x) = x == colour)
+              Some(mut i) ->
+                Node.Flagged (Some (trunc_u8 i))
+              None -> Node.Flagged None
+          _ -> Node.True
       "in" ->
         match v
           "starred" -> Node.Flagged None
@@ -432,18 +330,9 @@ impl Parser
             Node.In (((_ben_trim_end_matches k "s").replace "draft" "drafts").replace "anywhere" "anywhere")
       "label" ->
         if v.is_empty
-          _ifl41 = self.peek
-          mut _ifm42 = false
-          if not _ifm42
-            match _ifl41
-              Some(_vp43) ->
-                match _vp43
-                  Tok.Phrase(p) ->
-                    _ifm42 = true
-                    self.next
-                    return Node.Label p.to_lower
-                  _ -> ()
-              _ -> ()
+          if let Some(Tok.Phrase(p)) = self.peek
+            self.next
+            return Node.Label p.to_lower
           return Node.True
         Node.Label (v.replace "-" " ")
       "after" ->
@@ -475,12 +364,12 @@ def ago v:String -> Option[i64]
   n_str = v[:(v.length - 1)]
   unit = v[(v.length - 1):]
   mut n: i64 = (n_str.parse[i64])?
-  _mv45 = match unit
+  match_val = match unit
     "d" -> n
     "m" -> n * 30
     "y" -> n * 365
     _ -> return None
-  mut days = _mv45
+  mut days = match_val
   Some (datetime.Local.now.timestamp - (days * 86400))
 
 ## A search read as a query.
@@ -494,19 +383,16 @@ pub def parse q:String -> Node
 
 def simplify n:Node -> Node
   match n
-    Node.And(v) ->
-      mut v = v
+    Node.And(mut v) ->
       mut v: Array[Node] = (v.map simplify).filter (fn (x) = x != Node.True)
-      _m46 = v.length
-      match _m46
+      match v.length
         0 ->
           Node.True
         1 ->
           v.next.unwrap
         _ ->
           Node.And v
-    Node.Or(v) ->
-      mut v = v
+    Node.Or(mut v) ->
       mut v: Array[Node] = v.map simplify
       if v.any (fn (x:Node) = x == Node.True)
         return Node.True
@@ -514,16 +400,13 @@ def simplify n:Node -> Node
         v.next.unwrap
       else
         Node.Or v
-    Node.Not(b) ->
-      mut b = b
-      _mv48 = do
-        _m47 = simplify b
-        match _m47
-          Node.True -> Node.True
-          _ ->
-            mut x = _m47
-            Node.Not x
-      _mv48
+    Node.Not(mut b) ->
+      scrutinee = simplify b
+      match scrutinee
+        Node.True -> Node.True
+        _ ->
+          mut x = scrutinee
+          Node.Not x
     _ ->
       mut x = n
       x
@@ -583,11 +466,9 @@ impl Node
   ## searched, not only the one shown.
   pub def places self -> bool
     match self
-      Node.And(v) ->
-        mut v = v
+      Node.And(mut v) ->
         v.any (fn (n) = n.places)
-      Node.Or(v) ->
-        mut v = v
+      Node.Or(mut v) ->
         v.any (fn (n) = n.places)
       Node.In(_) ->
         true
@@ -599,151 +480,68 @@ impl Node
   ## As SQL over the messages table's columns (`p`: their prefix, as "m.";
   ## arguments as ?#1, ?#2 …, see `number_args`).
   pub def sql self p:String places:Places inout args:Array[Arg] -> String
-    _tmp49 = fn (a:Arg, args_in:Array[Arg]) -> String
+    helper = fn (a:Arg, args_in:Array[Arg]) -> String
       mut args = args_in
       args.push a
       "?#${args.length}"
-    _mv113 = do
-      _ms50 = self
-      mut _mf51 = false
-      mut _mres52: Option[String] = None
-      if not _mf51
-        match _ms50
-          Node.And(v) ->
-            _mf51 = true
-            mut parts: Array[String] = []
-            for n in v
-              parts.push (n.sql p places args)
-            _mres52 = Some ("(${parts.join " AND "})")
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.Or(v) ->
-            _mf51 = true
-            mut parts: Array[String] = []
-            for n in v
-              parts.push (n.sql p places args)
-            _mres52 = Some ("(${parts.join " OR "})")
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.Not(b) ->
-            _mf51 = true
-            _mres52 = Some ("NOT (${b.sql p places args})")
-          _ -> ()
-      if not _mf51
-        if (_ms50 == Node.True)
-          _mf51 = true
-          _mres52 = Some ("1")
-      if not _mf51
-        if (_ms50 == Node.Unread)
-          _mf51 = true
-          _mres52 = Some ("${p}read = 0")
-      if not _mf51
-        if (_ms50 == Node.Read)
-          _mf51 = true
-          _mres52 = Some ("${p}read = 1")
-      if not _mf51
-        match _ms50
-          Node.Flagged(_vp55) ->
-            if (_vp55.is_none)
-              _mf51 = true
-              _mres52 = Some ("${p}flagged = 1")
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.Flagged(_vp56) ->
-            if ((_vp56.is_some) and ((_vp56.unwrap) == 0))
-              _mf51 = true
-              _mres52 = Some ("(${p}flagged = 1 AND ${p}id NOT IN (SELECT id FROM flag_colors))")
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.Flagged(_vp57) ->
-            if (_vp57.is_some)
-              mut c = (_vp57.unwrap)
-              _mf51 = true
-              _mres52 = Some ("(${p}flagged = 1 AND ${p}id IN (SELECT id FROM flag_colors WHERE color = $c))")
-          _ -> ()
-      if not _mf51
-        if (_ms50 == Node.Attachment)
-          _mf51 = true
-          _mres52 = Some ("${p}attachments <> '[]'")
-      if not _mf51
-        if (_ms50 == Node.Reminder)
-          _mf51 = true
-          _mres52 = Some ("${p}remind_at > 0")
-      if not _mf51
-        if (_ms50 == Node.Important)
-          _mf51 = true
-          if places.vips.is_empty
-            return "0"
-          mut marks: Array[String] = []
-          for v in places.vips
-            marks.push (_push_arg args v.to_lower)
-          _mres52 = Some ("lower(${p}from_email) IN (${marks.join ","})")
-      if not _mf51
-        match _ms50
-          Node.In(kind) ->
-            if ((kind == "anywhere") or (kind == "all"))
-              _mf51 = true
-              _mres52 = Some ("1")
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.In(kind) ->
-            _mf51 = true
-            _mres52 = Some (folders_sql p (places.of_kind kind) args)
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.Label(name) ->
-            _mf51 = true
-            _mres52 = Some (folders_sql p (places.named name) args)
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.After(t) ->
-            _mf51 = true
-            _mres52 = Some ("${p}date >= $t")
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.Before(t) ->
-            _mf51 = true
-            _mres52 = Some ("${p}date < $t")
-          _ -> ()
-      if not _mf51
-        match _ms50
-          Node.Text(field, words, phrase, raw) ->
-            _mf51 = true
-            _mv112 = match field
-              Field.Any -> _sql_fts p "" words phrase args
-              Field.Subject -> _sql_fts p "subject" words phrase args
-              Field.From -> _sql_people p ["from_name", "from_email"] words phrase args
-              Field.To | Field.DeliveredTo -> _sql_people p ["to_addr"] words phrase args
-              Field.Cc -> _sql_people p ["cc"] words phrase args
-              Field.Bcc | Field.List -> _sql_people p ["to_addr", "cc"] words phrase args
-              Field.Filename ->
-                ph = _push_arg args "%${raw.to_lower}%"
-                "lower(${p}attachments) LIKE $ph"
-              Field.MsgId ->
-                mut m_id = raw
-                while m_id.starts_with "<" or m_id.starts_with ">"
-                  m_id = m_id[1:]
-                while m_id.ends_with "<" or m_id.ends_with ">"
-                  m_id = m_id[0:(m_id.length - 1)]
-                ph = _push_arg args "%$m_id%"
-                "${p}message_id LIKE $ph"
-            _mres52 = Some _mv112
-          _ -> ()
-      _mres52.unwrap
-    _mv113
+    match self
+      Node.And(v) ->
+        mut parts: Array[String] = []
+        for n in v
+          parts.push (n.sql p places args)
+        "(${parts.join " AND "})"
+      Node.Or(v) ->
+        mut parts: Array[String] = []
+        for n in v
+          parts.push (n.sql p places args)
+        "(${parts.join " OR "})"
+      Node.Not(b) -> "NOT (${b.sql p places args})"
+      Node.True -> "1"
+      Node.Unread -> "${p}read = 0"
+      Node.Read -> "${p}read = 1"
+      Node.Flagged(None) -> "${p}flagged = 1"
+      Node.Flagged(Some(0)) -> "(${p}flagged = 1 AND ${p}id NOT IN (SELECT id FROM flag_colors))"
+      Node.Flagged(Some(mut c)) -> "(${p}flagged = 1 AND ${p}id IN (SELECT id FROM flag_colors WHERE color = $c))"
+      Node.Attachment -> "${p}attachments <> '[]'"
+      Node.Reminder -> "${p}remind_at > 0"
+      Node.Important ->
+        if places.vips.is_empty
+          return "0"
+        mut marks: Array[String] = []
+        for v in places.vips
+          marks.push (_push_arg args v.to_lower)
+        ("lower(${p}from_email) IN (${marks.join ","})")
+      Node.In(kind) if (kind == "anywhere") or (kind == "all") -> "1"
+      Node.In(kind) -> folders_sql p (places.of_kind kind) args
+      Node.Label(name) -> folders_sql p (places.named name) args
+      Node.After(t) -> "${p}date >= $t"
+      Node.Before(t) -> "${p}date < $t"
+      Node.Text(field, words, phrase, raw) ->
+        match_val = match field
+          Field.Any -> _sql_fts p "" words phrase args
+          Field.Subject -> _sql_fts p "subject" words phrase args
+          Field.From -> _sql_people p ["from_name", "from_email"] words phrase args
+          Field.To | Field.DeliveredTo -> _sql_people p ["to_addr"] words phrase args
+          Field.Cc -> _sql_people p ["cc"] words phrase args
+          Field.Bcc | Field.List -> _sql_people p ["to_addr", "cc"] words phrase args
+          Field.Filename ->
+            ph = _push_arg args "%${raw.to_lower}%"
+            "lower(${p}attachments) LIKE $ph"
+          Field.MsgId ->
+            mut m_id = raw
+            while m_id.starts_with "<" or m_id.starts_with ">"
+              m_id = m_id[1:]
+            while m_id.ends_with "<" or m_id.ends_with ">"
+              m_id = m_id[0:(m_id.length - 1)]
+            ph = _push_arg args "%$m_id%"
+            "${p}message_id LIKE $ph"
+        match_val
+      _ -> panic "non-exhaustive match"
 
   ## Whether one message is what's searched for (`text`: what it shows; the
   ## mailbox parts left out: the server was asked in those already).
   pub def matches self m:Message text:String -> bool
-    _tmp114 = fn (hay:String, words:Array[String], phrase:bool) -> bool
+    helper = fn (hay:String, words:Array[String], phrase:bool) -> bool
       if (phrase and true)
         phrase_in hay words
       else
@@ -751,14 +549,11 @@ impl Node
         w.all fn (x)
           not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
     match self
-      Node.And(v) ->
-        mut v = v
+      Node.And(mut v) ->
         v.all (fn (n) = n.matches m text)
-      Node.Or(v) ->
-        mut v = v
+      Node.Or(mut v) ->
         v.any (fn (n) = n.matches m text)
-      Node.Not(b) ->
-        mut b = b
+      Node.Not(mut b) ->
         not (b.matches m text)
       Node.True ->
         true
@@ -772,28 +567,21 @@ impl Node
         not m.read
       Node.Read ->
         m.read
-      Node.Flagged(c) ->
-        mut c = c
+      Node.Flagged(mut c) ->
         m.flagged and (c.is_none_or (fn (c) = m.flag_color == c))
       Node.Attachment ->
         not m.attachments.is_empty
       Node.Reminder ->
         m.remind_at > 0
-      Node.After(t) ->
-        mut t = t
+      Node.After(mut t) ->
         m.date >= t
-      Node.Before(t) ->
-        mut t = t
+      Node.Before(mut t) ->
         m.date < t
-      Node.Text(field, words, phrase, raw) ->
-        mut field = field
-        mut words = words
-        mut phrase = phrase
-        mut raw = raw
+      Node.Text(mut field, mut words, mut phrase, mut raw) ->
         match field
           Field.Any ->
             mut all = "${m.subject}\n${m.from_name} ${m.from_email} ${m.to} ${m.cc}\n$text"
-            _ca115 = do
+            do
               mut hay: String = all
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -803,9 +591,8 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca115
           Field.Subject ->
-            _ca116 = do
+            do
               mut hay: String = m.subject
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -815,9 +602,8 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca116
           Field.From ->
-            _ca117 = do
+            do
               mut hay: String = "${m.from_name} ${m.from_email}"
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -827,9 +613,8 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca117
           Field.To ->
-            _ca118 = do
+            do
               mut hay: String = m.to
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -839,9 +624,8 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca118
           Field.DeliveredTo ->
-            _ca119 = do
+            do
               mut hay: String = m.to
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -851,9 +635,8 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca119
           Field.Cc ->
-            _ca120 = do
+            do
               mut hay: String = m.cc
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -863,9 +646,8 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca120
           Field.Bcc ->
-            _ca121 = do
+            do
               mut hay: String = "${m.to} ${m.cc}"
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -875,9 +657,8 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca121
           Field.List ->
-            _ca122 = do
+            do
               mut hay: String = "${m.to} ${m.cc}"
               mut words: Array[String] = words
               mut phrase: bool = phrase
@@ -887,7 +668,6 @@ impl Node
                 mut w = searchhl.words (words.join " ")
                 w.all fn (x)
                   not (searchhl.matches hay ((fn (_x) = [_x]) x)).is_empty
-            _ca122
           Field.Filename -> m.attachments.any (fn (a) = a.to_lower.contains raw.to_lower)
           Field.MsgId -> m.message_id.contains (_ben_trim_end_matches (_ben_trim_start_matches raw "<") ">")
 
@@ -895,13 +675,9 @@ impl Node
   ## field words not under OR or NOT): a quick first cut through the index.
   pub def must_match self -> Array[String]
     match self
-      Node.And(v) ->
-        mut v = v
+      Node.And(mut v) ->
         v.flat_map (fn (n) = n.must_match)
-      Node.Text(field, words, phrase, _) ->
-        mut field = field
-        mut words = words
-        mut phrase = phrase
+      Node.Text(mut field, mut words, mut phrase, _) ->
         match field
           Field.Any -> [fts_expr "" words phrase]
           Field.Subject -> [fts_expr "subject" words phrase]
@@ -919,58 +695,27 @@ impl Node
   ## not, dates), as SQL over it as `t`: a quick first cut.
   pub def thread_filter self -> Array[String]
     match self
-      Node.And(v) ->
-        mut v = v
+      Node.And(mut v) ->
         v.flat_map (fn (n) = n.thread_filter)
       Node.Unread ->
         ["t.read = 0"]
       Node.Read ->
         ["t.read = 1"]
-      Node.After(x) ->
-        mut x = x
+      Node.After(mut x) ->
         ["t.date >= $x"]
-      Node.Before(x) ->
-        mut x = x
+      Node.Before(mut x) ->
         ["t.date < $x"]
       _ ->
         []
 
   ## Whether telling needs the message's text (not only its headers).
   pub def needs_text self -> bool
-    _mv127 = do
-      _ms123 = self
-      mut _mf124 = false
-      mut _mres125: Option[bool] = None
-      if not _mf124
-        match _ms123
-          Node.And(v) ->
-            _mf124 = true
-            _mres125 = Some (v.any (fn (n) = n.needs_text))
-          _ -> ()
-      if not _mf124
-        match _ms123
-          Node.Or(v) ->
-            _mf124 = true
-            _mres125 = Some (v.any (fn (n) = n.needs_text))
-          _ -> ()
-      if not _mf124
-        match _ms123
-          Node.Not(b) ->
-            _mf124 = true
-            _mres125 = Some (b.needs_text)
-          _ -> ()
-      if not _mf124
-        match _ms123
-          Node.Text(_vf126, _, _, _) ->
-            if (_vf126 == Field.Any)
-              _mf124 = true
-              _mres125 = Some (true)
-          _ -> ()
-      if not _mf124
-        _mf124 = true
-        _mres125 = Some (false)
-      _mres125.unwrap
-    _mv127
+    match self
+      Node.And(v) -> v.any (fn (n) = n.needs_text)
+      Node.Or(v) -> v.any (fn (n) = n.needs_text)
+      Node.Not(b) -> b.needs_text
+      Node.Text(Field.Any, _, _, _) -> true
+      _ -> false
 
   ## What to mark in a message's text (and to show the part of it with): the
   ## free words and phrases only (each a word's start, or a phrase's words),
@@ -985,50 +730,26 @@ impl Node
     out
 
   def collect_marks self negated:bool fields:Array[Field] inout out:Array[Array[String]] -> ()
-    mut _mf128 = false
-    if not _mf128
-      match self
-        Node.And(v) ->
-          _mf128 = true
-          v.for_each (fn (n) = n.collect_marks negated fields out)
-        _ -> ()
-    if not _mf128
-      match self
-        Node.Or(v) ->
-          _mf128 = true
-          v.for_each (fn (n) = n.collect_marks negated fields out)
-        _ -> ()
-    if not _mf128
-      match self
-        Node.Not(b) ->
-          _mf128 = true
-          b.collect_marks (not negated) fields out
-        _ -> ()
-    if not _mf128
-      match self
-        Node.Text(field, words, phrase, _) ->
-          if ((not negated) and (fields.contains field))
-            _mf128 = true
-            mut folded = searchhl.words (words.join " ")
-            if (phrase and true)
-              out.push folded
-            else
-              out.extend (folded.map (fn (w) = [w]))
-        _ -> ()
-    if not _mf128
-      _mf128 = true
-      ()
-
+    match self
+      Node.And(v) -> v.for_each (fn (n) = n.collect_marks negated fields out)
+      Node.Or(v) -> v.for_each (fn (n) = n.collect_marks negated fields out)
+      Node.Not(b) -> b.collect_marks (not negated) fields out
+      Node.Text(field, words, phrase, _) if not negated and fields.contains field ->
+        mut folded = searchhl.words (words.join " ")
+        if (phrase and true)
+          out.push folded
+        else
+          out.extend (folded.map (fn (w) = [w]))
+      _ -> ()
   ## As an IMAP SEARCH (servers other than Gmail): what IMAP can't say is
   ## left out (ALL), and what's found is checked here.
   pub def imap self -> String
-    _tmp130 = fn (s_in:String)
+    helper = fn (s_in:String)
       mut s = s_in
-      _fmt129 = s.replace ["\"", "\\"] " "
-      "\"$_fmt129\""
+      formatted = s.replace ["\"", "\\"] " "
+      "\"$formatted\""
     match self
-      Node.And(v) ->
-        mut v = v
+      Node.And(mut v) ->
         (v.map (fn (n) = n.imap)).join " "
       Node.Or(v) ->
         if v.is_empty
@@ -1040,8 +761,7 @@ impl Node
             acc = "OR ($acc) (${v[i].imap})"
             i += 1
           acc
-      Node.Not(b) ->
-        mut b = b
+      Node.Not(mut b) ->
         "NOT (${b.imap})"
       Node.Unread ->
         "UNSEEN"
@@ -1049,50 +769,42 @@ impl Node
         "SEEN"
       Node.Flagged(_) ->
         "FLAGGED"
-      Node.After(t) ->
-        mut t = t
+      Node.After(mut t) ->
         "SINCE ${imap_date t}"
-      Node.Before(t) ->
-        mut t = t
+      Node.Before(mut t) ->
         "BEFORE ${imap_date t}"
-      Node.Text(field, words, phrase, raw) ->
-        mut field = field
-        mut words = words
-        mut phrase = phrase
-        mut raw = raw
+      Node.Text(mut field, mut words, mut phrase, mut raw) ->
         mut what = if (phrase) == true then (words.join " ") else (words.join " ")
-        _mv134 = do
-          match field
-            Field.Any -> "TEXT"
-            Field.From -> "FROM"
-            Field.To -> "TO"
-            Field.DeliveredTo -> "TO"
-            Field.Cc -> "CC"
-            Field.Bcc -> "BCC"
-            Field.Subject -> "SUBJECT"
-            Field.List -> "TEXT"
-            Field.Filename -> return "ALL"
-            Field.MsgId ->
-              _ca133 = do
-                mut s: String = raw
-                _fmt132 = s.replace ["\"", "\\"] " "
-                "\"$_fmt132\""
-              return "HEADER Message-ID $_ca133"
-        mut key = _mv134
+        mut key = match field
+          Field.Any -> "TEXT"
+          Field.From -> "FROM"
+          Field.To -> "TO"
+          Field.DeliveredTo -> "TO"
+          Field.Cc -> "CC"
+          Field.Bcc -> "BCC"
+          Field.Subject -> "SUBJECT"
+          Field.List -> "TEXT"
+          Field.Filename -> return "ALL"
+          Field.MsgId ->
+            arg_val = do
+              mut s: String = raw
+              formatted_2 = s.replace ["\"", "\\"] " "
+              "\"$formatted_2\""
+            return "HEADER Message-ID $arg_val"
         if phrase or (words.length <= 1)
-          _ca136 = do
+          arg_val_2 = do
             mut s: String = what
-            _fmt135 = s.replace ["\"", "\\"] " "
-            "\"$_fmt135\""
-          "$key $_ca136"
+            formatted_3 = s.replace ["\"", "\\"] " "
+            "\"$formatted_3\""
+          "$key $arg_val_2"
         else
-          _call139 = words.map fn (w)
-            _ca138 = do
+          call_res = words.map fn (w)
+            arg_val_3 = do
               mut s: String = w
-              _fmt137 = s.replace ["\"", "\\"] " "
-              "\"$_fmt137\""
-            "$key $_ca138"
-          _call139.join " "
+              formatted_4 = s.replace ["\"", "\\"] " "
+              "\"$formatted_4\""
+            "$key $arg_val_3"
+          call_res.join " "
       _ ->
         "ALL"
 
@@ -1181,8 +893,8 @@ def test_reads_gmail_searches -> ()
   assert (has_operators "\"weekly report\"")
   assert_eq (parse "from:jane") (Node.Text Field.From (w ["jane"]) false "jane")
   assert_eq (parse "subject:\"Weekly Report\" -is:read") (Node.And [Node.Text Field.Subject (w ["weekly", "report"]) true "Weekly Report", Node.Not Node.Read])
-  _m157 = parse "from:(alice OR bob) has:attachment"
-  match _m157
+  scrutinee = parse "from:(alice OR bob) has:attachment"
+  match scrutinee
     Node.And(v) ->
       mut ok_or = false
       match v[0]
@@ -1197,22 +909,12 @@ def test_reads_gmail_searches -> ()
       assert ok_or
       assert_eq v[1] Node.Attachment
     _ ->
-      mut x = _m157
+      mut x = scrutinee
       panic "$x"
-  _ms166 = parse "{invoice receipt}"
-  mut _mr167: Option[bool] = Some false
-  mut _mm168 = false
-  if not _mm168
-    match _ms166
-      Node.Or(v) ->
-        if (v.length == 2)
-          _mm168 = true
-          _mr167 = Some (true)
-      _ -> ()
-  assert (_mr167 ?? false)
-  _ms169 = parse "is:unread after:2025/01/01"
+  assert (parse "{invoice receipt}" is Node.Or(v) if v.length == 2)
+  scrutinee_2 = parse "is:unread after:2025/01/01"
   mut ok_ua = false
-  match _ms169
+  match scrutinee_2
     Node.And(v) ->
       if v.length == 2 and v[0] == Node.Unread
         match v[1]
@@ -1220,41 +922,11 @@ def test_reads_gmail_searches -> ()
           _ -> ()
     _ -> ()
   assert ok_ua
-  _ms176 = parse "newer_than:3d"
-  mut _mr177: Option[bool] = Some false
-  mut _mm178 = false
-  if not _mm178
-    match _ms176
-      Node.After(_) ->
-        _mm178 = true
-        _mr177 = Some (true)
-      _ -> ()
-  assert (_mr177 ?? false)
+  assert (parse "newer_than:3d" is Node.After(_))
   assert_eq (parse "has:blue-star") (Node.Flagged (Some 4))
   assert_eq (parse "in:spam") (Node.In "junk")
-  _ms179 = parse "foo:bar"
-  mut _mr180: Option[bool] = Some false
-  mut _mm181 = false
-  if not _mm181
-    match _ms179
-      Node.Text(_vf182, _, _, _) ->
-        if (_vf182 == Field.Any)
-          _mm181 = true
-          _mr180 = Some (true)
-      _ -> ()
-  assert (_mr180 ?? false)
-  _ms183 = parse "subject:\"weekly rep"
-  mut _mr184: Option[bool] = Some false
-  mut _mm185 = false
-  if not _mm185
-    match _ms183
-      Node.Text(_vf186, _, _vf187, _) ->
-        if (_vf186 == Field.Subject)
-          if (_vf187 == true)
-            _mm185 = true
-            _mr184 = Some (true)
-      _ -> ()
-  assert (_mr184 ?? false)
+  assert (parse "foo:bar" is Node.Text(Field.Any, _, _, _))
+  assert (parse "subject:\"weekly rep" is Node.Text(Field.Subject, _, true, _))
   assert_eq (parse "size:5m") Node.True
 
 test "reads_gmail_searches"
@@ -1262,13 +934,13 @@ test "reads_gmail_searches"
 
 @test
 def test_checks_one_message -> ()
-  mut _su188 = data.Message.default
-  _su188.subject = "The Weekly Report is in"
-  _su188.from_name = "Jane Doe"
-  _su188.from_email = "jane@example.org"
-  _su188.to = "me@example.org"
-  _su188.read = false
-  mut m = _su188
+  mut updated = data.Message.default
+  updated.subject = "The Weekly Report is in"
+  updated.from_name = "Jane Doe"
+  updated.from_email = "jane@example.org"
+  updated.to = "me@example.org"
+  updated.read = false
+  mut m = updated
   assert ((parse "subject:\"weekly report\"").matches m "")
   assert (not ((parse "subject:\"report weekly\"").matches m ""))
   assert ((parse "from:jane is:unread").matches m "")
@@ -1293,27 +965,27 @@ def test_as_imap_and_sql -> ()
   mut places = Places.default_val
   mut args: Array[Arg] = []
   mut sql = (parse "from:jane \"weekly report\"").sql "m." places args
-  mut _sc192 = (sql.contains "people : \"jane\"*")
-  if not _sc192
+  mut cond = (sql.contains "people : \"jane\"*")
+  if not cond
     for a in args
       match a
         Arg.Text(t) ->
           if t.contains "people : \"jane\"*"
-            _sc192 = true
+            cond = true
         _ -> ()
-  assert _sc192
-  _call195 = args.any fn (a)
-    mut _mr193: Option[bool] = Some false
-    mut _mm194 = false
-    if not _mm194
+  assert cond
+  call_res = args.any fn (a)
+    mut match_result: Option[bool] = Some false
+    mut matched = false
+    if not matched
       match a
         Arg.Text(t) ->
           if (t == "\"weekly report\"")
-            _mm194 = true
-            _mr193 = Some (true)
+            matched = true
+            match_result = Some (true)
         _ -> ()
-    _mr193 ?? false
-  assert _call195
+    match_result ?? false
+  assert call_res
   assert_eq (number_args "a = ?#1 AND b = ?#12" 3) "a = ?4 AND b = ?15"
 
 test "as_imap_and_sql"

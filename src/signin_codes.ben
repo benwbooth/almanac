@@ -114,14 +114,13 @@ pub def extract subject:String text_in:String -> Option[String]
 def site_word host:String -> String
   mut parts: Array[String] = ((_ben_trim_end_matches host.trim ".").split ".").filter (fn (p) = not p.is_empty)
   mut n = parts.length
-  _ifv11 = do
+  mut word = do
     if ((n >= 3) and (parts[n - 2].length <= 3)) and (parts[n - 1].length == 2)
       parts[n - 3]
     elif n >= 2
       parts[n - 2]
     else
       parts.first ?? ""
-  mut word = _ifv11
   word.to_lower
 
 ## Newest code in mail that arrived at or after `since` (unix seconds),
@@ -132,10 +131,8 @@ pub def find host:String since:i64 -> Option[FoundCode]
   mut fallback: Option[FoundCode] = None
   for m in mailstore.recent_messages since 40
     mut text = if (m.body.trim.is_empty) == true then (mime.html_to_text m.html) else m.body
-    _le12 = extract m.subject text
-    if _le12.is_none
+    let Some(mut code) = extract m.subject text else
       continue
-    mut code = (_le12.unwrap)
     mut found = FoundCode { code: code, r_from: if (m.from_name.is_empty) == true then m.from_email else "${m.from_name} <${m.from_email}>", subject: m.subject, date: m.date }
     mut sender = "${m.from_name} ${m.from_email}".to_lower
     if ((not word.is_empty) and (word.length >= 3)) and (sender.contains word)

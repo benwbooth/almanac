@@ -275,10 +275,8 @@ pub def first_lessons junk_folders:Array[String] inbox_folders:Array[String] -> 
 
 ## How likely message `id` is junk (0.5 when the filter can't tell).
 pub def score id:i64 -> f64
-  _le46 = tokens_of id
-  if _le46.is_none
+  let Some(mut toks) = tokens_of id else
     return 0.5
-  mut toks = (_le46.unwrap)
   mut model = (MODEL.get) ?? _load_model
   MODEL.set (Some model)
   model.score toks
@@ -288,11 +286,11 @@ pub def taught id:i64 -> Option[bool]
   (mailstore.junk_learned [id]).get id
 
 def msg r_from:String subject:String -> Message
-  mut _su47 = Message.default
-  _su47.from_email = r_from
-  _su47.subject = subject
-  _su47.to = "me@example.com"
-  _su47
+  mut updated = Message.default
+  updated.from_email = r_from
+  updated.subject = subject
+  updated.to = "me@example.com"
+  updated
 
 @test
 def test_learns_what_junk_looks_like -> ()
@@ -326,10 +324,8 @@ test "learns_what_junk_looks_like"
 ## ALMANAC_JUNK_EVAL=<copy of mail.sqlite> cargo test --release junk_on_real_mail -- --ignored --nocapture
 @test
 def test_junk_on_real_mail -> ()
-  _le48 = env.var "ALMANAC_JUNK_EVAL"
-  if _le48.is_err
+  let Ok(mut path) = env.var "ALMANAC_JUNK_EVAL" else
     return ()
-  mut path = (_le48.unwrap)
   mut c = (sqlite.open_with_flags path sqlite.SQLITE_OPEN_READONLY).unwrap
   cols = "from_name, from_email, to_addr, reply_to, subject, body, html"
   spam_sql = "SELECT $cols FROM messages WHERE folder LIKE '%/[Gmail]/Spam' OR folder LIKE '%/Junk' ORDER BY id"

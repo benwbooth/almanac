@@ -4,7 +4,7 @@ import ffi
 import string
 import libc
 
-def _sext32 v:i64 -> i64
+def sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648 then u - 4294967296 else u
 
@@ -49,7 +49,7 @@ pub def tcp_connect host:String port:i64 timeout_ms:i64=90000 -> Result[i64, Str
 
     h_cstr = ffi.cstr host
     p_cstr = ffi.cstr "$port"
-    rc = _sext32 (ffi.call4 fn_getaddrinfo h_cstr p_cstr hints res_ptr)
+    rc = sext32 (ffi.call4 fn_getaddrinfo h_cstr p_cstr hints res_ptr)
     ffi.free hints
     if rc != 0
       res0 = ffi.read_i64 res_ptr 0
@@ -62,12 +62,12 @@ pub def tcp_connect host:String port:i64 timeout_ms:i64=90000 -> Result[i64, Str
     ffi.free res_ptr
     mut cur = res0
     while cur != 0
-      fam = _sext32 (ffi.read_i32 cur 4)
-      socktype = _sext32 (ffi.read_i32 cur 8)
-      proto = _sext32 (ffi.read_i32 cur 12)
+      fam = sext32 (ffi.read_i32 cur 4)
+      socktype = sext32 (ffi.read_i32 cur 8)
+      proto = sext32 (ffi.read_i32 cur 12)
       addrlen = (ffi.read_i32 cur 16) & 4294967295
       addr_ptr = ffi.read_i64 cur 24
-      fd = _sext32 (ffi.call3 fn_socket fam socktype proto)
+      fd = sext32 (ffi.call3 fn_socket fam socktype proto)
       if fd >= 0
         if timeout_ms > 0 and fn_setsockopt != 0
           tv = ffi.alloc 16
@@ -76,7 +76,7 @@ pub def tcp_connect host:String port:i64 timeout_ms:i64=90000 -> Result[i64, Str
           _ = ffi.call5 fn_setsockopt fd 1 20 tv 16
           _ = ffi.call5 fn_setsockopt fd 1 21 tv 16
           ffi.free tv
-        cr = _sext32 (ffi.call3 fn_connect fd addr_ptr addrlen)
+        cr = sext32 (ffi.call3 fn_connect fd addr_ptr addrlen)
         if cr == 0
           out_fd = fd
           break
@@ -158,7 +158,7 @@ impl Stream
         h_cstr = ffi.cstr host
         _ = ffi.call2 fn_ssl_set1_host ssl h_cstr
 
-      rc = _sext32 (ffi.call1 fn_ssl_connect ssl)
+      rc = sext32 (ffi.call1 fn_ssl_connect ssl)
       if rc != 1
         if fn_ssl_free != 0
           _ = ffi.call1 fn_ssl_free ssl
@@ -200,7 +200,7 @@ impl Stream
       mut n: i64 = 0
       if self.ssl != 0
         fn_ssl_read = _ssl "SSL_read"
-        n = _sext32 (ffi.call3 fn_ssl_read self.ssl buf want)
+        n = sext32 (ffi.call3 fn_ssl_read self.ssl buf want)
       else
         fn_read = _libc "read"
         n = ffi.call3 fn_read self.fd buf want
@@ -237,7 +237,7 @@ impl Stream
       if self.ssl != 0
         fn_ssl_write = _ssl "SSL_write"
         while sent < n
-          w = _sext32 (ffi.call3 fn_ssl_write self.ssl (buf + sent) (n - sent))
+          w = sext32 (ffi.call3 fn_ssl_write self.ssl (buf + sent) (n - sent))
           if w <= 0
             err = "TLS write failed"
             break

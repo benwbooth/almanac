@@ -83,8 +83,7 @@ def walk h:Array[(String, String)] body:Array[u8] depth:i64 name:String -> Optio
     mut boundary = param params "boundary"
     for p in split_parts body boundary
       mut (ph, pb) = split_head_body p
-      if let Some(_ifb55) = walk (headers ph) pb (depth + 1) name
-        mut x = _ifb55
+      if let Some(mut x) = walk (headers ph) pb (depth + 1) name
         return Some x
     return None
   mut names = []
@@ -147,13 +146,12 @@ def headers head:Array[u8] -> Array[(String, String)]
       idx = out.length - 1
       prev = out[idx]
       out[idx] = (prev.0, "${prev.1} ${line.trim}")
-    elif let Some(_ifb0) = line.find ":"
-      mut c = _ifb0
+    elif let Some(mut c) = line.find ":"
       out.push (line[:c].trim.to_lower, line[c + 1:].trim)
   out
 
 def get h:Array[(String, String)] name:String -> String
-  ((h.find (fn (_cp0:(String, String)) = _cp0.0 == name)).map (fn (_cp0:(String, String)) = _cp0.1)) ?? ""
+  ((h.find (fn (pair:(String, String)) = pair.0 == name)).map (fn (pair:(String, String)) = pair.1)) ?? ""
 
 pub def decode_charset bytes:Array[u8] charset:String -> String
   mut cs = charset.trim.to_lower
@@ -184,8 +182,7 @@ def qp_decode input:Array[u8] r_header:bool -> Array[u8]
         continue
       if (i + 2) < input.length
         mut hex = (Ok input[i + 1:i + 3]) ?? ""
-        if let Ok(_ifb2) = _ben_from_str_radix_u8 hex (16 as i64)
-          mut b = _ifb2
+        if let Ok(mut b) = _ben_from_str_radix_u8 hex (16 as i64)
           out.push b
           i += 3
           continue
@@ -303,12 +300,9 @@ pub def decode_words s:String -> String
 ## "Name <a@b>" → (Name, a@b)
 pub def split_address s:String -> (String, String)
   mut s = s.trim
-  _rfi4 = str_rfind s "<"
-  _rfi5 = str_rfind s ">"
-  _ifl6 = (if _rfi4 >= 0 then Some _rfi4 else None, if _rfi5 >= 0 then Some _rfi5 else None)
-  if ((_ifl6.0.is_some) and (_ifl6.1.is_some))
-    mut lt = (_ifl6.0.unwrap)
-    mut gt = (_ifl6.1.unwrap)
+  found_idx = str_rfind s "<"
+  found_idx_2 = str_rfind s ">"
+  if let (Some(mut lt), Some(mut gt)) = (if found_idx >= 0 then Some found_idx else None, if found_idx_2 >= 0 then Some found_idx_2 else None)
     if lt < gt
       mut name = (_ben_trim_end_matches (_ben_trim_start_matches s[:lt].trim "\"") "\"").trim
       return (name, s[lt + 1:gt].trim)
@@ -332,7 +326,7 @@ def content_type h:Array[(String, String)] -> (String, Array[(String, String)])
   (mime, params)
 
 def param p:Array[(String, String)] k:String -> String
-  ((p.find (fn (_cp0) = _cp0.0 == k)).map (fn (_cp0) = _cp0.1)) ?? ""
+  ((p.find (fn (pair) = pair.0 == k)).map (fn (pair) = pair.1)) ?? ""
 
 ## Text that's really a web page (some emails put their HTML, or an empty
 ## HTML page, where the plain text belongs).
@@ -460,22 +454,22 @@ def hidden_element_end lower:String at:i64 -> Option[i64]
   while depth > 0
     mut next_open = _str_find_from lower open j
     mut next_close = (_str_find_from lower close j)?
-    mut _mf22 = false
-    if not _mf22
+    mut matched = false
+    if not matched
       if (next_open.is_some)
         mut o = (next_open.unwrap)
-        mut _sc26 = (o < next_close)
-        if _sc26
+        mut cond = (o < next_close)
+        if cond
           nxt_pos = o + open.length
           nb = if nxt_pos < lower.length then str_byte_at lower nxt_pos else -1
           is_alnum = (nb >= 48 and nb <= 57) or (nb >= 65 and nb <= 90) or (nb >= 97 and nb <= 122)
-          _sc26 = not is_alnum
-        if (_sc26)
-          _mf22 = true
+          cond = not is_alnum
+        if (cond)
+          matched = true
           depth += 1
           j = o + open.length
-    if not _mf22
-      _mf22 = true
+    if not matched
+      matched = true
       depth -= 1
       j = next_close + close.length
   Some (((_str_find_from lower ">" j).map (fn (e) = e + 1)) ?? lower.length)
@@ -605,9 +599,9 @@ pub def html_text html:String shown_only:bool -> String
       if let Some(skip_end) = _skip_nonvisual_block lower i
         i = skip_end
         continue
-      if let Some(_ifb32) = (if (shown_only) == true then Some (hidden_element_end lower i) else None).flatten
-        if _ifb32 > i
-          i = _ifb32
+      if let Some(inner_val) = (if (shown_only) == true then Some (hidden_element_end lower i) else None).flatten
+        if inner_val > i
+          i = inner_val
           continue
       mut tag_end = ((_str_find_from lower ">" i).map (fn (e) = e + 1)) ?? nlen
       mut tag = lower[i:tag_end]
@@ -718,10 +712,7 @@ def inline_images h:Array[(String, String)] body:Array[u8] depth:i64 inout out:A
 ## Puts the message's own pictures in place of their "cid:" references.
 def embed_inline_images html:String images:Array[(String, String, Array[u8], String)] -> String
   mut s = html
-  for _for41 in images
-    mut cid = _for41.0
-    mut mime = _for41.1
-    mut bytes = _for41.2
+  for (mut cid, mut mime, mut bytes) in images
     mut data = "data:$mime;base64,${b64_encode_bytes bytes}"
     for quote in ["\"", "'"]
       s = s.replace "${quote}cid:$cid$quote" "$quote$data$quote"
@@ -760,10 +751,7 @@ def part_text h:Array[(String, String)] body:Array[u8] depth:i64 -> Option[(Stri
       mut ph = headers ph
       if (get ph "content-disposition").to_lower.starts_with "attachment"
         continue
-      _ifl42 = part_text ph pb (depth + 1)
-      if (_ifl42.is_some)
-        mut t = ((_ifl42.unwrap)).0
-        mut plain = ((_ifl42.unwrap)).1
+      if let Some((mut t, mut plain)) = part_text ph pb (depth + 1)
         if plain and (not t.trim.is_empty)
           return Some (t, true)
         if html.is_none
@@ -772,14 +760,13 @@ def part_text h:Array[(String, String)] body:Array[u8] depth:i64 -> Option[(Stri
   if not (mime.starts_with "text/")
     return None
   mut cte = (get h "content-transfer-encoding").to_lower
-  _ifv43 = do
+  mut raw = do
     if cte.contains "base64"
       b64_decode body
     elif cte.contains "quoted-printable"
       qp_decode body false
     else
       body.to_vec
-  mut raw = _ifv43
   mut text = drop_stray_headers (decode_charset raw (param params "charset"))
   if mime == "text/html"
     Some (html_to_text text, false)
@@ -850,8 +837,7 @@ def find_text h:Array[(String, String)] body:Array[u8] depth:i64 want:String -> 
       return None
     for p in split_parts body boundary
       mut (ph, pb) = split_head_body p
-      if let Some(_ifb48) = find_text (headers ph) pb (depth + 1) want
-        mut t = _ifb48
+      if let Some(mut t) = find_text (headers ph) pb (depth + 1) want
         return Some t
     return None
   mut is_ics_file = (want == "text/calendar") and ((get h "content-type").to_lower.contains ".ics")
@@ -868,14 +854,12 @@ pub def clean_html html:String -> String
   for tag in ["script", "iframe", "object", "embed", "form", "link", "base", "meta", "title", "frameset", "frame", "applet"]
     while true
       mut lower = s.to_lower
-      _le49 = lower.find "<$tag"
-      if _le49.is_none
+      let Some(mut a) = lower.find "<$tag" else
         break
-      mut a = (_le49.unwrap)
       mut close = "</$tag>"
-      _call50 = ((lower[a:].find close).map (fn (i:i64) = (a + i) + close.length)).or_else fn ()
+      call_res = ((lower[a:].find close).map (fn (i:i64) = (a + i) + close.length)).or_else fn ()
         (lower[a:].find ">").map (fn (i:i64) = (a + i) + 1)
-      mut b = _call50 ?? s.length
+      mut b = call_res ?? s.length
       s = s[:a] + s[b:]
   mut s = block_remote s
   mut parts: Array[String] = []
@@ -933,9 +917,7 @@ pub def block_remote html:String -> String
       for gap in ["", " "]
         pairs.push ("url($gap$q$scheme", "remote-url($gap$q$scheme")
   mut low = s.to_lower
-  for _for53 in pairs
-    mut r_from = _for53.0
-    mut to = _for53.1
+  for (mut r_from, mut to) in pairs
     if not (low.contains r_from)
       continue
     mut out_parts: Array[String] = []
@@ -1179,9 +1161,9 @@ def test_any_text_at_any_length -> ()
       _ = first_chars t (cuts[ci] / 2)
       _ = first_bytes t (cuts[ci] / 2)
       ci += 3
-    _fmt79 = ["utf-8", "iso-8859-1", "windows-1252", "shift_jis", "nonsense", ""][round % 6]
-    _fmt80 = ["quoted-printable", "base64", "8bit", "x-unknown"][round % 4]
-    mut raw = "From: ${mixed seed 6}\r\nSubject: ${mixed seed 8}\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=\"$_fmt79\"\r\nContent-Transfer-Encoding: $_fmt80\r\n\r\n$text\r\n--b\r\nContent-Type: text/html\r\n\r\n${mixed seed 30}\r\n--b--\r\n"
+    formatted = ["utf-8", "iso-8859-1", "windows-1252", "shift_jis", "nonsense", ""][round % 6]
+    formatted_2 = ["quoted-printable", "base64", "8bit", "x-unknown"][round % 4]
+    mut raw = "From: ${mixed seed 6}\r\nSubject: ${mixed seed 8}\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; charset=\"$formatted\"\r\nContent-Transfer-Encoding: $formatted_2\r\n\r\n$text\r\n--b\r\nContent-Type: text/html\r\n\r\n${mixed seed 30}\r\n--b--\r\n"
     _ = parse_whole raw.bytes
     mut noise = bytes seed (200 + round)
     _ = parse_whole noise
