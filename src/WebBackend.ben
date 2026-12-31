@@ -158,6 +158,7 @@ const S_CEF_CURRENTLY_ON: i64 = 78
 const S_WARM_FORCE_DARK: i64 = 79
 const S_WARM_DARK_MEDIA: i64 = 80
 const S_DEVTOOLS_MSG_ID: i64 = 81
+const S_EVICTED_SLOTS_MASK: i64 = 82
 
 ## Entry field indices (byte offset = idx * 8, total 37 fields = 296 bytes)
 const E_ID: i64 = 0
@@ -1455,6 +1456,7 @@ def _evict_locked st:i64 -> ()
         unsafe
           if (ffi.read_i64 owners (slot * 8)) == (_eget e E_ID)
             ffi.write_i64 owners (slot * 8) 0
+            _sset st S_EVICTED_SLOTS_MASK ((_sget st S_EVICTED_SLOTS_MASK) | (1 << slot))
       _entry_free st e
 
 ## ── Measure Script & Metric Parsing ──────────────────────────────────────────
@@ -2997,6 +2999,7 @@ def _finalize_entry_locked st:i64 e:i64 -> ()
         _eflag_set pe FL_IMG_REG false
     unsafe
       ffi.write_i64 owners (slot * 8) eid
+    _sset st S_EVICTED_SLOTS_MASK ((_sget st S_EVICTED_SLOTS_MASK) & (-1 ^ (1 << slot)))
   _eset e E_IMAGE_SLOT slot
   _eflag_set e FL_IMG_REG false
   _sset st S_CACHE_BYTES ((_sget st S_CACHE_BYTES) + plen)
@@ -3732,6 +3735,7 @@ pub def mark_image_registered handle:i64 -> ()
           _eflag_set pe FL_IMG_REG false
       unsafe
         ffi.write_i64 owners (slot * 8) eid
+      _sset st S_EVICTED_SLOTS_MASK ((_sget st S_EVICTED_SLOTS_MASK) & (-1 ^ (1 << slot)))
     _eflag_set e FL_IMG_REG true
   _unlock_mu st
 
@@ -3873,6 +3877,29 @@ pub def all_rects handle:i64 -> Array[i64]
       rs = _merge_word_rects wvec idxs 256
   _unlock_mu st
   rs
+
+pub def take_evicted_slots -> i64
+  st = _state ()
+  _lock_mu st
+  mask = _sget st S_EVICTED_SLOTS_MASK
+  if mask != 0
+    _sset st S_EVICTED_SLOTS_MASK 0
+  _unlock_mu st
+  mask
+
+pub def has_pending_work -> bool
+  st = _state ()
+  if (_flag_load st S_SHUTTING_DOWN) != 0
+    return false
+  if (_flag_load st S_CEF_INIT_STARTED) != 0
+    if (_flag_load st S_CEF_INIT_DONE) == 0
+      return true
+    if (_flag_load st S_SIGS_RESTORED_FINAL) == 0
+      return true
+  _lock_mu st
+  busy = (_sget st S_WARM_EID) != 0 or (_sget st S_WARM_CREATING) != 0 or (_sget st S_QUEUE_LEN) > 0 or (_sget st S_EVICTED_SLOTS_MASK) != 0
+  _unlock_mu st
+  busy
 
 pub def revision -> i64
   st = _state ()

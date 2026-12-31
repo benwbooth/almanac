@@ -329,15 +329,19 @@ def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bo
     fn_pop = ffi.dlsym h "dbus_connection_pop_message"
   if fn_rw == 0 or fn_pop == 0
     return (None, false)
-  mut rw_ok: i64 = 0
-  unsafe
-    rw_ok = libc.c_i32 (ffi.call2 fn_rw conn timeout_ms)
+  mut waited = false
+  mut rw_ok: i64 = 1
   while true
     mut mp: i64 = 0
     unsafe
       mp = ffi.call1 fn_pop conn
     if mp == 0
-      return (None, rw_ok != 0)
+      if waited
+        return (None, rw_ok != 0)
+      waited = true
+      unsafe
+        rw_ok = libc.c_i32 (ffi.call2 fn_rw conn timeout_ms)
+      continue
     mut m = dbus.DbusMessage { ptr: mp }
     if (dbus.msg_type m) == (dbus.MSG_SIGNAL)
       mut empty_ja: Array[json.Json] = []
@@ -560,7 +564,7 @@ impl Client
       _ = _dbus_add_match_on wconn r1
       _ = _dbus_add_match_on wconn r2
       while true
-        polled = _dbus_poll_signal_on wconn 1000
+        polled = _dbus_poll_signal_on wconn -1
         if let Some(sig) = polled.0
           if sig.iface == IFACE and sig.member == "Changed"
             eprint "accounts: Changed signal received"

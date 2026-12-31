@@ -105,6 +105,90 @@ static mut THREAD_CACHE_KEYS: Array[String] = []
 static mut THREAD_CACHE_VALS: Array[String] = []
 static mut THREAD_CACHE_IDS: Array[Array[i64]] = []
 
+## Bounded worker pools (M1: prevents unbounded short-lived threads & 64 MiB glibc arenas).
+## 1) Local pool (2 threads): SQLite reads/writes, counts, junk, people warm, attachment previews, list/sig/decrypt.
+static mut LOCAL_POOL_LOCK: Mutex[i64] = Mutex.new 0
+static mut LOCAL_POOL_CV: Condvar = Condvar.new
+static mut LOCAL_POOL_Q: Array[fn () -> ()] = []
+static mut LOCAL_POOL_STARTED: AtomicBool = AtomicBool.new false
+static mut LOCAL_POOL_ACTIVE: AtomicUsize = AtomicUsize.new 0
+
+## 2) IO/Network pool (2 threads): opened-message IMAP fetch, accounts RPC, discover, unsubscribe, PGP, cloud probes.
+static mut IO_POOL_LOCK: Mutex[i64] = Mutex.new 0
+static mut IO_POOL_CV: Condvar = Condvar.new
+static mut IO_POOL_Q: Array[fn () -> ()] = []
+static mut IO_POOL_STARTED: AtomicBool = AtomicBool.new false
+static mut IO_POOL_ACTIVE: AtomicUsize = AtomicUsize.new 0
+
+## Async attachment preview cache (eliminates synchronous UI-thread fs.read_bytes + base64).
+static mut ATT_PREVIEW_LOCK: Mutex[i64] = Mutex.new 0
+static mut ATT_PREVIEW_CACHE: Dict[String, (bool, json.Json)] = Dict {}
+static mut ATT_PREVIEW_KEYS: Array[String] = []
+static mut ATT_PREVIEW_INFLIGHT: Dict[String, bool] = Dict {}
+
+def _local_pool_ensure -> ()
+  if LOCAL_POOL_STARTED.swap true 0
+    return ()
+  mut w: i64 = 0
+  while w < 2
+    spawn fn ()
+      while true
+        _ = LOCAL_POOL_LOCK.raw_lock
+        while LOCAL_POOL_Q.is_empty
+          LOCAL_POOL_CV.wait LOCAL_POOL_LOCK
+        job = LOCAL_POOL_Q.remove 0
+        _ = LOCAL_POOL_ACTIVE.fetch_add 1 0
+        LOCAL_POOL_LOCK.unlock
+        job ()
+        _ = LOCAL_POOL_ACTIVE.fetch_sub 1 0
+    w += 1
+
+def _local_pool_submit job:fn () -> () -> ()
+  _local_pool_ensure ()
+  _ = LOCAL_POOL_LOCK.raw_lock
+  LOCAL_POOL_Q.push job
+  LOCAL_POOL_CV.notify_one
+  LOCAL_POOL_LOCK.unlock
+
+def _io_pool_ensure -> ()
+  if IO_POOL_STARTED.swap true 0
+    return ()
+  mut w: i64 = 0
+  while w < 2
+    spawn fn ()
+      while true
+        _ = IO_POOL_LOCK.raw_lock
+        while IO_POOL_Q.is_empty
+          IO_POOL_CV.wait IO_POOL_LOCK
+        job = IO_POOL_Q.remove 0
+        _ = IO_POOL_ACTIVE.fetch_add 1 0
+        IO_POOL_LOCK.unlock
+        job ()
+        _ = IO_POOL_ACTIVE.fetch_sub 1 0
+    w += 1
+
+def _io_pool_submit job:fn () -> () -> ()
+  _io_pool_ensure ()
+  _ = IO_POOL_LOCK.raw_lock
+  IO_POOL_Q.push job
+  IO_POOL_CV.notify_one
+  IO_POOL_LOCK.unlock
+
+def _att_preview_put key:String pdf_open_st:bool val:json.Json -> ()
+  _ = ATT_PREVIEW_LOCK.raw_lock
+  if not (ATT_PREVIEW_CACHE.contains_key key)
+    ATT_PREVIEW_KEYS.push key
+    while ATT_PREVIEW_KEYS.length > 64
+      old_k = ATT_PREVIEW_KEYS.remove 0
+      _ = ATT_PREVIEW_CACHE.remove old_k
+  ATT_PREVIEW_CACHE.insert key (pdf_open_st, val)
+  ATT_PREVIEW_LOCK.unlock
+
+def _att_preview_invalidate key:String -> ()
+  _ = ATT_PREVIEW_LOCK.raw_lock
+  _ = ATT_PREVIEW_CACHE.remove key
+  ATT_PREVIEW_LOCK.unlock
+
 def _ascii_lc b:i64 -> i64
   if b >= 65 and b <= 90 then b + 32 else b
 
@@ -202,6 +286,8 @@ pub def test_thread_cache_state -> (i64, i64)
 ## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
 pub def init_locks -> ()
   data.init_locks ()
+  live.init_locks ()
+  data.set_bg_submitter _local_pool_submit
   _ = UI_Q_LOCK.raw_lock
   UI_Q_LOCK.unlock
   _ = MAIL_READ_LOCK.raw_lock
@@ -210,6 +296,16 @@ pub def init_locks -> ()
   MAX_ATOMIC_LOCK.unlock
   _ = CLOUD_LOCK.raw_lock
   CLOUD_LOCK.unlock
+  _ = LOCAL_POOL_LOCK.raw_lock
+  LOCAL_POOL_LOCK.unlock
+  _ = IO_POOL_LOCK.raw_lock
+  IO_POOL_LOCK.unlock
+  _ = ATT_PREVIEW_LOCK.raw_lock
+  ATT_PREVIEW_LOCK.unlock
+  _ = LOCAL_POOL_STARTED.load 0
+  _ = LOCAL_POOL_ACTIVE.load 0
+  _ = IO_POOL_STARTED.load 0
+  _ = IO_POOL_ACTIVE.load 0
   _ = SYNC_STAGE_LOCK.raw_lock
   _ = SYNC_STAGE_RESULTS.contains_key 0
   SYNC_STAGE_LOCK.unlock
@@ -525,6 +621,11 @@ impl Store
 
   pub def has_unsaved_changes self -> bool
     (not self.db.messages.is_empty) or (self.db.generation != STORE_SLOTS[self.idx].inner.saved_generation)
+
+  ## Reports whether the Store has queued UI work, dirty state, or active background jobs
+  ## (usable by `main.ben` pump timer gating to stay completely idle at 0% CPU when quiet).
+  pub def has_pending_work self -> bool
+    has_queued_ui () or self.is_dirty or self.busy or self.loading or self.server_searching or (FLUSH_RUNNING.load 0) or (SAVE_SOON.load 0) or (PENDING_SOON.load 0) or ((LOCAL_POOL_ACTIVE.load 0) > (0 as u64)) or ((IO_POOL_ACTIVE.load 0) > (0 as u64))
 
   pub def drain_queue inout self -> ()
     if UI_DRAINING
@@ -931,7 +1032,7 @@ impl Store
 
   pub def background[T] inout self work:fn () -> Result[T, String] done:fn (Store, T) -> () -> ()
     t = self.qt_thread
-    spawn fn ()
+    _io_pool_submit fn ()
       r = work ()
       t.queue fn (st)
         mut store = st
@@ -978,9 +1079,12 @@ impl Store
           store.initialize
       return ()
 
-    if self.db.backed
-      self.db.warm_people_async
-    self.find_accounts_service true
+    tc = self.qt_thread
+    data.set_counts_refresh_cb fn ()
+      tc.queue fn (st)
+        mut store = st
+        store.set_revision (store.revision + 1)
+
     t1 = self.qt_thread
     t2 = self.qt_thread
     srv_raise = fn ()
@@ -994,23 +1098,38 @@ impl Store
     instance.serve srv_raise srv_open
     if let Some(req) = app_cli.launch_request
       self.set_open_request req
-    mut auto: Array[String] = (self.db.sources.filter (fn (s) = s.auto_import)).map (fn (s) = s.id)
-    mut live_list = self.db.live
-    if not self.db.subscriptions.is_empty
-      self.sync_subscriptions
-    for a in live_list
-      if (not a.imap_host.is_empty) and (not a.is_pop) and (not a.is_ews)
-        tw = self.qt_thread
-        aid = a.id
-        live.watch_inbox a fn (arrived:bool)
-          tw.queue fn (st)
-            mut store = st
-            if arrived
-              store.refresh_all
-            else
-              store.inbox_changed aid
-    if (not auto.is_empty) or (not live_list.is_empty)
-      self.start_jobs auto live_list
+    self.find_accounts_service true
+    auto: Array[String] = (self.db.sources.filter (fn (s) = s.auto_import)).map (fn (s) = s.id)
+    live_list = self.db.live
+    has_subs = not self.db.subscriptions.is_empty
+    is_backed = self.db.backed
+    td = self.qt_thread
+    ## Stagger heavy startup background work so first paint and initial UI interaction
+    ## have 100% uncontested CPU and disk I/O (no startup stampede).
+    spawn fn ()
+      sync.sleep_ms 800
+      td.queue fn (st)
+        mut store = st
+        for a in live_list
+          if (not a.imap_host.is_empty) and (not a.is_pop) and (not a.is_ews)
+            tw = store.qt_thread
+            aid = a.id
+            live.watch_inbox a fn (arrived:bool)
+              tw.queue fn (st2)
+                mut s2 = st2
+                if arrived
+                  s2.refresh_all
+                else
+                  s2.inbox_changed aid
+        if (not auto.is_empty) or (not live_list.is_empty)
+          store.start_jobs auto live_list
+      sync.sleep_ms 700
+      td.queue fn (st)
+        mut store = st
+        if is_backed and store.db.backed
+          store.db.warm_people_async
+        if has_subs
+          store.sync_subscriptions
 
   def undo_item self id:i64 to_path:Option[String] -> (i64, String, Option[(LiveAccount, String, String, String)])
     m_opt = self.db.get id
@@ -1232,6 +1351,7 @@ impl Store
     t = self.qt_thread
     known_here_cap = known_here
     only_cap = only
+    vip_q = if backed then self.db.vip_count_query else None
     spawn fn ()
       started = os_monotonic_ms ()
       mut errors: Array[String] = []
@@ -1240,11 +1360,29 @@ impl Store
         t0 = os_monotonic_ms ()
         known = (known_here_cap.get a.id) ?? (mailstore.known_uids_in a.source only_cap)
         match live.check_now a known marks only_cap (fn (_) = ())
-          Ok(imp) ->
+          Ok(imp_raw) ->
             eprint "ALMANAC-CHECK ${a.name}: pulled check ${(os_monotonic_ms ()) - t0} ms"
+            imp = if backed then (data.preapply_delta_sqlite imp_raw true) else imp_raw
+            if backed
+              data.refresh_counts_cache_now vip_q
+            src_cap = a.source
             t.queue fn (st)
               mut store = st
-              new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
+              mut new_ids: Array[i64] = []
+              if store.db.backed
+                (ids_u, elsewhere) = STORE_SLOTS[store.idx].inner.db.apply_import_ui imp
+                new_ids = ids_u
+                if not elsewhere.is_empty
+                  t_fl = store.qt_thread
+                  vq2 = store.db.vip_count_query
+                  _local_pool_submit fn ()
+                    mailstore.update_flags src_cap elsewhere
+                    data.refresh_counts_cache_now vq2
+                    t_fl.queue fn (st2)
+                      mut s2 = st2
+                      s2.set_revision (s2.revision + 1)
+              else
+                new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
               store.after_new_mail new_ids
               if store.db.backed and (not store.db.messages.is_empty)
                 store.flush_in_background
@@ -1287,19 +1425,40 @@ impl Store
       self.flush_in_background
     known_here = if backed then None else (Some (self.db.known_uids a.source))
     marks = self.db.folder_marks
+    vip_q = if backed then self.db.vip_count_query else None
     self.set_busy true
     t = self.qt_thread
     spawn fn ()
       t0 = os_monotonic_ms ()
       known = known_here ?? (mailstore.known_uids_in a.source only)
       res = live.check_now a known marks only (fn (_) = ())
+      mut imp_opt: Option[Imported] = None
       match res
-        Ok(_) -> eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, checked in ${(os_monotonic_ms ()) - t0} ms"
+        Ok(imp_raw) ->
+          eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, checked in ${(os_monotonic_ms ()) - t0} ms"
+          imp_opt = Some (if backed then (data.preapply_delta_sqlite imp_raw true) else imp_raw)
+          if backed
+            data.refresh_counts_cache_now vip_q
         Err(e) -> eprint "ALMANAC-CHECK ${a.name}: inbox changed elsewhere, check failed after ${(os_monotonic_ms ()) - t0} ms: $e"
+      src_cap = a.source
       t.queue fn (st)
         mut store = st
-        if let Ok(imp) = res
-          new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
+        if let Some(imp) = imp_opt
+          mut new_ids: Array[i64] = []
+          if store.db.backed
+            (ids_u, elsewhere) = STORE_SLOTS[store.idx].inner.db.apply_import_ui imp
+            new_ids = ids_u
+            if not elsewhere.is_empty
+              t_fl = store.qt_thread
+              vq2 = store.db.vip_count_query
+              _local_pool_submit fn ()
+                mailstore.update_flags src_cap elsewhere
+                data.refresh_counts_cache_now vq2
+                t_fl.queue fn (st2)
+                  mut s2 = st2
+                  s2.set_revision (s2.revision + 1)
+          else
+            new_ids = STORE_SLOTS[store.idx].inner.db.apply_import imp
           store.after_new_mail new_ids
           if store.db.backed and (not store.db.messages.is_empty)
             store.flush_in_background
@@ -1341,7 +1500,8 @@ impl Store
     if not self.db.backed
       return ()
     t = self.qt_thread
-    spawn fn ()
+    vip_q = self.db.vip_count_query
+    _local_pool_submit fn ()
       m = match (mailstore.by_id id).filter (fn (x) = x.read != read)
         Some(x) -> x
         None -> return ()
@@ -1349,6 +1509,7 @@ impl Store
         mailstore.update_flags m.source [(m.folder, m.uid, read, m.flagged, data_types.NO_COLOR)]
       else
         mailstore.set_read_by_id id read
+      data.refresh_counts_cache_now vip_q
       t.queue fn (st)
         mut store = st
         old_g = STORE_SLOTS[store.idx].inner.db.generation as i64
@@ -1791,7 +1952,7 @@ impl Store
     if (live.preset email).imap_host != "imap.$domain"
       return ()
     t = self.qt_thread
-    spawn fn ()
+    _io_pool_submit fn ()
       res = match discover.discover email
         Some(r) -> r
         None -> return ()
@@ -1912,12 +2073,13 @@ impl Store
     if not self.db.backed
       return ()
     t = self.qt_thread
-    spawn fn ()
+    _local_pool_submit fn ()
       was_ready = mailstore.conversations_ready
       mailstore.build_conversations
       mailstore.index_thread_keys
       mailstore.drop_hidden_text
       unlinked = mailstore.unlink_previews
+      mailstore.release_heap ()
       if (not was_ready) or (unlinked > 0)
         t.queue fn (st)
           mut store = st
@@ -1939,7 +2101,7 @@ impl Store
     off_i = if offset > 0 then (trunc_i64 offset) else 0
     cnt_i = if count > 1 then (trunc_i64 count) else 1
     plan_cap = plan
-    spawn fn ()
+    _local_pool_submit fn ()
       if plan_cap.overtaken
         return ()
       if had_unsaved_msgs
@@ -1973,7 +2135,7 @@ impl Store
     msg = (self.db.get id).map (fn (m) = (m.folder, m.date))
     t = self.qt_thread
     plan_cap = plan
-    spawn fn ()
+    _local_pool_submit fn ()
       if plan_cap.is_some_and (fn (p) = p.overtaken)
         return ()
       at = (plan_cap.map (fn (p) = data.position_in p id msg)) ?? -1
@@ -1996,7 +2158,7 @@ impl Store
     db = self.db
     t = self.qt_thread
     lim = if limit > 1 then (trunc_i64 limit) else 1
-    spawn fn ()
+    _local_pool_submit fn ()
       if (trunc_i64 (REQ_PAGE_LATEST.load 0)) > (trunc_i64 token)
         return ()
       page = db.message_page selection query_s threaded sort_by ascending unread_only keep lim
@@ -2025,16 +2187,19 @@ impl Store
     gen_snap = self.db.generation
     job = self.db.save_job
     states = job.states
+    backed = self.db.backed
+    vip_q = if backed then self.db.vip_count_query else None
     t = self.qt_thread
-    spawn fn ()
+    _local_pool_submit fn ()
       saved = job.run
+      if saved and backed
+        data.refresh_counts_cache_now vip_q
+      mailstore.release_heap ()
       t.queue fn (st)
         mut store = st
         STORE_SLOTS[store.idx].inner.db.after_save states saved
         if saved and (gen_snap > STORE_SLOTS[store.idx].inner.saved_generation)
           STORE_SLOTS[store.idx].inner.saved_generation = gen_snap
-        if saved and STORE_SLOTS[store.idx].inner.db.backed
-          STORE_SLOTS[store.idx].inner.db.warm_people_async
         FLUSH_RUNNING.store false 0
         if FLUSH_AGAIN.swap false 0
           store.flush_in_background
@@ -2180,12 +2345,12 @@ impl Store
           store.changed
       deep = all and (not (DEEP_RUNNING.swap true 0))
       started = datetime.Utc.now.timestamp
-      mut after: Array[(LiveAccount, Array[Wanted], Known)] = []
+      mut after: Array[(LiveAccount, Array[Wanted], Option[Known])] = []
       for acct in live_list
         ko = (known_for_cap.get acct.id) ?? (None, false)
-        known = ko.0 ?? (mailstore.known_uids acct.source)
-        if let Some(pair) = _sync_account_stage t acct known marks false true started
-          after.push (acct, pair.0, pair.1)
+        known_opt: Option[Known] = if ko.0.is_some then ko.0 else (if acct.is_pop or acct.is_ews then (Some (mailstore.known_uids acct.source)) else None)
+        if let Some(pair) = _sync_account_stage t acct known_opt marks false true started backed
+          after.push (acct, pair.0, if backed and (not acct.is_pop) and (not acct.is_ews) then None else (Some pair.1))
       t.queue fn (st)
         mut store = st
         store.set_progress_total 0
@@ -2208,10 +2373,11 @@ impl Store
       if deep
         for item in after
           acct = item.0
-          known = item.2
-          if let Some(pair) = _sync_account_stage t acct known marks true false started
+          known_opt2 = item.2
+          if let Some(pair) = _sync_account_stage t acct known_opt2 marks true false started backed
             _deliver_account_texts t acct pair.0 Lane.Whole backed
         DEEP_RUNNING.store false 0
+      mailstore.release_heap ()
       t.queue fn (st)
         mut store = st
         if store.progress_total > 0
@@ -2241,7 +2407,7 @@ impl Store
       t = self.qt_thread
       backed = self.db.backed
       done: Array[i64] = wanted.map (fn (w:Wanted) = w.0)
-      spawn fn ()
+      _io_pool_submit fn ()
         deliver = fn (texts:Array[Text])
           if backed
             _ = mailstore.store_texts texts
@@ -2296,7 +2462,7 @@ impl Store
             t2.queue fn (st)
               mut store = st
               store.accounts_service_event
-    spawn fn ()
+    _io_pool_submit fn ()
       on = accounts.detect
       accounts.set_state (if on then State.On else State.Off)
       note = if on then "found: accounts come from it" else "not found: Almanac's own accounts"
@@ -2310,7 +2476,7 @@ impl Store
   def accounts_service_event inout self -> ()
     was = accounts.is_on
     t = self.qt_thread
-    spawn fn ()
+    _io_pool_submit fn ()
       on = accounts.detect
       accounts.set_state (if on then State.On else State.Off)
       t.queue fn (st)
@@ -2374,7 +2540,7 @@ impl Store
       return ()
     STORE_SLOTS[self.idx].inner.accounts_reading = true
     t = self.qt_thread
-    spawn fn ()
+    _io_pool_submit fn ()
       list = Client.session.and_then (fn (c) = c.list)
       t.queue fn (st)
         mut store = st
@@ -2403,7 +2569,7 @@ impl Store
       accounts.forget_tokens
     if not plan.link.is_empty
       links = plan.link
-      spawn fn ()
+      _io_pool_submit fn ()
         if let Ok(c) = Client.session
           for lk in links
             _ = c.save (Dict { "id": json.from_str lk.0, "app_ids": Dict { "almanac": json.from_str lk.1 } })
@@ -2462,7 +2628,7 @@ impl Store
       hearth = ((self.db.live_account aid).map (fn (a) = a.hearth)) ?? ""
     at = store_accounts.accounts_service_mode_target mode hearth
     t = self.qt_thread
-    spawn fn ()
+    _io_pool_submit fn ()
       opened = (Client.session.map (fn (c) = c.open_settings at)) ?? false
       if not opened
         t.queue fn (st)
@@ -2527,7 +2693,7 @@ impl Store
     t = self.qt_thread
     id = a.id
     rec_cap = rec
-    spawn fn ()
+    _io_pool_submit fn ()
       r = Client.session.and_then (fn (c) = c.save rec_cap)
       t.queue fn (st)
         mut store = st
@@ -2548,7 +2714,7 @@ impl Store
     if a.hearth.is_empty or (not accounts.is_on)
       return ()
     sid = a.hearth
-    spawn fn ()
+    _io_pool_submit fn ()
       if let Ok(c) = Client.session
         _ = c.remove sid
 
@@ -3116,7 +3282,7 @@ impl Store
     mem_text = if mailstore.has_text m then Some (m.body, m.html) else None
     lv = self.db.live_message id
     t = self.qt_thread
-    spawn fn ()
+    _local_pool_submit fn ()
       (body, html) = match mem_text
         Some(p) -> p
         None ->
@@ -3152,7 +3318,7 @@ impl Store
     mem_text = if mailstore.has_text m then Some (m.body, m.html) else None
     lv = self.db.live_message id
     t = self.qt_thread
-    spawn fn ()
+    _local_pool_submit fn ()
       (body, html) = match mem_text
         Some(p) -> p
         None ->
@@ -3196,7 +3362,7 @@ impl Store
     if (not junk.ENABLED) or (self.db.settings.junk_filter == "off")
       return ()
     first = self.first_junk_lessons
-    spawn fn ()
+    _local_pool_submit fn ()
       if let Some(f) = first
         f ()
       junk.learn ids spam
@@ -3220,7 +3386,7 @@ impl Store
       return ()
     first = self.first_junk_lessons
     t = self.qt_thread
-    spawn fn ()
+    _local_pool_submit fn ()
       if let Some(f) = first
         f ()
       score = junk.score id
@@ -3267,7 +3433,7 @@ impl Store
     first = self.first_junk_lessons
     t = self.qt_thread
     ids_cap = ids
-    spawn fn ()
+    _local_pool_submit fn ()
       if let Some(f) = first
         f ()
       mut junk_ids: Array[i64] = []
@@ -3292,7 +3458,7 @@ impl Store
 
   pub def image_stats self src:String -> ()
     t = self.qt_thread
-    spawn fn ()
+    _local_pool_submit fn ()
       mut v = match store_more.seen_image_get src
         Some(c) -> c
         None ->
@@ -3313,7 +3479,7 @@ impl Store
     mem_text = if mailstore.has_text m then Some (m.body, m.html) else None
     unsub = self.db.settings.unsubscribed
     t = self.qt_thread
-    spawn fn ()
+    _local_pool_submit fn ()
       (body, html) = match mem_text
         Some(p) -> p
         None ->
@@ -3342,7 +3508,7 @@ impl Store
       key = info.key
       list_n = info.list
       self.set_status_text "Unsubscribing from $list_n…"
-      spawn fn ()
+      _io_pool_submit fn ()
         r = unsubscribe.one_click url
         t.queue fn (st)
           mut store = st
@@ -3401,7 +3567,7 @@ impl Store
     (cached, should_start) = store_more.slow_answer_poll key
     if should_start
       t = self.qt_thread
-      spawn fn ()
+      _local_pool_submit fn ()
         v = work ()
         store_more.slow_answer_store key v
         t.queue fn (st)
@@ -3432,7 +3598,7 @@ impl Store
     self.queue fn (st)
       mut store = st
       store.set_pgp_status_json busy
-    spawn fn ()
+    _io_pool_submit fn ()
       (ok, text) = match job ()
         Ok(txt) -> (true, txt)
         Err(e) -> (false, e)
@@ -3496,7 +3662,7 @@ impl Store
       CLOUD_LOCK.unlock
       if need_probe
         t = self.qt_thread
-        spawn fn ()
+        _io_pool_submit fn ()
           p_dbx = (live.password "storage-dropbox:refresh").is_some_and (fn (p:String) = not p.is_empty)
           p_box = (live.password "storage-box:refresh").is_some_and (fn (p:String) = not p.is_empty)
           p_nc = (live.password "storage-nextcloud:password").is_some_and (fn (p:String) = not p.is_empty)
@@ -3926,56 +4092,98 @@ impl Store
 
   pub def set_pdf_open self id:i64 name:String open:bool -> ()
     store_more.set_pdf_open_flag id name open
+    _att_preview_invalidate "$id|$name"
 
+  ## Non-blocking attachment previews: never calls fs.read_bytes or base64-encode
+  ## synchronously on the UI thread. Returns cached entries immediately and loads/encodes
+  ## uncached attachments on the bounded background worker pool.
   pub def attachment_previews self id:i64 -> String
     m = match self.db.get id
       Some(x) -> x
       None -> return "[]"
     mut out: Array[json.Json] = []
-    mut missing: Array[String] = []
+    mut to_load: Array[String] = []
     for name in m.attachments
       if not (store_more.previewable name)
         continue
-      mut file = mailstore.attachment_file id name
-      if file.is_none and self.db.is_sample
-        if let Some(bs) = data.sample_attachment name
-          file = (mailstore.store_attachment id name bs).ok
-      match file
-        Some(p) ->
-          too_big = ((fs.metadata p).map (fn (x) = x.length > 25000000)) ?? true
-          if too_big
-            continue
-          if let Ok(bytes) = fs.read_bytes p
-            if let Some(mime_t) = store_more.sniff_type bytes
-              if mime_t == "application/pdf"
-                if not (store_more.pdf_open id name)
-                  total = store_more.pdf_page_count id name bytes
-                  out.push (Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "collapsed": json.from_bool true, "size": json.from_i64 bytes.length, "total": json.from_i64 total })
-                elif let Some(pd) = store_more.pdf_pages id name
-                  jpages: Array[json.Json] = pd.0.map (fn (ps:String) = json.from_str ps)
-                  out.push (Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "total": json.from_i64 pd.1, "size": json.from_i64 bytes.length })
-                else
-                  jpages: Array[json.Json] = (store_more.pdf_pages_so_far id name).map (fn (ps:String) = json.from_str ps)
-                  out.push (Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "making": json.from_bool true, "size": json.from_i64 bytes.length, "total": json.from_i64 (store_more.pdf_page_count id name bytes) })
-              else
-                out.push (Dict { "name": json.from_str name, "mime": json.from_str mime_t, "data": json.from_str (mime.b64_encode_bytes bytes) })
-        None ->
-          out.push (Dict { "name": json.from_str name, "pending": json.from_bool true })
-          missing.push name
-    if not missing.is_empty
-      if store_more.asked_try_add id
-        lv = self.db.live_message id
-        t = self.qt_thread
-        missing_cap = missing
-        spawn fn ()
-          mut got = false
-          for n in missing_cap
-            if (store_more.attachment_path m lv n).is_ok
-              got = true
-          if got
-            t.queue fn (st)
-              mut store = st
-              store.changed
+      ckey = "$id|$name"
+      want_open = store_more.pdf_open id name
+      _ = ATT_PREVIEW_LOCK.raw_lock
+      cached_opt = ATT_PREVIEW_CACHE.get ckey
+      ATT_PREVIEW_LOCK.unlock
+      mut hit = false
+      if let Some(pair) = cached_opt
+        if pair.0 == want_open
+          is_making = ((pair.1.get_opt "making").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
+          if not is_making
+            out.push pair.1
+            hit = true
+          elif let Some(pd) = store_more.pdf_pages id name
+            jpages: Array[json.Json] = pd.0.map (fn (ps:String) = json.from_str ps)
+            sz_v = ((pair.1.get_opt "size").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0
+            ent = Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "total": json.from_i64 pd.1, "size": json.from_i64 sz_v }
+            _att_preview_put ckey want_open ent
+            out.push ent
+            hit = true
+          else
+            jpages: Array[json.Json] = (store_more.pdf_pages_so_far id name).map (fn (ps:String) = json.from_str ps)
+            sz_v = ((pair.1.get_opt "size").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0
+            tot_v = ((pair.1.get_opt "total").and_then (fn (_jv:json.Json) = _jv.as_i64)) ?? 0
+            out.push (Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "making": json.from_bool true, "size": json.from_i64 sz_v, "total": json.from_i64 tot_v })
+            hit = true
+      if not hit
+        out.push (Dict { "name": json.from_str name, "pending": json.from_bool true })
+        _ = ATT_PREVIEW_LOCK.raw_lock
+        already_inflight = ATT_PREVIEW_INFLIGHT.contains_key ckey
+        if not already_inflight
+          ATT_PREVIEW_INFLIGHT.insert ckey true
+          to_load.push name
+        ATT_PREVIEW_LOCK.unlock
+    if not to_load.is_empty
+      is_sample = self.db.is_sample
+      lv = self.db.live_message id
+      t = self.qt_thread
+      load_cap = to_load
+      _local_pool_submit fn ()
+        mut any_updated = false
+        for name in load_cap
+          ckey = "$id|$name"
+          mut file = mailstore.attachment_file id name
+          if file.is_none and is_sample
+            if let Some(bs) = data.sample_attachment name
+              file = (mailstore.store_attachment id name bs).ok
+          if file.is_none
+            if let Ok(p_dl) = store_more.attachment_path m lv name
+              file = Some p_dl
+          if let Some(p) = file
+            too_big = ((fs.metadata p).map (fn (x) = x.length > 25000000)) ?? true
+            if not too_big
+              if let Ok(bytes) = fs.read_bytes p
+                if let Some(mime_t) = store_more.sniff_type bytes
+                  want_open = store_more.pdf_open id name
+                  mut ent: json.Json = json.null_val
+                  if mime_t == "application/pdf"
+                    if not want_open
+                      total = store_more.pdf_page_count id name bytes
+                      ent = Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "collapsed": json.from_bool true, "size": json.from_i64 bytes.length, "total": json.from_i64 total }
+                    elif let Some(pd) = store_more.pdf_pages id name
+                      jpages: Array[json.Json] = pd.0.map (fn (ps:String) = json.from_str ps)
+                      ent = Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "total": json.from_i64 pd.1, "size": json.from_i64 bytes.length }
+                    else
+                      jpages: Array[json.Json] = (store_more.pdf_pages_so_far id name).map (fn (ps:String) = json.from_str ps)
+                      ent = Dict { "name": json.from_str name, "mime": json.from_str "application/pdf", "data": json.from_str "", "pages": json.from_array jpages, "making": json.from_bool true, "size": json.from_i64 bytes.length, "total": json.from_i64 (store_more.pdf_page_count id name bytes) }
+                  else
+                    ent = Dict { "name": json.from_str name, "mime": json.from_str mime_t, "data": json.from_str (mime.b64_encode_bytes bytes) }
+                  _att_preview_put ckey want_open ent
+                  any_updated = true
+          _ = ATT_PREVIEW_LOCK.raw_lock
+          _ = ATT_PREVIEW_INFLIGHT.remove ckey
+          ATT_PREVIEW_LOCK.unlock
+        if any_updated
+          t.queue fn (st)
+            mut store = st
+            store.set_attachments_ready (q (Dict { "id": json.from_i64 id }))
+            store.changed
     q (json.from_array out)
 
   pub def search_marks self query_s:String -> String
@@ -4371,7 +4579,7 @@ pub def sync_stage_decode_payload payload:String -> Option[(Array[Wanted], Known
   if kind == "backed"
     src = ((v.get_opt "src").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
     folders = sync_stage_decode_folders payload
-    return Some (data.partial_wanted src folders, mailstore.known_uids src)
+    return Some (data.partial_wanted src folders, Dict {})
   if kind == "pair"
     mut wanted: Array[Wanted] = []
     if let Some(arr) = (v.get_opt "wanted").and_then (fn (_jv:json.Json) = _jv.as_array)
@@ -4393,30 +4601,37 @@ pub def sync_stage_decode_payload payload:String -> Option[(Array[Wanted], Known
     return Some (wanted, known)
   None
 
-def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, FolderMark] everything:bool first:bool started:i64 -> Option[(Array[Wanted], Known)]
+def _sync_account_stage t:Store acct:LiveAccount known_opt:Option[Known] marks:Dict[String, FolderMark] everything:bool first:bool started:i64 backed:bool -> Option[(Array[Wanted], Known)]
   prog = fn (msg:String) = _pg_json t msg
   (imp_in, errors) = if first
     fresh = fn (msgs:Array[Message])
+      filtered = if backed then (data.filter_new_messages_sqlite msgs) else msgs
+      if filtered.is_empty
+        return ()
       t.queue fn (st)
         mut store = st
-        ids = STORE_SLOTS[store.idx].inner.db.add_messages msgs
+        ids = if store.db.backed then (STORE_SLOTS[store.idx].inner.db.add_messages_ui filtered) else (STORE_SLOTS[store.idx].inner.db.add_messages filtered)
         if not ids.is_empty
           if ids.length <= 50
             store.fetch_texts_now ids
           store.after_new_mail ids
           store.changed
-    live.sync acct known marks false prog (Some fresh)
+    live.sync_lazy acct known_opt marks false prog (Some fresh)
   else
     mut imp2 = Imported.default_val
     imp2.source = acct.source
     imp2.server_truth = true
     imp2.failed = ["calendars", "contacts"]
     batch = fn (msgs:Array[Message])
+      filtered = if backed then (data.filter_new_messages_sqlite msgs) else msgs
+      if filtered.is_empty
+        return ()
       t.queue fn (st)
         mut store = st
-        if not (STORE_SLOTS[store.idx].inner.db.add_messages msgs).is_empty
+        ids = if store.db.backed then (STORE_SLOTS[store.idx].inner.db.add_messages_ui filtered) else (STORE_SLOTS[store.idx].inner.db.add_messages filtered)
+        if not ids.is_empty
           store.changed_soon
-    errs = match live.sync_mail acct imp2 known marks everything prog (Some batch) true
+    errs = match live.sync_mail_lazy acct imp2 known_opt marks everything prog (Some batch) true
       Ok(_) -> []
       Err(e) -> ["Mail: $e"]
     (imp2, errs)
@@ -4433,6 +4648,10 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
       imp.failed = ["mail", "calendars", "contacts"]
     else
       imp.failed.push part
+  ## Offload heavy SQLite mutations (folder/UID removals, existing-UID filtering,
+  ## stand-in cleanup) onto this background sync thread BEFORE touching the UI thread.
+  if backed
+    imp = data.preapply_delta_sqlite imp first
   stage_id = sync_stage_next_id
   id = acct.id
   name = acct.name
@@ -4440,7 +4659,30 @@ def _sync_account_stage t:Store acct:LiveAccount known:Known marks:Dict[String, 
   t.queue fn (st)
     mut store = st
     now = "${datetime.Local.now.format "%Y-%m-%d %H:%M"}"
-    raw_ids = if first then (STORE_SLOTS[store.idx].inner.db.apply_import imp) else (STORE_SLOTS[store.idx].inner.db.apply_late_mail imp.source imp)
+    mut raw_ids: Array[i64] = []
+    mut deferred_flags: Array[(String, u32, bool, bool, u8)] = []
+    if store.db.backed
+      if first
+        (r_ids, d_fl) = STORE_SLOTS[store.idx].inner.db.apply_import_ui imp
+        raw_ids = r_ids
+        deferred_flags = d_fl
+      else
+        (r_ids, d_fl) = STORE_SLOTS[store.idx].inner.db.apply_late_mail_ui imp.source imp
+        raw_ids = r_ids
+        deferred_flags = d_fl
+      if not deferred_flags.is_empty
+        src_fl = imp.source
+        fl_cap = deferred_flags
+        t_fl = store.qt_thread
+        vq_fl = store.db.vip_count_query
+        _local_pool_submit fn ()
+          mailstore.update_flags src_fl fl_cap
+          data.refresh_counts_cache_now vq_fl
+          t_fl.queue fn (st2)
+            mut s2 = st2
+            s2.set_revision (s2.revision + 1)
+    else
+      raw_ids = if first then (STORE_SLOTS[store.idx].inner.db.apply_import imp) else (STORE_SLOTS[store.idx].inner.db.apply_late_mail imp.source imp)
     new_ids: Array[i64] = if first
       raw_ids
     else

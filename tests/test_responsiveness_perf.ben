@@ -1,0 +1,502 @@
+## Repeatable BenLang performance & responsiveness regression tests for Almanac:
+## 1) `mailstore.known_uid_counts` parity against `known_uids` (including `uid = 0` & multi-source scoping)
+## 2) `partial_needed` trigger-maintained `fill_from_copies` & `partial_ids_with_message_id` + `\u{200B}` sentinel
+## 3) `PersonCursor` streaming parity against `person_rows` & `each_person_row_full`
+## 4) `WebBackend.take_evicted_slots`, `WebBackend.has_pending_work`, and `Store.has_pending_work`
+## 5) Subprocess UIPROBE check against `~/.local/bin/almanac --sample`:
+##    - Zero QML warnings / TypeErrors on startup
+##    - Startup `objs` count < 10000 (down from 17,455)
+##    - Single initial `page reloaded` (not 2-3x)
+##    - Dragging list/reader `PaneGrip` resizes `listPane` with `layout_dirty=false()`
+##    - Idle `--sample --background` wakeups over 4s < 25 voluntary context switches
+import bridge
+import data
+import data_types
+import env
+import fs
+import mailstore
+import path
+import process
+import sqlite
+import store
+import sync
+import WebBackend
+from data_types import Account, Folder, Message, fetched_preview
+from mailstore import Gone, PersonRow
+from path import Path
+from sqlite import Connection
+from sync import AtomicUsize
+
+static mut CB_PERSON_SIGS: Array[String] = []
+
+def _mk_resp_msg id:i64 folder:String src:String uid:i64 dt:i64 mid:String body:String html:String preview:String partial:bool -> Message
+  mut m = Message.default_val
+  m.id = id
+  m.folder = folder
+  m.source = src
+  m.uid = trunc_u32 uid
+  m.date = dt
+  m.from_name = "Person $id"
+  m.from_email = "person$id@example.com"
+  m.to = "me@example.com, team$id@example.com"
+  m.cc = if (id % 2) == 0 then "cc$id@example.com" else ""
+  m.reply_to = if (id % 3) == 0 then "reply$id@example.com" else ""
+  m.subject = "Perf subject $id"
+  m.body = body
+  m.html = html
+  m.preview = preview
+  m.read = (id % 2) == 0
+  m.message_id = mid
+  m.partial = partial
+  m
+
+def _person_sig r:PersonRow -> String
+  "${r.folder}|${r.from_name}|${r.from_email}|${r.to_addr}|${r.cc}|${r.reply_to}|${r.date}"
+
+def _count_substr haystack:String needle:String -> i64
+  if needle.is_empty
+    return 0
+  mut n: i64 = 0
+  mut pos: i64 = 0
+  while pos < haystack.length
+    if let Some(k) = haystack[pos:].find needle
+      n += 1
+      pos = pos + k + needle.length
+    else
+      break
+  n
+
+def _parse_int_after text:String key:String -> i64
+  if let Some(k) = text.find key
+    rest = text[(k + key.length):]
+    mut digits = ""
+    mut i: i64 = 0
+    while i < rest.length
+      ch = rest[i:(i + 1)]
+      if ch >= "0" and ch <= "9"
+        digits += ch
+        i += 1
+      else
+        break
+    if not digits.is_empty
+      return digits.parse_i64 ?? -1
+  -1
+
+def _extract_list_pane_width dump_txt:String -> i64
+  if let Some(k) = dump_txt.find "\"id\": \"listPane\""
+    end = if (k + 400) < dump_txt.length then k + 400 else dump_txt.length
+    seg = dump_txt[k:end]
+    return _parse_int_after seg "\"w\": "
+  -1
+
+test "known_uid_counts_parity_and_partial_needed_triggers_and_person_cursor"
+  data.init_locks ()
+  mailstore.init_locks ()
+  store.init_locks ()
+
+  tmp_dir = "/tmp/almanac_test_responsiveness_perf_${process.id}"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p tmp_dir
+  env.set_env "ALMANAC_DATA_DIR" tmp_dir
+
+  src_a = "live:resp_a"
+  src_b = "live:resp_b"
+  _ = mailstore.remove src_a Gone.All
+  _ = mailstore.remove src_b Gone.All
+
+  mut db = data.Db.empty
+  db.backed = true
+  acct_a = "live:resp_a:mail"
+  acct_b = "live:resp_b:mail"
+  inbox_a = "$acct_a/INBOX"
+  sent_a = "$acct_a/Sent"
+  archive_a = "$acct_a/Archive"
+  drafts_a = "$acct_a/Drafts"
+  empty_a = "$acct_a/Empty"
+  inbox_b = "$acct_b/INBOX"
+
+  db.accounts.push (Account { id: acct_a, name: "RespA", email: "me@example.com", source: src_a })
+  db.accounts.push (Account { id: acct_b, name: "RespB", email: "other@example.com", source: src_b })
+  db.folders.push (Folder { id: inbox_a, account: acct_a, name: "Inbox", kind: "inbox", path: "INBOX" })
+  db.folders.push (Folder { id: sent_a, account: acct_a, name: "Sent", kind: "sent", path: "Sent" })
+  db.folders.push (Folder { id: archive_a, account: acct_a, name: "Archive", kind: "archive", path: "Archive" })
+  db.folders.push (Folder { id: drafts_a, account: acct_a, name: "Drafts", kind: "drafts", path: "Drafts" })
+  db.folders.push (Folder { id: empty_a, account: acct_a, name: "Empty", kind: "other", path: "Empty" })
+  db.folders.push (Folder { id: inbox_b, account: acct_b, name: "Inbox", kind: "inbox", path: "INBOX" })
+
+  ## 12 complete uid>0 messages in INBOX_A + 2 local uid=0 messages in INBOX_A
+  mut id: i64 = 1
+  while id <= 12
+    db.messages.push (_mk_resp_msg id inbox_a src_a (100 + id) (1700000000 + id * 10) "<inbox-$id@example.com>" "Body $id" "<p>Body $id</p>" "Body $id" false)
+    id += 1
+  db.messages.push (_mk_resp_msg 20 inbox_a src_a 0 1700000300 "<local-1@example.com>" "Local 1" "" "Local 1" false)
+  db.messages.push (_mk_resp_msg 21 inbox_a src_a 0 1700000310 "<local-2@example.com>" "" "" "" true)
+
+  ## 5 complete uid>0 messages in Sent_A, 3 local uid=0 drafts in Drafts_A
+  mut si: i64 = 1
+  while si <= 5
+    db.messages.push (_mk_resp_msg (30 + si) sent_a src_a (200 + si) (1700001000 + si * 10) "<sent-$si@example.com>" "Sent $si" "" "Sent $si" false)
+    si += 1
+  mut di: i64 = 1
+  while di <= 3
+    db.messages.push (_mk_resp_msg (40 + di) drafts_a src_a 0 (1700002000 + di * 10) "<draft-$di@example.com>" "Draft $di" "" "Draft $di" false)
+    di += 1
+
+  ## Complete copy in Archive_A + partial twin in INBOX_A sharing "<dup-copy@example.com>"
+  db.messages.push (_mk_resp_msg 100 archive_a src_a 500 1700005000 "<dup-copy@example.com>" "Twin full body" "<p>Twin full html</p>" "Twin full body" false)
+  db.messages.push (_mk_resp_msg 101 inbox_a src_a 501 1700005000 "<dup-copy@example.com>" "" "" "" true)
+
+  ## Partial message in INBOX_A with empty preview & no copy
+  db.messages.push (_mk_resp_msg 102 inbox_a src_a 502 1700005010 "<alone-partial@example.com>" "" "" "" true)
+
+  ## Partial message in INBOX_A already fetched with empty body/html -> `\u{200B}` sentinel preview
+  sentinel = fetched_preview "" ""
+  assert_eq sentinel "\u{200B}"
+  db.messages.push (_mk_resp_msg 103 inbox_a src_a 503 1700005020 "<sentinel-partial@example.com>" "" "" sentinel true)
+
+  ## Partial message in INBOX_A with populated preview text but empty body/html (must still be tracked!)
+  db.messages.push (_mk_resp_msg 105 inbox_a src_a 505 1700005025 "<preview-only-partial@example.com>" "" "" "Snippet preview text" true)
+
+  ## Second source (src_b) messages to verify strict source scoping
+  mut bi: i64 = 1
+  while bi <= 4
+    db.messages.push (_mk_resp_msg (200 + bi) inbox_b src_b (600 + bi) (1700006000 + bi * 10) "<b-$bi@example.com>" "B $bi" "" "B $bi" false)
+    bi += 1
+  db.messages.push (_mk_resp_msg 210 inbox_b src_b 610 1700006100 "<b-partial@example.com>" "" "" "" true)
+
+  assert db.save
+  db.release_saved
+  assert db.messages.is_empty
+
+  ## 1) `mailstore.known_uid_counts` exact parity against `mailstore.known_uids`
+  ku_a = mailstore.known_uids src_a
+  kc_a = mailstore.known_uid_counts src_a
+  assert_eq kc_a.keys.length ku_a.keys.length
+  assert_eq kc_a.keys.length 3
+  assert_eq (kc_a.get inbox_a) (Some 16)
+  assert_eq (kc_a.get sent_a) (Some 5)
+  assert_eq (kc_a.get archive_a) (Some 1)
+  assert (not (kc_a.contains_key drafts_a))
+  assert (not (kc_a.contains_key empty_a))
+  assert (not (kc_a.contains_key inbox_b))
+  for f in ku_a.keys
+    assert_eq (kc_a.get f) (Some ku_a[f].length)
+
+  ku_b = mailstore.known_uids src_b
+  kc_b = mailstore.known_uid_counts src_b
+  assert_eq kc_b.keys.length ku_b.keys.length
+  assert_eq (kc_b.get inbox_b) (Some 5)
+  for f in ku_b.keys
+    assert_eq (kc_b.get f) (Some ku_b[f].length)
+
+  ## 2) `partial_needed` trigger-maintained `fill_from_copies` & `partial_ids_with_message_id`
+  ##    (verify populated-preview empty-body id=105 IS tracked, while `\u{200B}` sentinel id=103 is NOT)
+  p_before = mailstore.partial_ids_with_message_id src_a
+  assert_eq p_before.length 3
+  p_ids_before = p_before.map (fn (t:(i64, String, u32, i64, String)) = t.0)
+  assert (p_ids_before.contains 101)
+  assert (p_ids_before.contains 102)
+  assert (p_ids_before.contains 105)
+  assert (not (p_ids_before.contains 103))
+  assert (not (p_ids_before.contains 21))
+
+  ## Confirm `partial_needed` query plan uses `partial_needed_by_source` index (never scans `messages`)
+  db_file = (Path tmp_dir).join "mail.sqlite"
+  mut conn = (Connection.open db_file.display).expect "open test sqlite"
+  plan_rows = (conn.query_params "EXPLAIN QUERY PLAN SELECT id, message_id FROM partial_needed WHERE source = ?1 AND message_id > ''" [sqlite.val_text src_a]).expect "explain partial_needed"
+  mut plan_parts: Array[String] = []
+  for r in plan_rows
+    plan_parts.push (r.get_text 3)
+  plan_str = plan_parts.join " | "
+  assert (plan_str.contains "partial_needed_by_source")
+  assert (not (plan_str.contains "SCAN messages"))
+
+  ## `fill_from_copies` fills id=101 from id=100; trigger removes 101 from `partial_needed`
+  filled1 = mailstore.fill_from_copies src_a
+  assert_eq filled1 1
+  t101 = (mailstore.text 101).expect "filled message 101 text"
+  assert_eq t101.0 "Twin full body"
+  assert_eq t101.1 "<p>Twin full html</p>"
+
+  ## Second call is an immediate 0-work no-op; ids 102 and 105 remain in `partial_needed`
+  assert_eq (mailstore.fill_from_copies src_a) 0
+  p_after_fill = mailstore.partial_ids_with_message_id src_a
+  assert_eq p_after_fill.length 2
+  p_ids_after_fill = p_after_fill.map (fn (t:(i64, String, u32, i64, String)) = t.0)
+  assert (p_ids_after_fill.contains 102)
+  assert (p_ids_after_fill.contains 105)
+
+  ## Populating body on id=105 (even while still partial=1) removes 105 via `partial_needed_upd`
+  _ = (conn.execute "UPDATE messages SET body = 'Fetched body for 105' WHERE id = 105" []).expect "populate body on 105"
+  p_after_105 = mailstore.partial_ids_with_message_id src_a
+  assert_eq p_after_105.length 1
+  assert_eq p_after_105[0].0 102
+
+  ## Writing `\u{200B}` sentinel preview on id=102 triggers `partial_needed_upd` removal
+  _ = (conn.execute "UPDATE messages SET preview = ?1 WHERE id = 102" [sqlite.val_text sentinel]).expect "set sentinel preview"
+  p_after_sentinel = mailstore.partial_ids_with_message_id src_a
+  assert_eq p_after_sentinel.length 0
+  assert_eq (mailstore.fill_from_copies src_a) 0
+
+  ## `partial_needed_ins` and `partial_needed_del` triggers track insert & delete dynamically
+  mut db2 = data.Db.empty
+  db2.backed = true
+  db2.messages.push (_mk_resp_msg 104 inbox_a src_a 504 1700005030 "<dynamic-partial@example.com>" "" "" "" true)
+  assert db2.save
+  db2.release_saved
+  p_dyn = mailstore.partial_ids_with_message_id src_a
+  assert_eq p_dyn.length 1
+  assert_eq p_dyn[0].0 104
+  _ = (conn.execute "DELETE FROM messages WHERE id = 104" []).expect "delete dynamic partial"
+  assert_eq (mailstore.partial_ids_with_message_id src_a).length 0
+  conn.close
+
+  ## 3) `PersonCursor` streaming parity against `person_rows` & `each_person_row_full`
+  assert (mailstore.open_person_cursor 0).is_none
+  for lim in [5, 100]
+    bulk = mailstore.person_rows lim
+    assert (not bulk.is_empty)
+    mut streamed: Array[PersonRow] = []
+    mut cur = (mailstore.open_person_cursor lim).expect "open_person_cursor($lim)"
+    while let Some(row) = cur.next
+      streamed.push row
+    cur.close
+    assert_eq streamed.length bulk.length
+    mut idx: i64 = 0
+    while idx < bulk.length
+      assert_eq (_person_sig streamed[idx]) (_person_sig bulk[idx])
+      idx += 1
+
+    CB_PERSON_SIGS = []
+    mailstore.each_person_row_full lim (fn (folder:String, fnm:String, fem:String, toa:String, cca:String, rto:String, dt:i64) -> () = CB_PERSON_SIGS.push "$folder|$fnm|$fem|$toa|$cca|$rto|$dt")
+    assert_eq CB_PERSON_SIGS.length bulk.length
+    idx = 0
+    while idx < bulk.length
+      assert_eq CB_PERSON_SIGS[idx] (_person_sig bulk[idx])
+      idx += 1
+
+  _ = fs.remove_dir_all (Path tmp_dir)
+
+test "webbackend_take_evicted_slots_and_store_has_pending_work"
+  store.init_locks ()
+  ## WebBackend starts clean: zero evicted slots, zero pending work, idempotent drain
+  assert_eq (WebBackend.take_evicted_slots ()) 0
+  assert_eq (WebBackend.take_evicted_slots ()) 0
+  assert (not (WebBackend.has_pending_work ()))
+
+  mut r = store.StoreRust.default_val
+  r.persist = false
+  r.db = data.Db.empty
+  mut st = store.Store.from_rust r
+  st.drain_queue
+  ## Fresh Store starts dirty until synced
+  assert st.has_pending_work
+  st.clear_dirty
+  assert (not st.has_pending_work)
+  assert (not (bridge.needs_pump_timer ()))
+
+  ## Busy / loading / dirty state flips `Store.has_pending_work` accurately
+  st.set_busy true
+  st.clear_dirty
+  assert st.has_pending_work
+  st.set_busy false
+  st.clear_dirty
+  assert (not st.has_pending_work)
+
+  st.set_loading true
+  st.clear_dirty
+  assert st.has_pending_work
+  st.set_loading false
+  st.clear_dirty
+  assert (not st.has_pending_work)
+
+  ## Queued UI callback sets both `Store.has_pending_work` and `bridge.needs_pump_timer`
+  t = st.qt_thread
+  t.queue fn (s)
+    mut ms = s
+    ms.set_status_text "pending_work_ok"
+  assert st.has_pending_work
+  assert (bridge.needs_pump_timer ())
+  st.drain_queue
+  assert st.has_pending_work
+  st.clear_dirty
+  assert (not st.has_pending_work)
+  assert (not (bridge.needs_pump_timer ()))
+  assert_eq st.status_text "pending_work_ok"
+
+test "uiprobe_startup_objs_single_reload_pane_grip_no_polish_and_idle_wakeups"
+  home = env.get "HOME" ?? ""
+  assert (not home.is_empty)
+  bin = "$home/.local/bin/almanac"
+  assert (Path bin).exists
+
+  tmp_dir = "/tmp/almanac_uiprobe_resp_${process.id}"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p "$tmp_dir/data"
+  _ = fs.mkdir_p "$tmp_dir/cfg"
+  _ = fs.mkdir_p "$tmp_dir/out"
+  _ = fs.mkdir_p "$tmp_dir/bg_data"
+  _ = fs.mkdir_p "$tmp_dir/bg_cfg"
+
+  probe_path = "$tmp_dir/drag.probe"
+  probe_script = "wait 400\npaint\ndump before\npress 560 400\nmove 580 400\nwait 25\npaint\nmove 600 400\nwait 25\npaint\nmove 620 400\nwait 25\npaint\ndump after\nrelease 620 400\nwait 100\npaint\nquit\n"
+  _ = fs.write_text (Path probe_path) probe_script
+
+  cmd_drag = "BEN_UI_PERF=1 BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$2/data\" XDG_CONFIG_HOME=\"\$2/cfg\" UIPROBE_SCRIPT=\"\$3\" UIPROBE_OUT=\"\$2/out\" timeout 25 \"\$1\" --sample >\"\$2/drag.out\" 2>\"\$2/drag.err\""
+  r_drag = process.run_cmd "sh" ["-c", cmd_drag, "_", bin, tmp_dir, probe_path]
+  assert r_drag.is_ok
+
+  out_txt = (fs.read_text (Path "$tmp_dir/drag.out")) ?? ""
+  err_txt = (fs.read_text (Path "$tmp_dir/drag.err")) ?? ""
+  combined = "$out_txt\n$err_txt"
+
+  ## 1) Zero QML warnings / TypeErrors on startup & drag
+  assert (not (combined.contains "TypeError"))
+  assert (not (combined.contains "ReferenceError"))
+  assert (not (combined.contains "Uncaught"))
+  assert (not (combined.contains "QML Warning"))
+  assert (not (combined.contains "qml: Warning"))
+  assert (not (combined.contains "qml: Error"))
+
+  ## 2) Startup `objs` count significantly reduced (< 10000 vs prior 17,455)
+  mut startup_objs: i64 = -1
+  for line in err_txt.split "\n"
+    if line.contains "perf_polish:" and line.contains "objs="
+      startup_objs = _parse_int_after line "objs="
+      break
+  eprint "resp_perf: startup_objs=$startup_objs"
+  assert (startup_objs > 0 and startup_objs < 10000)
+
+  ## 3) Single initial `page reloaded` (not 2-3x)
+  reloads = _count_substr err_txt "page reloaded"
+  eprint "resp_perf: page_reloads=$reloads"
+  assert_eq reloads 1
+
+  ## 4) Dragging list/reader `PaneGrip` actually resized `listPane` AND produced `layout_dirty=false()`
+  before_dump = (fs.read_text (Path "$tmp_dir/out/before.json")) ?? ""
+  after_dump = (fs.read_text (Path "$tmp_dir/out/after.json")) ?? ""
+  w_before = _extract_list_pane_width before_dump
+  w_after = _extract_list_pane_width after_dump
+  eprint "resp_perf: listPane width before=$w_before after=$w_after"
+  assert (w_before > 0 and w_after >= w_before + 40)
+
+  mut in_drag = false
+  mut drag_paints: i64 = 0
+  for line in err_txt.split "\n"
+    if line.contains "uiprobe: press 560 400"
+      in_drag = true
+    elif line.contains "uiprobe: release 620 400"
+      in_drag = false
+    elif in_drag and line.contains "perf: "
+      drag_paints += 1
+      assert (line.contains "layout_dirty=false()")
+      assert (not (line.contains "SplitView.Attached.preferredWidth"))
+  eprint "resp_perf: drag_paints=$drag_paints"
+  assert (drag_paints >= 3)
+
+  ## 5) Idle `--sample --background` wakeups over 4s (< 25 voluntary context switches)
+  cmd_bg = "BEN_UI_PERF=1 BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$2/bg_data\" XDG_CONFIG_HOME=\"\$2/bg_cfg\" \"\$1\" --sample --background >\"\$2/bg.out\" 2>\"\$2/bg.err\" & P=\$!; sleep 2; V1=\$(awk '/^voluntary_ctxt_switches:/{print \$2}' /proc/\$P/status 2>/dev/null || echo -1); sleep 4; V2=\$(awk '/^voluntary_ctxt_switches:/{print \$2}' /proc/\$P/status 2>/dev/null || echo -1); kill -TERM \$P 2>/dev/null; wait \$P 2>/dev/null; echo \"\$V1:\$V2\""
+  r_bg = process.run_cmd "sh" ["-c", cmd_bg, "_", bin, tmp_dir]
+  assert r_bg.is_ok
+  bg_out = (r_bg.unwrap_or "").trim
+  parts = bg_out.split ":"
+  assert_eq parts.length 2
+  v1 = (parts[0]).trim.parse_i64 ?? -1
+  v2 = (parts[1]).trim.parse_i64 ?? -1
+  diff = v2 - v1
+  eprint "resp_perf: idle_bg_voluntary_ctxt_switches_4s=$diff (v1=$v1, v2=$v2)"
+  assert (v1 > 0 and v2 >= v1)
+  assert (diff < 25)
+
+  _ = fs.remove_dir_all (Path tmp_dir)
+
+test "uiprobe_cef_resize_settle_and_visible_idle_wakeups"
+  home = env.get "HOME" ?? ""
+  assert (not home.is_empty)
+  bin = "$home/.local/bin/almanac"
+  assert (Path bin).exists
+
+  tmp_dir = "/tmp/almanac_cef_resize_${process.id}"
+  _ = fs.remove_dir_all (Path tmp_dir)
+  _ = fs.mkdir_p "$tmp_dir/data"
+  _ = fs.mkdir_p "$tmp_dir/cfg"
+  _ = fs.mkdir_p "$tmp_dir/out"
+  _ = fs.mkdir_p "$tmp_dir/vis_data"
+  _ = fs.mkdir_p "$tmp_dir/vis_cfg"
+
+  ## 1) Drag listPane (560 -> 680) + wait 300ms (NO manual extra paint) + resize window (1040 x 680) + wait 300ms
+  probe_path = "$tmp_dir/cef_resize.probe"
+  probe_script = "wait 1000\npaint\nshot before\npress 560 400\nmove 600 400\nwait 20\npaint\nmove 640 400\nwait 20\npaint\nmove 680 400\nwait 20\npaint\nrelease 680 400\nwait 300\nshot after_drag\nsize 1040 680\nwait 300\nshot after_resize\nquit\n"
+  _ = fs.write_text (Path probe_path) probe_script
+
+  cmd_rs = "ALMANAC_CEF_TRACE=1 BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$2/data\" XDG_CONFIG_HOME=\"\$2/cfg\" UIPROBE_SCRIPT=\"\$3\" UIPROBE_OUT=\"\$2/out\" timeout 30 \"\$1\" --sample >\"\$2/rs.out\" 2>\"\$2/rs.err\""
+  r_rs = process.run_cmd "sh" ["-c", cmd_rs, "_", bin, tmp_dir, probe_path]
+  assert r_rs.is_ok
+
+  err_txt = (fs.read_text (Path "$tmp_dir/rs.err")) ?? ""
+  mut phase = ""
+  mut before_iw: i64 = -1
+  mut before_logw: i64 = -1
+  mut before_fb = true
+  mut drag_iw: i64 = -1
+  mut drag_logw: i64 = -1
+  mut drag_fb = true
+  mut resize_iw: i64 = -1
+  mut resize_logw: i64 = -1
+  mut resize_fb = true
+  mut drag_fallback_paints: i64 = 0
+  for line in err_txt.split "\n"
+    if line.contains "uiprobe: shot before"
+      phase = "before"
+    elif line.contains "uiprobe: press 560 400"
+      phase = "dragging"
+    elif line.contains "uiprobe: shot after_drag"
+      phase = "after_drag"
+    elif line.contains "uiprobe: shot after_resize"
+      phase = "after_resize"
+    elif line.contains "uiprobe: "
+      if phase == "before" or phase == "after_drag" or phase == "after_resize"
+        phase = ""
+    elif line.contains "CEF_TRACE paint item="
+      iw = _parse_int_after line "iw="
+      lw = _parse_int_after line "log_w="
+      fb = line.contains "fallback=true"
+      if phase == "before"
+        before_iw = iw
+        before_logw = lw
+        before_fb = fb
+      elif phase == "dragging"
+        if fb
+          drag_fallback_paints += 1
+      elif phase == "after_drag"
+        drag_iw = iw
+        drag_logw = lw
+        drag_fb = fb
+      elif phase == "after_resize"
+        resize_iw = iw
+        resize_logw = lw
+        resize_fb = fb
+
+  eprint "resp_perf: cef_resize before=${before_iw}/${before_logw}(fb=$before_fb) drag=${drag_iw}/${drag_logw}(fb=$drag_fb) resize=${resize_iw}/${resize_logw}(fb=$resize_fb) drag_fb_paints=$drag_fallback_paints"
+  assert (before_iw > 600 and before_logw == before_iw and (not before_fb))
+  assert (drag_fallback_paints >= 2)
+  assert (drag_iw > 0 and drag_iw <= before_iw - 100 and drag_logw == drag_iw and (not drag_fb))
+  assert (resize_iw > 0 and resize_iw <= drag_iw - 200 and resize_logw == resize_iw and (not resize_fb))
+  assert (Path "$tmp_dir/out/after_drag.png").exists
+  assert (Path "$tmp_dir/out/after_resize.png").exists
+
+  ## 2) Visible idle `--sample` wakeups over 4s (< 15 voluntary context switches)
+  cmd_vis = "BENUI_MULTI_INSTANCE=1 BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$2/vis_data\" XDG_CONFIG_HOME=\"\$2/vis_cfg\" \"\$1\" --sample >\"\$2/vis.out\" 2>\"\$2/vis.err\" & P=\$!; sleep 3; V1=\$(awk '/^voluntary_ctxt_switches:/{print \$2}' /proc/\$P/status 2>/dev/null || echo -1); sleep 4; V2=\$(awk '/^voluntary_ctxt_switches:/{print \$2}' /proc/\$P/status 2>/dev/null || echo -1); kill -TERM \$P 2>/dev/null; wait \$P 2>/dev/null; echo \"\$V1:\$V2\""
+  r_vis = process.run_cmd "sh" ["-c", cmd_vis, "_", bin, tmp_dir]
+  assert r_vis.is_ok
+  vis_out = (r_vis.unwrap_or "").trim
+  vparts = vis_out.split ":"
+  assert_eq vparts.length 2
+  vv1 = (vparts[0]).trim.parse_i64 ?? -1
+  vv2 = (vparts[1]).trim.parse_i64 ?? -1
+  vdiff = vv2 - vv1
+  eprint "resp_perf: idle_vis_voluntary_ctxt_switches_4s=$vdiff (v1=$vv1, v2=$vv2)"
+  assert (vv1 > 0 and vv2 >= vv1)
+  assert (vdiff < 15)
+
+  _ = fs.remove_dir_all (Path tmp_dir)

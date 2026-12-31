@@ -309,8 +309,24 @@ def _adjust_count inout c:MailCounts folder:String read:bool flagged:bool color:
 
 static mut DB_COUNTS_LOCK: Mutex[i64] = Mutex.new 0
 static mut DB_COUNTS_HAS: bool = false
+static mut DB_COUNTS_PATH: String = ""
 static mut DB_COUNTS_SAVES: u64 = 0
 static mut DB_COUNTS_VAL: MailCounts = MailCounts { by_folder: Dict {}, vip: 0 }
+static mut DB_COUNTS_REFRESHING: sync.AtomicBool = sync.AtomicBool.new false
+static mut DB_COUNTS_ON_REFRESH: Option[fn () -> ()] = None
+static mut DATA_BG_SUBMIT: Option[fn (fn () -> ()) -> ()] = None
+
+pub def set_bg_submitter f:fn (fn () -> ()) -> () -> ()
+  DATA_BG_SUBMIT = Some f
+
+pub def set_counts_refresh_cb f:fn () -> () -> ()
+  DB_COUNTS_ON_REFRESH = Some f
+
+def _run_bg job:fn () -> () -> ()
+  if let Some(sub) = DATA_BG_SUBMIT
+    sub job
+  else
+    spawn job
 
 static mut DB_PAGE_LOCK: Mutex[i64] = Mutex.new 0
 static mut DB_PAGE_HAS: bool = false
@@ -331,6 +347,7 @@ static mut DB_PEOPLE_WARMING: sync.AtomicBool = sync.AtomicBool.new false
 pub def init_locks -> ()
   _ = DB_COUNTS_LOCK.raw_lock
   DB_COUNTS_LOCK.unlock
+  _ = DB_COUNTS_REFRESHING.load 0
   _ = DB_PAGE_LOCK.raw_lock
   DB_PAGE_LOCK.unlock
   _ = DB_PEOPLE_LOCK.raw_lock
@@ -416,24 +433,28 @@ def _note_outgoing_into inout by:Dict[String, Person] o:Outgoing -> ()
     for pr in split_addresses bcc_s
       _note_person_into by pr.0 pr.1 o.send_at true
 
+## Streams recent message headers row-by-row from SQLite via PersonCursor
+## without materializing 100k+ PersonRow structs on the heap.
 def _scan_people_from_db sent_ids:Array[String] -> Array[Person]
   mut sent: Dict[String, bool] = Dict {}
   for fid in sent_ids
     sent.insert fid true
   mut by: Dict[String, Person] = Dict {}
-  for row in mailstore.person_rows 100000
-    mine = sent.contains_key row.folder
-    if (not row.from_email.is_empty) and (not mine)
-      _note_person_into by row.from_name row.from_email row.date false
-    if not row.to_addr.is_empty
-      for pr in split_addresses row.to_addr
-        _note_person_into by pr.0 pr.1 row.date mine
-    if not row.cc.is_empty
-      for pr in split_addresses row.cc
-        _note_person_into by pr.0 pr.1 row.date mine
-    if (not row.reply_to.is_empty) and (not mine)
-      for pr in split_addresses row.reply_to
-        _note_person_into by pr.0 pr.1 row.date false
+  if let Some(mut cur) = mailstore.open_person_cursor 25000
+    while let Some(row) = cur.next
+      mine = sent.contains_key row.folder
+      if (not row.from_email.is_empty) and (not mine)
+        _note_person_into by row.from_name row.from_email row.date false
+      if not row.to_addr.is_empty
+        for pr in split_addresses row.to_addr
+          _note_person_into by pr.0 pr.1 row.date mine
+      if not row.cc.is_empty
+        for pr in split_addresses row.cc
+          _note_person_into by pr.0 pr.1 row.date mine
+      if (not row.reply_to.is_empty) and (not mine)
+        for pr in split_addresses row.reply_to
+          _note_person_into by pr.0 pr.1 row.date false
+    cur.close
   by.into_values
 
 pub struct Db
@@ -544,6 +565,97 @@ pub def partial_wanted source:String folders:Array[Folder] -> Array[Wanted]
   list.sort_by (fn (a, b) = if ((a.0, a.1) < (b.0, b.1)) == true then -1 else (if ((a.0, a.1) > (b.0, b.1)) == true then 1 else 0))
   mut seen = _empty_set_str ()
   (list.filter (fn (x:(i64, i64, Wanted, String)) = x.3.is_empty or (seen.insert x.3))).map (fn (x:(i64, i64, Wanted, String)) = x.2)
+
+## Reads folder counts + colored flags + optional VIP count on a background thread
+## and updates `DB_COUNTS_VAL` so UI thread `mail_sidebar_backed` hits cache with 0 SQLite I/O.
+pub def refresh_counts_cache_now vip_sql:Option[(String, Array[Arg])] -> ()
+  p = mailstore.db_path
+  if not p.exists
+    return ()
+  cur_path = "${p.display}"
+  saves = mailstore.SAVES.load 0
+  mut c = MailCounts.default_val
+  (fc, cf) = mailstore.folder_counts_and_colors
+  for item in fc
+    c.by_folder.insert item.0 (item.1, item.2, [item.3, 0, 0, 0, 0, 0, 0])
+  for item2 in cf
+    if let Some(prev) = c.by_folder.get item2.0
+      mut arr = prev.2
+      arr[0] -= 1
+      arr[trunc_i64 item2.1] += 1
+      c.by_folder.insert item2.0 (prev.0, prev.1, arr)
+  if let Some(vq) = vip_sql
+    c.vip = mailstore.count vq.0 vq.1
+  _ = DB_COUNTS_LOCK.raw_lock
+  DB_COUNTS_PATH = cur_path
+  DB_COUNTS_SAVES = saves
+  DB_COUNTS_VAL = c
+  DB_COUNTS_HAS = true
+  DB_COUNTS_LOCK.unlock
+
+## Pre-applies heavy SQLite mutations for an `Imported` mail delta on the background
+## sync worker thread BEFORE handing lightweight in-memory state updates to the UI thread.
+pub def preapply_delta_sqlite imp_in:Imported first:bool -> Imported
+  mut imp = imp_in
+  if imp.failed.any (fn (f:String) = f == "mail")
+    return imp
+  if imp.mail_delta.is_none
+    return imp
+  mut delta = imp.mail_delta.unwrap
+  src = imp.source
+  if first
+    mut keep: Array[String] = imp.folders.map (fn (f:Folder) = f.id)
+    _ = mailstore.remove src (Gone.FoldersNotIn keep)
+  if not delta.gone.is_empty
+    _ = mailstore.remove src (Gone.Uids delta.gone)
+  if not delta.new.is_empty
+    mut pairs: Array[(String, u32)] = []
+    for m in delta.new
+      if m.uid > (trunc_u32 0)
+        pairs.push (m.folder, m.uid)
+    existing = mailstore.existing_uids_batch src pairs
+    mut kept_new: Array[Message] = []
+    mut stand_ins: Array[(String, String, String)] = []
+    for m in delta.new
+      if m.uid > (trunc_u32 0) and (existing.contains_key (m.folder, m.uid))
+        continue
+      if m.uid > (trunc_u32 0) and (not m.message_id.is_empty)
+        stand_ins.push (src, m.folder, m.message_id)
+      kept_new.push m
+    if not stand_ins.is_empty
+      mailstore.drop_stand_ins_batch stand_ins
+    delta.new = kept_new
+  imp.mail_delta = Some delta
+  imp
+
+## Pre-filters a batch of freshly synced messages against SQLite on the background
+## worker thread (1 pooled RO connection + 1 batch stand-in cleanup) so `add_messages_ui`
+## never runs synchronous SQLite queries on the UI thread.
+pub def filter_new_messages_sqlite msgs:Array[Message] -> Array[Message]
+  if msgs.is_empty
+    return []
+  mut by_src: Dict[String, Array[(String, u32)]] = Dict {}
+  for m in msgs
+    if m.uid > (trunc_u32 0)
+      mut arr = (by_src.get m.source) ?? []
+      arr.push (m.folder, m.uid)
+      by_src.insert m.source arr
+  mut existing_all: Dict[String, Dict[(String, u32), bool]] = Dict {}
+  for kv in by_src
+    existing_all.insert kv.0 (mailstore.existing_uids_batch kv.0 kv.1)
+  mut out: Array[Message] = []
+  mut stand_ins: Array[(String, String, String)] = []
+  for m in msgs
+    if m.uid > (trunc_u32 0)
+      if let Some(ex) = existing_all.get m.source
+        if ex.contains_key (m.folder, m.uid)
+          continue
+      if not m.message_id.is_empty
+        stand_ins.push (m.source, m.folder, m.message_id)
+    out.push m
+  if not stand_ins.is_empty
+    mailstore.drop_stand_ins_batch stand_ins
+  out
 
 ## Message counts read from the database: by folder, (all, unread, flagged
 ## by colour).
@@ -2633,26 +2745,44 @@ impl Db
     _mx220 = out.length
     Dict { "rows": out, "total": total, "all": if (all > _mx220) == true then all else _mx220, "unread": unread, "countsMessages": true }
 
+  pub def vip_count_query self -> Option[(String, Array[Arg])]
+    if self.vips.is_empty
+      return None
+    self.selection_sql "kind:vip"
+
+  def _apply_mem_counts self inout c:MailCounts -> ()
+    mut here: Set[i64] = self.messages.map (fn (m:Message) = m.id)
+    for m in self.messages
+      if let Some(st) = mailstore.saved_state m.id
+        _adjust_count c st.0 st.1 st.2 m.flag_color -1
+      _adjust_count c m.folder m.read m.flagged m.flag_color 1
+    for id in mailstore.tracked_ids.filter (fn (id) = not (here.contains id))
+      if let Some(st) = mailstore.saved_state id
+        _adjust_count c st.0 st.1 st.2 0 -1
+
   ## Counts by folder from the database (kept until the next save), with the
   ## changes in memory not saved yet put right.
   pub def mail_counts self -> MailCounts
     mut saves = mailstore.SAVES.load 0
+    cur_path = "${mailstore.db_path.display}"
     _ = DB_COUNTS_LOCK.raw_lock
     mut cached_c: Option[MailCounts] = None
-    if DB_COUNTS_HAS and DB_COUNTS_SAVES == saves
+    if DB_COUNTS_HAS and (DB_COUNTS_PATH == cur_path) and (DB_COUNTS_SAVES == saves)
       cached_c = Some (_clone_mail_counts DB_COUNTS_VAL)
+    DB_COUNTS_LOCK.unlock
     mut c = MailCounts.default_val
     if let Some(hit) = cached_c
       c = hit
     else
       mut _t = Timed.new "counting mail"
-      for _for226 in mailstore.folder_counts
+      (fc, cf) = mailstore.folder_counts_and_colors
+      for _for226 in fc
         mut folder = _for226.0
         mut total = _for226.1
         mut unread = _for226.2
         mut flagged = _for226.3
         c.by_folder.insert folder (total, unread, [flagged, 0, 0, 0, 0, 0, 0])
-      for _for227 in mailstore.colored_flags
+      for _for227 in cf
         mut folder = _for227.0
         mut color = _for227.1
         if let Some(prev) = c.by_folder.get folder
@@ -2662,23 +2792,40 @@ impl Db
           c.by_folder.insert folder (prev.0, prev.1, arr)
       if not self.vips.is_empty
         c.vip = ((self.selection_sql "kind:vip").map (fn (_cp0) = mailstore.count _cp0.0 _cp0.1)) ?? 0
+      _ = DB_COUNTS_LOCK.raw_lock
+      DB_COUNTS_PATH = cur_path
       DB_COUNTS_SAVES = saves
       DB_COUNTS_VAL = _clone_mail_counts c
       DB_COUNTS_HAS = true
-    DB_COUNTS_LOCK.unlock
-    mut here: Set[i64] = self.messages.map (fn (m:Message) = m.id)
-    for m in self.messages
-      if let Some(st) = mailstore.saved_state m.id
-        _adjust_count c st.0 st.1 st.2 m.flag_color -1
-      _adjust_count c m.folder m.read m.flagged m.flag_color 1
-    for id in mailstore.tracked_ids.filter (fn (id) = not (here.contains id))
-      if let Some(st) = mailstore.saved_state id
-        _adjust_count c st.0 st.1 st.2 0 -1
+      DB_COUNTS_LOCK.unlock
+    self._apply_mem_counts c
     c
+
+  ## Non-blocking counts for UI sidebar: returns cached counts immediately when
+  ## available and refreshes stale counts asynchronously on the background pool.
+  def _mail_counts_for_ui self -> MailCounts
+    mut saves = mailstore.SAVES.load 0
+    cur_path = "${mailstore.db_path.display}"
+    _ = DB_COUNTS_LOCK.raw_lock
+    has_same = DB_COUNTS_HAS and (DB_COUNTS_PATH == cur_path)
+    mut cached_c: Option[MailCounts] = if has_same then (Some (_clone_mail_counts DB_COUNTS_VAL)) else None
+    stale = has_same and (DB_COUNTS_SAVES != saves)
+    DB_COUNTS_LOCK.unlock
+    if let Some(mut hit) = cached_c
+      if stale and (not (DB_COUNTS_REFRESHING.swap true 0))
+        vip_q = self.vip_count_query
+        _run_bg fn ()
+          refresh_counts_cache_now vip_q
+          DB_COUNTS_REFRESHING.store false 0
+          if let Some(cb) = DB_COUNTS_ON_REFRESH
+            cb ()
+      self._apply_mem_counts hit
+      return hit
+    self.mail_counts
 
   ## The sidebar's counts from the database (see `mail_sidebar`).
   def mail_sidebar_backed self -> json.Json
-    mut c = self.mail_counts
+    mut c = self._mail_counts_for_ui
     mut kinds = self.folder_kinds
     mut smart = [("kind:inbox", "Inbox", "inbox"), ("kind:vip", "VIPs", "star"), ("kind:flagged", "Flagged", "flag"), ("kind:drafts", "Drafts", "draft"), ("kind:sent", "Sent", "send"), ("kind:junk", "Junk", "junk"), ("kind:trash", "Trash", "trash"), ("kind:archive", "Archive", "archive")]
     mut by_color = [0; 7]
@@ -3599,6 +3746,107 @@ impl Db
     mut new: Array[Message] = _call409
     self.add_messages new
 
+  ## UI-thread-only late-mail application (zero SQLite I/O; caller ran `preapply_delta_sqlite`
+  ## on the worker thread). Returns `(new_ids, elsewhere_flags)` for background flag persistence.
+  pub def apply_late_mail_ui inout self src:String imp:Imported -> (Array[i64], Array[(String, u32, bool, bool, u8)])
+    mut _t = Timed.new "applying older mail"
+    _le404 = imp.mail_delta
+    if _le404.is_none
+      return ([], [])
+    mut delta = (_le404.unwrap)
+    mut folders: Dict[String, bool] = Dict {}
+    for f in self.folders
+      folders.insert f.id true
+    mut gone: Dict[(String, u32), bool] = Dict {}
+    for g in delta.gone
+      if folders.contains_key g.0
+        gone.insert g true
+    for _for405 in delta.marks
+      mut f = _for405.0
+      mut m = _for405.1
+      if folders.contains_key f
+        self.folder_marks.insert f m
+    if not gone.is_empty
+      mut kept_late: Array[Message] = []
+      for m in self.messages
+        if (m.source != src) or (not (gone.contains_key (m.folder, m.uid)))
+          kept_late.push m
+      self.messages = kept_late
+    mut index: Dict[(String, u32), i64] = Dict {}
+    for _for406 in self.messages.enumerate.filter (fn (_cp0) = (_cp0.1.source == src) and (_cp0.1.uid > 0))
+      mut i = _for406.0
+      mut m = _for406.1
+      index.insert (m.folder, m.uid) i
+    mut elsewhere: Array[(String, u32, bool, bool, u8)] = []
+    mut flags = self.unguarded_flags src delta.started delta.flags
+    for _for407 in flags
+      mut folder = _for407.0
+      mut uid = _for407.1
+      mut read = _for407.2
+      mut flagged = _for407.3
+      mut color = _for407.4
+      if let Some(_ifb408) = index.get (folder, uid)
+        mut i = _ifb408
+        self.messages[i].read = read
+        self.messages[i].flagged = flagged
+        if color != NO_COLOR
+          self.messages[i].flag_color = color
+      elif self.backed
+        elsewhere.push (folder, uid, read, flagged, color)
+    _call409 = delta.new.map fn (m_in:Message)
+      mut m = m_in
+      m.source = src
+      m
+    mut new: Array[Message] = _call409
+    ids = self.add_messages_ui new
+    (ids, elsewhere)
+
+  ## UI-thread-only message insertion (zero SQLite I/O; caller already ran `filter_new_messages_sqlite`).
+  pub def add_messages_ui inout self msgs:Array[Message] -> Array[i64]
+    mut _t = Timed.new "adding messages"
+    mut new_ids: Array[i64] = []
+    mut added_msgs: Array[Message] = []
+    mut here: Dict[(String, u32), bool] = Dict {}
+    mut stand_ins: Dict[String, bool] = Dict {}
+    for x in self.messages
+      if x.uid > 0
+        here.insert (x.folder, x.uid) true
+      elif not x.message_id.is_empty
+        stand_ins.insert "${x.source}|${x.folder}|${x.message_id}" true
+    mut drop_stand_ins: Dict[String, bool] = Dict {}
+    mut folders: Dict[String, bool] = Dict {}
+    for f in self.folders
+      folders.insert f.id true
+    for _m in msgs
+      mut m = _m
+      if (not folders.is_empty) and (not (folders.contains_key m.folder))
+        continue
+      if m.uid > 0
+        k = (m.folder, m.uid)
+        if here.contains_key k
+          continue
+        here.insert k true
+      if (m.uid > 0) and (not m.message_id.is_empty)
+        if not stand_ins.is_empty
+          sk = "${m.source}|${m.folder}|${m.message_id}"
+          if stand_ins.contains_key sk
+            drop_stand_ins.insert sk true
+      m.id = self.new_id
+      new_ids.push m.id
+      added_msgs.push m
+      self.messages.push m
+    if not drop_stand_ins.is_empty
+      mut kept_msgs: Array[Message] = []
+      for x in self.messages
+        if x.uid == 0 and (not x.message_id.is_empty)
+          if drop_stand_ins.contains_key "${x.source}|${x.folder}|${x.message_id}"
+            continue
+        kept_msgs.push x
+      self.messages = kept_msgs
+    if not added_msgs.is_empty
+      self.note_people_messages added_msgs
+    new_ids
+
   pub def add_messages inout self msgs:Array[Message] -> Array[i64]
     mut _t = Timed.new "adding messages"
     mut new_ids = []
@@ -4416,7 +4664,7 @@ impl Db
       DB_PEOPLE_DELTA = Dict {}
     DB_PEOPLE_LOCK.unlock
 
-  ## Warms/refreshes the SQLite people cache on a background thread using a
+  ## Warms/refreshes the SQLite people cache on a background worker using a
   ## dedicated read-only connection so the UI thread never blocks.
   pub def warm_people_async self -> ()
     if not self.backed
@@ -4428,7 +4676,7 @@ impl Db
       return ()
     cur_path = "${p.display}"
     sent_ids = self._sent_folder_ids
-    spawn fn ()
+    _run_bg fn ()
       saves_start = mailstore.SAVES.load 0
       scanned = _scan_people_from_db sent_ids
       saves_end = mailstore.SAVES.load 0
@@ -4443,6 +4691,7 @@ impl Db
         DB_PEOPLE_DELTA = Dict {}
       DB_PEOPLE_LOCK.unlock
       DB_PEOPLE_WARMING.store false 0
+      mailstore.release_heap ()
 
   ## Everyone in the mail, from senders, recipients, copies and reply-to, with
   ## how often and how lately they appear. Never blocks the UI thread on large
@@ -4458,12 +4707,10 @@ impl Db
       return f by.into_values
 
     cur_path = "${mailstore.db_path.display}"
-    cur_saves = mailstore.SAVES.load 0
     _ = DB_PEOPLE_LOCK.raw_lock
     has_same = DB_PEOPLE_HAS and (DB_PEOPLE_PATH == cur_path)
     mut base: Array[Person] = if has_same then DB_PEOPLE_VAL else []
     mut delta: Dict[String, Person] = if DB_PEOPLE_PATH == cur_path then DB_PEOPLE_DELTA else (Dict {})
-    stale = has_same and (DB_PEOPLE_SAVES != cur_saves)
     DB_PEOPLE_LOCK.unlock
 
     if not has_same
@@ -4477,8 +4724,6 @@ impl Db
         DB_PEOPLE_LOCK.unlock
       elif db_sz >= 16777216
         self.warm_people_async
-    elif stale
-      self.warm_people_async
 
     if delta.is_empty and self.messages.is_empty and self.outbox.is_empty
       return f base
@@ -4574,9 +4819,23 @@ impl Db
   ## Replaces everything that came from `imp.source` earlier with `imp`.
   ## Items seen before keep their ids so open selections stay put.
   pub def apply_import inout self imp_in:Imported -> Array[i64]
+    (ids, elsewhere) = self._apply_import_impl imp_in false
+    if self.backed and (not elsewhere.is_empty)
+      mailstore.update_flags imp_in.source elsewhere
+    ids
+
+  ## UI-thread-only variant of `apply_import` (zero SQLite I/O; caller ran
+  ## `preapply_delta_sqlite` on the worker thread). Returns `(new_ids, elsewhere_flags)`
+  ## so the caller runs `mailstore.update_flags` off the UI thread.
+  pub def apply_import_ui inout self imp_in:Imported -> (Array[i64], Array[(String, u32, bool, bool, u8)])
+    self._apply_import_impl imp_in true
+
+  def _apply_import_impl inout self imp_in:Imported ui_only:bool -> (Array[i64], Array[(String, u32, bool, bool, u8)])
     mut imp = imp_in
     mut _t = Timed.new "applying a mail check"
     mut new_ids: Array[i64] = []
+    mut deferred_flags: Array[(String, u32, bool, bool, u8)] = []
+    mut added_msgs: Array[Message] = []
     mut src = imp.source
     mut keep_mail = imp.failed.any (fn (f:String) = f == "mail")
     mut keep_cals = imp.failed.any (fn (f:String) = f == "calendars")
@@ -4594,13 +4853,13 @@ impl Db
     mut old_msgs: Dict[String, (i64, bool, bool)] = Dict {}
     mut old_remind: Dict[String, i64] = Dict {}
     mut old_text: Dict[String, Message] = Dict {}
-    if (self.backed and imp.mail_delta.is_none) and (not keep_mail)
+    if (self.backed and imp.mail_delta.is_none) and (not keep_mail) and (not ui_only)
       mut here: Set[i64] = self.messages.map (fn (m:Message) = m.id)
       mut all = mailstore.rows "source = ?1" [Arg.Text src] "date DESC" 9223372036854775807 0
       for m in all.filter (fn (m) = (not (here.contains m.id)) and (not (mailstore.is_tracked m.id)))
         mailstore.note_loaded m
         self.messages.push m
-    mut had_mail = (self.message_count src) > 0
+    mut had_mail = if ui_only and self.backed then (not self.folders.is_empty) else ((self.message_count src) > 0)
     for m in self.messages.filter (fn (m:Message) = m.source == src)
       _ca556 = do
         mut m: Message = m
@@ -4662,7 +4921,7 @@ impl Db
           if ((m.source != src) or ((m.uid == 0) and (folders.contains_key m.folder))) or ((folders.contains_key m.folder) and (not (gone.contains_key (m.folder, m.uid))))
             kept_imp.push m
         self.messages = kept_imp
-        if self.backed
+        if self.backed and (not ui_only)
           mut keep: Array[String] = folders.keys
           mailstore.remove src (Gone.FoldersNotIn keep)
           mut list: Array[(String, u32)] = gone.keys
@@ -4672,7 +4931,6 @@ impl Db
           mut i = _for565.0
           mut m = _for565.1
           index.insert (m.folder, m.uid) i
-        mut elsewhere = []
         mut flags = self.unguarded_flags src delta.started delta.flags
         for _for566 in flags
           mut folder = _for566.0
@@ -4687,17 +4945,17 @@ impl Db
             if color != NO_COLOR
               self.messages[i].flag_color = color
           elif self.backed
-            elsewhere.push (folder, uid, read, flagged, color)
-        mailstore.update_flags src elsewhere
+            deferred_flags.push (folder, uid, read, flagged, color)
         for _m in delta.new
           mut m = _m
           if index.contains_key (m.folder, m.uid)
             continue
-          if self.backed and (mailstore.id_at src m.folder m.uid).is_some
+          if self.backed and (not ui_only) and (mailstore.id_at src m.folder m.uid).is_some
             continue
           m.source = src
           m.id = self.new_id
           new_ids.push m.id
+          added_msgs.push m
           index.insert (m.folder, m.uid) self.messages.length
           self.messages.push m
         imp.messages.clear
@@ -4797,9 +5055,11 @@ impl Db
     mut now = "$_ts586"
     si = self.source_settings_idx src
     self.sources[si].last_import = now
+    if not added_msgs.is_empty
+      self.note_people_messages added_msgs
     if old_msgs.is_empty and (not had_mail)
       new_ids.clear
-    new_ids
+    (new_ids, deferred_flags)
 
   pub def sample -> Db
     mut db = Db { accounts: [], folders: [], messages: [], calendars: [], events: [], contacts: [], groups: [], sources: [], next_id: 0, theme: "", live: [], folder_marks: Dict {}, flag_guards: Dict {}, flag_guard_generation: 0, rules: [], smart_mailboxes: [], vips: [], blocked: [], muted: [], signatures: [], smart_groups: [], outbox: [], fired_alerts: [], my_card: 0, onboarded: false, hearth_migrated: false, html_version: 0, is_sample: true, backed: false, counts_cache: Mutex.new 0, subscriptions: [], settings: Settings.default_val, calendar_looks: Dict {}, conv_cache: Mutex.new 0, generation: 0, next_reminder_look: 0, page_cache: Mutex.new 0, people_cache: Mutex.new 0 }

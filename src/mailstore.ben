@@ -16,7 +16,7 @@ import query
 from data_types import data_dir, Message, JunkModel
 from live_types import Text
 from lib import Timed
-from sqlite import Connection, SqliteValue, Row
+from sqlite import Connection, SqliteValue, Row, Stmt
 from path import Path
 from sync import Mutex
 
@@ -129,8 +129,12 @@ pub static mut SAVES: sync.AtomicUsize = sync.AtomicUsize.new 0
 const SEARCH_VERSION: String = "2"
 static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
 static mut SCHEMA_LOCK: Mutex[i64] = Mutex.new 0
+static mut RO_POOL_LOCK: Mutex[i64] = Mutex.new 0
+static mut RO_POOL_PATH: String = ""
+static mut RO_POOL: Array[Connection] = []
 static mut MAIN_TID: i64 = 0
 static mut SCHEMA_READY_PATH: String = ""
+static mut PARTIAL_NEEDED_READY_PATH: String = ""
 static mut READY_CONV_CACHE: sync.AtomicBool = sync.AtomicBool.new false
 
 ## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
@@ -139,6 +143,8 @@ pub def init_locks -> ()
   CONN_LOCK.unlock
   _ = SCHEMA_LOCK.raw_lock
   SCHEMA_LOCK.unlock
+  _ = RO_POOL_LOCK.raw_lock
+  RO_POOL_LOCK.unlock
   _ = SAVED_LOCK.raw_lock
   SAVED_LOCK.unlock
   _ = STATE_LOCK.raw_lock
@@ -151,6 +157,20 @@ pub def init_locks -> ()
 
 extern "C"
   def pthread_self -> i64
+  def malloc_trim pad:u64 -> i32
+
+## Asks glibc to return freed heap arenas/pages to the OS after heavy background jobs.
+pub def release_heap -> ()
+  unsafe
+    _ = malloc_trim (0 as u64)
+
+def _flush_ro_pool -> ()
+  _ = RO_POOL_LOCK.raw_lock
+  while not RO_POOL.is_empty
+    mut c = RO_POOL.pop
+    c.close
+  RO_POOL_PATH = ""
+  RO_POOL_LOCK.unlock
 
 def _cur_tid -> i64
   mut t: i64 = 0
@@ -172,7 +192,7 @@ def _open_fast_at path:Path -> Result[Connection, String]
   Ok c
 
 ## Ensures tables, indexes, and triggers exist for `path` once per path (and
-## whenever a path was recreated). Resets conversation/thread-key caches on switch.
+## whenever a path was recreated). Resets conversation/thread-key/pool caches on switch.
 def _ensure_schema path:Path -> ()
   pstr = "${path.display}"
   existed = path.exists
@@ -183,6 +203,8 @@ def _ensure_schema path:Path -> ()
   if SCHEMA_READY_PATH != pstr or (not existed)
     READY_CONV_CACHE.store false 0
     THREAD_KEYS.store false 0
+    PARTIAL_NEEDED_READY_PATH = ""
+    _flush_ro_pool ()
   if let Ok(mut c) = open_at path
     SCHEMA_READY_PATH = pstr
     c.close
@@ -201,6 +223,42 @@ def _open_ro_at path:Path -> Result[Connection, String]
     _ = c.busy_timeout 5000
     return Ok c
   res
+
+## Checks out a pooled read-only connection for `path` (eliminates repeated
+## sqlite3_open_v2 + WAL shm attach overhead on hot paths). Must be returned
+## via `_checkin_ro_at path c`.
+def _checkout_ro_at path:Path -> Result[Connection, String]
+  _ensure_schema path
+  pstr = "${path.display}"
+  _ = RO_POOL_LOCK.raw_lock
+  if RO_POOL_PATH != pstr
+    while not RO_POOL.is_empty
+      mut old = RO_POOL.pop
+      old.close
+    RO_POOL_PATH = pstr
+  if not RO_POOL.is_empty
+    c = RO_POOL.pop
+    RO_POOL_LOCK.unlock
+    return Ok c
+  RO_POOL_LOCK.unlock
+  mut res = sqlite.open_with_flags path.display sqlite.SQLITE_OPEN_READONLY
+  if res.is_err
+    res = Connection.open path.display
+  if let Ok(mut c) = res
+    _ = c.busy_timeout 5000
+    return Ok c
+  res
+
+def _checkin_ro_at path:Path c_in:Connection -> ()
+  mut c = c_in
+  pstr = "${path.display}"
+  _ = RO_POOL_LOCK.raw_lock
+  if RO_POOL_PATH == pstr and RO_POOL.length < 4
+    RO_POOL.push c
+    RO_POOL_LOCK.unlock
+    return ()
+  RO_POOL_LOCK.unlock
+  c.close
 
 ## Opens a dedicated read-write SQLite connection with WAL + 15s busy_timeout.
 ## Caller MUST call `c.close` when done.
@@ -326,6 +384,9 @@ def open_at path:Path -> Result[Connection, String]
   (convs_ready c)?
   _ = c.execute_batch "CREATE INDEX IF NOT EXISTS msg_threads_by_date ON msg_threads(folder, date, id)"
   _ = c.execute_batch "CREATE INDEX IF NOT EXISTS messages_partial_mid ON messages(source, message_id) WHERE partial = 1"
+  _ = c.execute_batch "CREATE TABLE IF NOT EXISTS partial_needed(id INTEGER PRIMARY KEY, source TEXT NOT NULL, folder TEXT NOT NULL, uid INTEGER NOT NULL, date INTEGER NOT NULL, message_id TEXT NOT NULL);\n         CREATE INDEX IF NOT EXISTS partial_needed_by_source ON partial_needed(source);"
+  if (_meta_text c "partial_needed_triggers") != (Some "2")
+    _ = c.execute_batch "DROP TRIGGER IF EXISTS partial_needed_ins;\n         DROP TRIGGER IF EXISTS partial_needed_upd;\n         DROP TRIGGER IF EXISTS partial_needed_del;\n         CREATE TRIGGER partial_needed_ins AFTER INSERT ON messages WHEN NEW.partial = 1 AND NEW.uid > 0 AND (NEW.preview = '' OR (NEW.preview != char(8203) AND NEW.body = '' AND NEW.html = '')) BEGIN\n             INSERT OR REPLACE INTO partial_needed(id, source, folder, uid, date, message_id) VALUES (NEW.id, NEW.source, NEW.folder, NEW.uid, NEW.date, NEW.message_id);\n         END;\n         CREATE TRIGGER partial_needed_upd AFTER UPDATE OF partial, uid, preview, body, html, folder, source, date, message_id ON messages WHEN OLD.partial = 1 OR NEW.partial = 1 BEGIN\n             DELETE FROM partial_needed WHERE id = OLD.id;\n             INSERT OR REPLACE INTO partial_needed(id, source, folder, uid, date, message_id) SELECT NEW.id, NEW.source, NEW.folder, NEW.uid, NEW.date, NEW.message_id WHERE NEW.partial = 1 AND NEW.uid > 0 AND (NEW.preview = '' OR (NEW.preview != char(8203) AND NEW.body = '' AND NEW.html = ''));\n         END;\n         CREATE TRIGGER partial_needed_del AFTER DELETE ON messages WHEN OLD.partial = 1 BEGIN\n             DELETE FROM partial_needed WHERE id = OLD.id;\n         END;\n         INSERT OR REPLACE INTO meta(key, value) VALUES('partial_needed_triggers', '2');"
   if (_meta_text c "convs") == (Some "2")
     READY_CONV_CACHE.store true 0
   if let Ok(opt_tk) = c.query_row_opt "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'msg_threads_by_tk' LIMIT 1" []
@@ -1190,7 +1251,7 @@ pub def conv_messages_batch_res convs:Array[String] folders:Array[String] -> Res
     if not (seen_f.contains_key f)
       seen_f.insert f true
       uniq_folders.push f
-  mut c = (_open_ro_at path)?
+  mut c = (_checkout_ro_at path)?
   mut entries: Array[(String, i64, i64)] = []
   mut pairs: Array[(i64, i64)] = []
   for f in uniq_folders
@@ -1211,7 +1272,7 @@ pub def conv_messages_batch_res convs:Array[String] folders:Array[String] -> Res
       q1 = "SELECT tk, date, id FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = ?1 AND tk IN (${marks.join ","}) ORDER BY date DESC, id DESC"
       r1 = c.query_params q1 vals
       if let Err(e) = r1
-        c.close
+        _checkin_ro_at path c
         return Err e
       for r in r1.unwrap
         tk = r.get_text 0
@@ -1223,9 +1284,9 @@ pub def conv_messages_batch_res convs:Array[String] folders:Array[String] -> Res
   by_id = match _fetch_list_msgs_by_date_id c pairs
     Ok(mp) -> mp
     Err(e) ->
-      c.close
+      _checkin_ro_at path c
       return Err e
-  c.close
+  _checkin_ro_at path c
   for ent in entries
     if let Some(m) = by_id.get ent.2
       mut grp = (out.get ent.0) ?? []
@@ -1264,7 +1325,7 @@ pub def conv_messages_batch_pairs_res pairs_in:Array[(String, String)] -> Result
         mut arr = by_folder[f]
         arr.push tk
         by_folder.insert f arr
-  mut c = (_open_ro_at path)?
+  mut c = (_checkout_ro_at path)?
   mut entries: Array[(String, i64, i64)] = []
   mut date_pairs: Array[(i64, i64)] = []
   for f in folder_order
@@ -1286,7 +1347,7 @@ pub def conv_messages_batch_pairs_res pairs_in:Array[(String, String)] -> Result
       q1 = "SELECT tk, date, id FROM msg_threads INDEXED BY msg_threads_by_conv WHERE folder = ?1 AND tk IN (${marks.join ","}) ORDER BY date DESC, id DESC"
       r1 = c.query_params q1 vals
       if let Err(e) = r1
-        c.close
+        _checkin_ro_at path c
         return Err e
       for r in r1.unwrap
         tk = r.get_text 0
@@ -1298,9 +1359,9 @@ pub def conv_messages_batch_pairs_res pairs_in:Array[(String, String)] -> Result
   by_id = match _fetch_list_msgs_by_date_id c date_pairs
     Ok(mp) -> mp
     Err(e) ->
-      c.close
+      _checkin_ro_at path c
       return Err e
-  c.close
+  _checkin_ro_at path c
   mut grouped: Dict[String, Array[Message]] = Dict {}
   for ent in entries
     if let Some(m) = by_id.get ent.2
@@ -1919,17 +1980,17 @@ pub def rows_res filter:String args:Array[Arg] order:String limit:i64 offset:i64
   mut path = db_path
   if not path.exists
     return Ok list
-  mut c = (_open_ro_at path)?
+  mut c = (_checkout_ro_at path)?
   sql = "SELECT $ROW_COLS FROM messages INDEXED BY messages_for_list WHERE $filter ORDER BY $order LIMIT $limit OFFSET $offset"
   r_rws = c.query_params sql (_args_to_sql_vals args)
   if let Err(e) = r_rws
-    c.close
+    _checkin_ro_at path c
     return Err e
   for r in r_rws.unwrap
     if let Ok(msg) = row_message r
       list.push msg
   colors_of c list
-  c.close
+  _checkin_ro_at path c
   Ok list
 
 pub def rows filter:String args:Array[Arg] order:String limit:i64 offset:i64 -> Array[Message]
@@ -1939,10 +2000,10 @@ pub def count_res filter:String args:Array[Arg] -> Result[i64, String]
   mut path = db_path
   if not path.exists
     return Ok 0
-  mut c = (_open_ro_at path)?
+  mut c = (_checkout_ro_at path)?
   sql = "SELECT COUNT(*) FROM messages INDEXED BY messages_for_list WHERE $filter"
   r_nr = c.query_row_opt sql (_args_to_sql_vals args)
-  c.close
+  _checkin_ro_at path c
   match r_nr
     Ok(nr) -> Ok (_opt_row_int nr)
     Err(e) -> Err e
@@ -1955,7 +2016,7 @@ pub def by_id id:i64 -> Option[Message]
   if not path.exists
     return None
   mut out: Option[Message] = None
-  if let Ok(mut c) = _open_ro_at path
+  if let Ok(mut c) = _checkout_ro_at path
     mut date_opt: Option[i64] = None
     if let Ok(dr_opt) = c.query_row_opt "SELECT date FROM msg_threads WHERE id = ?1" [sqlite.val_int id]
       if let Some(dr) = dr_opt
@@ -1971,7 +2032,7 @@ pub def by_id id:i64 -> Option[Message]
             mut one = [m]
             colors_of c one
             out = Some one[0]
-    c.close
+    _checkin_ro_at path c
   out
 
 pub def drop_stand_ins source:String folder:String message_id:String -> ()
@@ -1992,16 +2053,73 @@ pub def drop_stand_ins source:String folder:String message_id:String -> ()
         _ = SAVES.fetch_add 1 0
     c.close
 
+## Batch stand-in deletion on a single RW transaction (used by sync worker off the UI thread).
+pub def drop_stand_ins_batch items:Array[(String, String, String)] -> ()
+  mut path = db_path
+  if items.is_empty or (not path.exists)
+    return ()
+  mut gone_ids: Array[i64] = []
+  if let Ok(mut c) = _checkout_ro_at path
+    if let Ok(mut st) = c.prepare "SELECT id FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid = 0 AND message_id = ?3"
+      for it in items
+        _ = st.bind_text 1 it.0
+        _ = st.bind_text 2 it.1
+        _ = st.bind_text 3 it.2
+        while (st.step) == (sqlite.SQLITE_ROW)
+          gone_ids.push (st.column_int64 0)
+        _ = st.reset
+      _ = st.finalize
+    _checkin_ro_at path c
+  if gone_ids.is_empty
+    return ()
+  if let Ok(mut cw) = _open_rw_at path
+    if (cw.begin_immediate).is_ok
+      mut del_s = (cw.prepare "DELETE FROM search WHERE rowid = ?1").unwrap
+      mut del_m = (cw.prepare "DELETE FROM messages WHERE id = ?1").unwrap
+      for id in gone_ids
+        _ = del_s.execute [sqlite.val_int id]
+        _ = del_m.execute [sqlite.val_int id]
+      _ = del_s.finalize
+      _ = del_m.finalize
+      _ = cw.commit
+      _ = STATE_LOCK.raw_lock
+      for id in gone_ids
+        _ = STATE_MAP.remove id
+      STATE_LOCK.unlock
+      _ = SAVES.fetch_add 1 0
+    cw.close
+
 pub def id_at source:String folder:String uid:u32 -> Option[i64]
   mut path = db_path
   if not path.exists
     return None
   mut out: Option[i64] = None
-  if let Ok(mut c) = _open_ro_at path
-    if let Ok(rr_opt) = c.query_row_opt "SELECT id FROM messages WHERE source = ?1 AND folder = ?2 AND uid = ?3" [sqlite.val_text source, sqlite.val_text folder, sqlite.val_int (uid as i64)]
+  if let Ok(mut c) = _checkout_ro_at path
+    if let Ok(rr_opt) = c.query_row_opt "SELECT id FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid = ?3" [sqlite.val_text source, sqlite.val_text folder, sqlite.val_int (uid as i64)]
       if let Some(rr) = rr_opt
         out = Some (rr.get_int 0)
-    c.close
+    _checkin_ro_at path c
+  out
+
+## Batch UID existence check on a single pooled RO connection + 1 prepared statement.
+pub def existing_uids_batch source:String items:Array[(String, u32)] -> Dict[(String, u32), bool]
+  mut out: Dict[(String, u32), bool] = Dict {}
+  mut path = db_path
+  if items.is_empty or (not path.exists)
+    return out
+  if let Ok(mut c) = _checkout_ro_at path
+    if let Ok(mut st) = c.prepare "SELECT 1 FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid = ?3 LIMIT 1"
+      for it in items
+        if it.1 == (trunc_u32 0)
+          continue
+        _ = st.bind_text 1 source
+        _ = st.bind_text 2 it.0
+        _ = st.bind_int64 3 (it.1 as i64)
+        if (st.step) == (sqlite.SQLITE_ROW)
+          out.insert it true
+        _ = st.reset
+      _ = st.finalize
+    _checkin_ro_at path c
   out
 
 pub def folder_uid_ids source:String folder:String -> Dict[u32, i64]
@@ -2009,11 +2127,11 @@ pub def folder_uid_ids source:String folder:String -> Dict[u32, i64]
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(mut c) = _open_ro_at path
+  if let Ok(mut c) = _checkout_ro_at path
     if let Ok(rws) = c.query_params "SELECT uid, id FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid > 0" [sqlite.val_text source, sqlite.val_text folder]
       for r in rws
         out.insert (trunc_u32 (r.get_int 0)) (r.get_int 1)
-    c.close
+    _checkin_ro_at path c
   out
 
 pub def known_uids source:String -> Dict[String, Array[u32]]
@@ -2056,7 +2174,7 @@ pub def known_uids_in source:String folders:Array[String] -> Dict[String, Array[
     if not (seen.contains_key f)
       seen.insert f true
       uniq.push f
-  if let Ok(mut c) = _open_ro_at path
+  if let Ok(mut c) = _checkout_ro_at path
     if let Ok(mut st) = c.prepare "SELECT uid FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid > 0"
       for f in uniq
         _ = st.bind_text 1 source
@@ -2068,7 +2186,35 @@ pub def known_uids_in source:String folders:Array[String] -> Dict[String, Array[
         if not uids.is_empty
           out.insert f uids
       _ = st.finalize
-    c.close
+    _checkin_ro_at path c
+  out
+
+## Exact per-folder `uid > 0` counts for `source` in ~3 ms (using `folder_counts`
+## minus per-folder `uid = 0` seeks on `messages_by_server`), avoiding loading
+## 435k+ UIDs for unchanged folders during sync.
+pub def known_uid_counts source:String -> Dict[String, i64]
+  wait_for_saves
+  mut out: Dict[String, i64] = Dict {}
+  mut path = db_path
+  if not path.exists
+    return out
+  if let Ok(mut c) = _checkout_ro_at path
+    if let Ok(f_rows) = c.query_params "SELECT folder, total FROM folder_counts WHERE substr(folder, 1, length(?1) + 1) = ?1 || ':' AND total > 0" [sqlite.val_text source]
+      if let Ok(mut st) = c.prepare "SELECT COUNT(*) FROM messages INDEXED BY messages_by_server WHERE source = ?1 AND folder = ?2 AND uid = 0"
+        for r in f_rows
+          f = r.get_text 0
+          tot = r.get_int 1
+          mut z: i64 = 0
+          _ = st.bind_text 1 source
+          _ = st.bind_text 2 f
+          if (st.step) == (sqlite.SQLITE_ROW)
+            z = st.column_int64 0
+          _ = st.reset
+          cnt = if tot > z then (tot - z) else 0
+          if cnt > 0
+            out.insert f cnt
+        _ = st.finalize
+    _checkin_ro_at path c
   out
 
 pub def folder_counts -> Array[(String, i64, i64, i64)]
@@ -2076,11 +2222,11 @@ pub def folder_counts -> Array[(String, i64, i64, i64)]
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(mut c) = _open_ro_at path
+  if let Ok(mut c) = _checkout_ro_at path
     if let Ok(rws) = c.query_params "SELECT folder, total, unread, flagged FROM folder_counts WHERE total > 0" []
       for r in rws
         out.push (r.get_text 0, r.get_int 1, r.get_int 2, r.get_int 3)
-    c.close
+    _checkin_ro_at path c
   out
 
 pub def colored_flags -> Array[(String, u8)]
@@ -2088,12 +2234,29 @@ pub def colored_flags -> Array[(String, u8)]
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(mut c) = _open_ro_at path
+  if let Ok(mut c) = _checkout_ro_at path
     if let Ok(rws) = c.query_params "SELECT (SELECT folder FROM messages WHERE id = f.id), f.color FROM flag_colors f WHERE (SELECT flagged FROM messages WHERE id = f.id) = 1" []
       for r in rws
         out.push (r.get_text 0, _clamp_u8 (r.get_int 1) 0 6)
-    c.close
+    _checkin_ro_at path c
   out
+
+## Reads folder_counts and colored_flags on a single pooled RO connection.
+pub def folder_counts_and_colors -> (Array[(String, i64, i64, i64)], Array[(String, u8)])
+  mut fc: Array[(String, i64, i64, i64)] = []
+  mut cf: Array[(String, u8)] = []
+  mut path = db_path
+  if not path.exists
+    return (fc, cf)
+  if let Ok(mut c) = _checkout_ro_at path
+    if let Ok(rws) = c.query_params "SELECT folder, total, unread, flagged FROM folder_counts WHERE total > 0" []
+      for r in rws
+        fc.push (r.get_text 0, r.get_int 1, r.get_int 2, r.get_int 3)
+    if let Ok(rws2) = c.query_params "SELECT (SELECT folder FROM messages WHERE id = f.id), f.color FROM flag_colors f WHERE (SELECT flagged FROM messages WHERE id = f.id) = 1" []
+      for r in rws2
+        cf.push (r.get_text 0, _clamp_u8 (r.get_int 1) 0 6)
+    _checkin_ro_at path c
+  (fc, cf)
 
 ## The full-text search's words for a query ("" when it has none).
 pub def fts_match_expr query_s:String -> String
@@ -2307,19 +2470,70 @@ pub def store_texts texts:Array[Text] -> Array[i64]
   _t.finish
   done
 
+## Lazily backfills `partial_needed` ONCE ever (on background sync, never on startup)
+## using the partial index `messages_partial_mid` so `fill_from_copies` and
+## `partial_ids_with_message_id` never scan the 14 GB `messages` table.
+def _ensure_partial_needed path:Path -> ()
+  _ensure_schema path
+  pstr = "${path.display}"
+  _ = SCHEMA_LOCK.raw_lock
+  if PARTIAL_NEEDED_READY_PATH == pstr
+    SCHEMA_LOCK.unlock
+    return ()
+  SCHEMA_LOCK.unlock
+  mut already = false
+  if let Ok(mut cr) = _checkout_ro_at path
+    already = (_meta_text cr "partial_needed_v2") == (Some "1")
+    _checkin_ro_at path cr
+  if already
+    _ = SCHEMA_LOCK.raw_lock
+    PARTIAL_NEEDED_READY_PATH = pstr
+    SCHEMA_LOCK.unlock
+    return ()
+  if let Ok(mut cw) = _open_rw_at path
+    if (_meta_text cw "partial_needed_v2") != (Some "1")
+      if (cw.begin_immediate).is_ok
+        _ = cw.execute "DELETE FROM partial_needed" []
+        fill_ok = (cw.execute "INSERT OR REPLACE INTO partial_needed(id, source, folder, uid, date, message_id) SELECT id, source, folder, uid, date, message_id FROM messages WHERE partial = 1 AND uid > 0 AND (preview = '' OR (preview != char(8203) AND body = '' AND html = ''))" []).is_ok
+        if fill_ok
+          _ = cw.execute "INSERT OR REPLACE INTO meta(key, value) VALUES('partial_needed_v2', '1')" []
+        _ = cw.commit
+    cw.close
+    _ = SCHEMA_LOCK.raw_lock
+    PARTIAL_NEEDED_READY_PATH = pstr
+    SCHEMA_LOCK.unlock
+
 pub def fill_from_copies source:String -> i64
   mut path = db_path
   if not path.exists
     return 0
-  _t = Timed.new "filling in messages from their copies"
-  mut count_done: i64 = 0
-  if let Ok(mut c) = _open_rw_at path
-    if let Ok(rows) = c.query_params "SELECT p.id, (SELECT q.id FROM messages q WHERE q.message_id = p.message_id AND q.id <> p.id AND (q.body <> '' OR q.html <> '') LIMIT 1) FROM messages p WHERE p.source = ?1 AND p.partial = 1 AND p.uid > 0 AND (p.preview = '' OR (p.body = '' AND p.html = '')) AND p.message_id > ''" [sqlite.val_text source]
-      mut pairs: Array[(i64, i64)] = []
-      for r in rows
-        if let Some(src_id) = r.get_opt_int 1
-          pairs.push (r.get_int 0, src_id)
-      if (not pairs.is_empty) and (c.begin_immediate).is_ok
+  _ensure_partial_needed path
+  mut cands: Array[(i64, String)] = []
+  if let Ok(mut cr) = _checkout_ro_at path
+    if let Ok(mut st) = cr.prepare "SELECT id, message_id FROM partial_needed WHERE source = ?1 AND message_id > ''"
+      _ = st.bind_text 1 source
+      while (st.step) == (sqlite.SQLITE_ROW)
+        cands.push (st.column_int64 0, st.column_text 1)
+      _ = st.finalize
+    if cands.is_empty
+      _checkin_ro_at path cr
+      return 0
+    mut pairs: Array[(i64, i64)] = []
+    if let Ok(mut find_q) = cr.prepare "SELECT id FROM messages WHERE message_id = ?1 AND id <> ?2 AND (body <> '' OR html <> '') LIMIT 1"
+      for cd in cands
+        _ = find_q.bind_text 1 cd.1
+        _ = find_q.bind_int64 2 cd.0
+        if (find_q.step) == (sqlite.SQLITE_ROW)
+          pairs.push (cd.0, find_q.column_int64 0)
+        _ = find_q.reset
+      _ = find_q.finalize
+    _checkin_ro_at path cr
+    if pairs.is_empty
+      return 0
+    _t = Timed.new "filling in messages from their copies"
+    mut count_done: i64 = 0
+    if let Ok(mut c) = _open_rw_at path
+      if (c.begin_immediate).is_ok
         if let Ok(mut copy_st) = c.prepare "UPDATE messages SET (body, html, invite, preview, attachments, partial) = (SELECT body, html, invite, preview, attachments, CASE WHEN partial = 0 AND attachments = '[]' THEN 0 ELSE 1 END FROM messages WHERE id = ?2) WHERE id = ?1"
           if let Ok(mut unindex) = c.prepare "DELETE FROM search WHERE rowid = ?1"
             if let Ok(mut index) = c.prepare "INSERT INTO search(rowid, subject, people, body) SELECT id, subject, from_name || ' ' || from_email || ' ' || to_addr || ' ' || cc, body FROM messages WHERE id = ?1"
@@ -2332,9 +2546,10 @@ pub def fill_from_copies source:String -> i64
             _ = unindex.finalize
           _ = copy_st.finalize
           _ = c.commit
-    c.close
-  _t.finish
-  count_done
+      c.close
+    _t.finish
+    return count_done
+  0
 
 pub def partial_ids source:String -> Array[(i64, String, u32, i64)]
   (partial_ids_with_message_id source).map (fn (t:(i64, String, u32, i64, String)) = (t.0, t.1, t.2, t.3))
@@ -2344,11 +2559,14 @@ pub def partial_ids_with_message_id source:String -> Array[(i64, String, u32, i6
   mut path = db_path
   if not path.exists
     return out
-  if let Ok(mut c) = _open_ro_at path
-    if let Ok(rows) = c.query_params "SELECT id, folder, uid, date, message_id FROM messages WHERE source = ?1 AND partial = 1 AND uid > 0 AND (preview = '' OR (body = '' AND html = ''))" [sqlite.val_text source]
-      for r in rows
-        out.push (r.get_int 0, r.get_text 1, trunc_u32 (r.get_int 2), r.get_int 3, r.get_text 4)
-    c.close
+  _ensure_partial_needed path
+  if let Ok(mut c) = _checkout_ro_at path
+    if let Ok(mut st) = c.prepare "SELECT id, folder, uid, date, message_id FROM partial_needed WHERE source = ?1"
+      _ = st.bind_text 1 source
+      while (st.step) == (sqlite.SQLITE_ROW)
+        out.push (st.column_int64 0, st.column_text 1, trunc_u32 (st.column_int64 2), st.column_int64 3, st.column_text 4)
+      _ = st.finalize
+    _checkin_ro_at path c
   out
 
 pub def lowest_uid source:String folder:String -> u32
@@ -2411,38 +2629,77 @@ pub def db_file_size -> i64
     return 0
   ((fs.metadata p.display).map (fn (m) = trunc_i64 m.length)) ?? 0
 
-## Reads recent message address fields on a dedicated read-only connection so
-## background warming never contends with UI or sync SQLite connections.
-pub def person_rows limit:i64 -> Array[PersonRow]
-  mut out: Array[PersonRow] = []
+## Streaming cursor over recent message address fields on a dedicated read-only
+## connection: allocates O(1) memory (1 row at a time) instead of materializing
+## 100k+ Row/PersonRow structs on the heap.
+pub struct PersonCursor
+  conn: Connection
+  stmt: Stmt
+  open: bool
+
+impl PersonCursor
+  pub def next inout self -> Option[PersonRow]
+    if not self.open
+      return None
+    if (self.stmt.step) == (sqlite.SQLITE_ROW)
+      return Some (PersonRow {
+        folder: self.stmt.column_text 0,
+        from_name: self.stmt.column_text 1,
+        from_email: self.stmt.column_text 2,
+        to_addr: self.stmt.column_text 3,
+        cc: self.stmt.column_text 4,
+        reply_to: self.stmt.column_text 5,
+        date: self.stmt.column_int64 6
+      })
+    self.close
+    None
+
+  pub def close inout self -> ()
+    if self.open
+      _ = self.stmt.finalize
+      self.conn.close
+      self.open = false
+
+pub def open_person_cursor limit:i64 -> Option[PersonCursor]
   mut path = db_path
-  if not path.exists
-    return out
+  if (not path.exists) or limit <= 0
+    return None
   mut conn_res = sqlite.open_with_flags path.display sqlite.SQLITE_OPEN_READONLY
   if conn_res.is_err
     conn_res = Connection.open path.display
   if let Ok(mut c) = conn_res
     _ = c.busy_timeout 5000
-    mut q_res = c.query_params "SELECT folder, from_name, from_email, to_addr, cc, reply_to, date FROM messages INDEXED BY messages_for_list ORDER BY date DESC LIMIT ?1" [sqlite.val_int limit]
-    if q_res.is_err
-      q_res = c.query_params "SELECT folder, from_name, from_email, to_addr, cc, reply_to, date FROM messages ORDER BY date DESC LIMIT ?1" [sqlite.val_int limit]
-    if let Ok(rows) = q_res
-      for r in rows
-        out.push (PersonRow {
-          folder: r.get_text 0,
-          from_name: r.get_text 1,
-          from_email: r.get_text 2,
-          to_addr: r.get_text 3,
-          cc: r.get_text 4,
-          reply_to: r.get_text 5,
-          date: r.get_int 6
-        })
+    mut st_res = c.prepare "SELECT folder, from_name, from_email, to_addr, cc, reply_to, date FROM messages INDEXED BY messages_for_list ORDER BY date DESC LIMIT ?1"
+    if st_res.is_err
+      st_res = c.prepare "SELECT folder, from_name, from_email, to_addr, cc, reply_to, date FROM messages ORDER BY date DESC LIMIT ?1"
+    if let Ok(mut st) = st_res
+      _ = st.bind_int64 1 limit
+      return Some (PersonCursor { conn: c, stmt: st, open: true })
     c.close
+  None
+
+## Streams recent message address fields row-by-row via callback.
+pub def each_person_row_full limit:i64 f_in:fn (String, String, String, String, String, String, i64) -> () -> ()
+  if let Some(mut cur) = open_person_cursor limit
+    while let Some(row) = cur.next
+      f_in row.folder row.from_name row.from_email row.to_addr row.cc row.reply_to row.date
+    cur.close
+
+## Reads recent message address fields on a dedicated read-only connection so
+## background warming never contends with UI or sync SQLite connections.
+pub def person_rows limit:i64 -> Array[PersonRow]
+  mut out: Array[PersonRow] = []
+  if let Some(mut cur) = open_person_cursor limit
+    while let Some(row) = cur.next
+      out.push row
+    cur.close
   out
 
 pub def each_person_row limit:i64 f_in:fn (String, String, String, String, String, i64) -> () -> ()
-  for row in person_rows limit
-    f_in row.folder row.from_name row.from_email row.to_addr row.cc row.date
+  if let Some(mut cur) = open_person_cursor limit
+    while let Some(row) = cur.next
+      f_in row.folder row.from_name row.from_email row.to_addr row.cc row.date
+    cur.close
 
 @test
 def test_saves_only_changes_and_reads_back -> ()

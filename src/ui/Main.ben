@@ -20,6 +20,22 @@ def _q_env_get _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String -> ui
       _q_cur = ui_js.obj_ptr _q_cur.vals["@p"]
     else
       break
+  if _q_k == "calendarView"
+    return _ensure_calendar _q_ctx _q_scope
+  if _q_k == "contactsView"
+    return _ensure_contacts _q_ctx _q_scope
+  if _q_k == "signInSetup"
+    return _ensure_signInSetup _q_ctx _q_scope
+  if _q_k == "sourcesDialog"
+    return _ensure_sourcesDialog _q_ctx _q_scope
+  if _q_k == "settingsDialog"
+    return _ensure_settingsDialog _q_ctx _q_scope
+  if _q_k == "shortcutsPopup"
+    return _ensure_shortcutsPopup _q_ctx _q_scope
+  if _q_k == "aboutPopup"
+    return _ensure_aboutPopup _q_ctx _q_scope
+  if _q_k == "appMenu"
+    return _ensure_appMenu _q_ctx _q_scope
   ui_core.lookup _q_ctx _q_scope _q_k
 
 def _q_env_set _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_v:ui_js.Val -> ui_js.Val
@@ -703,7 +719,9 @@ def _q_hdl_11 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       if ui_js.truthy (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section") (ui_js.num 0.0))
         _q_t51 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "find" [])
       else
-        _q_t51 = (ui_js.call_method (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "focusSearch" [])
+        _v_fs = ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
+        if ui_js.truthy _v_fs
+          _q_t51 = (ui_js.call_method _v_fs "focusSearch" [])
       _ = _q_t51
       break
     if _q_t39 or _q_t38 == 23
@@ -716,12 +734,14 @@ def _q_hdl_11 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       break
     if _q_t39 or _q_t38 == 24
       _q_t39 = true
-      _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "setSpelling" [(ui_js.lnot (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "spellOn"))])
+      _c_sp = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "ensureComposer" []
+      _ = (ui_js.call_method _c_sp "setSpelling" [(ui_js.lnot (ui_js.get _c_sp "spellOn"))])
       break
     if _q_t39 or _q_t38 == 25
       _q_t39 = true
-      if ui_js.truthy (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "spellOn")
-        _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "setGrammar" [(ui_js.lnot (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "grammarOn"))])
+      _c_gr = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "ensureComposer" []
+      if ui_js.truthy (ui_js.get _c_gr "spellOn")
+        _ = (ui_js.call_method _c_gr "setGrammar" [(ui_js.lnot (ui_js.get _c_gr "grammarOn"))])
       break
     if _q_t39 or _q_t38 == 26
       _q_t39 = true
@@ -737,7 +757,9 @@ def _q_hdl_11 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       break
     if _q_t39 or _q_t38 == 29
       _q_t39 = true
-      _ = (ui_js.set (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "sidebarShown" (ui_js.lnot (ui_js.get (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "sidebarShown")))
+      _v_sb2 = ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
+      if ui_js.truthy _v_sb2
+        _ = (ui_js.set _v_sb2 "sidebarShown" (ui_js.lnot (ui_js.get _v_sb2 "sidebarShown")))
       break
     if _q_t39 or _q_t38 == 30
       _q_t39 = true
@@ -1052,10 +1074,30 @@ def _q_hdl_13 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   ui_js.obj_put _q_t58 "window" (ui_js.Val.Obj _q_t59)
   ui_js.obj_put _q_t58 "section" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
   ui_js.obj_put _q_t58 "mail" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "saveState" [])
-  ui_js.obj_put _q_t58 "calendar" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "calendarView") "saveState" [])
-  ui_js.obj_put _q_t58 "contacts" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "contactsView") "saveState" [])
+  _cal_s = _peek_calendar _q_ctx _q_scope
+  mut _cal_sv = ui_js.Val.Obj (ui_js.new_obj ())
+  if ui_js.truthy _cal_s
+    _cal_sv = ui_js.call_method _cal_s "saveState" []
+  else
+    _pcal = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "_pendingCalState"
+    if ui_js.truthy _pcal
+      _cal_sv = _pcal
+  ui_js.obj_put _q_t58 "calendar" _cal_sv
+  _con_s = _peek_contacts _q_ctx _q_scope
+  mut _con_sv = ui_js.Val.Obj (ui_js.new_obj ())
+  if ui_js.truthy _con_s
+    _con_sv = ui_js.call_method _con_s "saveState" []
+  else
+    _pcon = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "_pendingConState"
+    if ui_js.truthy _pcon
+      _con_sv = _pcon
+  ui_js.obj_put _q_t58 "contacts" _con_sv
   ui_js.obj_put _q_env "st" (ui_js.Val.Obj _q_t58)
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "savedState") "setValue" [(ui_js.str "ui"), (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(_q_env_get _q_ctx _q_scope _q_env "st")])])
+  _ser = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "stringify" [(_q_env_get _q_ctx _q_scope _q_env "st")]
+  if ui_js.truthy (ui_js.seq _ser (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "_lastSavedUi"))
+    return ui_js.Val.Undef
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "_lastSavedUi" _ser)
+  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "savedState") "setValue" [(ui_js.str "ui"), _ser])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "savedState") "sync" [])
   ui_js.Val.Undef
 
@@ -1089,8 +1131,16 @@ def _q_try_16 _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] -> ui_js.Val
 def _q_fn_17 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "restoreState" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "mail")])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "calendarView") "restoreState" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "calendar")])
-  _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "contactsView") "restoreState" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "contacts")])
+  _cal_st = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "calendar"
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "_pendingCalState" _cal_st)
+  _cal_v = _peek_calendar _q_ctx _q_scope
+  if ui_js.truthy _cal_v
+    _ = (ui_js.call_method _cal_v "restoreState" [_cal_st])
+  _con_st = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "contacts"
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "_pendingConState" _con_st)
+  _con_v = _peek_contacts _q_ctx _q_scope
+  if ui_js.truthy _con_v
+    _ = (ui_js.call_method _con_v "restoreState" [_con_st])
   _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "restored" (ui_js.bool true))
   ui_js.Val.Undef
 
@@ -1103,6 +1153,7 @@ def _q_hdl_15 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     _ = (_q_env_set _q_ctx _q_scope _q_env "restored" (ui_js.bool true))
     _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "placedByKWin" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "placeWindow" [(ui_js.num 0.0), (ui_js.num 0.0), (ui_js.num 0.0), (ui_js.num 0.0), (ui_js.bool false)]))
     return ui_js.Val.Undef
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "_lastSavedUi" (_q_env_get _q_ctx _q_scope _q_env "raw"))
   ui_js.obj_put _q_env "st" ui_js.Val.Undef
   ui_js.obj_put _q_env "@try_ft" (ui_js.bool false)
   _q_t65 = _q_try_16 _q_ctx _q_scope _q_env
@@ -1119,8 +1170,9 @@ def _q_hdl_15 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "placedByKWin" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "placeWindow" [(ui_js.num 0.0), (ui_js.num 0.0), (ui_js.num 0.0), (ui_js.num 0.0), (ui_js.seq (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "window") "mode") (ui_js.str "max"))]))
   if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "window")
     mut _q_t68 = ui_js.Val.Undef
-    if ui_js.truthy (ui_js.get (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens") "length")
-      _q_t68 = (ui_js.get_idx (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens") (ui_js.num 0.0))
+    _q_screens0 = ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens"
+    if (ui_js.truthy _q_screens0) and (ui_js.truthy (ui_js.get _q_screens0 "length"))
+      _q_t68 = (ui_js.get_idx _q_screens0 (ui_js.num 0.0))
     else
       _q_t68 = ui_js.Val.Null
     ui_js.obj_put _q_env "room" _q_t68
@@ -1133,9 +1185,10 @@ def _q_hdl_15 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
         _ = _q_env_set _q_ctx _q_scope _q_env "s" _q_t71
         _ = _q_t70
       _q_t69 = false
-      if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "s") (ui_js.get (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens") "length")))
+      _q_screens1 = ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens"
+      if (not (ui_js.truthy _q_screens1)) or (not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "s") (ui_js.get _q_screens1 "length"))))
         break
-      ui_js.obj_put _q_env "on" (ui_js.get_idx (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens") (_q_env_get _q_ctx _q_scope _q_env "s"))
+      ui_js.obj_put _q_env "on" (ui_js.get_idx _q_screens1 (_q_env_get _q_ctx _q_scope _q_env "s"))
       mut _q_t74 = (ui_js.ge (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "window") "x") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "on") "virtualX"))
       if ui_js.truthy _q_t74
         _q_t74 = (ui_js.lt (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "window") "x") (ui_js.add (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "on") "virtualX") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "on") "width")))
@@ -1214,9 +1267,10 @@ def _q_hdl_15 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
           _ = _q_env_set _q_ctx _q_scope _q_env "i" _q_t88
           _ = _q_t87
         _q_t86 = false
-        if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens") "length")))
+        _q_screens2 = ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens"
+        if (not (ui_js.truthy _q_screens2)) or (not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get _q_screens2 "length"))))
           break
-        ui_js.obj_put _q_env "sc" (ui_js.get_idx (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "application") "screens") (_q_env_get _q_ctx _q_scope _q_env "i"))
+        ui_js.obj_put _q_env "sc" (ui_js.get_idx _q_screens2 (_q_env_get _q_ctx _q_scope _q_env "i"))
         mut _q_t91 = (ui_js.ge (ui_js.add (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "window") "x") (ui_js.num 80.0)) (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "sc") "virtualX"))
         if ui_js.truthy _q_t91
           _q_t91 = (ui_js.le (ui_js.add (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "window") "x") (ui_js.num 80.0)) (ui_js.add (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "sc") "virtualX") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "sc") "width")))
@@ -1834,7 +1888,7 @@ def _q_bind_84 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_85 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  (ui_js.arr [(_q_env_get _q_ctx _q_scope _q_env "mailView"), (_q_env_get _q_ctx _q_scope _q_env "calendarView"), (_q_env_get _q_ctx _q_scope _q_env "contactsView")])
+  (ui_js.arr [(_q_env_get _q_ctx _q_scope _q_env "mailView"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "calendarLoader") "item"), (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "contactsLoader") "item")])
 
 def _q_bind_86 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -2116,14 +2170,17 @@ def _q_fn_88 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_j
   ui_js.obj_put _q_t188 "text" (ui_js.str "Check Spelling While Typing")
   ui_js.obj_put _q_t188 "icon" (ui_js.str "checkmark")
   ui_js.obj_put _q_t188 "checkable" (ui_js.bool true)
-  ui_js.obj_put _q_t188 "checked" (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "spellOn")
+  _c_mm = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer"
+  _sp_on = if ui_js.truthy _c_mm then ui_js.get _c_mm "spellOn" else (ui_js.bool true)
+  _gr_on = if ui_js.truthy _c_mm then ui_js.get _c_mm "grammarOn" else (ui_js.bool false)
+  ui_js.obj_put _q_t188 "checked" _sp_on
   _q_t189 = ui_js.new_obj ()
   ui_js.obj_put _q_t189 "id" (ui_js.str "grammarCheck")
   ui_js.obj_put _q_t189 "text" (ui_js.str "Check Grammar With Spelling")
   ui_js.obj_put _q_t189 "icon" (ui_js.str "story-editor")
   ui_js.obj_put _q_t189 "checkable" (ui_js.bool true)
-  ui_js.obj_put _q_t189 "checked" (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "grammarOn")
-  ui_js.obj_put _q_t189 "enabled" (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "spellOn")
+  ui_js.obj_put _q_t189 "checked" _gr_on
+  ui_js.obj_put _q_t189 "enabled" _sp_on
   ui_js.obj_put _q_t187 "items" (ui_js.arr [(ui_js.Val.Obj _q_t188), (ui_js.Val.Obj _q_t189)])
   ui_js.obj_put _q_t171 "items" (ui_js.arr [(ui_js.Val.Obj _q_t172), (ui_js.Val.Obj _q_t175), (ui_js.Val.Obj _q_t176), (ui_js.Val.Obj _q_t177), (ui_js.Val.Obj _q_t178), (ui_js.Val.Obj _q_t179), (ui_js.Val.Obj _q_t180), (ui_js.Val.Obj _q_t182), (ui_js.Val.Obj _q_t183), (ui_js.Val.Obj _q_t184), (ui_js.Val.Obj _q_t185), (ui_js.Val.Obj _q_t187)])
   _q_t190 = ui_js.new_obj ()
@@ -2155,7 +2212,8 @@ def _q_fn_88 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_j
   _q_t195 = ui_js.new_obj ()
   ui_js.obj_put _q_t195 "id" (ui_js.str "toggleSidebar")
   mut _q_t196 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "view") "sidebarShown")
+  _v_menu = _q_env_get _q_ctx _q_scope _q_env "view"
+  if (ui_js.truthy _v_menu) and (ui_js.truthy (ui_js.get _v_menu "sidebarShown"))
     _q_t196 = (ui_js.str "Hide Mailbox List")
   else
     _q_t196 = (ui_js.str "Show Mailbox List")
@@ -2608,28 +2666,30 @@ def _q_fn_88 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_j
   ui_js.obj_put _q_t288 "icon" (ui_js.str "view-calendar-day")
   ui_js.obj_put _q_t288 "shortcut" (ui_js.str "Ctrl+Alt+1")
   ui_js.obj_put _q_t288 "checkable" (ui_js.bool true)
-  ui_js.obj_put _q_t288 "checked" (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "calendarView") "view") (ui_js.str "day"))
+  _cal_mm = _peek_calendar _q_ctx _q_scope
+  _cal_vw = if ui_js.truthy _cal_mm then ui_js.get _cal_mm "view" else (ui_js.str "week")
+  ui_js.obj_put _q_t288 "checked" (ui_js.seq _cal_vw (ui_js.str "day"))
   _q_t289 = ui_js.new_obj ()
   ui_js.obj_put _q_t289 "id" (ui_js.str "cal:week")
   ui_js.obj_put _q_t289 "text" (ui_js.str "Week")
   ui_js.obj_put _q_t289 "icon" (ui_js.str "view-calendar-week")
   ui_js.obj_put _q_t289 "shortcut" (ui_js.str "Ctrl+Alt+2")
   ui_js.obj_put _q_t289 "checkable" (ui_js.bool true)
-  ui_js.obj_put _q_t289 "checked" (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "calendarView") "view") (ui_js.str "week"))
+  ui_js.obj_put _q_t289 "checked" (ui_js.seq _cal_vw (ui_js.str "week"))
   _q_t290 = ui_js.new_obj ()
   ui_js.obj_put _q_t290 "id" (ui_js.str "cal:month")
   ui_js.obj_put _q_t290 "text" (ui_js.str "Month")
   ui_js.obj_put _q_t290 "icon" (ui_js.str "view-calendar-month")
   ui_js.obj_put _q_t290 "shortcut" (ui_js.str "Ctrl+Alt+3")
   ui_js.obj_put _q_t290 "checkable" (ui_js.bool true)
-  ui_js.obj_put _q_t290 "checked" (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "calendarView") "view") (ui_js.str "month"))
+  ui_js.obj_put _q_t290 "checked" (ui_js.seq _cal_vw (ui_js.str "month"))
   _q_t291 = ui_js.new_obj ()
   ui_js.obj_put _q_t291 "id" (ui_js.str "cal:year")
   ui_js.obj_put _q_t291 "text" (ui_js.str "Year")
   ui_js.obj_put _q_t291 "icon" (ui_js.str "view-calendar-timeline")
   ui_js.obj_put _q_t291 "shortcut" (ui_js.str "Ctrl+Alt+4")
   ui_js.obj_put _q_t291 "checkable" (ui_js.bool true)
-  ui_js.obj_put _q_t291 "checked" (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "calendarView") "view") (ui_js.str "year"))
+  ui_js.obj_put _q_t291 "checked" (ui_js.seq _cal_vw (ui_js.str "year"))
   _q_t292 = ui_js.new_obj ()
   ui_js.obj_put _q_t292 "separator" (ui_js.bool true)
   _q_t293 = ui_js.new_obj ()
@@ -2783,10 +2843,10 @@ def _q_bind_97 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_98 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  mut _q_t312 = (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "activeFocusItem") ui_js.Val.Null)
-  if ui_js.truthy _q_t312
-    _q_t312 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "activeFocusItem") "cursorPosition") ui_js.Val.Undef)
-  _q_t312
+  _afi = _q_env_get _q_ctx _q_scope _q_env "activeFocusItem"
+  if ui_js.truthy _afi
+    return (ui_js.sne (ui_js.get _afi "cursorPosition") ui_js.Val.Undef)
+  ui_js.bool false
 
 def _q_bind_99 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -2896,7 +2956,9 @@ def _q_hdl_119 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       _q_t316 = false
       if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "i") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "views") "length")))
         break
-      _ = (ui_js.set (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "views") (_q_env_get _q_ctx _q_scope _q_env "i")) "sidebarShown" (ui_js.bool false))
+      _v_nw = ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "views") (_q_env_get _q_ctx _q_scope _q_env "i")
+      if ui_js.truthy _v_nw
+        _ = (ui_js.set _v_nw "sidebarShown" (ui_js.bool false))
   else
     mut _q_t319 = (ui_js.ge (_q_env_get _q_ctx _q_scope _q_env "width") (ui_js.num 980.0))
     if ui_js.truthy _q_t319
@@ -2914,7 +2976,9 @@ def _q_hdl_119 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
         _q_t320 = false
         if not (ui_js.truthy (ui_js.lt (_q_env_get _q_ctx _q_scope _q_env "j") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "views") "length")))
           break
-        _ = (ui_js.set (ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "views") (_q_env_get _q_ctx _q_scope _q_env "j")) "sidebarShown" (ui_js.bool true))
+        _v_wd = ui_js.get_idx (_q_env_get _q_ctx _q_scope _q_env "views") (_q_env_get _q_ctx _q_scope _q_env "j")
+        if ui_js.truthy _v_wd
+          _ = (ui_js.set _v_wd "sidebarShown" (ui_js.bool true))
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(_q_env_get _q_ctx _q_scope _q_env "fitTools")])
   ui_js.Val.Undef
 
@@ -2931,7 +2995,9 @@ def _q_hdl_121 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 
 def _q_hdl_122 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "saveIfUnsaved" [])
+  _c_cl = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer"
+  if ui_js.truthy _c_cl
+    _ = (ui_js.call_method _c_cl "saveIfUnsaved" [])
   _ = (_q_env_call _q_ctx _q_scope _q_env "saveState" [])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "quit")])
   ui_js.Val.Undef
@@ -3024,7 +3090,7 @@ def _q_fn_134 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_
 
 def _q_fn_135 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
-  ui_js.obj_put _q_env "c" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer")
+  ui_js.obj_put _q_env "c" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "ensureComposer" [])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "c") "typeForCheck" [(ui_js.str "Hi Riley,")])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "c") "enterForCheck" [(ui_js.bool false)])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "c") "typeForCheck" [(ui_js.str "Here are my notes for the kickoff."), (ui_js.bool true)])
@@ -3319,6 +3385,11 @@ def _q_fn_167 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_
 
 def _q_hdl_127 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
+  _sec_init = ui_js.to_i64 (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
+  if _sec_init == 1
+    _ = _ensure_calendar _q_ctx _q_scope
+  elif _sec_init == 2
+    _ = _ensure_contacts _q_ctx _q_scope
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "store") "buildConversations")])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_128 _q_ctx _q_scope _q_env _q_call.args))])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "startupMark" [(ui_js.str "window set up")])
@@ -3394,7 +3465,7 @@ def _q_hdl_127 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
                                 _q_t332 = ui_js.new_obj ()
                                 ui_js.obj_put _q_t332 "to" (ui_js.str "riley@example.org")
                                 ui_js.obj_put _q_t332 "subject" (ui_js.str "Paragraphs")
-                                _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "openWith" [(ui_js.Val.Obj _q_t332)])
+                                _ = (ui_js.call_method (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "ensureComposer" []) "openWith" [(ui_js.Val.Obj _q_t332)])
                                 _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_fn_135 _q_ctx _q_scope _q_env _q_call.args))])
                               else
                                 if ui_js.truthy (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.str "send-again"))
@@ -3407,7 +3478,7 @@ def _q_hdl_127 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
                                     ui_js.obj_put _q_t333 "subject" (ui_js.str "Big file")
                                     ui_js.obj_put _q_t333 "body" (ui_js.str "Here it is.\n")
                                     ui_js.obj_put _q_t333 "attachments" (ui_js.arr [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "arg" [(ui_js.str "--attach")])])
-                                    _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "openWith" [(ui_js.Val.Obj _q_t333)])
+                                    _ = (ui_js.call_method (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "mailView") "ensureComposer" []) "openWith" [(ui_js.Val.Obj _q_t333)])
                                   else
                                     if ui_js.truthy (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "p") (ui_js.str "event"))
                                       _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "calendarView") "editFirst" [])
@@ -3722,8 +3793,7 @@ def _q_bind_192 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Theme") "text")
 
 def _q_bind_193 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root ()
-  (_q_env_get _q_ctx _q_scope _q_env "appMenu")
+  _make_appmenu_proxy _q_ctx _q_scope
 
 def _q_hdl_194 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
@@ -3732,11 +3802,16 @@ def _q_hdl_194 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 
 def _q_bind_195 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  (ui_js.lnot (ui_js.get (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "sidebarShown"))
+  _v_sb = ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
+  if not (ui_js.truthy _v_sb)
+    return (ui_js.bool false)
+  (ui_js.lnot (ui_js.get _v_sb "sidebarShown"))
 
 def _q_hdl_196 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  _ = (ui_js.set (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "sidebarShown" (ui_js.lnot (ui_js.get (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "sidebarShown")))
+  _v_sb = ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
+  if ui_js.truthy _v_sb
+    _ = (ui_js.set _v_sb "sidebarShown" (ui_js.lnot (ui_js.get _v_sb "sidebarShown")))
   ui_js.Val.Undef
 
 def _q_bind_197 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
@@ -3770,7 +3845,10 @@ def _q_bind_201 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_202 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
-  (ui_js.get (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "tools")
+  _v_tl = ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
+  if not (ui_js.truthy _v_tl)
+    return ui_js.Val.Null
+  (ui_js.get _v_tl "tools")
 
 def _q_hdl_203 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
@@ -3908,8 +3986,7 @@ def _q_bind_226 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   (_q_env_get _q_ctx _q_scope _q_env "store")
 
 def _q_bind_227 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root ()
-  (_q_env_get _q_ctx _q_scope _q_env "sourcesDialog")
+  _make_sources_proxy _q_ctx _q_scope
 
 def _q_bind_228 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -3984,24 +4061,21 @@ def _q_bind_244 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   (_q_env_get _q_ctx _q_scope _q_env "store")
 
 def _q_bind_245 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root ()
-  (_q_env_get _q_ctx _q_scope _q_env "sourcesDialog")
+  _make_sources_proxy _q_ctx _q_scope
 
 def _q_bind_246 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
   (_q_env_get _q_ctx _q_scope _q_env "store")
 
 def _q_bind_247 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root ()
-  (_q_env_get _q_ctx _q_scope _q_env "signInSetup")
+  _make_signin_proxy _q_ctx _q_scope
 
 def _q_bind_248 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
   (_q_env_get _q_ctx _q_scope _q_env "store")
 
 def _q_bind_249 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
-  _q_env = _q_env_root ()
-  (_q_env_get _q_ctx _q_scope _q_env "sourcesDialog")
+  _make_sources_proxy _q_ctx _q_scope
 
 def _q_bind_250 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -4772,7 +4846,9 @@ def _q_bind_412 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_hdl_413 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer") "saveIfUnsaved" [])
+  _c_aq = ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "composer"
+  if ui_js.truthy _c_aq
+    _ = (ui_js.call_method _c_aq "saveIfUnsaved" [])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "win") "saveState" [])
   _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "flush" [])
   ui_js.Val.Undef
@@ -4809,7 +4885,9 @@ def _q_hdl_419 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 
 def _q_hdl_420 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
-  _ = (ui_js.set (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "sidebarShown" (ui_js.lnot (ui_js.get (ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")) "sidebarShown")))
+  _v_sb3 = ui_js.get_idx (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "views") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "section")
+  if ui_js.truthy _v_sb3
+    _ = (ui_js.set _v_sb3 "sidebarShown" (ui_js.lnot (ui_js.get _v_sb3 "sidebarShown")))
   ui_js.Val.Undef
 
 def _q_bind_421 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
@@ -5151,6 +5229,323 @@ def _q_bind_460 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
     _q_t412 = (ui_js.str "[]")
   (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "JSON") "parse" [_q_t412])
 
+def _win_root_ctx _q_ctx:i64 _q_scope:i64 -> (i64, i64)
+  win_v = ui_core.lookup _q_ctx _q_scope "win"
+  win_o = ui_js.raw_ref win_v
+  if win_o >= 0 and ui_core.alive win_o
+    own = ui_js.to_i64 (ui_core.peek win_o "_ownCtx")
+    if own >= 0
+      return (win_o, own)
+    return (win_o, ui_core.OBJS[win_o].ctx)
+  (-1, _q_ctx)
+
+def _peek_calendar _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (_, wctx) = _win_root_ctx _q_ctx _q_scope
+  ld = ui_js.raw_ref (ui_core.id_of wctx "calendarLoader")
+  if ld >= 0 and ui_core.alive ld
+    it = ui_core.peek ld "item"
+    if ui_js.truthy it
+      return it
+  ui_js.Val.Null
+
+def _peek_contacts _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (_, wctx) = _win_root_ctx _q_ctx _q_scope
+  ld = ui_js.raw_ref (ui_core.id_of wctx "contactsLoader")
+  if ld >= 0 and ui_core.alive ld
+    it = ui_core.peek ld "item"
+    if ui_js.truthy it
+      return it
+  ui_js.Val.Null
+
+def _ensure_calendar _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (_, wctx) = _win_root_ctx _q_ctx _q_scope
+  ld = ui_js.raw_ref (ui_core.id_of wctx "calendarLoader")
+  if ld < 0 or not (ui_core.alive ld)
+    return ui_js.Val.Null
+  if not (ui_core.peek_bool ld "active")
+    ui_core.set_value ld "active" (ui_js.bool true)
+  it = ui_core.peek ld "item"
+  if ui_js.truthy it
+    return it
+  ui_js.Val.Null
+
+def _ensure_contacts _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (_, wctx) = _win_root_ctx _q_ctx _q_scope
+  ld = ui_js.raw_ref (ui_core.id_of wctx "contactsLoader")
+  if ld < 0 or not (ui_core.alive ld)
+    return ui_js.Val.Null
+  if not (ui_core.peek_bool ld "active")
+    ui_core.set_value ld "active" (ui_js.bool true)
+  it = ui_core.peek ld "item"
+  if ui_js.truthy it
+    return it
+  ui_js.Val.Null
+
+def _q_comp_calendar _q_req:ui_core.BuildReq -> i64
+  _q_ctx = ui_core.ctx_new _q_req.ctx
+  ui_core.defer_bindings_begin ()
+  _q_o = ui_core.create "CalendarView" _q_ctx _q_req.parent
+  ui_core.set_ctx_root _q_ctx _q_o
+  ui_core.bind_sub _q_o "anchors" "fill" (fn () -> ui_js.Val = ui_core.lookup _q_ctx _q_o "parent")
+  ui_core.bind _q_o "store" (fn () -> ui_js.Val = _q_bind_219 _q_ctx _q_o)
+  ui_core.on _q_o "panesChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_220 _q_ctx _q_o _q_args)
+  ui_core.defer_bindings_end ()
+  _q_o
+
+def _q_comp_contacts _q_req:ui_core.BuildReq -> i64
+  _q_ctx = ui_core.ctx_new _q_req.ctx
+  ui_core.defer_bindings_begin ()
+  _q_o = ui_core.create "ContactsView" _q_ctx _q_req.parent
+  ui_core.set_ctx_root _q_ctx _q_o
+  ui_core.bind_sub _q_o "anchors" "fill" (fn () -> ui_js.Val = ui_core.lookup _q_ctx _q_o "parent")
+  ui_core.bind _q_o "store" (fn () -> ui_js.Val = _q_bind_221 _q_ctx _q_o)
+  ui_core.on _q_o "composeRequested" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_222 _q_ctx _q_o _q_args)
+  ui_core.on _q_o "panesChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_223 _q_ctx _q_o _q_args)
+  ui_core.defer_bindings_end ()
+  _q_o
+
+def _q_comp_welcome _q_req:ui_core.BuildReq -> i64
+  _q_ctx = ui_core.ctx_new _q_req.ctx
+  ui_core.defer_bindings_begin ()
+  _q_o = ui_core.create "WelcomeGuide" _q_ctx _q_req.parent
+  ui_core.set_ctx_root _q_ctx _q_o
+  ui_core.bind_sub _q_o "anchors" "fill" (fn () -> ui_js.Val = ui_core.lookup _q_ctx _q_o "parent")
+  ui_core.bind _q_o "store" (fn () -> ui_js.Val = _q_bind_226 _q_ctx _q_o)
+  ui_core.bind _q_o "accountsDialog" (fn () -> ui_js.Val = _q_bind_227 _q_ctx _q_o)
+  ui_core.defer_bindings_end ()
+  _q_o
+
+def _q_hdl_cal_loaded _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
+  (win_o, _) = _win_root_ctx _q_ctx _q_scope
+  if win_o >= 0 and ui_core.alive win_o
+    it = ui_core.peek _q_scope "item"
+    if ui_js.truthy it
+      pst = ui_core.peek win_o "_pendingCalState"
+      if ui_js.truthy pst
+        _ = ui_js.call_method it "restoreState" [pst]
+      if ui_core.peek_bool win_o "narrowed"
+        _ = ui_js.set it "sidebarShown" (ui_js.bool false)
+  ui_js.Val.Undef
+
+def _q_hdl_con_loaded _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
+  (win_o, _) = _win_root_ctx _q_ctx _q_scope
+  if win_o >= 0 and ui_core.alive win_o
+    it = ui_core.peek _q_scope "item"
+    if ui_js.truthy it
+      pst = ui_core.peek win_o "_pendingConState"
+      if ui_js.truthy pst
+        _ = ui_js.call_method it "restoreState" [pst]
+      if ui_core.peek_bool win_o "narrowed"
+        _ = ui_js.set it "sidebarShown" (ui_js.bool false)
+  ui_js.Val.Undef
+
+def _q_hdl_sectionChanged _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
+  sec = ui_js.to_i64 (ui_core.peek _q_scope "section")
+  if sec == 1
+    _ = _ensure_calendar _q_ctx _q_scope
+  elif sec == 2
+    _ = _ensure_contacts _q_ctx _q_scope
+  ui_js.Val.Undef
+
+def _make_sources_proxy _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  p = ui_js.new_obj ()
+  ui_js.obj_put p "open" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.call_method (_ensure_sourcesDialog _q_ctx _q_scope) "open" _q_call.args))
+  ui_js.obj_put p "chooseProvider" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.call_method (_ensure_sourcesDialog _q_ctx _q_scope) "chooseProvider" _q_call.args))
+  ui_js.obj_put p "newAccount" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.call_method (_ensure_sourcesDialog _q_ctx _q_scope) "newAccount" _q_call.args))
+  ui_js.obj_put p "pickProvider" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.call_method (_ensure_sourcesDialog _q_ctx _q_scope) "pickProvider" _q_call.args))
+  ui_js.obj_put p "startOAuth" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.call_method (_ensure_sourcesDialog _q_ctx _q_scope) "startOAuth" _q_call.args))
+  ui_js.Val.Obj p
+
+def _make_signin_proxy _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  p = ui_js.new_obj ()
+  ui_js.obj_put p "openFor" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.call_method (_ensure_signInSetup _q_ctx _q_scope) "openFor" _q_call.args))
+  ui_js.obj_put p "showOthers" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.call_method (_ensure_signInSetup _q_ctx _q_scope) "showOthers" _q_call.args))
+  ui_js.Val.Obj p
+
+def _appmenu_proxy_open _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
+  (_, wctx) = _win_root_ctx _q_ctx _q_scope
+  am = _ensure_appMenu _q_ctx _q_scope
+  mb = ui_js.raw_ref (ui_core.id_of wctx "menuButton")
+  if mb >= 0 and ui_core.alive mb
+    ui_core.set_value mb "menu" am
+  ui_js.call_method am "openBelow" _q_args
+
+def _make_appmenu_proxy _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  p = ui_js.new_obj ()
+  ui_js.obj_put p "visible" (ui_js.bool false)
+  ui_js.obj_put p "close" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = ui_js.Val.Undef))
+  ui_js.obj_put p "openBelow" (ui_js.fun "" (fn (_q_call:ui_js.Call) -> ui_js.Val = _appmenu_proxy_open _q_ctx _q_scope _q_call.args))
+  ui_js.Val.Obj p
+
+def _ensure_signInSetup _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (win_o, wctx) = _win_root_ctx _q_ctx _q_scope
+  ex = ui_js.raw_ref (ui_core.id_of wctx "signInSetup")
+  if ex >= 0 and ui_core.alive ex
+    return ui_js.ref ex
+  if win_o < 0
+    return ui_js.Val.Null
+  ci = ui_core.peek_ref win_o "contentItem"
+  ui_core.defer_bindings_begin ()
+  d = ui_core.child "SignInSetup" wctx ci
+  ui_core.set_id wctx "signInSetup" d
+  ui_core.write_raw d "store" (ui_core.lookup wctx win_o "store")
+  ui_core.bind d "store" (fn () -> ui_js.Val = _q_bind_244 wctx d)
+  ui_core.bind d "accountsDialog" (fn () -> ui_js.Val = _q_bind_245 wctx d)
+  ui_core.defer_bindings_end ()
+  ui_js.ref d
+
+def _ensure_sourcesDialog _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (win_o, wctx) = _win_root_ctx _q_ctx _q_scope
+  ex = ui_js.raw_ref (ui_core.id_of wctx "sourcesDialog")
+  if ex >= 0 and ui_core.alive ex
+    return ui_js.ref ex
+  if win_o < 0
+    return ui_js.Val.Null
+  ci = ui_core.peek_ref win_o "contentItem"
+  ui_core.defer_bindings_begin ()
+  d = ui_core.child "SourcesDialog" wctx ci
+  ui_core.set_id wctx "sourcesDialog" d
+  ui_core.write_raw d "store" (ui_core.lookup wctx win_o "store")
+  ui_core.bind d "store" (fn () -> ui_js.Val = _q_bind_246 wctx d)
+  ui_core.bind d "signInSetup" (fn () -> ui_js.Val = _q_bind_247 wctx d)
+  ui_core.defer_bindings_end ()
+  ui_js.ref d
+
+def _ensure_settingsDialog _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (win_o, wctx) = _win_root_ctx _q_ctx _q_scope
+  ex = ui_js.raw_ref (ui_core.id_of wctx "settingsDialog")
+  if ex >= 0 and ui_core.alive ex
+    return ui_js.ref ex
+  if win_o < 0
+    return ui_js.Val.Null
+  ci = ui_core.peek_ref win_o "contentItem"
+  ui_core.defer_bindings_begin ()
+  d = ui_core.child "SettingsDialog" wctx ci
+  ui_core.set_id wctx "settingsDialog" d
+  ui_core.write_raw d "store" (ui_core.lookup wctx win_o "store")
+  ui_core.bind d "store" (fn () -> ui_js.Val = _q_bind_248 wctx d)
+  ui_core.bind d "accountsDialog" (fn () -> ui_js.Val = _q_bind_249 wctx d)
+  ui_core.bind d "rulesDialog" (fn () -> ui_js.Val = _q_bind_250 wctx d)
+  ui_core.bind d "signaturesDialog" (fn () -> ui_js.Val = _q_bind_251 wctx d)
+  ui_core.defer_bindings_end ()
+  ui_js.ref d
+
+def _ensure_appMenu _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (win_o, wctx) = _win_root_ctx _q_ctx _q_scope
+  ex = ui_js.raw_ref (ui_core.id_of wctx "appMenu")
+  if ex >= 0 and ui_core.alive ex
+    return ui_js.ref ex
+  if win_o < 0
+    return ui_js.Val.Null
+  ci = ui_core.peek_ref win_o "contentItem"
+  ui_core.defer_bindings_begin ()
+  d = ui_core.child "AppMenu" wctx ci
+  ui_core.set_id wctx "appMenu" d
+  ui_core.bind d "accent" (fn () -> ui_js.Val = _q_bind_258 wctx d)
+  ui_core.bind d "dark" (fn () -> ui_js.Val = _q_bind_259 wctx d)
+  ui_core.bind d "popupType" (fn () -> ui_js.Val = _q_bind_260 wctx d)
+  ui_core.bind d "model" (fn () -> ui_js.Val = _q_bind_261 wctx d)
+  ui_core.on d "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_262 wctx d _q_args)
+  ui_core.defer_bindings_end ()
+  ui_js.ref d
+
+def _ensure_shortcutsPopup _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (win_o, wctx) = _win_root_ctx _q_ctx _q_scope
+  ex = ui_js.raw_ref (ui_core.id_of wctx "shortcutsPopup")
+  if ex >= 0 and ui_core.alive ex
+    return ui_js.ref ex
+  if win_o < 0
+    return ui_js.Val.Null
+  _q_o122 = ui_core.child "Popup" wctx win_o
+  ui_core.set_id wctx "shortcutsPopup" _q_o122
+  _q_o123 = ui_core.child "Rectangle" wctx _q_o122
+  _q_o124 = ui_core.child "ColumnLayout" wctx _q_o122
+  _q_o125 = ui_core.child "Text" wctx _q_o124
+  _q_o126 = ui_core.child "GridLayout" wctx _q_o124
+  _q_o127 = ui_core.child "Repeater" wctx _q_o126
+  _q_o129 = ui_js.raw_ref (ui_core.component "Text" wctx _q_comp_53)
+  _q_o130 = ui_core.child "ToolButtonX" wctx _q_o124
+  ui_core.defer_bindings_begin ()
+  ui_core.bind_sub _q_o122 "anchors" "centerIn" (fn () -> ui_js.Val = _q_bind_388 wctx _q_o122)
+  ui_core.set_value _q_o122 "modal" (ui_js.bool true)
+  ui_core.set_value _q_o122 "padding" (ui_js.num 22.0)
+  ui_core.set_value _q_o122 "background" (ui_js.ref _q_o123)
+  ui_core.set_value _q_o123 "radius" (ui_js.num 14.0)
+  ui_core.bind _q_o123 "color" (fn () -> ui_js.Val = _q_bind_389 wctx _q_o123)
+  ui_core.bind_sub _q_o123 "border" "color" (fn () -> ui_js.Val = _q_bind_390 wctx _q_o123)
+  ui_core.set_value _q_o122 "contentItem" (ui_js.ref _q_o124)
+  ui_core.set_value _q_o124 "spacing" (ui_js.num 6.0)
+  ui_core.set_value _q_o125 "text" (ui_js.str "Keyboard Shortcuts")
+  ui_core.set_sub _q_o125 "font" "pixelSize" (ui_js.num 18.0)
+  ui_core.bind_sub _q_o125 "font" "weight" (fn () -> ui_js.Val = _q_bind_391 wctx _q_o125)
+  ui_core.bind _q_o125 "color" (fn () -> ui_js.Val = _q_bind_392 wctx _q_o125)
+  ui_core.set_value _q_o125 "bottomPadding" (ui_js.num 6.0)
+  ui_core.set_value _q_o126 "columns" (ui_js.num 2.0)
+  ui_core.set_value _q_o126 "columnSpacing" (ui_js.num 24.0)
+  ui_core.set_value _q_o126 "rowSpacing" (ui_js.num 4.0)
+  ui_core.bind _q_o127 "model" (fn () -> ui_js.Val = _q_bind_393 wctx _q_o127)
+  ui_core.set_value _q_o127 "delegate" (ui_js.ref _q_o129)
+  _q_t386 = ui_core.attached _q_o130 "Layout"
+  ui_core.bind _q_t386 "alignment" (fn () -> ui_js.Val = _q_bind_394 wctx _q_o130)
+  ui_core.set_value _q_o130 "text" (ui_js.str "Close")
+  ui_core.on _q_o130 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_395 wctx _q_o130 _q_args)
+  ui_core.defer_bindings_end ()
+  ui_js.ref _q_o122
+
+def _ensure_aboutPopup _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  (win_o, wctx) = _win_root_ctx _q_ctx _q_scope
+  ex = ui_js.raw_ref (ui_core.id_of wctx "aboutPopup")
+  if ex >= 0 and ui_core.alive ex
+    return ui_js.ref ex
+  if win_o < 0
+    return ui_js.Val.Null
+  _q_o131 = ui_core.child "Popup" wctx win_o
+  ui_core.set_id wctx "aboutPopup" _q_o131
+  _q_o132 = ui_core.child "Rectangle" wctx _q_o131
+  _q_o133 = ui_core.child "ColumnLayout" wctx _q_o131
+  _q_o134 = ui_core.child "Text" wctx _q_o133
+  _q_o135 = ui_core.child "Text" wctx _q_o133
+  _q_o136 = ui_core.child "Text" wctx _q_o133
+  _q_o137 = ui_core.child "Text" wctx _q_o133
+  _q_o138 = ui_core.child "HoverHandler" wctx _q_o137
+  _q_o139 = ui_core.child "ToolButtonX" wctx _q_o133
+  ui_core.defer_bindings_begin ()
+  ui_core.bind_sub _q_o131 "anchors" "centerIn" (fn () -> ui_js.Val = _q_bind_396 wctx _q_o131)
+  ui_core.set_value _q_o131 "modal" (ui_js.bool true)
+  ui_core.set_value _q_o131 "padding" (ui_js.num 24.0)
+  ui_core.set_value _q_o131 "background" (ui_js.ref _q_o132)
+  ui_core.set_value _q_o132 "radius" (ui_js.num 14.0)
+  ui_core.bind _q_o132 "color" (fn () -> ui_js.Val = _q_bind_397 wctx _q_o132)
+  ui_core.bind_sub _q_o132 "border" "color" (fn () -> ui_js.Val = _q_bind_398 wctx _q_o132)
+  ui_core.set_value _q_o131 "contentItem" (ui_js.ref _q_o133)
+  ui_core.set_value _q_o133 "spacing" (ui_js.num 8.0)
+  ui_core.set_value _q_o134 "text" (ui_js.str "Almanac")
+  ui_core.set_sub _q_o134 "font" "pixelSize" (ui_js.num 22.0)
+  ui_core.bind_sub _q_o134 "font" "weight" (fn () -> ui_js.Val = _q_bind_399 wctx _q_o134)
+  ui_core.bind _q_o134 "color" (fn () -> ui_js.Val = _q_bind_400 wctx _q_o134)
+  ui_core.bind _q_o135 "text" (fn () -> ui_js.Val = _q_bind_401 wctx _q_o135)
+  ui_core.bind _q_o135 "color" (fn () -> ui_js.Val = _q_bind_402 wctx _q_o135)
+  ui_core.bind _q_o135 "visible" (fn () -> ui_js.Val = _q_bind_403 wctx _q_o135)
+  ui_core.set_value _q_o136 "text" (ui_js.str "Mail, Calendar and Contacts for Linux, Windows and macOS.\nBuilt with Rust and Qt.")
+  ui_core.bind _q_o136 "color" (fn () -> ui_js.Val = _q_bind_404 wctx _q_o136)
+  ui_core.set_value _q_o137 "text" (ui_js.str "<a href=\"https://github.com/benwbooth/almanac\">github.com/benwbooth/almanac</a>")
+  ui_core.bind _q_o137 "textFormat" (fn () -> ui_js.Val = _q_bind_405 wctx _q_o137)
+  ui_core.bind _q_o137 "linkColor" (fn () -> ui_js.Val = _q_bind_406 wctx _q_o137)
+  ui_core.on _q_o137 "linkActivated" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_407 wctx _q_o137 _q_args)
+  ui_core.bind _q_o138 "cursorShape" (fn () -> ui_js.Val = _q_bind_408 wctx _q_o138)
+  _q_t387 = ui_core.attached _q_o139 "Layout"
+  ui_core.bind _q_t387 "alignment" (fn () -> ui_js.Val = _q_bind_409 wctx _q_o139)
+  ui_core.set_value _q_o139 "text" (ui_js.str "Close")
+  ui_core.on _q_o139 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_410 wctx _q_o139 _q_args)
+  ui_core.defer_bindings_end ()
+  ui_js.ref _q_o131
+
+def _q_bind_tick_interval _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root ()
+  if ui_js.truthy (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "store") "undoId") (ui_js.num 0.0))
+    return (ui_js.num 2000.0)
+  ui_js.num 15000.0
+
 def build_Main _q_req:ui_core.BuildReq -> i64
   _q_ctx = ui_core.ctx_new _q_req.ctx
   _q_o0 = ui_core.begin_root "Main" "ApplicationWindow" _q_req
@@ -5181,6 +5576,10 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   _ = ui_core.declare _q_o0 "shown" "bool" (ui_js.bool false)
   _ = ui_core.declare _q_o0 "lastActive" "double" (ui_js.num 0.0)
   _ = ui_core.declare _q_o0 "wasMaximized" "bool" (ui_js.bool false)
+  _ = ui_core.declare _q_o0 "_pendingCalState" "var" (ui_js.Val.Null)
+  _ = ui_core.declare _q_o0 "_pendingConState" "var" (ui_js.Val.Null)
+  _ = ui_core.declare _q_o0 "_lastSavedUi" "string" (ui_js.str "")
+  _ = ui_core.declare _q_o0 "_ownCtx" "int" (ui_js.num (_q_ctx as f64))
   ui_core.declare_signal _q_o0 "reexposed" []
   ui_core.declare_method _q_o0 "fitTools" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_0 _q_ctx _q_o0 _q_call.args)
   ui_core.declare_method _q_o0 "buttonLabel" (fn (_q_call:ui_js.Call) -> ui_js.Val = _q_hdl_4 _q_ctx _q_o0 _q_call.args)
@@ -5239,30 +5638,26 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   _q_o36 = ui_core.child "StackLayout" _q_ctx _q_o7
   _q_o37 = ui_core.child "MailView" _q_ctx _q_o36
   ui_core.set_id _q_ctx "mailView" _q_o37
-  _q_o38 = ui_core.child "CalendarView" _q_ctx _q_o36
-  ui_core.set_id _q_ctx "calendarView" _q_o38
-  _q_o39 = ui_core.child "ContactsView" _q_ctx _q_o36
-  ui_core.set_id _q_ctx "contactsView" _q_o39
-  _q_o40 = ui_core.child "WelcomeGuide" _q_ctx _q_o6
+  _q_o38 = ui_core.child "Loader" _q_ctx _q_o36
+  ui_core.set_id _q_ctx "calendarLoader" _q_o38
+  _q_o38_comp = ui_js.raw_ref (ui_core.component "CalendarView" _q_ctx _q_comp_calendar)
+  _q_o39 = ui_core.child "Loader" _q_ctx _q_o36
+  ui_core.set_id _q_ctx "contactsLoader" _q_o39
+  _q_o39_comp = ui_js.raw_ref (ui_core.component "ContactsView" _q_ctx _q_comp_contacts)
+  _q_o40 = ui_core.child "Loader" _q_ctx _q_o6
+  ui_core.set_id _q_ctx "welcomeLoader" _q_o40
+  _q_o40_comp = ui_js.raw_ref (ui_core.component "WelcomeGuide" _q_ctx _q_comp_welcome)
   _q_o41 = ui_core.child "Rectangle" _q_ctx _q_o6
   _q_o42 = ui_core.child "Row" _q_ctx _q_o41
   ui_core.set_id _q_ctx "undoRow" _q_o42
   _q_o43 = ui_core.child "Text" _q_ctx _q_o42
   _q_o44 = ui_core.child "Text" _q_ctx _q_o42
   _q_o45 = ui_core.child "MouseArea" _q_ctx _q_o44
-  _q_o46 = ui_core.child "SignInSetup" _q_ctx _q_t102
-  ui_core.set_id _q_ctx "signInSetup" _q_o46
-  _q_o47 = ui_core.child "SourcesDialog" _q_ctx _q_t102
-  ui_core.set_id _q_ctx "sourcesDialog" _q_o47
-  _q_o48 = ui_core.child "SettingsDialog" _q_ctx _q_t102
-  ui_core.set_id _q_ctx "settingsDialog" _q_o48
   _q_o49 = ui_core.child "Connections" _q_ctx _q_o0
   _q_o50 = ui_core.child "Confirm" _q_ctx _q_t102
   ui_core.set_id _q_ctx "goneConfirm" _q_o50
   _q_o51 = ui_core.child "GlobalMenuBar" _q_ctx _q_o0
   ui_core.set_id _q_ctx "globalMenu" _q_o51
-  _q_o52 = ui_core.child "AppMenu" _q_ctx _q_t102
-  ui_core.set_id _q_ctx "appMenu" _q_o52
   _q_o53 = ui_core.child "Shortcut" _q_ctx _q_o0
   _q_o54 = ui_core.child "Shortcut" _q_ctx _q_o0
   _q_o55 = ui_core.child "Shortcut" _q_ctx _q_o0
@@ -5332,25 +5727,6 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   _q_o119 = ui_core.child "Shortcut" _q_ctx _q_o0
   _q_o120 = ui_core.child "Shortcut" _q_ctx _q_o0
   _q_o121 = ui_core.child "Shortcut" _q_ctx _q_o0
-  _q_o122 = ui_core.child "Popup" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "shortcutsPopup" _q_o122
-  _q_o123 = ui_core.child "Rectangle" _q_ctx _q_o122
-  _q_o124 = ui_core.child "ColumnLayout" _q_ctx _q_o122
-  _q_o125 = ui_core.child "Text" _q_ctx _q_o124
-  _q_o126 = ui_core.child "GridLayout" _q_ctx _q_o124
-  _q_o127 = ui_core.child "Repeater" _q_ctx _q_o126
-  _q_o129 = ui_js.raw_ref (ui_core.component "Text" _q_ctx _q_comp_53)
-  _q_o130 = ui_core.child "ToolButtonX" _q_ctx _q_o124
-  _q_o131 = ui_core.child "Popup" _q_ctx _q_o0
-  ui_core.set_id _q_ctx "aboutPopup" _q_o131
-  _q_o132 = ui_core.child "Rectangle" _q_ctx _q_o131
-  _q_o133 = ui_core.child "ColumnLayout" _q_ctx _q_o131
-  _q_o134 = ui_core.child "Text" _q_ctx _q_o133
-  _q_o135 = ui_core.child "Text" _q_ctx _q_o133
-  _q_o136 = ui_core.child "Text" _q_ctx _q_o133
-  _q_o137 = ui_core.child "Text" _q_ctx _q_o133
-  _q_o138 = ui_core.child "HoverHandler" _q_ctx _q_o137
-  _q_o139 = ui_core.child "ToolButtonX" _q_ctx _q_o133
   _q_o140 = ui_core.child "Timer" _q_ctx _q_o0
   ui_core.set_id _q_ctx "listUpdateTimer" _q_o140
   _q_o141 = ui_core.child "Settings" _q_ctx _q_o0
@@ -5469,6 +5845,7 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   ui_core.on _q_o0 "heightChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_125 _q_ctx _q_o0 _q_args)
   ui_core.on _q_o0 "frameSwapped" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_126 _q_ctx _q_o0 _q_args)
   ui_core.on _q_o0 "completed" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_127 _q_ctx _q_o0 _q_args)
+  ui_core.on _q_o0 "sectionChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_sectionChanged _q_ctx _q_o0 _q_args)
   ui_core.on _q_o0 "activeChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_168 _q_ctx _q_o0 _q_args)
   ui_core.set_value _q_o1 "interval" (ui_js.num 2500.0)
   ui_core.on _q_o1 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_169 _q_ctx _q_o1 _q_args)
@@ -5571,16 +5948,23 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   ui_core.on _q_o37 "accountsRequested" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_216 _q_ctx _q_o37 _q_args)
   ui_core.on _q_o37 "storageRequested" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_217 _q_ctx _q_o37 _q_args)
   ui_core.on _q_o37 "panesChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_218 _q_ctx _q_o37 _q_args)
-  ui_core.bind _q_o38 "store" (fn () -> ui_js.Val = _q_bind_219 _q_ctx _q_o38)
-  ui_core.on _q_o38 "panesChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_220 _q_ctx _q_o38 _q_args)
-  ui_core.bind _q_o39 "store" (fn () -> ui_js.Val = _q_bind_221 _q_ctx _q_o39)
-  ui_core.on _q_o39 "composeRequested" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_222 _q_ctx _q_o39 _q_args)
-  ui_core.on _q_o39 "panesChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_223 _q_ctx _q_o39 _q_args)
+  _q_cal_lay = ui_core.attached _q_o38 "Layout"
+  ui_core.set_value _q_cal_lay "fillWidth" (ui_js.bool true)
+  ui_core.set_value _q_cal_lay "fillHeight" (ui_js.bool true)
+  ui_core.set_value _q_o38 "active" (ui_js.bool false)
+  ui_core.set_value _q_o38 "sourceComponent" (ui_js.ref _q_o38_comp)
+  ui_core.on _q_o38 "loaded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_cal_loaded _q_ctx _q_o38 _q_args)
+  _q_con_lay = ui_core.attached _q_o39 "Layout"
+  ui_core.set_value _q_con_lay "fillWidth" (ui_js.bool true)
+  ui_core.set_value _q_con_lay "fillHeight" (ui_js.bool true)
+  ui_core.set_value _q_o39 "active" (ui_js.bool false)
+  ui_core.set_value _q_o39 "sourceComponent" (ui_js.ref _q_o39_comp)
+  ui_core.on _q_o39 "loaded" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_con_loaded _q_ctx _q_o39 _q_args)
   ui_core.bind_sub _q_o40 "anchors" "fill" (fn () -> ui_js.Val = _q_bind_224 _q_ctx _q_o40)
+  ui_core.bind _q_o40 "active" (fn () -> ui_js.Val = _q_bind_225 _q_ctx _q_o40)
   ui_core.bind _q_o40 "visible" (fn () -> ui_js.Val = _q_bind_225 _q_ctx _q_o40)
   ui_core.set_value _q_o40 "z" (ui_js.num 4.0)
-  ui_core.bind _q_o40 "store" (fn () -> ui_js.Val = _q_bind_226 _q_ctx _q_o40)
-  ui_core.bind _q_o40 "accountsDialog" (fn () -> ui_js.Val = _q_bind_227 _q_ctx _q_o40)
+  ui_core.set_value _q_o40 "sourceComponent" (ui_js.ref _q_o40_comp)
   ui_core.bind _q_o41 "visible" (fn () -> ui_js.Val = _q_bind_228 _q_ctx _q_o41)
   ui_core.bind_sub _q_o41 "anchors" "bottom" (fn () -> ui_js.Val = _q_bind_229 _q_ctx _q_o41)
   ui_core.set_sub _q_o41 "anchors" "bottomMargin" (ui_js.num 60.0)
@@ -5606,25 +5990,12 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   ui_core.bind_sub _q_o45 "anchors" "fill" (fn () -> ui_js.Val = _q_bind_241 _q_ctx _q_o45)
   ui_core.bind _q_o45 "cursorShape" (fn () -> ui_js.Val = _q_bind_242 _q_ctx _q_o45)
   ui_core.on _q_o45 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_243 _q_ctx _q_o45 _q_args)
-  ui_core.bind _q_o46 "store" (fn () -> ui_js.Val = _q_bind_244 _q_ctx _q_o46)
-  ui_core.bind _q_o46 "accountsDialog" (fn () -> ui_js.Val = _q_bind_245 _q_ctx _q_o46)
-  ui_core.bind _q_o47 "store" (fn () -> ui_js.Val = _q_bind_246 _q_ctx _q_o47)
-  ui_core.bind _q_o47 "signInSetup" (fn () -> ui_js.Val = _q_bind_247 _q_ctx _q_o47)
-  ui_core.bind _q_o48 "store" (fn () -> ui_js.Val = _q_bind_248 _q_ctx _q_o48)
-  ui_core.bind _q_o48 "accountsDialog" (fn () -> ui_js.Val = _q_bind_249 _q_ctx _q_o48)
-  ui_core.bind _q_o48 "rulesDialog" (fn () -> ui_js.Val = _q_bind_250 _q_ctx _q_o48)
-  ui_core.bind _q_o48 "signaturesDialog" (fn () -> ui_js.Val = _q_bind_251 _q_ctx _q_o48)
   ui_core.bind _q_o49 "target" (fn () -> ui_js.Val = _q_bind_252 _q_ctx _q_o49)
   ui_items.register_connection _q_o49 "accountsFallbackChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_253 _q_ctx _q_o49 _q_args)
   ui_items.register_connection _q_o49 "accountsGoneChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_254 _q_ctx _q_o49 _q_args)
   ui_core.bind _q_o51 "window" (fn () -> ui_js.Val = _q_bind_255 _q_ctx _q_o51)
   ui_core.bind _q_o51 "model" (fn () -> ui_js.Val = _q_bind_256 _q_ctx _q_o51)
   ui_core.on _q_o51 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_257 _q_ctx _q_o51 _q_args)
-  ui_core.bind _q_o52 "accent" (fn () -> ui_js.Val = _q_bind_258 _q_ctx _q_o52)
-  ui_core.bind _q_o52 "dark" (fn () -> ui_js.Val = _q_bind_259 _q_ctx _q_o52)
-  ui_core.bind _q_o52 "popupType" (fn () -> ui_js.Val = _q_bind_260 _q_ctx _q_o52)
-  ui_core.bind _q_o52 "model" (fn () -> ui_js.Val = _q_bind_261 _q_ctx _q_o52)
-  ui_core.on _q_o52 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_262 _q_ctx _q_o52 _q_args)
   ui_core.set_value _q_o53 "sequence" (ui_js.str "Shift+F1")
   ui_core.on _q_o53 "activated" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_263 _q_ctx _q_o53 _q_args)
   ui_core.set_value _q_o54 "sequence" (ui_js.str "Ctrl+Alt+A")
@@ -5828,56 +6199,6 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   ui_core.on _q_o120 "activated" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_386 _q_ctx _q_o120 _q_args)
   ui_core.set_value _q_o121 "sequence" (ui_js.str "Ctrl+Q")
   ui_core.on _q_o121 "activated" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_387 _q_ctx _q_o121 _q_args)
-  ui_core.bind_sub _q_o122 "anchors" "centerIn" (fn () -> ui_js.Val = _q_bind_388 _q_ctx _q_o122)
-  ui_core.set_value _q_o122 "modal" (ui_js.bool true)
-  ui_core.set_value _q_o122 "padding" (ui_js.num 22.0)
-  ui_core.set_value _q_o122 "background" (ui_js.ref _q_o123)
-  ui_core.set_value _q_o123 "radius" (ui_js.num 14.0)
-  ui_core.bind _q_o123 "color" (fn () -> ui_js.Val = _q_bind_389 _q_ctx _q_o123)
-  ui_core.bind_sub _q_o123 "border" "color" (fn () -> ui_js.Val = _q_bind_390 _q_ctx _q_o123)
-  ui_core.set_value _q_o122 "contentItem" (ui_js.ref _q_o124)
-  ui_core.set_value _q_o124 "spacing" (ui_js.num 6.0)
-  ui_core.set_value _q_o125 "text" (ui_js.str "Keyboard Shortcuts")
-  ui_core.set_sub _q_o125 "font" "pixelSize" (ui_js.num 18.0)
-  ui_core.bind_sub _q_o125 "font" "weight" (fn () -> ui_js.Val = _q_bind_391 _q_ctx _q_o125)
-  ui_core.bind _q_o125 "color" (fn () -> ui_js.Val = _q_bind_392 _q_ctx _q_o125)
-  ui_core.set_value _q_o125 "bottomPadding" (ui_js.num 6.0)
-  ui_core.set_value _q_o126 "columns" (ui_js.num 2.0)
-  ui_core.set_value _q_o126 "columnSpacing" (ui_js.num 24.0)
-  ui_core.set_value _q_o126 "rowSpacing" (ui_js.num 4.0)
-  ui_core.bind _q_o127 "model" (fn () -> ui_js.Val = _q_bind_393 _q_ctx _q_o127)
-  ui_core.set_value _q_o127 "delegate" (ui_js.ref _q_o129)
-  _q_t386 = ui_core.attached _q_o130 "Layout"
-  ui_core.bind _q_t386 "alignment" (fn () -> ui_js.Val = _q_bind_394 _q_ctx _q_o130)
-  ui_core.set_value _q_o130 "text" (ui_js.str "Close")
-  ui_core.on _q_o130 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_395 _q_ctx _q_o130 _q_args)
-  ui_core.bind_sub _q_o131 "anchors" "centerIn" (fn () -> ui_js.Val = _q_bind_396 _q_ctx _q_o131)
-  ui_core.set_value _q_o131 "modal" (ui_js.bool true)
-  ui_core.set_value _q_o131 "padding" (ui_js.num 24.0)
-  ui_core.set_value _q_o131 "background" (ui_js.ref _q_o132)
-  ui_core.set_value _q_o132 "radius" (ui_js.num 14.0)
-  ui_core.bind _q_o132 "color" (fn () -> ui_js.Val = _q_bind_397 _q_ctx _q_o132)
-  ui_core.bind_sub _q_o132 "border" "color" (fn () -> ui_js.Val = _q_bind_398 _q_ctx _q_o132)
-  ui_core.set_value _q_o131 "contentItem" (ui_js.ref _q_o133)
-  ui_core.set_value _q_o133 "spacing" (ui_js.num 8.0)
-  ui_core.set_value _q_o134 "text" (ui_js.str "Almanac")
-  ui_core.set_sub _q_o134 "font" "pixelSize" (ui_js.num 22.0)
-  ui_core.bind_sub _q_o134 "font" "weight" (fn () -> ui_js.Val = _q_bind_399 _q_ctx _q_o134)
-  ui_core.bind _q_o134 "color" (fn () -> ui_js.Val = _q_bind_400 _q_ctx _q_o134)
-  ui_core.bind _q_o135 "text" (fn () -> ui_js.Val = _q_bind_401 _q_ctx _q_o135)
-  ui_core.bind _q_o135 "color" (fn () -> ui_js.Val = _q_bind_402 _q_ctx _q_o135)
-  ui_core.bind _q_o135 "visible" (fn () -> ui_js.Val = _q_bind_403 _q_ctx _q_o135)
-  ui_core.set_value _q_o136 "text" (ui_js.str "Mail, Calendar and Contacts for Linux, Windows and macOS.\nBuilt with Rust and Qt.")
-  ui_core.bind _q_o136 "color" (fn () -> ui_js.Val = _q_bind_404 _q_ctx _q_o136)
-  ui_core.set_value _q_o137 "text" (ui_js.str "<a href=\"https://github.com/benwbooth/almanac\">github.com/benwbooth/almanac</a>")
-  ui_core.bind _q_o137 "textFormat" (fn () -> ui_js.Val = _q_bind_405 _q_ctx _q_o137)
-  ui_core.bind _q_o137 "linkColor" (fn () -> ui_js.Val = _q_bind_406 _q_ctx _q_o137)
-  ui_core.on _q_o137 "linkActivated" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_407 _q_ctx _q_o137 _q_args)
-  ui_core.bind _q_o138 "cursorShape" (fn () -> ui_js.Val = _q_bind_408 _q_ctx _q_o138)
-  _q_t387 = ui_core.attached _q_o139 "Layout"
-  ui_core.bind _q_t387 "alignment" (fn () -> ui_js.Val = _q_bind_409 _q_ctx _q_o139)
-  ui_core.set_value _q_o139 "text" (ui_js.str "Close")
-  ui_core.on _q_o139 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_410 _q_ctx _q_o139 _q_args)
   ui_core.set_value _q_o140 "interval" (ui_js.num 400.0)
   ui_core.on _q_o140 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_411 _q_ctx _q_o140 _q_args)
   ui_core.set_value _q_o141 "category" (ui_js.str "WindowState")
@@ -5897,7 +6218,7 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   ui_core.on _q_o147 "activated" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_419 _q_ctx _q_o147 _q_args)
   ui_core.set_value _q_o148 "sequence" (ui_js.str "Ctrl+Alt+S")
   ui_core.on _q_o148 "activated" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_420 _q_ctx _q_o148 _q_args)
-  ui_core.set_value _q_o149 "interval" (ui_js.num 2000.0)
+  ui_core.bind _q_o149 "interval" (fn () -> ui_js.Val = _q_bind_tick_interval _q_ctx _q_o149)
   ui_core.set_value _q_o149 "repeat" (ui_js.bool true)
   ui_core.bind _q_o149 "running" (fn () -> ui_js.Val = _q_bind_421 _q_ctx _q_o149)
   ui_core.on _q_o149 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_422 _q_ctx _q_o149 _q_args)

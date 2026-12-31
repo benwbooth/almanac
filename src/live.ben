@@ -838,11 +838,19 @@ def decode_mutf7 s:String -> String
 
 ## Reads folders and the headers of the newest messages of each.
 pub def sync_mail a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] marks:Dict[String, FolderMark] all:bool progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] deep:bool -> Result[(), String]
+  sync_mail_lazy a imp (Some known) marks all progress batch deep
+
+## Lazy-UID version of `sync_mail`: when `known_opt` is `None`, queries
+## `mailstore.known_uid_counts` (~3ms) and loads UIDs via `mailstore.known_uids_in`
+## ONLY for folders that actually changed.
+pub def sync_mail_lazy a:LiveAccount inout imp:Imported known_opt:Option[Dict[String, Array[u32]]] marks:Dict[String, FolderMark] all:bool progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] deep:bool -> Result[(), String]
   if a.is_pop
-    return pop.sync a imp known all progress
+    known_p = known_opt ?? (mailstore.known_uids a.source)
+    return pop.sync a imp known_p all progress
   if a.is_ews
-    return ews.sync a imp known all progress
-  if (not deep) and ((quick_check a imp known marks progress batch None)?)
+    known_e = known_opt ?? (mailstore.known_uids a.source)
+    return ews.sync a imp known_e all progress
+  if (not deep) and ((quick_check a imp known_opt marks progress batch None)?)
     return Ok ()
   mut delta = MailDelta.default_val
   progress "${a.name}: signing in to the mail server…"
@@ -887,6 +895,7 @@ pub def sync_mail a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]
         j -= 1
       folders[j + 1] = key
       i += 1
+  mut uid_counts: Dict[String, i64] = if known_opt.is_none then (mailstore.known_uid_counts a.source) else (Dict {})
   mut folder_count = folders.length
   for _for29 in folders.enumerate
     mut folder_no = _for29.0
@@ -897,9 +906,11 @@ pub def sync_mail a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]
     imp.folders.push (Folder { id: folder_id, account: account, name: pretty, kind: kind, path: path })
     progress (counted "${a.name}: reading $pretty" folder_no folder_count)
     mut began = os_monotonic_ms ()
-    mut here: Array[u32] = (known.get folder_id) ?? []
+    mut here_len: i64 = match known_opt
+      Some(km) -> ((km.get folder_id).map (fn (u:Array[u32]) = u.length)) ?? 0
+      None -> (uid_counts.get folder_id) ?? 0
     if let Some(now) = status.get path
-      if unchanged (marks.get folder_id) now here.length deep
+      if unchanged_for folder_id (marks.get folder_id) now here_len deep
         delta.marks.push (folder_id, now)
         continue
     mut mb = MailboxInfo.default
@@ -918,10 +929,13 @@ pub def sync_mail a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]
         before = Some b
     mut same_list = false
     if let Some(b) = before
-      same_list = same_messages b mark here.length deep
-    if unchanged before mark here.length deep
+      same_list = same_messages_for folder_id b mark here_len deep
+    if unchanged_for folder_id before mark here_len deep
       delta.marks.push (folder_id, mark)
       continue
+    mut here: Array[u32] = match known_opt
+      Some(km) -> (km.get folder_id) ?? []
+      None -> ((mailstore.known_uids_in a.source [folder_id]).get folder_id) ?? []
     mut whole = true
     mut on_server: Array[u32] = []
     if mb.exists == (trunc_u32 0)
@@ -929,11 +943,14 @@ pub def sync_mail a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]
     elif same_list
       on_server = here.to_vec
     else
-      match s.uid_search "ALL"
+      match s.uid_search "UNDELETED"
         Ok(u) -> on_server = u
-        Err(e) ->
-          progress "${a.name}: $pretty: $e"
-          continue
+        Err(_) ->
+          match s.uid_search "ALL"
+            Ok(u) -> on_server = u
+            Err(e) ->
+              progress "${a.name}: $pretty: $e"
+              continue
     on_server.sort_unstable
     mut server_set: Dict[u32, bool] = Dict {}
     for u in on_server
@@ -996,6 +1013,8 @@ pub def sync_mail a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]
           progress "${a.name}: $pretty: $e"
     if whole and (mark.modseq > (0 as u64))
       delta.marks.push (folder_id, mark)
+    if whole and deep
+      _deep_done_mark folder_id mark
     mut took_ms = (os_monotonic_ms ()) - began
     if took_ms > 2000
       eprint "almanac: checking $pretty (${mb.exists} messages) took ${_fmt_float ((took_ms as f64) / 1000.0) 1}s"
@@ -1162,7 +1181,9 @@ def _item_chunks xs:Array[(i64, u32)] sz:i64 -> Array[Array[(i64, u32)]]
   out
 
 ## Quick check via IMAP pipelining (LIST-STATUS + CONDSTORE).
-def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] marks:Dict[String, FolderMark] progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] only:Option[Array[String]] -> Result[bool, String]
+## When `known_opt` is `None`, loads UIDs lazily via `mailstore.known_uids_in`
+## ONLY for changed folders (or INBOX during hourly recheck).
+def quick_check a:LiveAccount inout imp:Imported known_opt:Option[Dict[String, Array[u32]]] marks:Dict[String, FolderMark] progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] only:Option[Array[String]] -> Result[bool, String]
   if (imap_starttls a.imap_port) or (is_local a.imap_host)
     return Ok false
   auth = if a.provider.is_empty
@@ -1204,6 +1225,10 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
   mut delta = MailDelta.default_val
   mut plans: Array[Plan] = []
   mut cmds: Array[String] = []
+  mut known_lazy: Dict[String, Array[u32]] = known_opt ?? (Dict {})
+  mut lazy_mode = known_opt.is_none
+  mut lazy_counts_loaded = false
+  mut lazy_counts: Dict[String, i64] = Dict {}
   for item in folders
     path = item.0
     pretty = item.1
@@ -1212,8 +1237,6 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
     if let Some(o) = only
       if not (o.contains id)
         continue
-    here_list = (known.get id) ?? []
-    here = here_list.length
     now = status[path]
     mut before: Option[FolderMark] = None
     if let Some(b) = marks.get id
@@ -1221,8 +1244,11 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
         before = Some b
     mut recheck_from: Option[u32] = None
     if recheck and (kind == "inbox") and (now.exists > (trunc_u32 0)) and before.is_some
-      recheck_from = recent_from here_list
-    if recheck_from.is_none and (unchanged before now here false)
+      if lazy_mode and (not (known_lazy.contains_key id))
+        loaded_in = mailstore.known_uids_in a.source [id]
+        known_lazy.insert id ((loaded_in.get id) ?? [])
+      recheck_from = recent_from ((known_lazy.get id) ?? [])
+    if recheck_from.is_none and (unchanged before now 0 false)
       delta.marks.push (id, now)
       continue
     mut usable_before: Option[FolderMark] = None
@@ -1242,9 +1268,17 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
         cmds.push "UID FETCH 1:* (UID FLAGS) (CHANGEDSINCE ${b.modseq})"
         flags_at = Some (cmds.length - 1)
     elif now.exists > (trunc_u32 0)
-      cmds.push "UID SEARCH ALL"
+      cmds.push "UID SEARCH UNDELETED"
       search_at = Some (cmds.length - 1)
-      if here > 0
+      mut here_cnt: i64 = 0
+      if lazy_mode
+        if not lazy_counts_loaded
+          lazy_counts = mailstore.known_uid_counts a.source
+          lazy_counts_loaded = true
+        here_cnt = (lazy_counts.get id) ?? 0
+      else
+        here_cnt = ((known_lazy.get id).map (fn (u:Array[u32]) = u.length)) ?? 0
+      if here_cnt > 0
         cmds.push "UID FETCH 1:* (UID FLAGS)"
         flags_at = Some (cmds.length - 1)
     mut recheck_at: Option[i64] = None
@@ -1253,6 +1287,15 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
       cmds.push "UID FETCH $r_from:* (UID FLAGS)"
       recheck_at = Some (cmds.length - 1)
     plans.push (Plan { path: path, id: id, pretty: pretty, before: usable_before, now: now, first: first, new_at: new_at, flags_at: flags_at, search_at: search_at, recheck_at: recheck_at })
+  if lazy_mode and (not plans.is_empty)
+    mut need_uids: Array[String] = []
+    for p in plans
+      if not (known_lazy.contains_key p.id)
+        need_uids.push p.id
+    if not need_uids.is_empty
+      loaded_map = mailstore.known_uids_in a.source need_uids
+      for nid in need_uids
+        known_lazy.insert nid ((loaded_map.get nid) ?? [])
   if not plans.is_empty
     mut names: Array[String] = plans.map (fn (p:Plan) = p.pretty)
     what = if names.length <= 3 then (names.join ", ") else "${names.length} mailboxes"
@@ -1275,7 +1318,7 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
     p = _for72.1
     fresh.push []
     mut here_set: Dict[u32, bool] = Dict {}
-    if let Some(hlist) = known.get p.id
+    if let Some(hlist) = known_lazy.get p.id
       for u in hlist
         here_set.insert u true
     mut check_idxs: Array[i64] = []
@@ -1321,7 +1364,7 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
         for u in replies[si].search
           on_server_set.insert u true
           on_server_arr.push u
-      if let Some(hlist) = known.get p.id
+      if let Some(hlist) = known_lazy.get p.id
         for uid in hlist
           if not (on_server_set.contains_key uid)
             delta.gone.push (p.id, uid)
@@ -1341,7 +1384,7 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
     for k in recount
       at.push (k, more.length, 2, true)
       more.push "EXAMINE ${quote plans[k].path}"
-      more.push "UID SEARCH ALL"
+      more.push "UID SEARCH UNDELETED"
     for tf in to_fetch
       k = tf.0
       uids = tf.1
@@ -1371,7 +1414,7 @@ def quick_check a:LiveAccount inout imp:Imported known:Dict[String, Array[u32]] 
         mut srv: Dict[u32, bool] = Dict {}
         for u in answers[1].search
           srv.insert u true
-        if let Some(hlist) = known.get p.id
+        if let Some(hlist) = known_lazy.get p.id
           for uid in hlist
             if not (srv.contains_key uid)
               delta.gone.push (p.id, uid)
@@ -1429,11 +1472,43 @@ def recent_from here:Array[u32] -> Option[u32]
   i = if uids.length > RECENT_FLAGS then (uids.length - RECENT_FLAGS) else 0
   Some uids[i]
 
+static mut DEEP_DONE_LOCK: Mutex[i64] = Mutex.new 0
+static mut DEEP_DONE_MARKS: Dict[String, (u32, u32, u32)] = Dict {}
+
+pub def init_locks -> ()
+  _ = OPEN_LOCK.raw_lock
+  OPEN_LOCK.unlock
+  _ = WATCH_LOCK.raw_lock
+  WATCH_LOCK.unlock
+  _ = RECHECK_LOCK.raw_lock
+  RECHECK_LOCK.unlock
+  _ = DEEP_DONE_LOCK.raw_lock
+  DEEP_DONE_LOCK.unlock
+  _ = DL_LOCK.raw_lock
+  DL_LOCK.unlock
+
+def _deep_done_matches folder_id:String now:FolderMark -> bool
+  _ = DEEP_DONE_LOCK.raw_lock
+  matched = (DEEP_DONE_MARKS.get folder_id) == (Some (now.validity, now.uid_next, now.exists))
+  DEEP_DONE_LOCK.unlock
+  matched
+
+def _deep_done_mark folder_id:String now:FolderMark -> ()
+  _ = DEEP_DONE_LOCK.raw_lock
+  DEEP_DONE_MARKS.insert folder_id (now.validity, now.uid_next, now.exists)
+  DEEP_DONE_LOCK.unlock
+
 def same_messages before:FolderMark now:FolderMark here:i64 deep:bool -> bool
-  ((((now.uid_next > (trunc_u32 0)) and (before.validity == now.validity)) and (before.uid_next == now.uid_next)) and (before.exists == now.exists)) and ((not deep) or (here >= (trunc_i64 now.exists)))
+  ((((now.uid_next > (trunc_u32 0)) and (before.validity == now.validity)) and (before.uid_next == now.uid_next)) and (before.exists == now.exists)) and ((not deep) or (here >= (trunc_i64 now.exists)) or (now.exists <= MAIL_PER_FOLDER))
+
+def same_messages_for folder_id:String before:FolderMark now:FolderMark here:i64 deep:bool -> bool
+  ((((now.uid_next > (trunc_u32 0)) and (before.validity == now.validity)) and (before.uid_next == now.uid_next)) and (before.exists == now.exists)) and ((not deep) or (here >= (trunc_i64 now.exists)) or (now.exists <= MAIL_PER_FOLDER) or (_deep_done_matches folder_id now))
 
 def unchanged before:Option[FolderMark] now:FolderMark here:i64 deep:bool -> bool
   before.is_some_and (fn (b:FolderMark) = ((b.modseq > (0 as u64)) and (b.modseq == now.modseq)) and (same_messages b now here deep))
+
+def unchanged_for folder_id:String before:Option[FolderMark] now:FolderMark here:i64 deep:bool -> bool
+  before.is_some_and (fn (b:FolderMark) = ((b.modseq > (0 as u64)) and (b.modseq == now.modseq)) and (same_messages_for folder_id b now here deep))
 
 const FLAG_BITS: Array[String] = ["\$MailFlagBit0", "\$MailFlagBit1", "\$MailFlagBit2"]
 
@@ -2544,18 +2619,21 @@ pub def check_now a:LiveAccount known:Dict[String, Array[u32]] marks:Dict[String
   imp.failed = ["calendars", "contacts"]
   if a.imap_host.is_empty or a.is_pop or a.is_ews
     return Err "not an IMAP account"
-  if not ((quick_check a imp known marks progress None (Some only))?)
+  if not ((quick_check a imp (Some known) marks progress None (Some only))?)
     return Err "the server can't be checked quickly"
   Ok imp
 
 pub def sync a:LiveAccount known:Dict[String, Array[u32]] marks:Dict[String, FolderMark] all:bool progress:fn (String) -> () fresh:Option[fn (Array[Message]) -> ()] -> (Imported, Array[String])
+  sync_lazy a (Some known) marks all progress fresh
+
+pub def sync_lazy a:LiveAccount known_opt:Option[Dict[String, Array[u32]]] marks:Dict[String, FolderMark] all:bool progress:fn (String) -> () fresh:Option[fn (Array[Message]) -> ()] -> (Imported, Array[String])
   mut imp = Imported.default_val
   imp.source = a.source
   imp.server_truth = true
   mut errors: Array[String] = []
   started = os_monotonic_ms ()
   if not a.imap_host.is_empty
-    if let Err(e) = sync_mail a imp known marks all progress fresh false
+    if let Err(e) = sync_mail_lazy a imp known_opt marks all progress fresh false
       errors.push "Mail: $e"
   mail_ms = (os_monotonic_ms ()) - started
   if (a.provider == oauth.GOOGLE) or (a.provider == oauth.MICROSOFT)

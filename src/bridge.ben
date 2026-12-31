@@ -58,6 +58,7 @@ static mut G_WEB_PAD_ACTIVE_X: Dict[i64, bool] = Dict.new ()
 static mut G_WEB_BAR_UNTIL_MS: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_HBAR_UNTIL_MS: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_FRAME_ANIM: i64 = -1
+static mut G_WEB_PUMP_TIMER: i64 = -1
 static mut G_WEB_LAST_HANDLE: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_READY_HANDLE: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_BASE_KEY: Dict[i64, i64] = Dict.new ()
@@ -68,11 +69,20 @@ static mut G_WEB_BK_CACHE_LEN: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_BK_CACHE_BG: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_BK_CACHE_FD: Dict[i64, bool] = Dict.new ()
 static mut G_WEB_BK_CACHE_VAL: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_FILE_URL: Dict[i64, String] = Dict.new ()
+static mut G_WEB_FILE_MTIME: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_FILE_SIZE: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_FILE_BK_BG: Dict[i64, i64] = Dict.new ()
+static mut G_WEB_FILE_BK_FD: Dict[i64, bool] = Dict.new ()
+static mut G_WEB_FILE_BK_VAL: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_WIDTH: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_WIDTH_CHANGE_MS: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_LAST_QUEUE_MS: Dict[i64, i64] = Dict.new ()
 static mut G_WEB_HAS_PENDING_RESIZE: bool = false
 static mut G_WEB_RESIZE_DUE_MS: i64 = 0
+static mut G_WEB_RESIZE_REPAINT_PENDING: bool = false
+static mut G_WEB_RESIZE_REPAINT_UNTIL_MS: i64 = 0
+static mut G_WEB_TRACKED_ITEMS: Array[i64] = []
 static mut G_WEB_LAST_SCALE: i64 = 1
 static mut G_WEB_SEL_DRAG: Dict[i64, bool] = Dict.new ()
 static mut G_WEB_SEL_MOVED: Dict[i64, bool] = Dict.new ()
@@ -155,6 +165,8 @@ def _paint_cef_ready item:i64 h_cef:i64 base_key:i64 cid:i64 ix:i64 iy:i64 iw:i6
     if px_ptr != 0
       _ = ui.register_image_rgba uri cw ch px_ptr false
       WebBackend.mark_image_registered h_cef
+  if (env.get "ALMANAC_CEF_TRACE" ?? "") == "1"
+    eprint "CEF_TRACE paint item=$item iw=$iw cw=$cw log_w=$log_w fallback=$is_fallback"
   if not is_fallback
     prev_h = G_WEB_LAST_HANDLE.get item ?? -1
     prev_bk = G_WEB_LAST_BASE_KEY.get item ?? 0
@@ -247,6 +259,120 @@ def _web_base_key item:i64 html:String bg_argb:i64 force_dark:bool from_attr:boo
     return bk
   WebBackend.base_key_of html bg_argb force_dark
 
+def _drain_evicted_web_slots -> ()
+  mask = WebBackend.take_evicted_slots ()
+  if mask != 0
+    mut s: i64 = 0
+    while s < 16
+      if (mask & (1 << s)) != 0
+        ui.unregister_image_rgba "web://almanac-slot-${s}"
+      s += 1
+
+def _web_track_resize_item item:i64 -> ()
+  mut i: i64 = 0
+  while i < G_WEB_TRACKED_ITEMS.length
+    if G_WEB_TRACKED_ITEMS[i] == item
+      return ()
+    i += 1
+  G_WEB_TRACKED_ITEMS.push item
+
+def _web_item_bg_argb item:i64 -> i64
+  bg = ui_js.to_argb (ui_core.peek item "backgroundColor")
+  bg_a = if ui_js.color_a bg > 0 then ui_js.color_a bg else 255
+  br = if ui_js.color_a bg > 0 then ui_js.color_r bg else 255
+  bg_g = if ui_js.color_a bg > 0 then ui_js.color_g bg else 255
+  bb = if ui_js.color_a bg > 0 then ui_js.color_b bg else 255
+  ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
+
+def _web_check_tracked_widths -> bool
+  if G_WEB_TRACKED_ITEMS.is_empty or (env.get "ALMANAC_CEF_DISABLE" ?? "") == "1"
+    return false
+  now_ms = (time.now_millis ()).value
+  sc = math.max_i64 1 G_WEB_LAST_SCALE
+  mut changed = false
+  mut alive_items: Array[i64] = []
+  mut i: i64 = 0
+  while i < G_WEB_TRACKED_ITEMS.length
+    it = G_WEB_TRACKED_ITEMS[i]
+    if ui_core.alive it
+      alive_items.push it
+      if ui_core.peek_bool it "visible"
+        iw = _round_i64 (ui_core.peek_num it "width")
+        ih = _round_i64 (ui_core.peek_num it "height")
+        if iw >= 40 and ih >= 40
+          prev_w = G_WEB_LAST_WIDTH.get it ?? iw
+          if prev_w != iw
+            G_WEB_LAST_WIDTH[it] = iw
+            G_WEB_WIDTH_CHANGE_MS[it] = now_ms
+            bg_argb = _web_item_bg_argb it
+            force_dark = _web_force_dark it
+            html = ui_core.peek_str it "@html"
+            bk = if not html.is_empty then _web_base_key it html bg_argb force_dark true else (G_WEB_FILE_BK_VAL.get it ?? 0)
+            if bk != 0 and (WebBackend.find_ready_with_base bk iw sc) == 0
+              G_WEB_HAS_PENDING_RESIZE = true
+              due = now_ms + 85
+              if G_WEB_RESIZE_DUE_MS < due
+                G_WEB_RESIZE_DUE_MS = due
+              changed = true
+    i += 1
+  if alive_items.length != G_WEB_TRACKED_ITEMS.length
+    G_WEB_TRACKED_ITEMS = alive_items
+  if changed
+    ensure_frame_anim_running ()
+    ensure_pump_timer_running ()
+  changed
+
+def _web_enqueue_settled_resizes -> bool
+  if G_WEB_TRACKED_ITEMS.is_empty or (env.get "ALMANAC_CEF_DISABLE" ?? "") == "1"
+    return false
+  sc = math.max_i64 1 G_WEB_LAST_SCALE
+  mut any_work = false
+  mut began = false
+  mut i: i64 = 0
+  while i < G_WEB_TRACKED_ITEMS.length
+    it = G_WEB_TRACKED_ITEMS[i]
+    if ui_core.alive it and (ui_core.peek_bool it "visible")
+      iw = _round_i64 (ui_core.peek_num it "width")
+      ih = _round_i64 (ui_core.peek_num it "height")
+      if iw >= 40 and ih >= 40
+        bg_argb = _web_item_bg_argb it
+        force_dark = _web_force_dark it
+        mut html = ui_core.peek_str it "@html"
+        mut base_key: i64 = 0
+        mut file_fpath = ""
+        if not html.is_empty
+          base_key = _web_base_key it html bg_argb force_dark true
+        else
+          u = ui_core.peek_str it "url"
+          if u.starts_with "file://"
+            mut fp = u[7:]
+            qpos = fp.find "?" ?? -1
+            if qpos >= 0
+              fp = fp[0:qpos]
+            hpos = fp.find "#" ?? -1
+            if hpos >= 0
+              fp = fp[0:hpos]
+            file_fpath = fp
+            base_key = G_WEB_FILE_BK_VAL.get it ?? 0
+        if base_key != 0
+          if (WebBackend.find_ready_with_base base_key iw sc) > 0
+            G_WEB_LAST_WIDTH[it] = iw
+            any_work = true
+          else
+            if html.is_empty and not file_fpath.is_empty
+              if let Ok(content) = fs.read_text (Path file_fpath)
+                html = content
+            if not html.is_empty
+              if not began
+                WebBackend.begin_frame ()
+                began = true
+              G_WEB_LAST_WIDTH[it] = iw
+              h_cef = WebBackend.render_scaled_with_base base_key html iw sc bg_argb force_dark
+              if h_cef > 0
+                any_work = true
+    i += 1
+  any_work
+
 def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   iw = _round_i64 w
   ih = _round_i64 h
@@ -259,35 +385,68 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   br = if ui_js.color_a bg > 0 then ui_js.color_r bg else 255
   bg_g = if ui_js.color_a bg > 0 then ui_js.color_g bg else 255
   bb = if ui_js.color_a bg > 0 then ui_js.color_b bg else 255
+  bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
+  force_dark = _web_force_dark item
   mut html = ui_core.peek_str item "@html"
   from_attr = not html.is_empty
-  if html.is_empty
+  mut file_fpath = ""
+  mut base_key: i64 = 0
+  if from_attr
+    base_key = _web_base_key item html bg_argb force_dark true
+  else
     u = ui_core.peek_str item "url"
     if u.starts_with "file://"
       mut fpath = u[7:]
       qpos = fpath.find "?" ?? -1
+      has_ver_q = qpos >= 0 and (u.contains "?v=")
       if qpos >= 0
         fpath = fpath[0:qpos]
       hpos = fpath.find "#" ?? -1
       if hpos >= 0
         fpath = fpath[0:hpos]
-      if let Ok(content) = fs.read_text (Path fpath)
-        html = content
-  if html.is_empty
+      file_fpath = fpath
+      cached_u = G_WEB_FILE_URL.get item ?? ""
+      cached_bk = G_WEB_FILE_BK_VAL.get item ?? 0
+      mut cache_ok = (cached_u == u) and (cached_bk != 0) and (G_WEB_FILE_BK_BG.get item ?? -1) == bg_argb and (G_WEB_FILE_BK_FD.get item ?? false) == force_dark
+      mut cur_mtime: i64 = 0
+      mut cur_size: i64 = 0
+      if not has_ver_q
+        if let Ok(md) = fs.metadata fpath
+          cur_mtime = md.mtime_val * 1000000000 + md.mtime_nsec
+          cur_size = md.size_bytes
+          if cache_ok and ((G_WEB_FILE_MTIME.get item ?? -1) != cur_mtime or (G_WEB_FILE_SIZE.get item ?? -1) != cur_size)
+            cache_ok = false
+        else
+          cache_ok = false
+      if cache_ok
+        base_key = cached_bk
+      else
+        if let Ok(content) = fs.read_text (Path fpath)
+          html = content
+          if not html.is_empty
+            base_key = WebBackend.base_key_of html bg_argb force_dark
+            G_WEB_FILE_URL[item] = u
+            G_WEB_FILE_MTIME[item] = cur_mtime
+            G_WEB_FILE_SIZE[item] = cur_size
+            G_WEB_FILE_BK_BG[item] = bg_argb
+            G_WEB_FILE_BK_FD[item] = force_dark
+            G_WEB_FILE_BK_VAL[item] = base_key
+  if html.is_empty and base_key == 0
     ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
     return ()
   cef_dis = env.get "ALMANAC_CEF_DISABLE" ?? ""
   if cef_dis != "1"
+    _drain_evicted_web_slots ()
+    _web_track_resize_item item
     WebBackend.begin_frame ()
     sc = math.max_i64 1 (ui_canvas.canvas_scale cid)
     G_WEB_LAST_SCALE = sc
-    bg_argb = ((bg_a & 255) << 24) | ((br & 255) << 16) | ((bg_g & 255) << 8) | (bb & 255)
-    force_dark = _web_force_dark item
-    base_key = _web_base_key item html bg_argb force_dark from_attr
     ## Fast path 1: exact (html, width, scale) already cached & ready -> paint immediately (0ms).
     cached_h = WebBackend.find_ready_with_base base_key iw sc
     if cached_h > 0
       G_WEB_LAST_WIDTH[item] = iw
+      if not G_WEB_HAS_PENDING_RESIZE
+        G_WEB_RESIZE_REPAINT_PENDING = false
       if _paint_cef_ready item cached_h base_key cid ix iy iw ih h br bg_g bb bg_a false
         return ()
     ## Resolve the best ready fallback bitmap (preferring the current document).
@@ -315,18 +474,27 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
         G_WEB_WIDTH_CHANGE_MS[item] = now_ms
       change_ms = G_WEB_WIDTH_CHANGE_MS.get item ?? 0
       since_change = now_ms - change_ms
-      if change_ms > 0 and since_change < 110
+      if change_ms > 0 and since_change < 80
         G_WEB_HAS_PENDING_RESIZE = true
-        due = change_ms + 115
+        due = change_ms + 85
         if G_WEB_RESIZE_DUE_MS < due
           G_WEB_RESIZE_DUE_MS = due
         ensure_frame_anim_running ()
+        ensure_pump_timer_running ()
         if _paint_cef_ready item prev_ready prev_ready_bk cid ix iy iw ih h br bg_g bb bg_a true
           return ()
     else
       G_WEB_LAST_WIDTH[item] = iw
+    if html.is_empty and not file_fpath.is_empty
+      if let Ok(content) = fs.read_text (Path file_fpath)
+        html = content
+      else
+        ui.ui_fill_rect cid ix iy iw ih 0 br bg_g bb bg_a
+        return ()
     h_cef = if base_key != 0 then (WebBackend.render_scaled_with_base base_key html iw sc bg_argb force_dark) else (WebBackend.render_scaled html iw sc bg_argb force_dark)
     if h_cef > 0
+      if not G_WEB_HAS_PENDING_RESIZE
+        G_WEB_RESIZE_REPAINT_PENDING = false
       mut st_cef = WebBackend.state h_cef
       if st_cef == 0 and in_shot
         WebBackend.wait_current 2500
@@ -337,6 +505,7 @@ def paint_almanac_web item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
       if st_cef == 0 or has_prev_ready
         if st_cef == 0
           ensure_frame_anim_running ()
+          ensure_pump_timer_running ()
         ## CEF is rendering this width (or a transient width failed): keep painting the
         ## last valid CEF bitmap clipped cleanly to (ix, iy, iw, ih) with zero blank flash!
         if has_prev_ready and prev_ready != h_cef
@@ -475,6 +644,25 @@ def _paint_web_scrollbar item:i64 cid:i64 ix:i64 iy:i64 iw:i64 ih:i64 sx_off:f64
 pub def set_frame_anim fa:i64 -> ()
   G_WEB_FRAME_ANIM = fa
 
+pub def set_pump_timer pt:i64 -> ()
+  G_WEB_PUMP_TIMER = pt
+
+pub def ensure_pump_timer_running -> ()
+  if G_WEB_PUMP_TIMER >= 0 and ui_core.alive G_WEB_PUMP_TIMER
+    if not (ui_core.peek_bool G_WEB_PUMP_TIMER "running")
+      ui_core.write_raw G_WEB_PUMP_TIMER "running" (ui_js.bool true)
+
+def _resize_repaint_active -> bool
+  if not G_WEB_RESIZE_REPAINT_PENDING
+    return false
+  if (time.now_millis ()).value >= G_WEB_RESIZE_REPAINT_UNTIL_MS
+    G_WEB_RESIZE_REPAINT_PENDING = false
+    return false
+  true
+
+pub def needs_pump_timer -> bool
+  (WebBackend.has_pending_work ()) or G_WEB_HAS_PENDING_RESIZE or (_resize_repaint_active ()) or (store.has_queued_ui ())
+
 pub def ensure_frame_anim_running -> ()
   if G_WEB_FRAME_ANIM >= 0 and ui_core.alive G_WEB_FRAME_ANIM
     if not (ui_core.peek_bool G_WEB_FRAME_ANIM "running")
@@ -482,7 +670,7 @@ pub def ensure_frame_anim_running -> ()
       ui_core.write_raw G_WEB_FRAME_ANIM "paused" (ui_js.bool false)
 
 pub def has_active_work -> bool
-  if (WebBackend.pending_current ()) > 0 or G_WEB_HAS_PENDING_RESIZE
+  if (WebBackend.pending_current ()) > 0 or G_WEB_HAS_PENDING_RESIZE or (_resize_repaint_active ())
     return true
   now_ms = (time.now_millis ()).value
   mut i: i64 = 0
@@ -998,13 +1186,17 @@ def web_load_html_almanac r:ui_js.HostReq -> ui_js.Val
   base_url = ui_js.to_str (ui_js.arg r.args 1)
   ui_core.write_raw r.h "@html" (ui_js.str html)
   G_WEB_HTML_VER[r.h] = (G_WEB_HTML_VER.get r.h ?? 0) + 1
+  G_WEB_FILE_URL[r.h] = ""
+  G_WEB_FILE_BK_VAL[r.h] = 0
   ui_core.write_raw r.h "loading" (ui_js.bool false)
   ui_core.write_raw r.h "loadProgress" (ui_js.num 100.0)
   ui_core.mark_dirty ()
   if not html.is_empty and (env.get "ALMANAC_CEF_DISABLE" ?? "") != "1"
+    _web_track_resize_item r.h
     iw = _round_i64 (ui_core.peek_num r.h "width")
     ih_chk = _round_i64 (ui_core.peek_num r.h "height")
     if iw >= 40 and ih_chk >= 40
+      G_WEB_LAST_WIDTH[r.h] = iw
       bg = ui_js.to_argb (ui_core.peek r.h "backgroundColor")
       bg_a = if ui_js.color_a bg > 0 then ui_js.color_a bg else 255
       br = if ui_js.color_a bg > 0 then ui_js.color_r bg else 255
@@ -1018,6 +1210,7 @@ def web_load_html_almanac r:ui_js.HostReq -> ui_js.Val
       h_cef = if base_key != 0 then (WebBackend.render_scaled_with_base base_key html iw sc bg_argb force_dark) else (WebBackend.render_scaled html iw sc bg_argb force_dark)
       if h_cef > 0
         ensure_frame_anim_running ()
+        ensure_pump_timer_running ()
         prev_h = G_WEB_LAST_HANDLE.get r.h ?? -1
         if prev_h != h_cef
           G_WEB_LAST_HANDLE[r.h] = h_cef
@@ -1137,15 +1330,19 @@ pub def sync_store_obj obj:i64 -> ()
 pub def pump_if_needed -> ()
   if G_STORE_IDX < 0
     return ()
+  _ = _web_check_tracked_widths ()
   st = Store.from_idx G_STORE_IDX
-  if (store.has_queued_ui ()) or st.is_dirty or G_LAST_SYNC_REV < 0 or G_WEB_HAS_PENDING_RESIZE or (WebBackend.revision ()) != G_LAST_WEB_REV
+  if (store.has_queued_ui ()) or st.is_dirty or G_LAST_SYNC_REV < 0 or G_WEB_HAS_PENDING_RESIZE or (_resize_repaint_active ()) or (WebBackend.revision ()) != G_LAST_WEB_REV or (WebBackend.has_pending_work ())
     pump ()
     if has_active_work ()
       ensure_frame_anim_running ()
+    if needs_pump_timer ()
+      ensure_pump_timer_running ()
 
 pub def pump -> ()
   if G_STORE_IDX < 0
     return ()
+  _drain_evicted_web_slots ()
   mut st = Store.from_idx G_STORE_IDX
   if (store.has_queued_ui ()) and (store.begin_ui_drain ())
     mut drained: i64 = 0
@@ -1161,14 +1358,24 @@ pub def pump -> ()
         if (st.window_json != prev_w) or (st.page_json != prev_p) or (st.mail_check_done != prev_m) or (st.list_json != prev_l)
           sync_store_obj G_STORE_OBJ
     store.end_ui_drain ()
+  _ = _web_check_tracked_widths ()
+  if G_WEB_HAS_PENDING_RESIZE
+    now_r = (time.now_millis ()).value
+    if now_r >= G_WEB_RESIZE_DUE_MS
+      G_WEB_HAS_PENDING_RESIZE = false
+      did_enq = _web_enqueue_settled_resizes ()
+      if did_enq
+        G_WEB_RESIZE_REPAINT_PENDING = true
+        G_WEB_RESIZE_REPAINT_UNTIL_MS = now_r + 300
+        ensure_frame_anim_running ()
+        ensure_pump_timer_running ()
+      ui_core.mark_dirty ()
+      ui.ui_wake_ui ()
   wrev = WebBackend.pump ()
   if wrev != G_LAST_WEB_REV
     G_LAST_WEB_REV = wrev
     ui_core.mark_dirty ()
-  if G_WEB_HAS_PENDING_RESIZE
-    if (time.now_millis ()).value >= G_WEB_RESIZE_DUE_MS
-      G_WEB_HAS_PENDING_RESIZE = false
-      ui_core.mark_dirty ()
+    ui.ui_wake_ui ()
   if G_STORE_OBJ >= 0 and ui_core.alive G_STORE_OBJ
     if G_LAST_SYNC_REV < 0 or st.is_dirty
       rev = st.revision as i64
@@ -1286,7 +1493,7 @@ def st_saveWindow r:ui_js.HostReq -> ui_js.Val
   cid = ui_canvas.canvas_new sw sh
   ui_canvas.canvas_resize cid sw sh 1
   ui_scene.paint_window w cid
-  ok = ui_canvas.canvas_save_png cid out_path
+  ok = ui.ui_canvas_save_png cid out_path
   ui_canvas.canvas_free cid
   ui_js.bool ok
 

@@ -1841,7 +1841,7 @@ def _msg_summary_key msgs:ui_js.Val -> String
     if ui_js.truthy atts_v
       for a in ui_js.items atts_v
         att_names.push (ui_js.to_str a)
-    r_ch = if n_msgs > 1 and idx < n_msgs - 1 then (if ui_js.truthy (ui_js.get m "read") then "1" else "0") else "-"
+    r_ch = "-"
     f_ch = if ui_js.truthy (ui_js.get m "flagged") then "1" else "0"
     v_ch = if ui_js.truthy (ui_js.get m "vip") then "1" else "0"
     p_ch = if ui_js.truthy (ui_js.get m "partial") then "1" else "0"
@@ -1934,6 +1934,9 @@ def _q_hdl_71 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
         _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "web") "store") "decryptMessage" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "sm") "id"), (ui_js.str "")])
   _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "web") "previews" (_q_env_get _q_ctx _q_scope _q_env "pv"))
   ui_js.obj_put _q_env "doc" (_q_env_call _q_ctx _q_scope _q_env "page" [])
+  if ui_js.truthy (ui_js.seq (_q_env_get _q_ctx _q_scope _q_env "doc") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "web") "lastLoadedDoc"))
+    return ui_js.Val.Undef
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "web") "lastLoadedDoc" (_q_env_get _q_ctx _q_scope _q_env "doc"))
   mut _q_t275 = (ui_js.gt (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "doc") "length") (ui_js.num 1800000.0))
   if ui_js.truthy _q_t275
     _q_t275 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "web") "store")
@@ -3058,6 +3061,7 @@ def build_MessagePage _q_req:ui_core.BuildReq -> i64
   _ = ui_core.declare_readonly _q_o0 "darkify" "bool" (ui_js.bool false)
   _ = ui_core.declare_readonly _q_o0 "glide" "bool" (ui_js.bool false)
   _ = ui_core.declare _q_o0 "shownKey" "string" (ui_js.str "")
+  _ = ui_core.declare _q_o0 "lastLoadedDoc" "string" (ui_js.str "")
   _ = ui_core.declare _q_o0 "_cspNonce" "string" (ui_js.str "")
   ui_core.declare_signal _q_o0 "senderClicked" ["message"]
   ui_core.declare_signal _q_o0 "attachmentClicked" ["message", "name", "save"]
@@ -3237,6 +3241,7 @@ def build_MessagePage _q_req:ui_core.BuildReq -> i64
   ui_core.bind _q_o0 "darkify" (fn () -> ui_js.Val = _q_bind_90 _q_ctx _q_o0)
   ui_core.bind _q_o0 "glide" (fn () -> ui_js.Val = _q_bind_91 _q_ctx _q_o0)
   ui_core.set_value _q_o0 "shownKey" (ui_js.str "")
+  ui_core.set_value _q_o0 "lastLoadedDoc" (ui_js.str "")
   ui_core.bind _q_o0 "zoomFactor" (fn () -> ui_js.Val = _q_bind_92 _q_ctx _q_o0)
   ui_core.bind_sub _q_o0 "settings" "forceDarkMode" (fn () -> ui_js.Val = _q_bind_93 _q_ctx _q_o0)
   ui_core.bind _q_o0 "backgroundColor" (fn () -> ui_js.Val = _q_bind_94 _q_ctx _q_o0)
@@ -3290,8 +3295,8 @@ def build_MessagePage _q_req:ui_core.BuildReq -> i64
   ui_core.set_value _q_o6 "interval" (ui_js.num 350.0)
   ui_core.on _q_o6 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_129 _q_ctx _q_o6 _q_args)
   ui_core.set_value _q_o7 "interval" (ui_js.num 15000.0)
-  ui_core.set_value _q_o7 "repeat" (ui_js.bool true)
-  ui_core.bind _q_o7 "running" (fn () -> ui_js.Val = _q_bind_130 _q_ctx _q_o7)
+  ui_core.set_value _q_o7 "repeat" (ui_js.bool false)
+  ui_core.set_value _q_o7 "running" (ui_js.bool false)
   ui_core.on _q_o7 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_131 _q_ctx _q_o7 _q_args)
   ui_core.set_value _q_o8 "tries" (ui_js.num 0.0)
   ui_core.set_value _q_o8 "interval" (ui_js.num 80.0)
@@ -3378,8 +3383,8 @@ def build_MessagePage _q_req:ui_core.BuildReq -> i64
   ui_core.bind_sub _q_o22 "anchors" "verticalCenter" (fn () -> ui_js.Val = _q_bind_181 _q_ctx _q_o22)
   ui_core.on _q_o22 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_182 _q_ctx _q_o22 _q_args)
   ui_core.set_value _q_o23 "interval" (ui_js.num 600.0)
-  ui_core.set_value _q_o23 "repeat" (ui_js.bool true)
-  ui_core.bind _q_o23 "running" (fn () -> ui_js.Val = _q_bind_183 _q_ctx _q_o23)
+  ui_core.set_value _q_o23 "repeat" (ui_js.bool false)
+  ui_core.set_value _q_o23 "running" (ui_js.bool false)
   ui_core.on _q_o23 "triggered" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_184 _q_ctx _q_o23 _q_args)
   ui_core.bind _q_o24 "target" (fn () -> ui_js.Val = _q_bind_186 _q_ctx _q_o24)
   ui_items.register_connection _q_o24 "imageStatsJsonChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_187 _q_ctx _q_o24 _q_args)

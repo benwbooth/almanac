@@ -22,6 +22,9 @@ import ui_core
 import ui_js
 import ui_scene
 
+extern "C"
+  def mallopt param:i32 value:i32 -> i32
+
 def _hex_icon_svg svg:String ink:String panel:String -> String
   (svg.replace "INK" ink).replace "PANEL" panel
 
@@ -91,7 +94,12 @@ def _on_frame_tick _a:Array[ui_js.Val] -> ui_js.Val
   ui_js.Val.Undef
 
 def _on_wake_hook -> ()
+  if (not G_CEF_DISABLED) and (bridge.should_prewarm_cef ())
+    WebBackend.init_async ()
+    bridge.ensure_pump_timer_running ()
   bridge.pump_if_needed ()
+  if bridge.needs_pump_timer ()
+    bridge.ensure_pump_timer_running ()
 
 def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
   if (not G_CEF_DISABLED) and (bridge.should_prewarm_cef ())
@@ -99,9 +107,15 @@ def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
   bridge.pump ()
   if bridge.has_active_work ()
     bridge.ensure_frame_anim_running ()
+  if G_PUMP_TIMER >= 0 and ui_core.alive G_PUMP_TIMER
+    if not (bridge.needs_pump_timer ())
+      ui_core.write_raw G_PUMP_TIMER "running" (ui_js.bool false)
   ui_js.Val.Undef
 
 def main -> ()
+  unsafe
+    ## Cap glibc thread arenas (M_ARENA_MAX = -8) to prevent 6-8 x 64 MiB retained arenas.
+    _ = mallopt -8 2
   wpc = WebBackend.process_check ()
   if wpc >= 0
     process.exit wpc
@@ -171,14 +185,19 @@ def main -> ()
   _ = ui_core.connect frame_anim "triggered" _on_frame_tick false
   pump_timer = ui_core.create "Timer" (ui_core.root_ctx ()) win
   G_PUMP_TIMER = pump_timer
+  bridge.set_pump_timer pump_timer
   ui_core.write_raw pump_timer "interval" (ui_js.num 50.0)
   ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
-  ui_core.write_raw pump_timer "running" (ui_js.bool true)
+  ui_core.write_raw pump_timer "running" (ui_js.bool false)
   _ = ui_core.connect pump_timer "triggered" _on_pump_tick false
   ui_scene.add_wake_hook (fn () -> () = _on_wake_hook ())
   bridge.pump ()
+  if (not G_CEF_DISABLED) and (bridge.should_prewarm_cef ())
+    WebBackend.init_async ()
   if bridge.has_active_work ()
     bridge.ensure_frame_anim_running ()
+  if bridge.needs_pump_timer ()
+    bridge.ensure_pump_timer_running ()
   if not (env.args.contains "--background") and not (env.args.contains "--hidden")
     ui_core.set_value win "visible" (ui_js.bool true)
 
