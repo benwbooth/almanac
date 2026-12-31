@@ -1,0 +1,441 @@
+## Repeatable BenLang E2E test for Almanac sidebar polish across ALL 3 views
+## (MailView, CalendarView, ContactsView):
+## - Smooth 200ms OutCubic hide/show animation (mid-animation width strictly between 0 and sideW)
+## - Inner sidebar content stays at full sideW without squishing during animation
+## - PaneGrip hover highlight (2px accent bar + tooltip), drag-resize, and double-click reset to 220px
+## - Custom sideW preserved across hide/show toggle
+## - Persisted sidebar hidden state & custom sideW restored at frame 0 with zero startup flicker/animation
+import env
+import fs
+import json
+import process
+
+def assert_true cond:bool msg:String inout passed:i64 inout failed:i64 -> ()
+  if cond
+    passed += 1
+  else
+    failed += 1
+    eprint "FAIL: $msg"
+
+def find_by_id node:json.Json target_id:String -> Option[json.Json]
+  if let Some(id_v) = (node.get_opt "id").and_then (fn (_x:json.Json) = _x.as_str)
+    if id_v == target_id
+      return Some node
+  if let Some(kids) = (node.get_opt "c").and_then (fn (_x:json.Json) = _x.as_array)
+    for k in kids
+      if let Some(found) = find_by_id k target_id
+        return Some found
+  None
+
+def find_by_id_in_view node:json.Json view_type:String target_id:String -> Option[json.Json]
+  if let Some(tv) = (node.get_opt "t").and_then (fn (_x:json.Json) = _x.as_str)
+    if tv == view_type
+      return find_by_id node target_id
+  if let Some(kids) = (node.get_opt "c").and_then (fn (_x:json.Json) = _x.as_array)
+    for k in kids
+      if let Some(found) = find_by_id_in_view k view_type target_id
+        return Some found
+  None
+
+def find_text_contains node:json.Json needle:String -> bool
+  if let Some(tv) = (node.get_opt "text").and_then (fn (_x:json.Json) = _x.as_str)
+    if tv.contains needle
+      return true
+  if let Some(kids) = (node.get_opt "c").and_then (fn (_x:json.Json) = _x.as_array)
+    for k in kids
+      if find_text_contains k needle
+        return true
+  false
+
+def load_root dump_path:String -> Option[json.Json]
+  raw = (fs.read_text (Path dump_path)) ?? ""
+  if raw.is_empty
+    return None
+  if let Some(jv) = json.try_parse raw
+    if let Some(arr) = jv.as_array
+      if arr.length > 0
+        return arr[0].get_opt "root"
+  None
+
+def num_field node:json.Json key:String -> f64
+  ((node.get_opt key).and_then (fn (_x:json.Json) = _x.as_f64)) ?? (-1.0)
+
+def first_child_w node:json.Json -> f64
+  if let Some(kids) = (node.get_opt "c").and_then (fn (_x:json.Json) = _x.as_array)
+    if kids.length > 0
+      return num_field kids[0] "w"
+  -1.0
+
+def find_by_type_in_view node:json.Json view_type:String target_type:String -> Option[json.Json]
+  if let Some(tv) = (node.get_opt "t").and_then (fn (_x:json.Json) = _x.as_str)
+    if tv == view_type
+      return find_by_type node target_type
+  if let Some(kids) = (node.get_opt "c").and_then (fn (_x:json.Json) = _x.as_array)
+    for k in kids
+      if let Some(found) = find_by_type_in_view k view_type target_type
+        return Some found
+  None
+
+def find_by_type node:json.Json target_type:String -> Option[json.Json]
+  if let Some(tv) = (node.get_opt "t").and_then (fn (_x:json.Json) = _x.as_str)
+    if tv == target_type
+      return Some node
+  if let Some(kids) = (node.get_opt "c").and_then (fn (_x:json.Json) = _x.as_array)
+    for k in kids
+      if let Some(found) = find_by_type k target_type
+        return Some found
+  None
+
+def run_probe bin:String cfg_dir:String data_dir:String out_dir:String name:String script:String -> bool
+  _ = fs.mkdir_p cfg_dir
+  _ = fs.mkdir_p data_dir
+  _ = fs.mkdir_p out_dir
+  probe = "$out_dir/$name.probe"
+  err_log = "$out_dir/$name.err"
+  _ = fs.write_text (Path probe) script
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 BEN_TEST_RESTORE=1 XDG_CONFIG_HOME=\"$2\" XDG_DATA_HOME=\"$3\" UIPROBE_SCRIPT=\"$4\" UIPROBE_OUT=\"$5\" \"$1\" --sample 2>\"$6\"", "_", bin, cfg_dir, data_dir, probe, out_dir, err_log]
+  r.is_ok
+
+def verify_view_sidebar out_dir:String view_type:String prefix:String target_w:f64 inout passed:i64 inout failed:i64 -> ()
+  # 1. Initial 220px
+  if let Some(r0) = load_root "$out_dir/${prefix}_init.json"
+    if let Some(sb) = find_by_id_in_view r0 view_type "sidebarPane"
+      w0 = num_field sb "w"
+      assert_true (w0 >= 218.0 and w0 <= 222.0) "$view_type initial sidebarPane width ~220 (got $w0)" passed failed
+    else
+      assert_true false "$view_type initial sidebarPane present in dump" passed failed
+  else
+    assert_true false "$view_type initial dump parsed" passed failed
+
+  # 2. Resized via PaneGrip drag to target_w
+  if let Some(r1) = load_root "$out_dir/${prefix}_resized.json"
+    if let Some(sb) = find_by_id_in_view r1 view_type "sidebarPane"
+      w1 = num_field sb "w"
+      assert_true (w1 >= (target_w - 6.0) and w1 <= (target_w + 6.0)) "$view_type resized sidebarPane width ~$target_w (got $w1)" passed failed
+    else
+      assert_true false "$view_type resized sidebarPane present" passed failed
+  else
+    assert_true false "$view_type resized dump parsed" passed failed
+
+  # 3. Mid-animation hide (smooth 200ms OutCubic: strictly between 10 and target_w - 10, inner content NOT squished)
+  if let Some(r2) = load_root "$out_dir/${prefix}_hide_mid.json"
+    if let Some(sb) = find_by_id_in_view r2 view_type "sidebarPane"
+      wm = num_field sb "w"
+      inner_w = first_child_w sb
+      assert_true (wm > 10.0 and wm < (target_w - 10.0)) "$view_type hide mid-animation width smoothly intermediate (got $wm of $target_w)" passed failed
+      assert_true (inner_w >= (target_w - 6.0) and inner_w <= (target_w + 6.0)) "$view_type inner sidebar content stays full ~$target_w without squishing (got $inner_w)" passed failed
+    else
+      assert_true false "$view_type hide mid-animation sidebarPane still visible while animating" passed failed
+  else
+    assert_true false "$view_type hide mid-animation dump parsed" passed failed
+
+  # 4. Settled hidden
+  if let Some(r3) = load_root "$out_dir/${prefix}_hidden.json"
+    sb_opt = find_by_id_in_view r3 view_type "sidebarPane"
+    mut hidden_ok = sb_opt.is_none
+    if let Some(sb) = sb_opt
+      if (num_field sb "w") <= 1.0
+        hidden_ok = true
+    assert_true hidden_ok "$view_type sidebarPane cleanly collapsed when hidden" passed failed
+  else
+    assert_true false "$view_type hidden dump parsed" passed failed
+
+  # 5. Mid-animation show
+  if let Some(r4) = load_root "$out_dir/${prefix}_show_mid.json"
+    if let Some(sb) = find_by_id_in_view r4 view_type "sidebarPane"
+      wm = num_field sb "w"
+      assert_true (wm > 10.0 and wm < (target_w - 10.0)) "$view_type show mid-animation width smoothly intermediate (got $wm of $target_w)" passed failed
+    else
+      assert_true false "$view_type show mid-animation sidebarPane visible while animating" passed failed
+  else
+    assert_true false "$view_type show mid-animation dump parsed" passed failed
+
+  # 6. Settled re-shown preserves custom target_w
+  if let Some(r5) = load_root "$out_dir/${prefix}_reshown.json"
+    if let Some(sb) = find_by_id_in_view r5 view_type "sidebarPane"
+      w5 = num_field sb "w"
+      assert_true (w5 >= (target_w - 6.0) and w5 <= (target_w + 6.0)) "$view_type re-shown sidebar preserves custom width ~$target_w (got $w5)" passed failed
+    else
+      assert_true false "$view_type re-shown sidebarPane present" passed failed
+  else
+    assert_true false "$view_type re-shown dump parsed" passed failed
+
+  # 7. Double-click reset to 220px
+  if let Some(r6) = load_root "$out_dir/${prefix}_reset.json"
+    if let Some(sb) = find_by_id_in_view r6 view_type "sidebarPane"
+      w6 = num_field sb "w"
+      assert_true (w6 >= 218.0 and w6 <= 222.0) "$view_type PaneGrip double-click resets sidebar to 220px (got $w6)" passed failed
+    else
+      assert_true false "$view_type reset sidebarPane present" passed failed
+  else
+    assert_true false "$view_type reset dump parsed" passed failed
+
+def main -> ()
+  mut bin = env.get "ALMANAC_BIN" ?? "/home/ben/.local/state/ben-dev/almanac/bin/almanac"
+  if not (fs.path_exists bin)
+    bin = "/home/ben/.local/bin/almanac"
+  out_dir = "/tmp/almanac_sidebar_test"
+  cfg_dir = "$out_dir/cfg"
+  data_dir = "$out_dir/data"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+
+  mut passed: i64 = 0
+  mut failed: i64 = 0
+
+  # Phase 1: Interactive test across Mail, Calendar, and Contacts
+  mut s1: Array[String] = []
+  s1.push "wait 600"
+  s1.push "paint"
+  s1.push "dump mail_init"
+  s1.push "shot mail_init"
+  s1.push "move 220 300"
+  s1.push "wait 700"
+  s1.push "paint"
+  s1.push "dump mail_grip_hover"
+  s1.push "shot mail_grip_hover"
+  s1.push "press 220 300"
+  s1.push "move 290 300"
+  s1.push "release 290 300"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump mail_resized"
+  s1.push "shot mail_resized"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump mail_hide_mid"
+  s1.push "shot mail_hide_mid"
+  s1.push "wait 260"
+  s1.push "paint"
+  s1.push "dump mail_hidden"
+  s1.push "shot mail_hidden"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump mail_show_mid"
+  s1.push "shot mail_show_mid"
+  s1.push "wait 260"
+  s1.push "paint"
+  s1.push "dump mail_reshown"
+  s1.push "shot mail_reshown"
+  s1.push "dblclick 290 300"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump mail_reset"
+  s1.push "shot mail_reset"
+  # Switch to Calendar (Ctrl+2)
+  s1.push "key 2 ctrl"
+  s1.push "wait 500"
+  s1.push "paint"
+  s1.push "dump cal_init"
+  s1.push "shot cal_init"
+  s1.push "press 220 300"
+  s1.push "move 275 300"
+  s1.push "release 275 300"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump cal_resized"
+  s1.push "shot cal_resized"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump cal_hide_mid"
+  s1.push "shot cal_hide_mid"
+  s1.push "wait 260"
+  s1.push "paint"
+  s1.push "dump cal_hidden"
+  s1.push "shot cal_hidden"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump cal_show_mid"
+  s1.push "shot cal_show_mid"
+  s1.push "wait 260"
+  s1.push "paint"
+  s1.push "dump cal_reshown"
+  s1.push "shot cal_reshown"
+  s1.push "dblclick 275 300"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump cal_reset"
+  s1.push "shot cal_reset"
+  # Switch to Contacts (Ctrl+3)
+  s1.push "key 3 ctrl"
+  s1.push "wait 500"
+  s1.push "paint"
+  s1.push "dump con_init"
+  s1.push "shot con_init"
+  s1.push "press 220 300"
+  s1.push "move 265 300"
+  s1.push "release 265 300"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump con_resized"
+  s1.push "shot con_resized"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump con_hide_mid"
+  s1.push "shot con_hide_mid"
+  s1.push "wait 260"
+  s1.push "paint"
+  s1.push "dump con_hidden"
+  s1.push "shot con_hidden"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump con_show_mid"
+  s1.push "shot con_show_mid"
+  s1.push "wait 260"
+  s1.push "paint"
+  s1.push "dump con_reshown"
+  s1.push "shot con_reshown"
+  s1.push "dblclick 265 300"
+  s1.push "wait 80"
+  s1.push "paint"
+  s1.push "dump con_reset"
+  s1.push "shot con_reset"
+  # Open AppMenu -> hover View submenu to visually verify sidebar-show-symbolic icon!
+  s1.push "click 24 26"
+  s1.push "wait 200"
+  s1.push "paint"
+  s1.push "shot app_menu_open"
+  s1.push "move 80 148"
+  s1.push "wait 300"
+  s1.push "paint"
+  s1.push "shot app_menu_view"
+  s1.push "key Escape"
+  s1.push "wait 100"
+  # Prepare state for restart persistence test:
+  # Contacts sidebar resized to 270 & hidden; Calendar resized to 285 & shown; Mail resized to 295 & hidden
+  s1.push "press 220 300"
+  s1.push "move 270 300"
+  s1.push "release 270 300"
+  s1.push "wait 80"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 260"
+  s1.push "key 2 ctrl"
+  s1.push "wait 200"
+  s1.push "press 220 300"
+  s1.push "move 285 300"
+  s1.push "release 285 300"
+  s1.push "wait 80"
+  s1.push "key 1 ctrl"
+  s1.push "wait 200"
+  s1.push "press 220 300"
+  s1.push "move 295 300"
+  s1.push "release 295 300"
+  s1.push "wait 80"
+  s1.push "key S ctrl+alt"
+  s1.push "wait 260"
+  s1.push "wait 1200"
+  s1.push "quit"
+  script1 = (s1.join "\n") + "\n"
+
+  ok1 = run_probe bin cfg_dir data_dir out_dir "phase1" script1
+  assert_true ok1 "Phase 1 interactive probe exited cleanly" passed failed
+
+  verify_view_sidebar out_dir "MailView" "mail" 290.0 passed failed
+  verify_view_sidebar out_dir "CalendarView" "cal" 275.0 passed failed
+  verify_view_sidebar out_dir "ContactsView" "con" 265.0 passed failed
+
+  # Check PaneGrip idle hairline (1px) vs hover highlight bar (2px accent)
+  if let Some(ri) = load_root "$out_dir/mail_init.json"
+    if let Some(grip) = find_by_type_in_view ri "MailView" "PaneGrip"
+      bar_w0 = first_child_w grip
+      assert_true (bar_w0 >= 0.9 and bar_w0 <= 1.1) "PaneGrip idle divider is crisp 1px hairline (got $bar_w0)" passed failed
+    else
+      assert_true false "MailView PaneGrip present in idle dump" passed failed
+  if let Some(rh) = load_root "$out_dir/mail_grip_hover.json"
+    if let Some(grip) = find_by_type_in_view rh "MailView" "PaneGrip"
+      bar_w = first_child_w grip
+      assert_true (bar_w >= 1.9 and bar_w <= 2.1) "PaneGrip hover highlight bar expands to 2px (got $bar_w)" passed failed
+    else
+      assert_true false "MailView PaneGrip present on hover" passed failed
+  else
+    assert_true false "mail_grip_hover dump parsed" passed failed
+
+  # Phase 2: Restart with persisted state — assert ZERO frame-0 flicker (Mail hidden immediately at frame 0!),
+  # then show Mail -> restores 295px; switch to Calendar -> 285px immediately; switch to Contacts -> hidden immediately, show -> 270px!
+  mut s2: Array[String] = []
+  s2.push "paint"
+  s2.push "dump restart_mail_f0"
+  s2.push "shot restart_mail_f0"
+  s2.push "wait 400"
+  s2.push "paint"
+  s2.push "dump restart_mail_settled"
+  s2.push "key S ctrl+alt"
+  s2.push "wait 300"
+  s2.push "paint"
+  s2.push "dump restart_mail_shown"
+  s2.push "shot restart_mail_shown"
+  s2.push "key 2 ctrl"
+  s2.push "paint"
+  s2.push "dump restart_cal_f0"
+  s2.push "shot restart_cal_f0"
+  s2.push "key 3 ctrl"
+  s2.push "paint"
+  s2.push "dump restart_con_f0"
+  s2.push "shot restart_con_f0"
+  s2.push "key S ctrl+alt"
+  s2.push "wait 300"
+  s2.push "paint"
+  s2.push "dump restart_con_shown"
+  s2.push "shot restart_con_shown"
+  s2.push "quit"
+  script2 = (s2.join "\n") + "\n"
+
+  ok2 = run_probe bin cfg_dir data_dir out_dir "phase2" script2
+  assert_true ok2 "Phase 2 restart persistence probe exited cleanly" passed failed
+
+  if let Some(rf0) = load_root "$out_dir/restart_mail_f0.json"
+    sb_opt = find_by_id_in_view rf0 "MailView" "sidebarPane"
+    mut f0_hidden = sb_opt.is_none
+    if let Some(sb) = sb_opt
+      if (num_field sb "w") <= 1.0
+        f0_hidden = true
+    assert_true f0_hidden "Restart frame 0: MailView restored hidden with ZERO flicker/animation" passed failed
+  else
+    assert_true false "restart_mail_f0 dump parsed" passed failed
+
+  if let Some(rms) = load_root "$out_dir/restart_mail_shown.json"
+    if let Some(sb) = find_by_id_in_view rms "MailView" "sidebarPane"
+      w = num_field sb "w"
+      assert_true (w >= 289.0 and w <= 301.0) "Restart MailView re-show restores persisted sideW ~295 (got $w)" passed failed
+    else
+      assert_true false "Restart MailView re-shown sidebarPane present" passed failed
+  else
+    assert_true false "restart_mail_shown dump parsed" passed failed
+
+  if let Some(rc0) = load_root "$out_dir/restart_cal_f0.json"
+    if let Some(sb) = find_by_id_in_view rc0 "CalendarView" "sidebarPane"
+      w = num_field sb "w"
+      assert_true (w >= 279.0 and w <= 291.0) "Restart CalendarView frame 0 restores persisted sideW ~285 with zero flicker (got $w)" passed failed
+    else
+      assert_true false "Restart CalendarView frame 0 sidebarPane present" passed failed
+  else
+    assert_true false "restart_cal_f0 dump parsed" passed failed
+
+  if let Some(rcon0) = load_root "$out_dir/restart_con_f0.json"
+    sb_opt = find_by_id_in_view rcon0 "ContactsView" "sidebarPane"
+    mut f0_hidden = sb_opt.is_none
+    if let Some(sb) = sb_opt
+      if (num_field sb "w") <= 1.0
+        f0_hidden = true
+    assert_true f0_hidden "Restart ContactsView frame 0 restored hidden with zero flicker" passed failed
+  else
+    assert_true false "restart_con_f0 dump parsed" passed failed
+
+  if let Some(rcons) = load_root "$out_dir/restart_con_shown.json"
+    if let Some(sb) = find_by_id_in_view rcons "ContactsView" "sidebarPane"
+      w = num_field sb "w"
+      assert_true (w >= 264.0 and w <= 276.0) "Restart ContactsView re-show restores persisted sideW ~270 (got $w)" passed failed
+    else
+      assert_true false "Restart ContactsView re-shown sidebarPane present" passed failed
+  else
+    assert_true false "restart_con_shown dump parsed" passed failed
+
+  print "almanac sidebar polish E2E: $passed passed, $failed failed"
+  if failed > 0
+    process.exit 1

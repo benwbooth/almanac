@@ -47,6 +47,9 @@ def _q_env_call _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] _q_k:String _q_a
 
 def _q_bind_0 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
+  _ms = ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "minSize")
+  if _ms > 0.0
+    return ui_js.num _ms
   mut _q_t0 = ui_js.Val.Undef
   if ui_js.truthy (ui_js.gt (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "SplitView") "minimumWidth") (ui_js.num 0.0))
     _q_t0 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "SplitView") "minimumWidth")
@@ -56,6 +59,9 @@ def _q_bind_0 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_1 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
+  _xs = ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "maxSize")
+  if _xs > 0.0
+    return ui_js.num _xs
   mut _q_t1 = (ui_js.gt (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "SplitView") "maximumWidth") (ui_js.num 0.0))
   if ui_js.truthy _q_t1
     _q_t1 = (_q_env_call _q_ctx _q_scope _q_env "isFinite" [(ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "SplitView") "maximumWidth")])
@@ -68,7 +74,12 @@ def _q_bind_1 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_2 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
-  (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "visible")
+  _pane = _q_env_get _q_ctx _q_scope _q_env "pane"
+  if not (ui_js.truthy (ui_js.get _pane "visible"))
+    return ui_js.bool false
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "vertical")
+    return ui_js.gt (ui_js.get _pane "height") (ui_js.num 1.0)
+  ui_js.gt (ui_js.get _pane "width") (ui_js.num 1.0)
 
 def _q_fn_4 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_new _q_penv
@@ -169,14 +180,59 @@ def _q_hdl_10 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "vertical")
     _q_t9 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "height")
   else
-    _q_t9 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "width")
+    _st = _q_env_get _q_ctx _q_scope _q_env "sizeTarget"
+    _sp = ui_js.to_str (_q_env_get _q_ctx _q_scope _q_env "sizeProp")
+    if ui_js.truthy _st and not _sp.is_empty
+      _cur_sw = ui_js.to_num (ui_js.get _st _sp)
+      _q_t9 = if _cur_sw > 0.0 then ui_js.num _cur_sw else (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "width")
+    else
+      _q_t9 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "pane") "width")
   _ = (_q_env_set _q_ctx _q_scope _q_env "startWidth" _q_t9)
   _ = (_q_env_set _q_ctx _q_scope _q_env "dragging" (ui_js.bool true))
   ui_js.Val.Undef
 
 def _q_hdl_end_drag _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root
+  was_drag = ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "dragging")
   _ = (_q_env_set _q_ctx _q_scope _q_env "dragging" (ui_js.bool false))
+  if was_drag
+    _ = (_q_env_call _q_ctx _q_scope _q_env "sizeCommitted" [])
+  ui_js.Val.Undef
+
+def _q_hdl_dbl _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
+  _q_env = _q_env_root
+  _ = (_q_env_set _q_ctx _q_scope _q_env "dragging" (ui_js.bool false))
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "keeper")
+    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "keeper") "settle" [])
+  _dflt_raw = ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "defaultSize")
+  _dflt = if _dflt_raw > 0.0 then _dflt_raw else 220.0
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "vertical")
+    _pane_v = _q_env_get _q_ctx _q_scope _q_env "pane"
+    _par_v = ui_js.get _pane_v "parent"
+    _par_h = ui_js.to_num (ui_js.get _par_v "height")
+    _max_h = if _par_h > 300.0 then _par_h - 180.0 else 100000.0
+    _clamped_h = if _dflt < 100.0 then 100.0 else (if _dflt > _max_h then _max_h else _dflt)
+    _nxt_h = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [ui_js.num _clamped_h]
+    _sv = ui_js.get _pane_v "SplitView"
+    _ = ui_js.set _sv "preferredHeight" _nxt_h
+  else
+    _pane_h = _q_env_get _q_ctx _q_scope _q_env "pane"
+    _min_w = ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "minimum")
+    mut _max_w = ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "maximum")
+    _par_h2 = ui_js.get _pane_h "parent"
+    _par_w = ui_js.to_num (ui_js.get _par_h2 "width")
+    if _par_w > _min_w + 260.0 and (_par_w - 260.0) < _max_w
+      _max_w = _par_w - 260.0
+    _clamped_w = if _dflt < _min_w then _min_w else (if _dflt > _max_w then _max_w else _dflt)
+    _nxt_w = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [ui_js.num _clamped_w]
+    _st = _q_env_get _q_ctx _q_scope _q_env "sizeTarget"
+    _sp = ui_js.to_str (_q_env_get _q_ctx _q_scope _q_env "sizeProp")
+    if ui_js.truthy _st and not _sp.is_empty
+      _ = ui_js.set _st _sp _nxt_w
+    else
+      _sv = ui_js.get _pane_h "SplitView"
+      _ = ui_js.set _sv "preferredWidth" _nxt_w
+  _ = (_q_env_call _q_ctx _q_scope _q_env "sizeCommitted" [])
   ui_js.Val.Undef
 
 def _q_hdl_pressed_changed _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
@@ -229,20 +285,41 @@ def _q_hdl_11 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
     _raw_w = (ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "startWidth")) + (ui_js.to_num (_q_env_get _q_ctx _q_scope _q_env "d"))
     _clamped_w = if _raw_w < _min_w then _min_w else (if _raw_w > _max_w then _max_w else _raw_w)
     _nxt_w = ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [ui_js.num _clamped_w]
-    _sv = ui_js.get _pane_h "SplitView"
-    if not (ui_js.truthy (ui_js.seq (ui_js.get _sv "preferredWidth") _nxt_w))
-      _ = ui_js.set _sv "preferredWidth" _nxt_w
+    _st = _q_env_get _q_ctx _q_scope _q_env "sizeTarget"
+    _sp = ui_js.to_str (_q_env_get _q_ctx _q_scope _q_env "sizeProp")
+    if ui_js.truthy _st and not _sp.is_empty
+      if not (ui_js.truthy (ui_js.seq (ui_js.get _st _sp) _nxt_w))
+        _ = ui_js.set _st _sp _nxt_w
+    else
+      _sv = ui_js.get _pane_h "SplitView"
+      if not (ui_js.truthy (ui_js.seq (ui_js.get _sv "preferredWidth") _nxt_w))
+        _ = ui_js.set _sv "preferredWidth" _nxt_w
   ui_js.Val.Undef
+
+def _q_bind_tip_vis _q_ctx:i64 _q_scope:i64 -> ui_js.Val
+  _q_env = _q_env_root
+  g = _q_env_get _q_ctx _q_scope _q_env "grip"
+  if ui_js.truthy (ui_js.get g "containsMouse") and not (ui_js.truthy (ui_js.get g "dragging"))
+    return ui_js.bool true
+  ui_js.bool false
+
+def _q_grip_lit _q_ctx:i64 _q_scope:i64 _q_env:Arc[ui_js.JsObj] -> bool
+  g = _q_env_get _q_ctx _q_scope _q_env "grip"
+  ui_js.truthy (ui_js.get g "pressed") or ui_js.truthy (ui_js.get g "containsMouse") or ui_js.truthy (ui_js.get g "dragging")
 
 def _q_bind_div_x _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
   if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "grip") "vertical")
     return ui_js.num 0.0
+  if _q_grip_lit _q_ctx _q_scope _q_env
+    return ui_js.num 5.0
   ui_js.num 6.0
 
 def _q_bind_div_y _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
   if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "grip") "vertical")
+    if _q_grip_lit _q_ctx _q_scope _q_env
+      return ui_js.num 5.0
     return ui_js.num 6.0
   ui_js.num 0.0
 
@@ -250,18 +327,21 @@ def _q_bind_div_w _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
   if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "grip") "vertical")
     return ui_js.get (_q_env_get _q_ctx _q_scope _q_env "grip") "width"
+  if _q_grip_lit _q_ctx _q_scope _q_env
+    return ui_js.num 2.0
   ui_js.num 1.0
 
 def _q_bind_div_h _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
   if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "grip") "vertical")
+    if _q_grip_lit _q_ctx _q_scope _q_env
+      return ui_js.num 2.0
     return ui_js.num 1.0
   ui_js.get (_q_env_get _q_ctx _q_scope _q_env "grip") "height"
 
 def _q_bind_div_col _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
-  g = _q_env_get _q_ctx _q_scope _q_env "grip"
-  if ui_js.truthy (ui_js.get g "pressed") or ui_js.truthy (ui_js.get g "containsMouse")
+  if _q_grip_lit _q_ctx _q_scope _q_env
     return ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Theme") "accent"
   ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Theme") "border"
 
@@ -275,13 +355,24 @@ def build_PaneGrip _q_req:ui_core.BuildReq -> i64
   _ = ui_core.declare _q_o0 "vertical" "bool" (ui_js.bool false)
   _ = ui_core.declare _q_o0 "minimum" "real" (ui_js.num 0.0)
   _ = ui_core.declare _q_o0 "maximum" "real" (ui_js.num 0.0)
+  _ = ui_core.declare _q_o0 "minSize" "real" (ui_js.num 0.0)
+  _ = ui_core.declare _q_o0 "maxSize" "real" (ui_js.num 0.0)
+  _ = ui_core.declare _q_o0 "defaultSize" "real" (ui_js.num 220.0)
+  _ = ui_core.declare _q_o0 "sizeTarget" "var" (ui_js.Val.Null)
+  _ = ui_core.declare _q_o0 "sizeProp" "string" (ui_js.str "")
   _ = ui_core.declare _q_o0 "startX" "real" (ui_js.num 0.0)
   _ = ui_core.declare _q_o0 "startWidth" "real" (ui_js.num 0.0)
   _ = ui_core.declare _q_o0 "dragging" "bool" (ui_js.bool false)
+  ui_core.declare_signal _q_o0 "sizeCommitted" []
   _q_o1 = ui_core.child "Rectangle" _q_ctx _q_o0
   ui_core.defer_bindings_begin
   ui_core.set_value _q_o0 "keeper" (ui_js.Val.Null)
   ui_core.set_value _q_o0 "vertical" (ui_js.bool false)
+  ui_core.set_value _q_o0 "minSize" (ui_js.num 0.0)
+  ui_core.set_value _q_o0 "maxSize" (ui_js.num 0.0)
+  ui_core.set_value _q_o0 "defaultSize" (ui_js.num 220.0)
+  ui_core.set_value _q_o0 "sizeTarget" (ui_js.Val.Null)
+  ui_core.set_value _q_o0 "sizeProp" (ui_js.str "")
   ui_core.bind _q_o0 "minimum" (fn () -> ui_js.Val = _q_bind_0 _q_ctx _q_o0)
   ui_core.bind _q_o0 "maximum" (fn () -> ui_js.Val = _q_bind_1 _q_ctx _q_o0)
   ui_core.set_value _q_o0 "startX" (ui_js.num 0.0)
@@ -298,10 +389,15 @@ def build_PaneGrip _q_req:ui_core.BuildReq -> i64
   ui_core.set_value _q_o0 "hoverEnabled" (ui_js.bool true)
   ui_core.set_value _q_o0 "preventStealing" (ui_js.bool true)
   ui_core.bind _q_o0 "cursorShape" (fn () -> ui_js.Val = _q_bind_9 _q_ctx _q_o0)
+  _q_tt = ui_core.attached _q_o0 "ToolTip"
+  ui_core.bind _q_tt "visible" (fn () -> ui_js.Val = _q_bind_tip_vis _q_ctx _q_o0)
+  ui_core.set_value _q_tt "delay" (ui_js.num 600.0)
+  ui_core.set_value _q_tt "text" (ui_js.str "Drag to resize · double-click to reset")
   ui_core.on _q_o0 "pressed" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_10 _q_ctx _q_o0 _q_args)
   ui_core.on _q_o0 "positionChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_11 _q_ctx _q_o0 _q_args)
   ui_core.on _q_o0 "released" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_end_drag _q_ctx _q_o0 _q_args)
   ui_core.on _q_o0 "canceled" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_end_drag _q_ctx _q_o0 _q_args)
+  ui_core.on _q_o0 "doubleClicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_dbl _q_ctx _q_o0 _q_args)
   ui_core.on _q_o0 "pressedChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_pressed_changed _q_ctx _q_o0 _q_args)
   ui_core.bind _q_o1 "x" (fn () -> ui_js.Val = _q_bind_div_x _q_ctx _q_o1)
   ui_core.bind _q_o1 "y" (fn () -> ui_js.Val = _q_bind_div_y _q_ctx _q_o1)

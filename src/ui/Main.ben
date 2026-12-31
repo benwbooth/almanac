@@ -1294,6 +1294,18 @@ def _q_hdl_15 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
       _q_t93 = (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "placedByKWin"))
     if ui_js.truthy _q_t93
       _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Qt") "callLater" [(ui_js.get (_q_env_get _q_ctx _q_scope _q_env "win") "showMaximized")])
+  _st_pre = _q_env_get _q_ctx _q_scope _q_env "st"
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "_pendingCalState" (ui_js.get _st_pre "calendar"))
+  _ = (ui_js.set (_q_env_get _q_ctx _q_scope _q_env "win") "_pendingConState" (ui_js.get _st_pre "contacts"))
+  _mail_pre = ui_js.get _st_pre "mail"
+  if ui_js.truthy _mail_pre
+    _mv_pre = _q_env_get _q_ctx _q_scope _q_env "mailView"
+    _ = ui_js.set _mv_pre "_sidebarAnimReady" (ui_js.bool false)
+    _sw_pre = ui_js.to_num (ui_js.get _mail_pre "sideW")
+    if _sw_pre > 60.0
+      _sw_cl = if _sw_pre < 150.0 then 150.0 else _sw_pre
+      _ = ui_js.set _mv_pre "sideW" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [ui_js.num _sw_cl])
+    _ = ui_js.set _mv_pre "sidebarShown" (ui_js.sne (ui_js.get _mail_pre "sidebar") (ui_js.bool false))
   mut _q_t94 = (ui_js.seq (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "store") "arg" [(ui_js.str "--open")]) (ui_js.str ""))
   if ui_js.truthy _q_t94
     _q_t94 = (ui_js.sne (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "st") "section") ui_js.Val.Undef)
@@ -2218,7 +2230,7 @@ def _q_fn_88 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_j
   else
     _q_t196 = (ui_js.str "Show Mailbox List")
   ui_js.obj_put _q_t195 "text" _q_t196
-  ui_js.obj_put _q_t195 "icon" (ui_js.str "view-sidetree")
+  ui_js.obj_put _q_t195 "icon" (ui_js.str "sidebar-show-symbolic")
   ui_js.obj_put _q_t195 "shortcut" (ui_js.str "Ctrl+Alt+S")
   _q_t197 = ui_js.new_obj
   ui_js.obj_put _q_t197 "id" (ui_js.str "threaded")
@@ -2250,7 +2262,7 @@ def _q_fn_88 _q_ctx:i64 _q_scope:i64 _q_penv:Arc[ui_js.JsObj] _q_args:Array[ui_j
   _q_t202 = ui_js.new_obj
   ui_js.obj_put _q_t202 "id" (ui_js.str "mailSidebar")
   ui_js.obj_put _q_t202 "text" (ui_js.str "Show Mailbox List")
-  ui_js.obj_put _q_t202 "icon" (ui_js.str "view-sidetree")
+  ui_js.obj_put _q_t202 "icon" (ui_js.str "sidebar-show-symbolic")
   ui_js.obj_put _q_t202 "checkable" (ui_js.bool true)
   ui_js.obj_put _q_t202 "checked" (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "mailView") "sidebarShown")
   ui_js.obj_put _q_t198 "items" (ui_js.arr [(ui_js.Val.Obj _q_t199), (ui_js.Val.Obj _q_t200), (ui_js.Val.Obj _q_t201), (ui_js.Val.Obj _q_t202)])
@@ -2818,7 +2830,7 @@ def _q_bind_97 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   ui_js.obj_put _q_t311 "minus" (ui_js.str "list-remove")
   ui_js.obj_put _q_t311 "chevronLeft" (ui_js.str "go-previous")
   ui_js.obj_put _q_t311 "chevronRight" (ui_js.str "go-next")
-  ui_js.obj_put _q_t311 "sidebar" (ui_js.str "view-sidetree")
+  ui_js.obj_put _q_t311 "sidebar" (ui_js.str "sidebar-show-symbolic")
   ui_js.obj_put _q_t311 "refresh" (ui_js.str "view-refresh")
   ui_js.obj_put _q_t311 "calendar" (ui_js.str "view-calendar")
   ui_js.obj_put _q_t311 "contacts" (ui_js.str "x-office-address-book")
@@ -5324,6 +5336,7 @@ def _q_hdl_cal_loaded _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.
       if ui_js.truthy pst
         _ = ui_js.call_method it "restoreState" [pst]
       if ui_core.peek_bool win_o "narrowed"
+        _ = ui_js.set it "_sidebarAnimReady" (ui_js.bool false)
         _ = ui_js.set it "sidebarShown" (ui_js.bool false)
   ui_js.Val.Undef
 
@@ -5336,6 +5349,7 @@ def _q_hdl_con_loaded _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.
       if ui_js.truthy pst
         _ = ui_js.call_method it "restoreState" [pst]
       if ui_core.peek_bool win_o "narrowed"
+        _ = ui_js.set it "_sidebarAnimReady" (ui_js.bool false)
         _ = ui_js.set it "sidebarShown" (ui_js.bool false)
   ui_js.Val.Undef
 
@@ -5924,7 +5938,7 @@ def build_Main _q_req:ui_core.BuildReq -> i64
   ui_core.bind _q_o29 "target" (fn () -> ui_js.Val = _q_bind_205 _q_ctx _q_o29)
   ui_items.register_connection _q_o29 "implicitWidthChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_206 _q_ctx _q_o29 _q_args)
   ui_core.bind _q_o30 "visible" (fn () -> ui_js.Val = _q_bind_207 _q_ctx _q_o30)
-  ui_core.set_value _q_o30 "text" (ui_js.str "»")
+  ui_core.set_value _q_o30 "icon" (ui_js.str "more")
   ui_core.set_value _q_o30 "tip" (ui_js.str "More toolbar buttons")
   ui_core.on _q_o30 "clicked" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_208 _q_ctx _q_o30 _q_args)
   ui_core.bind _q_o34 "visible" (fn () -> ui_js.Val = _q_bind_209 _q_ctx _q_o34)
