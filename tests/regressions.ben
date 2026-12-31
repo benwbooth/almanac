@@ -165,8 +165,9 @@ def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   _ = fs.remove_file (Path "$out_dir/cmp_detached.w1.png")
+  _ = fs.remove_file (Path "$out_dir/cmp_detached.json")
   probe = "$out_dir/compose_modes.probe"
-  script = "size 960 1593\nwait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 738 26\nwait 500\nshot cmp_detached\nquit\n"
+  script = "size 960 1593\nwait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 721 879\nwait 500\ndump cmp_detached\nshot cmp_detached\nquit\n"
   _ = fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/compose.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Compose modes probe exited 0" passed failed
@@ -176,6 +177,9 @@ def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64
   assert_true (fs.path_exists det_path) "Detached Compose secondary window rendered" passed failed
   det_sz = ((fs.read_bytes (Path det_path)).map (fn (bs:Array[u8]) = bs.length)) ?? 0
   assert_true (det_sz > 15000) "Detached Compose window is populated (size=${det_sz}B > 15KB)" passed failed
+  det_dump = (fs.read_text (Path "$out_dir/cmp_detached.json")) ?? ""
+  (fmt_ok, _fx, _fy, _fw, fmt_h) = _extract_id_rect det_dump "fmtRow"
+  assert_true (fmt_ok and fmt_h <= 38) "Detached Compose formatting toolbar stays single-line (fmtRow h=${fmt_h} <= 38)" passed failed
 
 static mut REMOTE_IMG_HITS: sync.AtomicUsize = sync.AtomicUsize.new 0
 
@@ -989,20 +993,22 @@ def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout p
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
 
-  ## Part 1: Compose new email -> click To, Cc, Subject, and middle of body (300, 500)
+  ## Part 1: Compose new email -> click To, Cc, Subject, and middle of body inside floating sub-window,
+  ## then detach and verify fmtRow stays single-line in the detached window.
   p1 = "$out_dir/c1.probe"
-  _ = fs.write_text (Path p1) "size 960 1593\nwait 700\nkey n ctrl\nwait 300\nclick 300 69\nwait 60\ntype alice@example.com\nwait 60\nclick 300 104\nwait 60\ntype bob@example.com\nwait 60\nclick 300 137\nwait 60\ntype Hello Subject\nwait 60\nclick 300 500\nwait 60\ntype Hello from body click!\nwait 150\ndump compose\nshot compose\nquit\n"
+  _ = fs.write_text (Path p1) "size 960 1593\nwait 700\nkey n ctrl\nwait 300\nclick 450 917\nwait 60\ntype alice@example.com\nwait 60\nclick 450 952\nwait 60\ntype bob@example.com\nwait 60\nclick 450 985\nwait 60\ntype Hello Subject\nwait 60\nclick 500 1250\nwait 60\ntype Hello from body click!\nwait 150\ndump compose\nshot compose\nclick 721 879\nwait 500\ndump compose_det\nshot compose_det\nquit\n"
   r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, p1, out_dir]
   assert_true r1.is_ok "Compose clickability probe exited 0" passed failed
   c_dump = (fs.read_text (Path "$out_dir/compose.json")) ?? ""
-  (pane_ok, pane_x, pane_y, pane_w, _pane_h) = _extract_id_rect c_dump "pane"
-  assert_true (pane_ok and pane_x == 0 and pane_y == 0 and pane_w == 960) "Compose sheet fills full window from y=0 with single unified top bar (pane=${pane_x},${pane_y} w=${pane_w})" passed failed
-  (fmt_ok, _fmt_x, _fmt_y, _fmt_w, fmt_h) = _extract_id_rect c_dump "fmtRow"
-  assert_true (fmt_ok and fmt_h <= 38) "Compose formatting toolbar stays single-line at 960px width (fmtRow h=${fmt_h} <= 38)" passed failed
+  (pane_ok, pane_x, pane_y, pane_w, pane_h) = _extract_id_rect c_dump "pane"
+  assert_true (pane_ok and pane_x > 0 and pane_y >= 46 and pane_w < 960 and pane_h < 1593) "Compose opens as floating sub-window without taking over main window (pane=${pane_x},${pane_y} ${pane_w}x${pane_h})" passed failed
+  cd_dump = (fs.read_text (Path "$out_dir/compose_det.json")) ?? ""
+  (fmt_ok, _fmt_x, _fmt_y, _fmt_w, fmt_h) = _extract_id_rect cd_dump "fmtRow"
+  assert_true (fmt_ok and fmt_h <= 38) "Detached Compose formatting toolbar stays single-line (fmtRow h=${fmt_h} <= 38)" passed failed
   assert_true (c_dump.contains "\"text\": \"alice@example.com\"") "Compose To field accepts click + typing" passed failed
   assert_true (c_dump.contains "\"text\": \"bob@example.com\"") "Compose Cc field accepts click + typing" passed failed
   assert_true (c_dump.contains "\"text\": \"Hello Subject\"") "Compose Subject field keeps exact typed subject (not polluted by body typing)" passed failed
-  assert_true (c_dump.contains "\"text\": \"Hello from body click!\"") "Compose body click at (300,500) focuses TextArea and accepts typed text" passed failed
+  assert_true (c_dump.contains "\"text\": \"Hello from body click!\"") "Compose body click focuses TextArea and accepts typed text" passed failed
   e1 = (fs.read_text (Path "$out_dir/e1")) ?? ""
   assert_true (not (e1.contains "Property 'matches' of object is not a function")) "Compose typing produces zero ev.matches TypeErrors" passed failed
 
@@ -1096,7 +1102,7 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "type n",
     "wait 150",
     "dump s7_to_n_filt",
-    "click 200 137",
+    "click 480 985",
     "wait 150",
     "dump s8_clicked",
     "shot s8_clicked",
@@ -1107,7 +1113,7 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "wait 100",
     "key Backspace",
     "wait 100",
-    "click 300 104",
+    "click 450 952",
     "wait 100",
     "type le",
     "wait 150",
@@ -1116,9 +1122,9 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "key Tab",
     "wait 150",
     "dump s11_cc_tab",
-    "click 932 104",
+    "click 916 952",
     "wait 150",
-    "click 300 139",
+    "click 450 987",
     "wait 100",
     "type q",
     "wait 150",
@@ -1207,7 +1213,7 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
     "wait 700",
     "key r ctrl",
     "wait 400",
-    "click 350 69",
+    "click 540 917",
     "wait 100",
     "type le",
     "wait 150",
@@ -1229,6 +1235,190 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
   dr2 = (fs.read_text (Path "$out_dir/reply_to_picked.json")) ?? ""
   (pr2_ok, _, _, _, _, _, _) = _extract_suggest_popup dr2
   assert_true ((not pr2_ok) and (dr2.contains "\"text\": \"Jamie Lee\"")) "Reply To: Return accepts Jamie Lee chip and hides suggest popup" passed failed
+
+def test_ui_compose_subwindow_and_detach bin:String inout passed:i64 inout failed:i64 -> ()
+  out_dir = "/tmp/almanac_reg_test/compose_subwin"
+  _ = process.run_cmd "rm" ["-rf", out_dir]
+  _ = fs.mkdir_p out_dir
+
+  ## Full workflow: floating open, non-modal main-window click, body typing, titlebar drag,
+  ## left + top-left edge resize, minimize/restore, detach -> w1 + fmtRow single-line -> re-attach,
+  ## and close via sub-window × while keeping Almanac alive.
+  probe = "$out_dir/subwin.probe"
+  sc = [
+    "size 960 1593",
+    "wait 800",
+    "key n ctrl",
+    "wait 350",
+    "dump s1_open",
+    "shot s1_open",
+    "click 330 220",
+    "wait 350",
+    "dump s2_main_clicked",
+    "shot s2_main_clicked",
+    "click 500 1200",
+    "wait 100",
+    "type Floating subwindow test!",
+    "wait 150",
+    "press 520 879",
+    "move 420 759",
+    "release 420 759",
+    "wait 150",
+    "dump s3_dragged",
+    "shot s3_dragged",
+    "press 212 1000",
+    "move 152 1000",
+    "release 152 1000",
+    "wait 150",
+    "dump s4_resized_l",
+    "press 154 740",
+    "move 154 680",
+    "release 154 680",
+    "wait 150",
+    "dump s5_resized_tl",
+    "shot s5_resized_tl",
+    "click 780 699",
+    "wait 200",
+    "dump s6_minimized",
+    "shot s6_minimized",
+    "click 880 1556",
+    "wait 200",
+    "dump s7_restored",
+    "shot s7_restored",
+    "click 621 699",
+    "wait 500",
+    "dump s8_detached",
+    "shot s8_detached",
+    "win 1",
+    "wait 150",
+    "click 738 26",
+    "wait 400",
+    "win 0",
+    "wait 150",
+    "dump s9_reattached",
+    "shot s9_reattached",
+    "click 828 699",
+    "wait 200",
+    "dump s10_close_prompt",
+    "click 353 827",
+    "wait 250",
+    "dump s11_closed_dirty",
+    "key n ctrl",
+    "wait 300",
+    "dump s12_reopened_clean",
+    "click 838 689",
+    "wait 250",
+    "dump s13_closed_clean",
+    "shot s13_closed_clean",
+    "quit"
+  ].join "\n"
+  _ = fs.write_text (Path probe) sc
+  r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 30 \"\$1\" --sample --open mail >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
+  assert_true r.is_ok "Compose floating sub-window & detach probe exited 0" passed failed
+
+  ## 1. Floating sub-window geometry
+  d1 = (fs.read_text (Path "$out_dir/s1_open.json")) ?? ""
+  (p1_ok, p1_x, p1_y, p1_w, p1_h) = _extract_id_rect d1 "pane"
+  assert_true (p1_ok and p1_x > 0 and p1_y >= 46 and p1_w < 960 and p1_h < 1593) "Ctrl+N opens floating Compose sub-window (pane=${p1_x},${p1_y} ${p1_w}x${p1_h})" passed failed
+
+  ## 2. Main window remains interactive while Compose stays open
+  d2 = (fs.read_text (Path "$out_dir/s2_main_clicked.json")) ?? ""
+  (p2_ok, _, _, _, _) = _extract_id_rect d2 "pane"
+  assert_true (p2_ok and (d2.contains "Project kickoff on Thursday")) "Clicking message row in main window switches message while Compose stays open" passed failed
+
+  ## 3. Body typing + titlebar drag
+  d3 = (fs.read_text (Path "$out_dir/s3_dragged.json")) ?? ""
+  (p3_ok, p3_x, p3_y, _, _) = _extract_id_rect d3 "pane"
+  assert_true (p3_ok and p3_x < p1_x and p3_y < p1_y and (d3.contains "Floating subwindow test!")) "Dragging titlebar moves sub-window (${p1_x},${p1_y} -> ${p3_x},${p3_y}) with typed text intact" passed failed
+
+  ## 4. Left & top-left edge resize
+  d4 = (fs.read_text (Path "$out_dir/s4_resized_l.json")) ?? ""
+  (p4_ok, p4_x, _, p4_w, _) = _extract_id_rect d4 "pane"
+  d5 = (fs.read_text (Path "$out_dir/s5_resized_tl.json")) ?? ""
+  (p5_ok, _, p5_y, p5_w, p5_h) = _extract_id_rect d5 "pane"
+  assert_true (p4_ok and p4_x < p3_x and p4_w > p1_w) "Dragging left edge widens sub-window (w ${p1_w} -> ${p4_w})" passed failed
+  assert_true (p5_ok and p5_y < p3_y and p5_h > p1_h and p5_w >= p4_w) "Dragging top-left edge increases sub-window height (h ${p1_h} -> ${p5_h})" passed failed
+
+  ## 5. Minimize & Restore (and zero stuck hover highlight on Minimize immediately after click)
+  d6 = (fs.read_text (Path "$out_dir/s6_minimized.json")) ?? ""
+  (p6_ok, _, _, _, p6_h) = _extract_id_rect d6 "pane"
+  assert_true (p6_ok and p6_h <= 46) "Minimize collapses sub-window to compact bar (h=${p6_h} <= 46)" passed failed
+  mut min_hover_clean = false
+  if let Some(hb_i) = d6.find "\"id\": \"headerBar\""
+    hb_seg = d6[hb_i:]
+    if let Some(wc_i) = hb_seg.find "\"t\": \"WindowControls\""
+      wc_end = if wc_i + 4000 < hb_seg.length then wc_i + 4000 else hb_seg.length
+      wc_seg = hb_seg[wc_i:wc_end]
+      min_hover_clean = not (wc_seg.contains "\"radius\": 9")
+  assert_true min_hover_clean "Minimize button clears hover highlight immediately after click (zero stuck circle)" passed failed
+  d7 = (fs.read_text (Path "$out_dir/s7_restored.json")) ?? ""
+  (p7_ok, _, _, _, p7_h) = _extract_id_rect d7 "pane"
+  assert_true (p7_ok and p7_h >= 400 and (d7.contains "Floating subwindow test!")) "Restore expands sub-window back to full height (h=${p7_h}) with typed text intact" passed failed
+
+  ## 6. Detach into standalone OS window + Re-attach back into main window (and zero stuck hover on popOutBtn)
+  det_w1 = "$out_dir/s8_detached.w1.png"
+  det_sz = ((fs.read_bytes (Path det_w1)).map (fn (bs:Array[u8]) = bs.length)) ?? 0
+  assert_true ((fs.path_exists det_w1) and det_sz > 15000) "Detach opens standalone secondary Wayland window (w1 size=${det_sz}B > 15KB)" passed failed
+  d8 = (fs.read_text (Path "$out_dir/s8_detached.json")) ?? ""
+  (p8_ok, p8_x, p8_y, p8_w, _) = _extract_id_rect d8 "pane"
+  (f8_ok, _, _, _, f8_h) = _extract_id_rect d8 "fmtRow"
+  assert_true (p8_ok and p8_x == 0 and p8_y == 0 and p8_w >= 900) "Detached Compose pane fills secondary window (pane=${p8_x},${p8_y} w=${p8_w})" passed failed
+  assert_true (f8_ok and f8_h <= 38) "Detached Compose fmtRow stays single-line (h=${f8_h} <= 38)" passed failed
+  assert_true (not (d8.contains "\"id\": \"holder\"")) "Main window hides floating compose sub-window while detached" passed failed
+  mut det_hover_clean = false
+  if let Some(hb_i) = d8.find "\"id\": \"headerBar\""
+    hb_seg = d8[hb_i:]
+    if let Some(sd_i) = hb_seg.find "\"text\": \"Save Draft\""
+      pre_sd = hb_seg[0:sd_i]
+      mut last_tb: i64 = -1
+      mut prev_tb: i64 = -1
+      mut sp: i64 = 0
+      while sp < pre_sd.length
+        if let Some(rel) = pre_sd[sp:].find "\"t\": \"ToolButtonX\""
+          prev_tb = last_tb
+          last_tb = sp + rel
+          sp = last_tb + 18
+        else
+          break
+      if prev_tb >= 0 and last_tb > prev_tb
+        pop_seg = pre_sd[prev_tb:last_tb]
+        det_hover_clean = pop_seg.contains "\"color\": \"transparent\""
+  assert_true det_hover_clean "Detach (popOutBtn) clears hover highlight immediately in detached window" passed failed
+  d9 = (fs.read_text (Path "$out_dir/s9_reattached.json")) ?? ""
+  (p9_ok, p9_x, p9_y, p9_w, p9_h) = _extract_id_rect d9 "pane"
+  assert_true (p9_ok and p9_x > 0 and p9_y >= 46 and p9_w < 960 and p9_h < 1593 and (d9.contains "Floating subwindow test!")) "Re-attach docks Compose back into main window as floating sub-window with typed text intact" passed failed
+  mut reatt_hover_clean = false
+  if let Some(hb_i) = d9.find "\"id\": \"headerBar\""
+    hb_seg = d9[hb_i:]
+    if let Some(sd_i) = hb_seg.find "\"text\": \"Save Draft\""
+      pre_sd = hb_seg[0:sd_i]
+      mut last_tb: i64 = -1
+      mut prev_tb: i64 = -1
+      mut sp: i64 = 0
+      while sp < pre_sd.length
+        if let Some(rel) = pre_sd[sp:].find "\"t\": \"ToolButtonX\""
+          prev_tb = last_tb
+          last_tb = sp + rel
+          sp = last_tb + 18
+        else
+          break
+      if prev_tb >= 0 and last_tb > prev_tb
+        pop_seg = pre_sd[prev_tb:last_tb]
+        reatt_hover_clean = pop_seg.contains "\"color\": \"transparent\""
+  assert_true reatt_hover_clean "Re-attach (popOutBtn) clears hover highlight immediately in main window" passed failed
+
+  ## 7. Close (×) closes Compose while keeping Almanac alive (including top-right quadrant of ×)
+  d10 = (fs.read_text (Path "$out_dir/s10_close_prompt.json")) ?? ""
+  assert_true (d10.contains "Save this message as a draft?") "Close (×) on dirty compose prompts to save draft" passed failed
+  d11 = (fs.read_text (Path "$out_dir/s11_closed_dirty.json")) ?? ""
+  (p11_ok, _, _, _, _) = _extract_id_rect d11 "pane"
+  assert_true (not p11_ok) "Clicking Don't Save closes dirty Compose sub-window" passed failed
+  d12 = (fs.read_text (Path "$out_dir/s12_reopened_clean.json")) ?? ""
+  (p12_ok, _, _, _, _) = _extract_id_rect d12 "pane"
+  assert_true p12_ok "Fresh Compose opens cleanly after closing dirty compose" passed failed
+  d13 = (fs.read_text (Path "$out_dir/s13_closed_clean.json")) ?? ""
+  (p13_ok, _, _, _, _) = _extract_id_rect d13 "pane"
+  assert_true ((not p13_ok) and (d13.contains "Inbox")) "Clicking top-right quadrant of Close (×) closes clean Compose sub-window (not swallowed by resize edges) while keeping Almanac alive" passed failed
 
 def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
@@ -1292,6 +1482,8 @@ def main -> ()
   test_ui_compose_clickable_opening_para_and_blue_quote_bar bin passed failed
   _reset_reg_cfg
   test_ui_compose_address_autocomplete bin passed failed
+  _reset_reg_cfg
+  test_ui_compose_subwindow_and_detach bin passed failed
   print "almanac regressions: passed=$passed failed=$failed"
   if failed > 0
     process.exit 1

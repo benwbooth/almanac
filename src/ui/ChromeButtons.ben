@@ -191,9 +191,12 @@ def _q_bind_19 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_20 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
-  mut _q_t15 = (ui_js.lnot (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "wc") "window"))
+  _wc = _q_env_get _q_ctx _q_scope _q_env "wc"
+  if ui_js.truthy (ui_js.get _wc "customActions")
+    return (ui_js.num 1.0)
+  mut _q_t15 = (ui_js.lnot (ui_js.get _wc "window"))
   if not (ui_js.truthy _q_t15)
-    _q_t15 = (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "wc") "window") "active")
+    _q_t15 = (ui_js.get (ui_js.get _wc "window") "active")
   mut _q_t14 = _q_t15
   if not (ui_js.truthy _q_t14)
     _q_t14 = (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "b") "hot")
@@ -406,6 +409,8 @@ def _q_bind_44 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_45 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
+  if ui_js.truthy (_q_env_get _q_ctx _q_scope _q_env "customActions")
+    return (_q_env_get _q_ctx _q_scope _q_env "customMaximized")
   mut _q_t17 = (_q_env_get _q_ctx _q_scope _q_env "window")
   if ui_js.truthy _q_t17
     mut _q_t18 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "window") "visibility") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Window") "Maximized"))
@@ -416,11 +421,35 @@ def _q_bind_45 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_bind_46 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root
+  _wc = _q_env_get _q_ctx _q_scope _q_env "wc"
+  if (ui_js.truthy (ui_js.get _wc "customActions")) and (ui_js.truthy (ui_js.get _wc "customMinimized"))
+    return (_q_env_call _q_ctx _q_scope _q_env "qsTr" [(ui_js.str "Restore")])
   (_q_env_call _q_ctx _q_scope _q_env "qsTr" [(ui_js.str "Minimize")])
+
+def _clear_hover_tree item:i64 -> ()
+  if item < 0 or not (ui_core.alive item)
+    return ()
+  if ui_core.inherits item "MouseArea"
+    if ui_core.peek_bool item "containsMouse"
+      ui_core.write_raw item "containsMouse" (ui_js.bool false)
+      ui_core.mark_dirty
+    if ui_core.peek_bool item "pressed"
+      ui_core.write_raw item "pressed" (ui_js.bool false)
+      ui_core.mark_dirty
+  for c in ui_core.children_of item
+    _clear_hover_tree c
 
 def _q_hdl_47 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root
-  _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "wc") "window") "showMinimized" [])
+  _wc = _q_env_get _q_ctx _q_scope _q_env "wc"
+  if ui_js.truthy (ui_js.get _wc "customActions")
+    _wc_id = ui_js.raw_ref _wc
+    if _wc_id >= 0
+      _clear_hover_tree _wc_id
+      ui_core.emit _wc_id "minimizeRequested" []
+      _clear_hover_tree _wc_id
+    return ui_js.Val.Undef
+  _ = (ui_js.call_method (ui_js.get _wc "window") "showMinimized" [])
   ui_js.Val.Undef
 
 def _q_bind_48 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
@@ -443,11 +472,19 @@ def _q_bind_49 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_hdl_50 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root
+  _wc = _q_env_get _q_ctx _q_scope _q_env "wc"
+  if ui_js.truthy (ui_js.get _wc "customActions")
+    _wc_id = ui_js.raw_ref _wc
+    if _wc_id >= 0
+      _clear_hover_tree _wc_id
+      ui_core.emit _wc_id "maximizeRequested" []
+      _clear_hover_tree _wc_id
+    return ui_js.Val.Undef
   mut _q_t21 = ui_js.Val.Undef
-  if ui_js.truthy (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "wc") "maximized")
-    _q_t21 = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "wc") "window") "showNormal" [])
+  if ui_js.truthy (ui_js.get _wc "maximized")
+    _q_t21 = (ui_js.call_method (ui_js.get _wc "window") "showNormal" [])
   else
-    _q_t21 = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "wc") "window") "showMaximized" [])
+    _q_t21 = (ui_js.call_method (ui_js.get _wc "window") "showMaximized" [])
   _ = _q_t21
   ui_js.Val.Undef
 
@@ -457,7 +494,19 @@ def _q_bind_51 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
 
 def _q_hdl_52 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root
-  _ = (ui_js.call_method (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "wc") "window") "close" [])
+  _wc = _q_env_get _q_ctx _q_scope _q_env "wc"
+  if ui_js.truthy (ui_js.get _wc "customActions")
+    _wc_id = ui_js.raw_ref _wc
+    if _wc_id >= 0
+      _clear_hover_tree _wc_id
+      ui_core.emit _wc_id "closeRequested" []
+      _clear_hover_tree _wc_id
+    return ui_js.Val.Undef
+  _ = (ui_js.call_method (ui_js.get _wc "window") "close" [])
+  ui_js.Val.Undef
+
+def _q_hdl_wc_state _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
+  _clear_hover_tree _q_scope
   ui_js.Val.Undef
 
 def build_ChromeButtons _q_req:ui_core.BuildReq -> i64
@@ -472,6 +521,12 @@ def build_ChromeButtons _q_req:ui_core.BuildReq -> i64
   _ = ui_core.declare _q_o0 "bg" "color" (ui_js.color 0)
   _ = ui_core.declare _q_o0 "showTips" "bool" (ui_js.bool false)
   _ = ui_core.declare_readonly _q_o0 "maximized" "bool" (ui_js.bool false)
+  _ = ui_core.declare _q_o0 "customActions" "bool" (ui_js.bool false)
+  _ = ui_core.declare _q_o0 "customMaximized" "bool" (ui_js.bool false)
+  _ = ui_core.declare _q_o0 "customMinimized" "bool" (ui_js.bool false)
+  ui_core.declare_signal _q_o0 "minimizeRequested" []
+  ui_core.declare_signal _q_o0 "maximizeRequested" []
+  ui_core.declare_signal _q_o0 "closeRequested" []
   _q_o13 = ui_core.child "ChromeButtons__WinButton" _q_ctx _q_o0
   _q_o14 = ui_core.child "ChromeButtons__WinButton" _q_ctx _q_o0
   _q_o15 = ui_core.child "ChromeButtons__WinButton" _q_ctx _q_o0
@@ -492,6 +547,8 @@ def build_ChromeButtons _q_req:ui_core.BuildReq -> i64
   ui_core.set_value _q_o15 "danger" (ui_js.bool true)
   ui_core.bind _q_o15 "tip" (fn () -> ui_js.Val = _q_bind_51 _q_ctx _q_o15)
   ui_core.on _q_o15 "hit" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_52 _q_ctx _q_o15 _q_args)
+  ui_core.on _q_o0 "customMinimizedChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_wc_state _q_ctx _q_o0 _q_args)
+  ui_core.on _q_o0 "customMaximizedChanged" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_wc_state _q_ctx _q_o0 _q_args)
   ui_core.defer_bindings_end
   _q_o0
 
