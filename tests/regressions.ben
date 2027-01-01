@@ -15,16 +15,16 @@ import string
 import sync
 import time
 import ui_js
-from dbus import RequestNameFlags
+pub from dbus import RequestNameFlags
 
-def assert_true cond:bool msg:String inout passed:i64 inout failed:i64 -> ()
+pub def assert_true cond:bool msg:String inout passed:i64 inout failed:i64 -> ()
   if cond
     passed += 1
   else
     failed += 1
     eprint "FAIL: $msg"
 
-def test_ui_js_date_compare inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_js_date_compare inout passed:i64 inout failed:i64 -> ()
   # Wed Dec 30 2026 09:00 UTC vs Thu Dec 31 2026 00:00 UTC
   # Alphabetically "Thu" < "Wed" was TRUE before the ui_js to_prim_num fix!
   d_wed = ui_js.new_date 1798621200000.0
@@ -37,7 +37,7 @@ def test_ui_js_date_compare inout passed:i64 inout failed:i64 -> ()
   assert_true (ui_js.truthy (ui_js.le d_wed d_wed)) "Date le: equal dates" passed failed
   assert_true (ui_js.truthy (ui_js.ge d_jan d_thu)) "Date ge: Fri Jan 1 >= Thu Dec 31" passed failed
 
-def test_cli_calendar_events bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_cli_calendar_events bin:String inout passed:i64 inout failed:i64 -> ()
   r = process.run_cmd bin ["--events", "2026-12-27", "2027-01-10", "--sample"]
   assert_true r.is_ok "CLI --events --sample exits 0" passed failed
   out = r ?? ""
@@ -61,7 +61,7 @@ def test_cli_calendar_events bin:String inout passed:i64 inout failed:i64 -> ()
       assert_true (dentist_n == 1) "Dentist occurs exactly once (got $dentist_n)" passed failed
       assert_true (kickoff_n == 1) "Project kickoff occurs exactly once (got $kickoff_n)" passed failed
 
-def test_ui_no_regression_warnings bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_no_regression_warnings bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   shot_path = "$out_dir/sample_check.png"
@@ -77,7 +77,7 @@ def test_ui_no_regression_warnings bin:String inout passed:i64 inout failed:i64 
   assert_true (not (err.contains "Unable to assign [undefined] to \"selectByMouse\"")) "Zero selectByMouse undefined warnings" passed failed
   assert_true (not (err.contains "Cannot read property 'font' of undefined")) "Zero RichEditor/FormatPickers font TypeErrors" passed failed
 
-def test_ui_js_linear_string_perf inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_js_linear_string_perf inout passed:i64 inout failed:i64 -> ()
   # 100 KB HTML email with thousands of <, >, ", & chars: must stay O(N) (<150ms) and zero O(N^2) RAM explosion!
   chunk = "<div class=\"msg\" style=\"color:#222;\"><p>Hello &amp; welcome to Almanac \"newsletter\" #12345!</p></div>\n"
   big = string.repeat chunk 1000
@@ -94,7 +94,7 @@ def test_ui_js_linear_string_perf inout passed:i64 inout failed:i64 -> ()
   assert_true ((t1 - t0) < 300) "json_stringify 100KB HTML fast (${t1 - t0}ms < 300ms)" passed failed
   assert_true ((t2 - t1) < 500) "4x regex_replace 100KB HTML fast (${t2 - t1}ms < 500ms)" passed failed
 
-def test_ui_message_select_copy bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_message_select_copy bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/select_copy.probe"
@@ -107,7 +107,7 @@ def test_ui_message_select_copy bin:String inout passed:i64 inout failed:i64 -> 
   assert_true (all_txt.length > 20) "Ctrl+A + Ctrl+C copied message pane text (len=${all_txt.length})" passed failed
   assert_true (drag_txt.length > 0) "Drag-select + Ctrl+C copied message pane text (len=${drag_txt.length})" passed failed
 
-def test_ui_no_plaintext_flash_on_html_click bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_no_plaintext_flash_on_html_click bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/no_flash.probe"
@@ -126,7 +126,7 @@ def test_ui_no_plaintext_flash_on_html_click bin:String inout passed:i64 inout f
   clicked_txt = (fs.read_text (Path "$out_dir/html_clicked_text.txt")) ?? ""
   assert_true (clicked_txt.length > 20) "Settled clicked HTML email rendered & selectable (len=${clicked_txt.length})" passed failed
 
-def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/rclick_menu.probe"
@@ -142,7 +142,7 @@ def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 inout 
   assert_true (msg_txt.contains "snacks and the trail map") "Right-click Select All + Copy copied message body" passed failed
   assert_true (link_txt == "https://example.com/garden/signup") "Right-click Copy Link copied link URL (got '$link_txt')" passed failed
 
-def test_sample_bypasses_single_instance_lock bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_sample_bypasses_single_instance_lock bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   p1 = "$out_dir/lock_p1.probe"
@@ -161,7 +161,7 @@ def test_sample_bypasses_single_instance_lock bin:String inout passed:i64 inout 
   assert_true (log1.contains "qml:" and log2.contains "qml:") "Both concurrent --sample instances initialized GUI cleanly" passed failed
   assert_true (not (log1.contains "already running") and not (log2.contains "already running")) "--sample bypassed single-instance lock cleanly" passed failed
 
-def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   _ = fs.remove_file (Path "$out_dir/cmp_detached.w1.png")
@@ -181,9 +181,9 @@ def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64
   (fmt_ok, _fx, _fy, _fw, fmt_h) = _extract_id_rect det_dump "fmtRow"
   assert_true (fmt_ok and fmt_h <= 38) "Detached Compose formatting toolbar stays single-line (fmtRow h=${fmt_h} <= 38)" passed failed
 
-static mut REMOTE_IMG_HITS: sync.AtomicUsize = sync.AtomicUsize.new 0
+pub static mut REMOTE_IMG_HITS: sync.AtomicUsize = sync.AtomicUsize.new 0
 
-def _serve_remote_img listener:net.TcpListener hit_file:String -> ()
+pub def _serve_remote_img listener:net.TcpListener hit_file:String -> ()
   svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"24\"><rect width=\"80\" height=\"24\" fill=\"#2f7cf6\"/></svg>"
   resp = "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: ${svg.length}\r\nConnection: close\r\n\r\n$svg"
   mut served: i64 = 0
@@ -198,7 +198,7 @@ def _serve_remote_img listener:net.TcpListener hit_file:String -> ()
     else
       break
 
-def test_ui_always_load_remote_content bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_always_load_remote_content bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_remote_data"
   hit_file = "$out_dir/rem_hits.txt"
@@ -248,7 +248,7 @@ def test_ui_always_load_remote_content bin:String inout passed:i64 inout failed:
   assert_true (txt_persisted.contains "Remote Image Check") "Message rendered after restart with load_remote=true" passed failed
   assert_true (hits_after > 0) "CEF loaded remote http:// <img> when load_remote=true (hits=$hits_after, live_hits=$hits_before_r2)" passed failed
 
-def test_ui_fast_message_switch_latency bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_fast_message_switch_latency bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   probe = "$out_dir/fast_switch.probe"
@@ -262,7 +262,7 @@ def test_ui_fast_message_switch_latency bin:String inout passed:i64 inout failed
   assert_true (err.contains "CEF_TRACE title id=3") "Second message rendered on click" passed failed
   assert_true (not (err.contains "CEF_TRACE title id=4")) "Returning to Garden Club hit warm WebBackend cache (0 new CEF renders)" passed failed
 
-def test_ui_quoted_reply_strips_css_and_outlook_xml bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_quoted_reply_strips_css_and_outlook_xml bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_quote_data"
   _ = fs.mkdir_p out_dir
@@ -287,7 +287,7 @@ def test_ui_quoted_reply_strips_css_and_outlook_xml bin:String inout passed:i64 
   assert_true (not (all_txt.contains "PixelsPerInch") and not (all_txt.contains "> 96")) "Reply quoted text has ZERO Outlook XML 96" passed failed
   assert_true (not (all_txt.contains "Hidden Preheader")) "Reply quoted text strips display:none hidden elements" passed failed
 
-def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_pag250"
   _ = fs.mkdir_p out_dir
@@ -339,7 +339,7 @@ def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout pas
   assert_true (not (all_txt.contains "Checking for new mail")) "Pull-to-refresh with no live accounts clears checking state cleanly (never stuck)" passed failed
   assert_true (fs.path_exists "$out_dir/reg_pull_active.png" and fs.path_exists "$out_dir/reg_pag_past100.png") "Pull-to-refresh and scrolled pagination screenshots captured" passed failed
 
-def _reg_fnv1a64 s:String -> i64
+pub def _reg_fnv1a64 s:String -> i64
   mut h: i64 = -3750763034362895579
   prime: i64 = 1099511628211
   mut i: i64 = 0
@@ -348,7 +348,7 @@ def _reg_fnv1a64 s:String -> i64
     i += 1
   h
 
-def _reg_fmt_hex16 val:i64 -> String
+pub def _reg_fmt_hex16 val:i64 -> String
   digits = "0123456789abcdef"
   if val == 0
     return "0000000000000000"
@@ -364,7 +364,7 @@ def _reg_fmt_hex16 val:i64 -> String
     out = "0$out"
   out
 
-def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   seed_json = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
@@ -415,7 +415,7 @@ def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passed:i6
     assert_true (r_open.is_ok and dt_open < 3500) "instance.forward exits cleanly within bounded timeout when owner is unresponsive (dt=${dt_open}ms)" passed failed
   _ = process.run_cmd "rm" ["-rf", wdir]
 
-def test_idle_memory_stability_and_cef_sigill_guard bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_idle_memory_stability_and_cef_sigill_guard bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   _ = fs.mkdir_p out_dir
   ddir = "/tmp/almanac_reg_idle_mem"
@@ -441,7 +441,7 @@ def test_idle_memory_stability_and_cef_sigill_guard bin:String inout passed:i64 
   assert_true (alive and d1 > 0 and d2 > 0) "Idle Almanac with CEF stayed alive cleanly ($res)" passed failed
   assert_true (delta < 2048) "Idle Almanac VmData stayed flat over 4s with CEF enabled (delta=${delta}kB < 2048kB; $res)" passed failed
 
-def test_ui_calendar_signed_out_banner bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_calendar_signed_out_banner bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_cal_signout"
   _ = fs.mkdir_p out_dir
@@ -462,7 +462,7 @@ def test_ui_calendar_signed_out_banner bin:String inout passed:i64 inout failed:
   assert_true (dump_txt.contains "Sign In Again") "Calendar sidebar shows 'Sign In Again' action button" passed failed
   assert_true (fs.path_exists "$out_dir/reg_cal_signed_out.png") "Calendar signed-out banner screenshot captured" passed failed
 
-def _extract_pane_widths dump_txt:String -> (i64, i64, i64, i64, i64)
+pub def _extract_pane_widths dump_txt:String -> (i64, i64, i64, i64, i64)
   ## Extract (sidebar_w, list_x, list_w, web_w, list_grip_x) from dump.json.
   mut side_w: i64 = -1
   mut list_x: i64 = -1
@@ -509,7 +509,7 @@ def _extract_pane_widths dump_txt:String -> (i64, i64, i64, i64, i64)
   _ = grip1_x
   (side_w, list_x, list_w, web_w, grip2_x)
 
-def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/pane_drag"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
@@ -604,7 +604,7 @@ def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout fail
   (sw_post, _, _, _, _) = _extract_pane_widths ((fs.read_text (Path "$out_dir/s07_post.json")) ?? "")
   assert_true (side_ok and sw_rel > 0 and sw_post == sw_rel) "Dragging sidebarPane smoothly updates both sidebar width and nested listPane PaneGrip, with zero post-release drift" passed failed
 
-def test_ui_sign_in_again_and_oauth_client_validation bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_sign_in_again_and_oauth_client_validation bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/sign_in_again"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
@@ -649,7 +649,7 @@ def test_ui_sign_in_again_and_oauth_client_validation bin:String inout passed:i6
   assert_true ((cal_urls.contains "https://accounts.google.com/o/oauth2/v2/auth?") and (cal_urls.contains "client_id=$valid_cid")) "CalendarView Sign In Again emits Google OAuth URL with valid non-placeholder client_id" passed failed
   _ = process.run_cmd "rm" ["-rf", bad_dir, good_dir]
 
-def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/tall_iframe"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p "$out_dir/data"
@@ -691,10 +691,10 @@ def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 inout 
   assert_true (sz_init > 90000 and sz_set > 90000) "Tall iframe initial & settled screenshots both render full content below y=240px (init=$sz_init B settled=$sz_set B)" passed failed
   _ = process.run_cmd "rm" ["-rf", "$out_dir/data", "$out_dir/cef_cold"]
 
-static mut MOCK_ACC_READY: sync.AtomicBool = sync.AtomicBool.new false
-static mut MOCK_ACC_STOP: sync.AtomicBool = sync.AtomicBool.new false
+pub static mut MOCK_ACC_READY: sync.AtomicBool = sync.AtomicBool.new false
+pub static mut MOCK_ACC_STOP: sync.AtomicBool = sync.AtomicBool.new false
 
-def _open_private_dbus_addr addr:String -> i64
+pub def _open_private_dbus_addr addr:String -> i64
   _ = dbus.dbus_probe
   mut conn: i64 = 0
   unsafe
@@ -729,7 +729,7 @@ def _open_private_dbus_addr addr:String -> i64
         ffi.free ep
   conn
 
-def _serve_mock_accounts_dbus bus_addr:String -> ()
+pub def _serve_mock_accounts_dbus bus_addr:String -> ()
   conn = _open_private_dbus_addr bus_addr
   if conn == 0
     MOCK_ACC_READY.store true 0
@@ -798,7 +798,7 @@ def _serve_mock_accounts_dbus bus_addr:String -> ()
       dbus.raw_msg_unref mp
   dbus.raw_close conn
 
-def test_ui_hearth_accounts_sign_in_recovery bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_hearth_accounts_sign_in_recovery bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/hearth_recovery"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p "$out_dir/data"
@@ -857,7 +857,7 @@ def test_ui_hearth_accounts_sign_in_recovery bin:String inout passed:i64 inout f
   assert_true persisted_cleared "Cleared last_error persisted to data.json via fixed Db.upsert_live" passed failed
   assert_true (fs.path_exists "$out_dir/hearth_before.png" and fs.path_exists "$out_dir/hearth_after.png") "Before/after recovery screenshots captured" passed failed
 
-def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/backed_inbox"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p "$out_dir/data"
@@ -916,7 +916,7 @@ def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passed:i6
   assert_true (sub_w >= 130) "Toolbar subtitle width expanded dynamically beyond 90px clip (w=$sub_w >= 130)" passed failed
   assert_true (fs.path_exists "$out_dir/backed_inbox.png") "SQLite-backed Inbox screenshot captured" passed failed
 
-def test_ui_message_pane_zero_side_padding bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_message_pane_zero_side_padding bin:String inout passed:i64 inout failed:i64 -> ()
   mp_src = (fs.read_text (Path "/home/ben/src/almanac/src/ui/MessagePage.ben")) ?? ""
   mv_src = (fs.read_text (Path "/home/ben/src/almanac/src/ui/MailView.ben")) ?? ""
   assert_true (mp_src.contains "body{margin:0;padding:20px 0 40px;background:") "MessagePage body CSS keeps 0 side padding for full-bleed HTML bodies and 20px top padding" passed failed
@@ -937,7 +937,7 @@ def test_ui_message_pane_zero_side_padding bin:String inout passed:i64 inout fai
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
   assert_true (r.is_ok and (fs.path_exists "$out_dir/mail.png")) "MailView message pane header padding screenshot captured cleanly" passed failed
 
-def test_ui_contacts_sorted_sections_and_clean_empty_layout bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_contacts_sorted_sections_and_clean_empty_layout bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/contacts_layout"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
@@ -965,7 +965,7 @@ def test_ui_contacts_sorted_sections_and_clean_empty_layout bin:String inout pas
   assert_true (emp_dump.contains "No contacts yet") "ContactsView empty state shows 'No contacts yet'" passed failed
   assert_true (not (emp_dump.contains "\"id\": \"listPane\"")) "ContactsView empty state hides listPane so divider cannot overlap empty state" passed failed
 
-def test_ui_mail_body_persistence_and_prefetch_guards bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_mail_body_persistence_and_prefetch_guards bin:String inout passed:i64 inout failed:i64 -> ()
   st_src = (fs.read_text (Path "/home/ben/src/almanac/src/store.ben")) ?? ""
   ms_src = (fs.read_text (Path "/home/ben/src/almanac/src/mailstore.ben")) ?? ""
   assert_true (st_src.contains "if backed\n            _ = mailstore.store_texts texts") "fetch_texts_now persists downloaded message bodies to mail.sqlite" passed failed
@@ -988,7 +988,7 @@ def test_ui_mail_body_persistence_and_prefetch_guards bin:String inout passed:i6
   e2 = (fs.read_text (Path "$out_dir/e2")) ?? ""
   assert_true (not (e2.contains "Downloading this message")) "Cached SQLite message loads instantaneously with zero Downloading prompt" passed failed
 
-def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/compose_full"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
@@ -1024,14 +1024,14 @@ def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout p
   assert_true (ro.contains "\"w\": 3") "Reply rich editor renders 3px blue vertical quote bar" passed failed
   assert_true (rt.contains "\"text\": \"Sounds great!\\n\\nOn ") "Typing in Reply inserts text into opening paragraph above attribution & quote" passed failed
 
-def _parse_json_int seg:String key:String -> i64
+pub def _parse_json_int seg:String key:String -> i64
   if let Some(i) = seg.find key
     raw = (((seg[(i + key.length):].split ",").get 0) ?? "").trim
     int_s = ((raw.split ".").get 0) ?? ""
     return int_s.parse_i64 ?? -1
   -1
 
-def _extract_id_rect dump_txt:String target_id:String -> (bool, i64, i64, i64, i64)
+pub def _extract_id_rect dump_txt:String target_id:String -> (bool, i64, i64, i64, i64)
   needle = "\"id\": \"$target_id\""
   if let Some(pos) = dump_txt.find needle
     end_p = if pos + 260 < dump_txt.length then pos + 260 else dump_txt.length
@@ -1043,7 +1043,7 @@ def _extract_id_rect dump_txt:String target_id:String -> (bool, i64, i64, i64, i
     return (rx >= 0 and ry >= 0 and rw > 0 and rh > 0, rx, ry, rw, rh)
   (false, -1, -1, -1, -1)
 
-def _extract_suggest_popup dump_txt:String -> (bool, i64, i64, i64, i64, i64, String)
+pub def _extract_suggest_popup dump_txt:String -> (bool, i64, i64, i64, i64, i64, String)
   ## Locate the visible suggest Popup (the Popup node in ComposeSheet whose subtree contains ListView + email suggestion rows).
   mut pos: i64 = 0
   n = dump_txt.length
@@ -1065,7 +1065,7 @@ def _extract_suggest_popup dump_txt:String -> (bool, i64, i64, i64, i64, i64, St
       break
   (false, -1, -1, -1, -1, -1, "")
 
-def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/compose_autocomplete"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
@@ -1236,7 +1236,7 @@ def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout faile
   (pr2_ok, _, _, _, _, _, _) = _extract_suggest_popup dr2
   assert_true ((not pr2_ok) and (dr2.contains "\"text\": \"Jamie Lee\"")) "Reply To: Return accepts Jamie Lee chip and hides suggest popup" passed failed
 
-def test_ui_compose_subwindow_and_detach bin:String inout passed:i64 inout failed:i64 -> ()
+pub def test_ui_compose_subwindow_and_detach bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/compose_subwin"
   _ = process.run_cmd "rm" ["-rf", out_dir]
   _ = fs.mkdir_p out_dir
@@ -1420,14 +1420,14 @@ def test_ui_compose_subwindow_and_detach bin:String inout passed:i64 inout faile
   (p13_ok, _, _, _, _) = _extract_id_rect d13 "pane"
   assert_true ((not p13_ok) and (d13.contains "Inbox")) "Clicking top-right quadrant of Close (×) closes clean Compose sub-window (not swallowed by resize edges) while keeping Almanac alive" passed failed
 
-def _reset_reg_cfg -> ()
+pub def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
   _ = fs.mkdir_p "$reg_cfg/benui"
   ws = "{\n  \"ui\": \"{\\\"window\\\":{\\\"x\\\":0,\\\"y\\\":0,\\\"w\\\":960,\\\"h\\\":1593,\\\"onWayland\\\":true,\\\"mode\\\":\\\"normal\\\"},\\\"section\\\":0,\\\"mail\\\":{\\\"sidebar\\\":true,\\\"selection\\\":\\\"kind:inbox\\\",\\\"selectionName\\\":\\\"Inbox\\\",\\\"selectedId\\\":-1,\\\"threaded\\\":true,\\\"unreadOnly\\\":false,\\\"formatted\\\":true,\\\"zoom\\\":1,\\\"listY\\\":0,\\\"folded\\\":{},\\\"tabs\\\":[],\\\"tabIndex\\\":0},\\\"calendar\\\":{\\\"sidebar\\\":true,\\\"view\\\":\\\"week\\\",\\\"cursor\\\":1798528239827,\\\"sideW\\\":220},\\\"contacts\\\":{\\\"sidebar\\\":true,\\\"group\\\":\\\"\\\",\\\"selectedId\\\":-1}}\"\n}\n"
   _ = fs.write_text (Path "$reg_cfg/benui/WindowState.json") ws
   env.set_env "XDG_CONFIG_HOME" reg_cfg
 
-def main -> ()
+pub def main -> ()
   home = env.get "HOME" ?? "/home/ben"
   bin = env.get "ALMANAC_TEST_BIN" ?? "$home/.local/bin/almanac"
   _reset_reg_cfg

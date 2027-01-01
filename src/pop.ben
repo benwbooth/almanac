@@ -5,14 +5,14 @@ import tls
 import live_types as live
 import data_types as data
 import mime
-from data_types import Account
-from data_types import Folder
-from data_types import Imported
-from data_types import MailDelta
-from data_types import Message
-from live_types import LiveAccount
+pub from data_types import Account
+pub from data_types import Folder
+pub from data_types import Imported
+pub from data_types import MailDelta
+pub from data_types import Message
+pub from live_types import LiveAccount
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -20,7 +20,7 @@ def _ben_trim_start_matches s:String pat:String -> String
     cur = cur[pat.length:]
   cur
 pub struct Pop
-  r: tls.Stream
+  pub r: tls.Stream
 
 impl Pop
   ## Connects (encrypted from the start on 995, upgraded with STLS otherwise) and signs in.
@@ -40,19 +40,19 @@ impl Pop
     ((pop.command "PASS $pass").map_err (fn (e) = "$host did not accept the sign-in: $e"))?
     Ok pop
 
-  def reply inout self -> Result[String, String]
+  pub def reply inout self -> Result[String, String]
     line = (self.r.read_line_str)?
     if line.starts_with "+OK"
       Ok line
     else
       Err (_ben_trim_start_matches line.trim "-ERR").trim
 
-  def command inout self cmd:String -> Result[String, String]
+  pub def command inout self cmd:String -> Result[String, String]
     (self.r.write_str "$cmd\r\n")?
     self.reply
 
   ## The lines after a "+OK" up to the lone ".", with dot-stuffing undone.
-  def multiline inout self -> Result[Array[u8], String]
+  pub def multiline inout self -> Result[Array[u8], String]
     mut out: Array[u8] = []
     while true
       line = (self.r.read_until_lf)?
@@ -163,7 +163,7 @@ pub def test a:LiveAccount -> Result[(), String]
   Ok ()
 
 @test
-def test_lists_and_downloads_messages -> ()
+pub def test_lists_and_downloads_messages -> ()
   mut answers = "+OK 2 messages\r\n1 AAA111\r\n2 BBB222\r\n.\r\n+OK 40 octets\r\nSubject: Hi\r\n\r\n..a line starting with a dot\r\nend\r\n.\r\n"
   mut pop = Pop { r: tls.Stream.from_mock answers.bytes }
   assert_eq pop.uidl.unwrap [(trunc_u32 1, "AAA111"), (trunc_u32 2, "BBB222")]
@@ -175,7 +175,7 @@ test "lists_and_downloads_messages"
   test_lists_and_downloads_messages
 
 @test
-def test_server_ids_become_steady_numbers -> ()
+pub def test_server_ids_become_steady_numbers -> ()
   assert_eq (uid_of "000001a2b3c4") (uid_of "000001a2b3c4")
   assert_ne (uid_of "a") (uid_of "b")
   assert ((uid_of "") >= 1)

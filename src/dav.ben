@@ -6,7 +6,7 @@ import http_client
 import libc
 import xml
 
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -26,25 +26,25 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -52,16 +52,16 @@ def _ben_trim_end_matches s:String pat:String -> String
     cur = cur[0:(cur.length - pat.length)]
   cur
 pub struct Dav
-  opts: http_client.RequestOptions
-  auth: String
+  pub opts: http_client.RequestOptions
+  pub auth: String
 
 @derive(Debug, Default)
 pub struct Resp
-  href: String
+  pub href: String
   ## Property local name → text (nested hrefs are flattened into the text)
-  props: Dict[String, String]
-  resourcetypes: Array[String]
-  components: Array[String]
+  pub props: Dict[String, String]
+  pub resourcetypes: Array[String]
+  pub components: Array[String]
 
 impl Resp
   pub def default -> Resp
@@ -74,16 +74,16 @@ impl Resp
 
 @derive(Debug)
 pub struct Collection
-  url: String
-  name: String
-  color: String
+  pub url: String
+  pub name: String
+  pub color: String
 
 pub struct Item
-  href: String
-  etag: String
-  data: String
+  pub href: String
+  pub etag: String
+  pub data: String
 
-def entity name:String -> String
+pub def entity name:String -> String
   match name
     "amp" -> "&"
     "lt" -> "<"
@@ -97,13 +97,13 @@ def entity name:String -> String
       (((if (parsed.is_some) == true then Ok (parsed.unwrap) else Err "parse error").ok.and_then char.from_u32).map (fn (_s) = "$_s")) ?? ""
     _ -> ""
 
-def _local_name qname:String -> String
+pub def _local_name qname:String -> String
   parts = xml.split_qname qname
   if parts.length >= 2
     return parts[1]
   qname
 
-def _trim_ws_only s:String -> String
+pub def _trim_ws_only s:String -> String
   mut start: i64 = 0
   while start < s.length
     b = str_byte_at s start
@@ -216,7 +216,7 @@ pub def join base:String href:String -> String
     formatted = if (dir.ends_with "/") == true then "" else "/"
     "$dir$formatted$href"
 
-def xml_escape s:String -> String
+pub def xml_escape s:String -> String
   ((s.replace "&" "&amp;").replace "<" "&lt;").replace ">" "&gt;"
 
 impl Dav
@@ -226,7 +226,7 @@ impl Dav
     mut token = encoding.base64_encode "$user:$password"
     Dav { opts: opts, auth: "Basic $token" }
 
-  def request self method:String url:String depth:Option[String] body:String headers:Array[(String, String)] -> Result[(u16, String, Dict[String, String]), String]
+  pub def request self method:String url:String depth:Option[String] body:String headers:Array[(String, String)] -> Result[(u16, String, Dict[String, String]), String]
     mut req_hdrs: Array[String] = [
       "Authorization: ${self.auth}",
       "User-Agent: Almanac/0.1"
@@ -248,7 +248,7 @@ impl Dav
       return Err "The server did not accept the user name or password"
     Ok (status, r.body, hdrs)
 
-  def propfind self url:String depth:String props:String -> Result[Array[Resp], String]
+  pub def propfind self url:String depth:String props:String -> Result[Array[Resp], String]
     mut body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:prop>$props</d:prop></d:propfind>"
     mut (status, text, _) = (self.request "PROPFIND" url (Some depth) body [])?
     if status >= 400
@@ -256,7 +256,7 @@ impl Dav
     Ok (parse_multistatus text)
 
   ## Finds the home collection for calendars ("caldav") or contacts ("carddav").
-  def home self base:String kind:String -> Result[String, String]
+  pub def home self base:String kind:String -> Result[String, String]
     mut home_prop = if (kind == "caldav") == true then "calendar-home-set" else "addressbook-home-set"
     mut home_xml = if (kind == "caldav") == true then "<c:calendar-home-set/>" else "<card:addressbook-home-set/>"
     mut candidates = [base]
@@ -355,7 +355,7 @@ impl Dav
 
 
 @test
-def test_reads_multistatus -> ()
+pub def test_reads_multistatus -> ()
   mut xml = "<?xml version=\"1.0\"?>\n<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">\n <d:response><d:href>/cal/home/</d:href>\n  <d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>\n   <d:displayname>Home &amp; Family</d:displayname>\n   <c:supported-calendar-component-set><c:comp name=\"VEVENT\"/></c:supported-calendar-component-set>\n  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>\n  <d:propstat><d:prop><x:missing xmlns:x=\"X\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>\n </d:response>\n <d:response><d:href>/cal/home/a.ics</d:href>\n  <d:propstat><d:prop><d:getetag>\"abc\"</d:getetag><c:calendar-data>BEGIN:VCALENDAR&#13;\nEND:VCALENDAR</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>\n </d:response>\n</d:multistatus>"
   mut r = parse_multistatus xml
   assert_eq r.length 2

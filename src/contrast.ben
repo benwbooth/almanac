@@ -1,7 +1,7 @@
 ## Auto-ported from contrast.rs via ben-port v3 (AST-based Rust/cxx-qt/Leptos -> BenLang LLVM 21).
 import regex
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -26,7 +26,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -46,19 +46,19 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
 ## name → (dark, light) extracted directly from the live pure-BenLang `src/ui/Theme.ben`.
-def _extract_hex_in_line ln:String -> String
+pub def _extract_hex_in_line ln:String -> String
   p = ln.find "(ui_js.str \"#" ?? -1
   if p < 0
     return ""
@@ -67,7 +67,7 @@ def _extract_hex_in_line ln:String -> String
     return ln[start:(start + 7)]
   ""
 
-def theme -> Dict[String, (String, String)]
+pub def theme -> Dict[String, (String, String)]
   src = @embed_str("ui/Theme.ben")
   mut binds: Dict[String, (String, String)] = Dict {}
   mut cur_bind = ""
@@ -125,7 +125,7 @@ def theme -> Dict[String, (String, String)]
     binds[cur_bind] = (dark_hex, light_hex)
   out
 
-def luminance hex:String -> f64
+pub def luminance hex:String -> f64
   helper = fn (i:i64)
     mut v = ((trunc_i64 (_ben_from_str_radix_u8 hex[i:i + 2] (16 as i64)).unwrap) as f64) / 255.0
     if v <= 0.04045
@@ -156,12 +156,12 @@ def luminance hex:String -> f64
   ((0.2126 * arg_val) + (0.7152 * arg_val_2)) + (0.0722 * arg_val_3)
 
 ## WCAG contrast ratio, 1 (none) to 21 (black on white).
-def ratio a:String b:String -> f64
+pub def ratio a:String b:String -> f64
   mut (x, y) = (luminance a, luminance b)
   ((if (x > y) == true then x else y) + 0.05) / ((if (x < y) == true then x else y) + 0.05)
 
 @test
-def test_every_text_colour_is_readable_on_its_backgrounds -> ()
+pub def test_every_text_colour_is_readable_on_its_backgrounds -> ()
   mut t = theme
   mut main = ["window", "sidebar", "card", "toolbar", "popup", "field", "toolbarTop", "toolbarBottom", "sidebarTop", "sidebarBottom"]
   mut all = [main[:], ["hover", "sidebarSelected", "fieldIdle", "segmentOn", "accentSoft"]].concat
@@ -187,7 +187,7 @@ test "every_text_colour_is_readable_on_its_backgrounds"
   test_every_text_colour_is_readable_on_its_backgrounds
 
 @test
-def test_ratios_match_the_standard -> ()
+pub def test_ratios_match_the_standard -> ()
   assert ((math_fabs ((ratio "#000000" "#ffffff") - 21.0)) < 0.01)
   assert ((math_fabs ((ratio "#777777" "#ffffff") - 4.48)) < 0.01)
 

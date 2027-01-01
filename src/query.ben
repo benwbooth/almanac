@@ -3,23 +3,23 @@ import string
 import datetime
 import searchhl
 import data_types as data
-from data_types import Arg
+pub from data_types import Arg
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -76,7 +76,7 @@ pub enum Node
   True
 
 @derive(Debug, Eq)
-enum Tok
+pub enum Tok
   Open
   Close
   OpenBrace
@@ -88,7 +88,7 @@ enum Tok
   ## An operator and what follows its colon (empty: a group or phrase next).
   Op(String, String)
 
-const OPERATORS: Array[String] = ["from", "to", "cc", "bcc", "subject", "deliveredto", "list", "filename", "rfc822msgid", "is", "has", "in", "label", "after", "before", "older", "newer", "older_than", "newer_than", "larger", "smaller", "size"]
+pub const OPERATORS: Array[String] = ["from", "to", "cc", "bcc", "subject", "deliveredto", "list", "filename", "rfc822msgid", "is", "has", "in", "label", "after", "before", "older", "newer", "older_than", "newer_than", "larger", "smaller", "size"]
 ## Whether a search uses anything beyond plain words (then it's read as a
 ## query; plain words keep the quick search of words).
 pub def has_operators q:String -> bool
@@ -103,7 +103,7 @@ pub def has_operators q:String -> bool
         _ -> ()
     not (match_result ?? false)
 
-def lex q:String -> Array[Tok]
+pub def lex q:String -> Array[Tok]
   mut out = []
   mut chars: Array[String] = _ben_utf8_chars q
   mut i = 0
@@ -180,7 +180,7 @@ def lex q:String -> Array[Tok]
         out.push (Tok.Word word)
   out
 
-def text field:Field raw:String phrase:bool -> Node
+pub def text field:Field raw:String phrase:bool -> Node
   mut words: Array[String] = []
   mut cur = ""
   for ch in _ben_utf8_chars raw
@@ -201,20 +201,20 @@ def text field:Field raw:String phrase:bool -> Node
       wc += 1
   Node.Text field words (phrase and (wc > 1)) raw
 
-struct Parser
-  toks: Array[Tok]
-  at: i64
+pub struct Parser
+  pub toks: Array[Tok]
+  pub at: i64
 
 impl Parser
-  def peek self -> Option[Tok]
+  pub def peek self -> Option[Tok]
     self.toks.get self.at
 
-  def next inout self -> Option[Tok]
+  pub def next inout self -> Option[Tok]
     mut t = self.toks.get self.at
     self.at += 1
     t
 
-  def r_or inout self field:Field -> Node
+  pub def r_or inout self field:Field -> Node
     mut parts = [self.r_and field]
     while self.peek == (Some Tok.Or)
       self.next
@@ -224,7 +224,7 @@ impl Parser
     else
       Node.Or parts
 
-  def r_and inout self field:Field -> Node
+  pub def r_and inout self field:Field -> Node
     mut parts = []
     while let Some(t) = self.peek
       if let Tok.Or | Tok.Close | Tok.CloseBrace = t
@@ -238,13 +238,13 @@ impl Parser
       _ ->
         Node.And parts
 
-  def unary inout self field:Field -> Node
+  pub def unary inout self field:Field -> Node
     if self.peek == (Some Tok.Not)
       self.next
       return Node.Not (self.unary field)
     self.primary field
 
-  def group inout self field:Field brace:bool -> Node
+  pub def group inout self field:Field brace:bool -> Node
     mut inner = do
       if (brace and true)
         mut parts = []
@@ -261,7 +261,7 @@ impl Parser
     self.next
     inner
 
-  def primary inout self field:Field -> Node
+  pub def primary inout self field:Field -> Node
     match self.next
       Some(Tok.Open) -> self.group field false
       Some(Tok.OpenBrace) -> self.group field true
@@ -270,7 +270,7 @@ impl Parser
       Some(Tok.Op(op, value)) -> self.operator op value
       _ -> Node.True
 
-  def operator inout self op:String value:String -> Node
+  pub def operator inout self op:String value:String -> Node
     mut field = match op
       "from" -> Some Field.From
       "to" -> Some Field.To
@@ -351,14 +351,14 @@ impl Parser
         Node.True
 
 
-def date v:String -> Option[i64]
+pub def date v:String -> Option[i64]
   mut v2 = v.replace "/" "-"
   mut d = (datetime.NaiveDate.parse_from_str v2 "%Y-%m-%d").ok?
   ndt = (d.and_hms_opt 0 0 0)?
   t = ((datetime.Local.from_local_datetime ndt).earliest)?
   Some t.timestamp
 
-def ago v:String -> Option[i64]
+pub def ago v:String -> Option[i64]
   if v.length < 2
     return None
   n_str = v[:(v.length - 1)]
@@ -381,7 +381,7 @@ pub def parse q:String -> Node
     parts.push (p.r_or Field.Any)
   simplify (if (parts.length == 1) == true then parts.pop.unwrap else (Node.And parts))
 
-def simplify n:Node -> Node
+pub def simplify n:Node -> Node
   match n
     Node.And(mut v) ->
       mut v: Array[Node] = (v.map simplify).filter (fn (x) = x != Node.True)
@@ -414,8 +414,8 @@ def simplify n:Node -> Node
 ## The mailboxes (for in: and label:): (id, kind, name, path); and the VIPs.
 @derive(Default)
 pub struct Places
-  folders: Array[(String, String, String, String)]
-  vips: Array[String]
+  pub folders: Array[(String, String, String, String)]
+  pub vips: Array[String]
 
 impl Places
   pub def default -> Places
@@ -425,10 +425,10 @@ impl Places
   pub def default_val -> Places = Places.default
 
 impl Places
-  def of_kind self kind:String -> Array[String]
+  pub def of_kind self kind:String -> Array[String]
     (self.folders.filter (fn (f:(String, String, String, String)) = f.1 == kind)).map (fn (f:(String, String, String, String)) = f.0)
 
-  def named self name:String -> Array[String]
+  pub def named self name:String -> Array[String]
     mut n = name.to_lower
     mut out: Array[String] = []
     for f in self.folders
@@ -440,16 +440,16 @@ impl Places
         out.push f.0
     out
 
-def _push_arg inout args:Array[Arg] s:String -> String
+pub def _push_arg inout args:Array[Arg] s:String -> String
   args.push (Arg.Text s)
   "?#${args.length}"
 
-def _sql_fts p:String col:String words:Array[String] phrase:bool inout args:Array[Arg] -> String
+pub def _sql_fts p:String col:String words:Array[String] phrase:bool inout args:Array[Arg] -> String
   e = fts_expr col words phrase
   ph = _push_arg args e
   "${p}id IN (SELECT rowid FROM search WHERE search MATCH $ph)"
 
-def _sql_people p:String cols:Array[String] words:Array[String] phrase:bool inout args:Array[Arg] -> String
+pub def _sql_people p:String cols:Array[String] words:Array[String] phrase:bool inout args:Array[Arg] -> String
   mut parts: Array[String] = [_sql_fts p "people" words phrase args]
   mut pieces: Array[String] = if phrase then [words.join " "] else words
   for w in pieces
@@ -729,7 +729,7 @@ impl Node
     self.collect_marks false fields out
     out
 
-  def collect_marks self negated:bool fields:Array[Field] inout out:Array[Array[String]] -> ()
+  pub def collect_marks self negated:bool fields:Array[Field] inout out:Array[Array[String]] -> ()
     match self
       Node.And(v) -> v.for_each (fn (n) = n.collect_marks negated fields out)
       Node.Or(v) -> v.for_each (fn (n) = n.collect_marks negated fields out)
@@ -809,13 +809,13 @@ impl Node
         "ALL"
 
 
-def imap_date t:i64 -> String
+pub def imap_date t:i64 -> String
   dt = datetime.from_timestamp_utc t 0
   months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
   m_name = if dt.month >= 1 and dt.month <= 12 then months[dt.month - 1] else "Jan"
   "${dt.day}-$m_name-${dt.year}"
 
-def folders_sql p:String ids:Array[String] inout args:Array[Arg] -> String
+pub def folders_sql p:String ids:Array[String] inout args:Array[Arg] -> String
   if ids.is_empty
     return "0"
   mut marks: Array[String] = []
@@ -825,7 +825,7 @@ def folders_sql p:String ids:Array[String] inout args:Array[Arg] -> String
 
 ## The full-text index's words: each a word's start, or a phrase (in order,
 ## whole words); limited to one column of it (subject, people), or all.
-def fts_expr col:String words:Array[String] phrase:bool -> String
+pub def fts_expr col:String words:Array[String] phrase:bool -> String
   mut inner: Array[String] = if phrase
     mut ps: Array[String] = []
     for w in words
@@ -883,11 +883,11 @@ pub def number_args sql:String offset:i64 -> String
   out += rest
   out
 
-def w s:Array[String] -> Array[String]
+pub def w s:Array[String] -> Array[String]
   s.map (fn (x:String) = x)
 
 @test
-def test_reads_gmail_searches -> ()
+pub def test_reads_gmail_searches -> ()
   assert (not (has_operators "weekly invoice"))
   assert (has_operators "from:jane")
   assert (has_operators "\"weekly report\"")
@@ -933,7 +933,7 @@ test "reads_gmail_searches"
   test_reads_gmail_searches
 
 @test
-def test_checks_one_message -> ()
+pub def test_checks_one_message -> ()
   mut updated = data.Message.default
   updated.subject = "The Weekly Report is in"
   updated.from_name = "Jane Doe"
@@ -959,7 +959,7 @@ test "checks_one_message"
   test_checks_one_message
 
 @test
-def test_as_imap_and_sql -> ()
+pub def test_as_imap_and_sql -> ()
   assert_eq (parse "from:jane subject:\"weekly report\" is:unread").imap "FROM \"jane\" SUBJECT \"weekly report\" UNSEEN"
   assert ((parse "a OR b").imap.starts_with "OR (TEXT")
   mut places = Places.default_val

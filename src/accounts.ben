@@ -12,11 +12,11 @@ import dbus
 import net
 import oauth
 import live_types as live
-from path import Path
-from sync import Mutex
-from live_types import LiveAccount
-from oauth import scopes, Resource, GOOGLE, MICROSOFT
-from net import TcpListener, TcpStream
+pub from path import Path
+pub from sync import Mutex
+pub from live_types import LiveAccount
+pub from oauth import scopes, Resource, GOOGLE, MICROSOFT
+pub from net import TcpListener, TcpStream
 
 pub const BUS_NAME: String = "io.github.benwbooth.Accounts"
 pub const PATH: String = "/io/github/benwbooth/Accounts"
@@ -28,9 +28,9 @@ pub const STORAGE_DROPBOX: String = "storage-dropbox"
 pub const STORAGE_BOX: String = "storage-box"
 pub const STORAGE_NEXTCLOUD: String = "storage-nextcloud"
 ## Sign-in providers whose accounts are mail accounts in Almanac.
-const MAIL_OAUTH: Array[String] = ["google", "microsoft", "yahoo", "aol", "test"]
+pub const MAIL_OAUTH: Array[String] = ["google", "microsoft", "yahoo", "aol", "test"]
 ## Kinds that aren't mail, calendar or contacts accounts.
-const NOT_MAIL: Array[String] = ["server", "dropbox", "box", "nextcloud"]
+pub const NOT_MAIL: Array[String] = ["server", "dropbox", "box", "nextcloud"]
 
 ## Whether the service is there: not looked for yet, being looked for, no, yes.
 @derive(Eq, Debug)
@@ -40,16 +40,16 @@ pub enum State
   Off
   On
 
-static mut STATE_NUM: sync.AtomicUsize = sync.AtomicUsize.new 0
+pub static mut STATE_NUM: sync.AtomicUsize = sync.AtomicUsize.new 0
 
-def _state_to_i s:State -> i64
+pub def _state_to_i s:State -> i64
   match s
     State.NotChecked -> 0
     State.Checking -> 1
     State.Off -> 2
     State.On -> 3
 
-def _i_to_state v:i64 -> State
+pub def _i_to_state v:i64 -> State
   if v == 1
     State.Checking
   elif v == 2
@@ -106,14 +106,14 @@ impl Error
       Error.Failed(m) -> m
 
 pub struct Token
-  token: String
-  expires_in: u64
+  pub token: String
+  pub expires_in: u64
 
 pub struct Client
-  raw_conn: i64
-  address: String
+  pub raw_conn: i64
+  pub address: String
 
-def map_err e:String -> Error
+pub def map_err e:String -> Error
   mut raw = e.trim
   if raw.starts_with "dbus reply error: "
     raw = raw[18:].trim
@@ -135,7 +135,7 @@ def map_err e:String -> Error
       return Error.Failed (if msg.is_empty then name else msg)
   Error.Failed "Settings › Accounts didn't answer: $e"
 
-def _dbus_open_addr address:String -> Result[i64, String]
+pub def _dbus_open_addr address:String -> Result[i64, String]
   if address.is_empty
     c = dbus.connect dbus.BUS_SESSION
     if c == 0
@@ -193,7 +193,7 @@ def _dbus_open_addr address:String -> Result[i64, String]
     return Err (if err_txt.is_empty then "connection failed" else err_txt)
   Ok conn
 
-def _call_on conn:i64 dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
+pub def _call_on conn:i64 dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
   if conn == 0
     return Err "D-Bus not connected"
   mut msg = dbus.new_method_call dest path iface member
@@ -213,7 +213,7 @@ def _call_on conn:i64 dest:String path:String iface:String member:String str_arg
   dbus.msg_unref rep
   Ok vals
 
-def _dbus_lib -> i64
+pub def _dbus_lib -> i64
   mut h: i64 = 0
   unsafe
     h = ffi.dlopen "libdbus-1.so.3"
@@ -221,7 +221,7 @@ def _dbus_lib -> i64
       h = ffi.dlopen "libdbus-1.so"
   h
 
-def _dbus_private_session -> i64
+pub def _dbus_private_session -> i64
   _ = dbus.dbus_probe
   h = _dbus_lib
   if h == 0
@@ -248,7 +248,7 @@ def _dbus_private_session -> i64
         _ = ffi.call2 fn_exit conn 0
   conn
 
-def _dbus_close_private conn:i64 -> ()
+pub def _dbus_close_private conn:i64 -> ()
   if conn == 0
     return ()
   h = _dbus_lib
@@ -262,7 +262,7 @@ def _dbus_close_private conn:i64 -> ()
     if fn_unref != 0
       _ = ffi.call1 fn_unref conn
 
-def _dbus_add_match_on conn:i64 rule:String -> bool
+pub def _dbus_add_match_on conn:i64 rule:String -> bool
   if conn == 0 or rule.is_empty
     return false
   h = _dbus_lib
@@ -293,7 +293,7 @@ def _dbus_add_match_on conn:i64 rule:String -> bool
       _ = ffi.call1 fn_fl conn
   ok
 
-def _dbus_remove_match_on conn:i64 rule:String -> ()
+pub def _dbus_remove_match_on conn:i64 rule:String -> ()
   if conn == 0 or rule.is_empty
     return ()
   h = _dbus_lib
@@ -316,7 +316,7 @@ def _dbus_remove_match_on conn:i64 rule:String -> ()
       _ = ffi.call1 fn_ef ep
     ffi.free ep
 
-def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bool)
+pub def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bool)
   if conn == 0
     return (None, false)
   h = _dbus_lib
@@ -358,7 +358,7 @@ def _dbus_poll_signal_on conn:i64 timeout_ms:i64 -> (Option[dbus.DbusSignal], bo
     dbus.msg_unref m
   (None, rw_ok != 0)
 
-def _dbus_is_connected conn:i64 -> bool
+pub def _dbus_is_connected conn:i64 -> bool
   if conn == 0
     return false
   h = _dbus_lib
@@ -371,11 +371,11 @@ def _dbus_is_connected conn:i64 -> bool
       ok = (libc.c_i32 (ffi.call1 fn_conn conn)) != 0
   ok
 
-static mut SESS_LOCK: Mutex[i64] = Mutex.new 0
-static mut SESS_CALL_LOCK: Mutex[i64] = Mutex.new 0
-static mut SESS_CONN: i64 = 0
+pub static mut SESS_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SESS_CALL_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SESS_CONN: i64 = 0
 
-def _session_conn_get -> i64
+pub def _session_conn_get -> i64
   _ = SESS_LOCK.raw_lock
   mut c = SESS_CONN
   if c != 0 and (not (_dbus_is_connected c))
@@ -388,7 +388,7 @@ def _session_conn_get -> i64
   SESS_LOCK.unlock
   c
 
-def _session_call dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
+pub def _session_call dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
   _ = SESS_CALL_LOCK.raw_lock
   c = _session_conn_get
   if c == 0
@@ -420,7 +420,7 @@ impl Client
       Ok(c) -> Ok (Client { raw_conn: c, address: address })
       Err(e) -> Err (Error.Failed "No bus at $address: $e")
 
-  def _rpc self dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
+  pub def _rpc self dest:String path:String iface:String member:String str_args:Array[String] timeout_ms:i64 -> Result[Array[String], String]
     if self.address.is_empty
       return _session_call dest path iface member str_args timeout_ms
     _call_on self.raw_conn dest path iface member str_args timeout_ms
@@ -437,13 +437,13 @@ impl Client
           return true
     false
 
-  def call_s self method:String args:Array[String] -> Result[String, Error]
+  pub def call_s self method:String args:Array[String] -> Result[String, Error]
     res = self._rpc BUS_NAME PATH IFACE method args (120 * 1000)
     match res
       Ok(vals) -> Ok (if vals.is_empty then "" else vals[0])
       Err(e) -> Err (map_err e)
 
-  def call_unit self method:String args:Array[String] -> Result[(), Error]
+  pub def call_unit self method:String args:Array[String] -> Result[(), Error]
     res = self._rpc BUS_NAME PATH IFACE method args (120 * 1000)
     match res
       Ok(_) -> Ok ()
@@ -587,10 +587,10 @@ pub def detect -> bool
     return c.available
   false
 
-static mut TOKENS_LOCK: Mutex[i64] = Mutex.new 0
-static mut TOKENS_KEYS: Array[String] = []
-static mut TOKENS_VALS: Array[String] = []
-static mut TOKENS_EXP: Array[i64] = []
+pub static mut TOKENS_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut TOKENS_KEYS: Array[String] = []
+pub static mut TOKENS_VALS: Array[String] = []
+pub static mut TOKENS_EXP: Array[i64] = []
 
 ## Eagerly initializes D-Bus threading & static mutexes on the main thread before background spawns.
 pub def init_locks -> ()
@@ -683,10 +683,10 @@ pub def password id:String -> Result[String, String]
 ## Said when an account comes from Settings › Accounts but the service isn't running.
 pub const NOT_RUNNING: String = "This account is set up in Settings › Accounts, which isn't running."
 
-def s v:json.Json k:String -> String
+pub def s v:json.Json k:String -> String
   ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
 
-def port v:json.Json k:String d:u16 -> u16
+pub def port v:json.Json k:String d:u16 -> u16
   if let Some(jv) = v.get_opt k
     if let Some(u) = jv.as_u64
       p = trunc_i64 u
@@ -707,7 +707,7 @@ pub def is_mail_account rec:json.Json -> bool
 
 ## Whether the account can be used right now for mail, calendars or
 ## contacts (a sign-in being redone has none for a moment).
-def usable rec:json.Json -> bool
+pub def usable rec:json.Json -> bool
   if let Some(uses) = (rec.get_opt "uses").and_then (fn (_jv:json.Json) = _jv.as_array)
     for u in uses
       if let Some(us) = u.as_str
@@ -724,7 +724,7 @@ pub def local_id rec:json.Json -> String
   "$HS_PREFIX${s rec "id"}"
 
 ## The provider Almanac knows a service account kind by ("" for password accounts).
-def provider_of kind:String -> String
+pub def provider_of kind:String -> String
   if MAIL_OAUTH.contains kind then kind else ""
 
 ## A service account as Almanac's account (`was`: Almanac's copy, whose
@@ -777,16 +777,16 @@ pub def to_live rec:json.Json was:Option[LiveAccount] -> LiveAccount
 @derive(Default, Debug)
 pub struct SyncPlan
   ## Every account from the service, as Almanac's (new and changed ones).
-  accounts: Array[LiveAccount]
+  pub accounts: Array[LiveAccount]
   ## Ids of accounts new to Almanac (to read for the first time).
-  added: Array[String]
+  pub added: Array[String]
   ## Ids of accounts signed in again (to sync now).
-  retry: Array[String]
+  pub retry: Array[String]
   ## Ids of Almanac's accounts from the service that it no longer has.
-  gone: Array[String]
+  pub gone: Array[String]
   ## (service id, Almanac id): Almanac's own account found in the service
   ## (added there too): told to the service so it stays matched.
-  link: Array[(String, String)]
+  pub link: Array[(String, String)]
 
 impl SyncPlan
   pub def default -> SyncPlan
@@ -798,7 +798,7 @@ impl SyncPlan
       link: []
   pub def default_val -> SyncPlan = SyncPlan.default
 
-def same_address a:LiveAccount rec:json.Json -> bool
+pub def same_address a:LiveAccount rec:json.Json -> bool
   (not a.email.is_empty) and (a.email.to_lower == (s rec "email").to_lower) and (a.provider == (provider_of (s rec "kind")))
 
 ## Matches Almanac's accounts (`local`) with the service's list.
@@ -865,10 +865,10 @@ pub def plan_sync local:Array[LiveAccount] list:Array[json.Json] -> SyncPlan
 @derive(Default)
 pub struct CloudLocal
   ## App registrations (client id, secret) for Dropbox and Box
-  dropbox_client: Option[(String, String)]
-  box_client: Option[(String, String)]
-  nextcloud_server: String
-  nextcloud_user: String
+  pub dropbox_client: Option[(String, String)]
+  pub box_client: Option[(String, String)]
+  pub nextcloud_server: String
+  pub nextcloud_user: String
 
 impl CloudLocal
   pub def default -> CloudLocal
@@ -881,7 +881,7 @@ impl CloudLocal
 
 ## The scope a grant from Almanac's own sign-in has (the service works out
 ## what each grant may be used for from it).
-def grant_scope a:LiveAccount drive_note:String -> String
+pub def grant_scope a:LiveAccount drive_note:String -> String
   if a.provider == GOOGLE and drive_note == "no"
     return scopes GOOGLE Resource.Data
   elif a.provider == GOOGLE
@@ -1008,9 +1008,9 @@ pub def registration_records have:json.Json client:fn (String) -> Option[(String
 @derive(Default, Debug)
 pub struct Migrated
   ## (Almanac's id, the service's id) for each account copied
-  linked: Array[(String, String)]
+  pub linked: Array[(String, String)]
   ## What couldn't be copied (it's tried again next time)
-  failed: Array[String]
+  pub failed: Array[String]
 
 impl Migrated
   pub def default -> Migrated
@@ -1054,7 +1054,7 @@ pub def storage_account list:Array[json.Json] kind:String -> Option[json.Json]
       return Some r
   None
 
-def acct id:String provider:String email:String -> LiveAccount
+pub def acct id:String provider:String email:String -> LiveAccount
   mut a = LiveAccount.default
   a.id = id
   a.name = "$email ($id)"
@@ -1065,7 +1065,7 @@ def acct id:String provider:String email:String -> LiveAccount
   a.last_sync = "yesterday"
   a
 
-def password_account -> LiveAccount
+pub def password_account -> LiveAccount
   mut a = acct "acct1" "" "sam@example.org"
   a.imap_host = "imap.example.org"
   a.imap_port = trunc_u16 993
@@ -1076,7 +1076,7 @@ def password_account -> LiveAccount
   a.username = "sam"
   a
 
-def google_account -> LiveAccount
+pub def google_account -> LiveAccount
   mut a = acct "acct2" "google" "sam@gmail.com"
   a.imap_host = "imap.gmail.com"
   a.imap_port = trunc_u16 993
@@ -1086,7 +1086,7 @@ def google_account -> LiveAccount
   a.client_secret = "gsecret"
   a
 
-def pop_account -> LiveAccount
+pub def pop_account -> LiveAccount
   mut a = acct "acct3" "" "sam@example.net"
   a.imap_host = "pop.example.net"
   a.imap_port = trunc_u16 995
@@ -1095,11 +1095,11 @@ def pop_account -> LiveAccount
   a.incoming = "pop"
   a
 
-def secrets -> Dict[String, String]
+pub def secrets -> Dict[String, String]
   Dict { "acct1": "pw1", "acct2:refresh": "rt-google", "acct3": "pw3", "storage-dropbox:refresh": "rt-dropbox", "storage-nextcloud:password": "nc-app-pw" }
 
 @test
-def test_records_from_almanac_accounts -> ()
+pub def test_records_from_almanac_accounts -> ()
   mut sec = secrets
   mut get = fn (k:String) = sec.get k
   mut r = account_record password_account get ""
@@ -1147,7 +1147,7 @@ test "records_from_almanac_accounts"
   test_records_from_almanac_accounts
 
 @test
-def test_plan_matches_and_drops -> ()
+pub def test_plan_matches_and_drops -> ()
   mut linked = google_account
   linked.hearth = "a1"
   linked.last_error = "Signed out: Token has been expired or revoked."

@@ -14,11 +14,11 @@ import net
 import oauth
 import crypto
 import encoding
-from path import Path
-from sync import Mutex
-from net import TcpStream, TcpListener
+pub from path import Path
+pub from sync import Mutex
+pub from net import TcpStream, TcpListener
 
-def _ben_fmt_dec val:i64 width:i64 -> String
+pub def _ben_fmt_dec val:i64 width:i64 -> String
   mut neg = false
   mut v = val
   if v < 0
@@ -32,7 +32,7 @@ def _ben_fmt_dec val:i64 width:i64 -> String
     return "-$s"
   s
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -51,7 +51,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
     out = "0$out"
   out
 
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -59,18 +59,18 @@ def _ben_trim_end_matches s:String pat:String -> String
     cur = cur[0:(cur.length - pat.length)]
   cur
 
-def _split_once_s s:String sep:String -> Option[(String, String)]
+pub def _split_once_s s:String sep:String -> Option[(String, String)]
   if let Some(i) = s.find sep
     return Some (s[:i], s[i + sep.length:])
   None
 
-def _rsplit_once_s s:String sep:String -> Option[(String, String)]
+pub def _rsplit_once_s s:String sep:String -> Option[(String, String)]
   idx = str_rfind s sep
   if idx >= 0
     return Some (s[0:idx], s[(idx + sep.length):])
   None
 
-def _split_ws s:String -> Array[String]
+pub def _split_ws s:String -> Array[String]
   mut out: Array[String] = []
   mut cur = ""
   mut i: i64 = 0
@@ -87,14 +87,14 @@ def _split_ws s:String -> Array[String]
     out.push cur
   out
 
-def _file_name_s p:Path -> String
+pub def _file_name_s p:Path -> String
   raw = p.display
   if let Some(sp) = _rsplit_once_s raw "/"
     if not sp.1.is_empty
       return sp.1
   if raw.is_empty then "file" else raw
 
-def _read_chunk fd:i64 want:i64 -> Result[Array[u8], String]
+pub def _read_chunk fd:i64 want:i64 -> Result[Array[u8], String]
   mut out: Array[u8] = []
   if fd < 0
     return Err "invalid file descriptor"
@@ -122,7 +122,7 @@ def _read_chunk fd:i64 want:i64 -> Result[Array[u8], String]
     return Err err
   Ok out
 
-def _read_all_fd fd:i64 -> Result[Array[u8], String]
+pub def _read_all_fd fd:i64 -> Result[Array[u8], String]
   mut out: Array[u8] = []
   while true
     chunk = (_read_chunk fd (256 * 1024))?
@@ -131,7 +131,7 @@ def _read_all_fd fd:i64 -> Result[Array[u8], String]
     out.extend chunk
   Ok out
 
-def _http_call method:String url:String headers:Array[String] body:Array[u8] timeout_ms:i64 -> Result[(u16, String, Array[(String, String)]), String]
+pub def _http_call method:String url:String headers:Array[String] body:Array[u8] timeout_ms:i64 -> Result[(u16, String, Array[(String, String)]), String]
   mut opts = http_client.default_options timeout_ms
   opts.follow_redirects = false
   resp = http_client.request_bytes method url body headers opts
@@ -145,14 +145,14 @@ def _http_call method:String url:String headers:Array[String] body:Array[u8] tim
 ## A file uploaded and shared.
 @derive(Debug, Default, Eq, Json)
 pub struct Shared
-  name: String
-  size: u64
+  pub name: String
+  pub size: u64
   ## Where anyone with the link can see (and download) it.
-  url: String
+  pub url: String
   ## "Google Drive", "OneDrive", …
-  provider: String
+  pub provider: String
   ## The service's own id for it (to remove it again).
-  id: String
+  pub id: String
 
 impl Shared
   pub def default -> Shared
@@ -226,13 +226,13 @@ pub def as_sent bytes:u64 -> u64
   (((bytes / 3) * 4) + ((bytes / 57) * 2)) + 4096
 
 ## Pieces of 10 MB (Google wants multiples of 256 KB, OneDrive of 320 KB).
-const CHUNK: i64 = (10 * 1024) * 1024
+pub const CHUNK: i64 = (10 * 1024) * 1024
 
 ## OneDrive (Microsoft accounts, through Microsoft Graph): files go in an
 ## "Almanac" folder, shared with "anyone with the link can view".
 pub struct OneDrive
-  token: String
-  base: String
+  pub token: String
+  pub base: String
 
 impl OneDrive
   pub def new token:String -> OneDrive
@@ -241,7 +241,7 @@ impl OneDrive
 
   pub def name self -> String = "OneDrive"
 
-  def call self method:String url:String body:Option[json.Json] -> Result[json.Json, String]
+  pub def call self method:String url:String body:Option[json.Json] -> Result[json.Json, String]
     mut hdrs = ["Authorization: Bearer ${self.token}"]
     mut bytes: Array[u8] = []
     if let Some(jv) = body
@@ -331,7 +331,7 @@ impl OneDrive
     Ok ()
 
 ## What a OneDrive (Graph) error means for the person.
-def graph_error status:u16 v:json.Json -> String
+pub def graph_error status:u16 v:json.Json -> String
   mut code = ((v.pointer "/error/code").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   mut msg = ((v.pointer "/error/message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   if ((status as i64) == 401) or ((code == "accessDenied") and (msg.to_lower.contains "scope"))
@@ -346,7 +346,7 @@ def graph_error status:u16 v:json.Json -> String
     "OneDrive: $msg"
 
 ## A name safe in a OneDrive path.
-def path_part name:String -> String
+pub def path_part name:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < name.length
@@ -363,9 +363,9 @@ def path_part name:String -> String
 
 ## Google Drive (the drive.file permission: only files Almanac makes).
 pub struct GoogleDrive
-  token: String
+  pub token: String
   ## The API's address (a test server in the tests).
-  base: String
+  pub base: String
 
 impl GoogleDrive
   pub def new token:String -> GoogleDrive
@@ -374,7 +374,7 @@ impl GoogleDrive
 
   pub def name self -> String = "Google Drive"
 
-  def call_json self method:String url:String body:Option[json.Json] -> Result[json.Json, String]
+  pub def call_json self method:String url:String body:Option[json.Json] -> Result[json.Json, String]
     mut hdrs = ["Authorization: Bearer ${self.token}", "Accept: application/json"]
     mut bytes: Array[u8] = []
     if let Some(jv) = body
@@ -467,7 +467,7 @@ impl GoogleDrive
     Ok ()
 
 ## What a Drive error means for the person.
-def drive_error status:u16 v:json.Json -> String
+pub def drive_error status:u16 v:json.Json -> String
   mut msg = ((v.pointer "/error/message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   mut reason = ((v.pointer "/error/errors/0/reason").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   if ((msg.contains "has not been used in project") or (msg.contains "is disabled")) or (reason == "accessNotConfigured")
@@ -484,10 +484,10 @@ def drive_error status:u16 v:json.Json -> String
 ## Dropbox (an app registered with Dropbox, signed in once): files go in an
 ## "Almanac" folder, shared with "anyone with the link can view".
 pub struct Dropbox
-  token: String
+  pub token: String
   ## api.dropboxapi.com and content.dropboxapi.com (test servers in the tests).
-  api: String
-  content: String
+  pub api: String
+  pub content: String
 
 impl Dropbox
   pub def new token:String -> Dropbox
@@ -496,7 +496,7 @@ impl Dropbox
 
   pub def name self -> String = "Dropbox"
 
-  def rpc self path:String body:json.Json -> Result[json.Json, String]
+  pub def rpc self path:String body:json.Json -> Result[json.Json, String]
     hdrs = ["Authorization: Bearer ${self.token}", "Content-Type: application/json"]
     res = (_http_call "POST" "${self.api}$path" hdrs (libc.string_to_bytes (json.stringify body)) (600 * 1000))?
     status = res.0
@@ -506,7 +506,7 @@ impl Dropbox
     Ok v
 
   ## One piece of a file to the content server (`arg`: Dropbox-API-Arg).
-  def content_call self path:String arg:json.Json bytes:Array[u8] -> Result[json.Json, String]
+  pub def content_call self path:String arg:json.Json bytes:Array[u8] -> Result[json.Json, String]
     hdrs = ["Authorization: Bearer ${self.token}", "Content-Type: application/octet-stream", "Dropbox-API-Arg: ${json.stringify arg}"]
     res = (_http_call "POST" "${self.content}$path" hdrs bytes (600 * 1000))?
     status = res.0
@@ -618,7 +618,7 @@ impl Dropbox
     _ = (self.rpc "/2/files/delete_v2" req)?
     Ok ()
 
-def dropbox_error status:u16 v:json.Json -> String
+pub def dropbox_error status:u16 v:json.Json -> String
   mut summary = ((v.get_opt "error_summary").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   if (status as i64) == 401
     return "Almanac isn't signed in to Dropbox any more: Connect it again in Settings › Mail"
@@ -630,15 +630,15 @@ def dropbox_error status:u16 v:json.Json -> String
     "Dropbox: $summary"
 
 ## Dropbox takes pieces of a multiple of 4 MB.
-const DROPBOX_CHUNK: i64 = (8 * 1024) * 1024
+pub const DROPBOX_CHUNK: i64 = (8 * 1024) * 1024
 
 ## Box (an app registered with Box, signed in once): files go in an "Almanac"
 ## folder, shared by an open link.
 pub struct BoxCom
-  token: String
+  pub token: String
   ## api.box.com and upload.box.com (a test server in the tests).
-  api: String
-  upload: String
+  pub api: String
+  pub upload: String
 
 impl BoxCom
   pub def new token:String -> BoxCom
@@ -647,7 +647,7 @@ impl BoxCom
 
   pub def name self -> String = "Box"
 
-  def call self method:String url:String headers:Array[(String, String)] body:Array[u8] -> Result[(u16, json.Json), String]
+  pub def call self method:String url:String headers:Array[(String, String)] body:Array[u8] -> Result[(u16, json.Json), String]
     mut hdrs = ["Authorization: Bearer ${self.token}"]
     for pair in headers
       hdrs.push "${pair.0}: ${pair.1}"
@@ -658,11 +658,11 @@ impl BoxCom
       return Err "Almanac isn't signed in to Box any more: Connect it again in Settings › Mail"
     Ok (status, v)
 
-  def json_call self method:String url:String body:json.Json -> Result[(u16, json.Json), String]
+  pub def json_call self method:String url:String body:json.Json -> Result[(u16, json.Json), String]
     self.call method url [("Content-Type", "application/json")] (libc.string_to_bytes (json.stringify body))
 
   ## The "Almanac" folder's id (made the first time).
-  def folder self -> Result[String, String]
+  pub def folder self -> Result[String, String]
     mut parent = json.empty_obj
     parent.set "id" (json.from_str "0")
     mut req = json.empty_obj
@@ -810,7 +810,7 @@ impl BoxCom
     else
       Ok ()
 
-def box_error status:u16 v:json.Json -> String
+pub def box_error status:u16 v:json.Json -> String
   mut msg = ((v.get_opt "message").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   if ((v.get_opt "code").and_then (fn (_jv:json.Json) = _jv.as_str)) == (Some "storage_limit_exceeded")
     return "Your Box is full"
@@ -819,7 +819,7 @@ def box_error status:u16 v:json.Json -> String
   else
     "Box: $msg"
 
-def sha1_b64 bytes:Array[u8] -> String
+pub def sha1_b64 bytes:Array[u8] -> String
   encoding.base64_encode (libc.bytes_to_string (crypto.sha1_bytes bytes))
 
 ## Nextcloud (any server; signed in through the browser with Nextcloud's own
@@ -827,14 +827,14 @@ def sha1_b64 bytes:Array[u8] -> String
 ## folder, shared by a public link.
 pub struct Nextcloud
   ## The server's address, e.g. https://cloud.example.com
-  server: String
-  user: String
-  app_password: String
+  pub server: String
+  pub user: String
+  pub app_password: String
 
 impl Nextcloud
   pub def name self -> String = "Nextcloud"
 
-  def call self method:String url:String headers:Array[(String, String)] body:Array[u8] -> Result[(u16, String), String]
+  pub def call self method:String url:String headers:Array[(String, String)] body:Array[u8] -> Result[(u16, String), String]
     mut auth = encoding.base64_encode "${self.user}:${self.app_password}"
     mut hdrs = ["Authorization: Basic $auth", "OCS-APIRequest: true"]
     for pair in headers
@@ -846,7 +846,7 @@ impl Nextcloud
       return Err "Almanac isn't signed in to Nextcloud any more: Connect it again in Settings › Mail"
     Ok (status, text)
 
-  def dav self rest:String -> String
+  pub def dav self rest:String -> String
     srv = _ben_trim_end_matches self.server "/"
     "$srv/remote.php/dav/files/${path_part self.user}/$rest"
 
@@ -994,7 +994,7 @@ pub def nextcloud_login server_in:String open_url:fn (String) -> () -> Result[(S
       return Ok (s_opt.unwrap, u_opt.unwrap, p_opt.unwrap)
   Err "Nextcloud sign-in timed out"
 
-def enc_form s:String -> String
+pub def enc_form s:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < s.length
@@ -1008,7 +1008,7 @@ def enc_form s:String -> String
 
 ## ── Test helpers ─────────────────────────────────────────────────────────────
 
-def _write_test_file path:Path fill_byte:i64 count:i64 -> ()
+pub def _write_test_file path:Path fill_byte:i64 count:i64 -> ()
   fd = libc.open path.display (libc.O_WRONLY | libc.O_CREAT | libc.O_TRUNC) 420
   assert (fd >= 0)
   mut rem = count
@@ -1024,7 +1024,7 @@ def _write_test_file path:Path fill_byte:i64 count:i64 -> ()
     ffi.free buf
   _ = libc.close fd
 
-def _read_http_req s:TcpStream -> (String, String, Array[(String, String)], Array[u8])
+pub def _read_http_req s:TcpStream -> (String, String, Array[(String, String)], Array[u8])
   mut first = ""
   _ = s.read_line first
   mut headers: Array[(String, String)] = []
@@ -1051,7 +1051,7 @@ def _read_http_req s:TcpStream -> (String, String, Array[(String, String)], Arra
 
 ## A stand-in for Drive's API: the resumable upload, the sharing and the
 ## link, checking what's sent. Returns its address and what it received.
-def fake_drive -> (String, Mutex[Array[String]])
+pub def fake_drive -> (String, Mutex[Array[String]])
   listener = (TcpListener.bind "127.0.0.1:0").unwrap
   mut base = "http://127.0.0.1:${listener.local_addr.unwrap.port}"
   mut seen: Mutex[Array[String]] = Mutex.new []
@@ -1125,7 +1125,7 @@ def fake_drive -> (String, Mutex[Array[String]])
   (base, seen)
 
 @test
-def test_a_big_file_goes_up_in_pieces_and_comes_back_as_a_link -> ()
+pub def test_a_big_file_goes_up_in_pieces_and_comes_back_as_a_link -> ()
   mut fd_res = fake_drive
   mut base = fd_res.0
   mut seen = fd_res.1
@@ -1162,7 +1162,7 @@ test "a_big_file_goes_up_in_pieces_and_comes_back_as_a_link"
   test_a_big_file_goes_up_in_pieces_and_comes_back_as_a_link
 
 @test
-def test_onedrive_takes_a_big_file_too -> ()
+pub def test_onedrive_takes_a_big_file_too -> ()
   mut fd_res = fake_drive
   mut base = fd_res.0
   mut seen = fd_res.1
@@ -1187,7 +1187,7 @@ test "onedrive_takes_a_big_file_too"
   test_onedrive_takes_a_big_file_too
 
 ## A stand-in server answering with `reply(method, path, headers, body)`.
-def serve reply:fn (String, String, Array[(String, String)], Array[u8]) -> (u16, String) -> (String, Mutex[Array[String]])
+pub def serve reply:fn (String, String, Array[(String, String)], Array[u8]) -> (u16, String) -> (String, Mutex[Array[String]])
   listener = (TcpListener.bind "127.0.0.1:0").unwrap
   mut base = "http://127.0.0.1:${listener.local_addr.unwrap.port}"
   mut seen: Mutex[Array[String]] = Mutex.new []
@@ -1216,7 +1216,7 @@ def serve reply:fn (String, String, Array[(String, String)], Array[u8]) -> (u16,
   (base, seen)
 
 @test
-def test_dropbox_uploads_in_pieces_and_shares -> ()
+pub def test_dropbox_uploads_in_pieces_and_shares -> ()
   mut reply_fn = fn (_m:String, path:String, headers:Array[(String, String)], _b:Array[u8]) -> (u16, String)
     mut arg = ""
     for h in headers
@@ -1258,7 +1258,7 @@ test "dropbox_uploads_in_pieces_and_shares"
   test_dropbox_uploads_in_pieces_and_shares
 
 @test
-def test_nextcloud_uploads_in_pieces_and_shares -> ()
+pub def test_nextcloud_uploads_in_pieces_and_shares -> ()
   mut reply_fn = fn (method:String, path:String, headers:Array[(String, String)], _b:Array[u8]) -> (u16, String)
     mut authed = false
     mut dest = ""
@@ -1304,7 +1304,7 @@ test "nextcloud_uploads_in_pieces_and_shares"
   test_nextcloud_uploads_in_pieces_and_shares
 
 @test
-def test_box_uploads_in_parts_and_shares -> ()
+pub def test_box_uploads_in_parts_and_shares -> ()
   mut reply_fn = fn (method:String, path:String, headers:Array[(String, String)], body:Array[u8]) -> (u16, String)
     if method == "POST" and path == "/2.0/folders"
       return (trunc_u16 409, "{\"code\":\"item_name_in_use\",\"context_info\":{\"conflicts\":[{\"id\":\"F9\"}]}}")
@@ -1346,7 +1346,7 @@ test "box_uploads_in_parts_and_shares"
   test_box_uploads_in_parts_and_shares
 
 @test
-def test_nextcloud_login_hands_over_an_app_password -> ()
+pub def test_nextcloud_login_hands_over_an_app_password -> ()
   mut polls = sync.AtomicUsize.new 0
   mut me = Mutex.new ""
   mut reply_fn = fn (method:String, path:String, _h:Array[(String, String)], body:Array[u8]) -> (u16, String)
@@ -1376,7 +1376,7 @@ test "nextcloud_login_hands_over_an_app_password"
   test_nextcloud_login_hands_over_an_app_password
 
 @test
-def test_sizes_once_in_a_message -> ()
+pub def test_sizes_once_in_a_message -> ()
   assert ((as_sent ((18 * 1024) * 1024)) > (((mail_limit "google") * 9) / 10))
   assert ((as_sent ((20 * 1024) * 1024)) > (mail_limit "google"))
   assert ((as_sent (1024 * 1024)) < (mail_limit "google"))

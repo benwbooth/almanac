@@ -4,9 +4,9 @@ import json
 import fs
 import env
 import path
-from path import Path
+pub from path import Path
 import sync
-from sync import AtomicBool, AtomicUsize, Mutex
+pub from sync import AtomicBool, AtomicUsize, Mutex
 import datetime
 import libc
 import ffi
@@ -14,25 +14,25 @@ import sources
 import store_more
 import store_accounts
 import lib
-from lib import Timed
+pub from lib import Timed
 import mailstore
 import mime
 import oauth
-from oauth import Resource, SignIn
+pub from oauth import Resource, SignIn
 import accounts
-from accounts import Client, State
+pub from accounts import Client, State
 import cloudfiles
-from cloudfiles import BoxCom, Dropbox, CloudStore
+pub from cloudfiles import BoxCom, Dropbox, CloudStore
 import instance
 import app_cli
 import live
-from live import MailOp, Lane, Wanted, OutMsg
-from live_types import LiveAccount, Text
+pub from live import MailOp, Lane, Wanted, OutMsg
+pub from live_types import LiveAccount, Text
 import data_types
 import data
-from data import Db, MailRead
-from data_types import Imported, Arg
-from data_types import Message, Folder, Calendar, Event, Attendee, Contact, FolderMark, MailRule, SmartMailbox, Outgoing, Subscription, Labeled
+pub from data import Db, MailRead
+pub from data_types import Imported, Arg
+pub from data_types import Message, Folder, Calendar, Event, Attendee, Contact, FolderMark, MailRule, SmartMailbox, Outgoing, Subscription, Labeled
 import tz
 import ics
 import discover
@@ -48,17 +48,17 @@ import unsubscribe
 import autoreg
 import browser
 import query
-from query import Field
+pub from query import Field
 
-type Known = Dict[String, Array[u32]]
+pub type Known = Dict[String, Array[u32]]
 
 ## Thread-safe UI callback queue (replaces CxxQtThread::queue).
-static mut UI_Q_LOCK: Mutex[i64] = Mutex.new 0
-static mut UI_Q: Array[fn (Store) -> ()] = []
-static mut UI_Q_COUNT: AtomicUsize = AtomicUsize.new 0
-static mut UI_SYNC_CB: Option[fn () -> ()] = None
-static mut UI_WAKE_CB: Option[fn () -> ()] = None
-static mut UI_DRAINING: bool = false
+pub static mut UI_Q_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut UI_Q: Array[fn (Store) -> ()] = []
+pub static mut UI_Q_COUNT: AtomicUsize = AtomicUsize.new 0
+pub static mut UI_SYNC_CB: Option[fn () -> ()] = None
+pub static mut UI_WAKE_CB: Option[fn () -> ()] = None
+pub static mut UI_DRAINING: bool = false
 
 pub def set_ui_sync_cb cb:fn () -> () -> ()
   UI_SYNC_CB = Some cb
@@ -79,54 +79,54 @@ pub def end_ui_drain -> ()
   UI_DRAINING = false
 
 ## Async flags & request generations (lifted to static mut so they persist across calls).
-static mut MAIL_READ_LOCK: Mutex[i64] = Mutex.new 0
-static mut MAIL_READ_DONE: bool = true
-static mut MAIL_READ_VAL: Option[MailRead] = None
+pub static mut MAIL_READ_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut MAIL_READ_DONE: bool = true
+pub static mut MAIL_READ_VAL: Option[MailRead] = None
 
-static mut STORE_DIRTY_FLAG: AtomicBool = AtomicBool.new true
-static mut SAVE_SOON: AtomicBool = AtomicBool.new false
-static mut PENDING_SOON: AtomicBool = AtomicBool.new false
-static mut FLUSH_RUNNING: AtomicBool = AtomicBool.new false
-static mut FLUSH_AGAIN: AtomicBool = AtomicBool.new false
-static mut DEEP_RUNNING: AtomicBool = AtomicBool.new false
-static mut JUNK_STARTED: AtomicBool = AtomicBool.new false
-static mut REQ_PAGE_LATEST: AtomicUsize = AtomicUsize.new 0
-static mut SEARCH_SRV_LATEST: AtomicUsize = AtomicUsize.new 0
-static mut MSG_ID_SEQ: AtomicUsize = AtomicUsize.new 1
-static mut MAX_ATOMIC_LOCK: Mutex[i64] = Mutex.new 0
-static mut CLOUD_LOCK: Mutex[i64] = Mutex.new 0
-static mut CLOUD_PROBED: bool = false
-static mut CLOUD_PROBING: bool = false
-static mut CLOUD_HAS_DBX: bool = false
-static mut CLOUD_HAS_BOX: bool = false
-static mut CLOUD_HAS_NC: bool = false
-static mut THREAD_CACHE_GEN: i64 = -1
-static mut THREAD_CACHE_KEYS: Array[String] = []
-static mut THREAD_CACHE_VALS: Array[String] = []
-static mut THREAD_CACHE_IDS: Array[Array[i64]] = []
+pub static mut STORE_DIRTY_FLAG: AtomicBool = AtomicBool.new true
+pub static mut SAVE_SOON: AtomicBool = AtomicBool.new false
+pub static mut PENDING_SOON: AtomicBool = AtomicBool.new false
+pub static mut FLUSH_RUNNING: AtomicBool = AtomicBool.new false
+pub static mut FLUSH_AGAIN: AtomicBool = AtomicBool.new false
+pub static mut DEEP_RUNNING: AtomicBool = AtomicBool.new false
+pub static mut JUNK_STARTED: AtomicBool = AtomicBool.new false
+pub static mut REQ_PAGE_LATEST: AtomicUsize = AtomicUsize.new 0
+pub static mut SEARCH_SRV_LATEST: AtomicUsize = AtomicUsize.new 0
+pub static mut MSG_ID_SEQ: AtomicUsize = AtomicUsize.new 1
+pub static mut MAX_ATOMIC_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut CLOUD_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut CLOUD_PROBED: bool = false
+pub static mut CLOUD_PROBING: bool = false
+pub static mut CLOUD_HAS_DBX: bool = false
+pub static mut CLOUD_HAS_BOX: bool = false
+pub static mut CLOUD_HAS_NC: bool = false
+pub static mut THREAD_CACHE_GEN: i64 = -1
+pub static mut THREAD_CACHE_KEYS: Array[String] = []
+pub static mut THREAD_CACHE_VALS: Array[String] = []
+pub static mut THREAD_CACHE_IDS: Array[Array[i64]] = []
 
 ## Bounded worker pools (M1: prevents unbounded short-lived threads & 64 MiB glibc arenas).
 ## 1) Local pool (2 threads): SQLite reads/writes, counts, junk, people warm, attachment previews, list/sig/decrypt.
-static mut LOCAL_POOL_LOCK: Mutex[i64] = Mutex.new 0
-static mut LOCAL_POOL_CV: Condvar = Condvar.new
-static mut LOCAL_POOL_Q: Array[fn () -> ()] = []
-static mut LOCAL_POOL_STARTED: AtomicBool = AtomicBool.new false
-static mut LOCAL_POOL_ACTIVE: AtomicUsize = AtomicUsize.new 0
+pub static mut LOCAL_POOL_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut LOCAL_POOL_CV: Condvar = Condvar.new
+pub static mut LOCAL_POOL_Q: Array[fn () -> ()] = []
+pub static mut LOCAL_POOL_STARTED: AtomicBool = AtomicBool.new false
+pub static mut LOCAL_POOL_ACTIVE: AtomicUsize = AtomicUsize.new 0
 
 ## 2) IO/Network pool (2 threads): opened-message IMAP fetch, accounts RPC, discover, unsubscribe, PGP, cloud probes.
-static mut IO_POOL_LOCK: Mutex[i64] = Mutex.new 0
-static mut IO_POOL_CV: Condvar = Condvar.new
-static mut IO_POOL_Q: Array[fn () -> ()] = []
-static mut IO_POOL_STARTED: AtomicBool = AtomicBool.new false
-static mut IO_POOL_ACTIVE: AtomicUsize = AtomicUsize.new 0
+pub static mut IO_POOL_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut IO_POOL_CV: Condvar = Condvar.new
+pub static mut IO_POOL_Q: Array[fn () -> ()] = []
+pub static mut IO_POOL_STARTED: AtomicBool = AtomicBool.new false
+pub static mut IO_POOL_ACTIVE: AtomicUsize = AtomicUsize.new 0
 
 ## Async attachment preview cache (eliminates synchronous UI-thread fs.read_bytes + base64).
-static mut ATT_PREVIEW_LOCK: Mutex[i64] = Mutex.new 0
-static mut ATT_PREVIEW_CACHE: Dict[String, (bool, json.Json)] = Dict {}
-static mut ATT_PREVIEW_KEYS: Array[String] = []
-static mut ATT_PREVIEW_INFLIGHT: Dict[String, bool] = Dict {}
+pub static mut ATT_PREVIEW_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut ATT_PREVIEW_CACHE: Dict[String, (bool, json.Json)] = Dict {}
+pub static mut ATT_PREVIEW_KEYS: Array[String] = []
+pub static mut ATT_PREVIEW_INFLIGHT: Dict[String, bool] = Dict {}
 
-def _local_pool_ensure -> ()
+pub def _local_pool_ensure -> ()
   if LOCAL_POOL_STARTED.swap true 0
     return ()
   mut w: i64 = 0
@@ -143,14 +143,14 @@ def _local_pool_ensure -> ()
         _ = LOCAL_POOL_ACTIVE.fetch_sub 1 0
     w += 1
 
-def _local_pool_submit job:fn () -> () -> ()
+pub def _local_pool_submit job:fn () -> () -> ()
   _local_pool_ensure
   _ = LOCAL_POOL_LOCK.raw_lock
   LOCAL_POOL_Q.push job
   LOCAL_POOL_CV.notify_one
   LOCAL_POOL_LOCK.unlock
 
-def _io_pool_ensure -> ()
+pub def _io_pool_ensure -> ()
   if IO_POOL_STARTED.swap true 0
     return ()
   mut w: i64 = 0
@@ -167,14 +167,14 @@ def _io_pool_ensure -> ()
         _ = IO_POOL_ACTIVE.fetch_sub 1 0
     w += 1
 
-def _io_pool_submit job:fn () -> () -> ()
+pub def _io_pool_submit job:fn () -> () -> ()
   _io_pool_ensure
   _ = IO_POOL_LOCK.raw_lock
   IO_POOL_Q.push job
   IO_POOL_CV.notify_one
   IO_POOL_LOCK.unlock
 
-def _att_preview_put key:String pdf_open_st:bool val:json.Json -> ()
+pub def _att_preview_put key:String pdf_open_st:bool val:json.Json -> ()
   _ = ATT_PREVIEW_LOCK.raw_lock
   if not (ATT_PREVIEW_CACHE.contains_key key)
     ATT_PREVIEW_KEYS.push key
@@ -184,18 +184,18 @@ def _att_preview_put key:String pdf_open_st:bool val:json.Json -> ()
   ATT_PREVIEW_CACHE.insert key (pdf_open_st, val)
   ATT_PREVIEW_LOCK.unlock
 
-def _att_preview_invalidate key:String -> ()
+pub def _att_preview_invalidate key:String -> ()
   _ = ATT_PREVIEW_LOCK.raw_lock
   _ = ATT_PREVIEW_CACHE.remove key
   ATT_PREVIEW_LOCK.unlock
 
-def _ascii_lc b:i64 -> i64
+pub def _ascii_lc b:i64 -> i64
   if b >= 65 and b <= 90 then b + 32 else b
 
-def _is_ascii_ws b:i64 -> bool
+pub def _is_ascii_ws b:i64 -> bool
   b == 32 or b == 9 or b == 10 or b == 13 or b == 12
 
-def _match_ci_at s:String pos:i64 pat:String -> bool
+pub def _match_ci_at s:String pos:i64 pat:String -> bool
   if pos < 0 or (pos + pat.length) > s.length
     return false
   mut k: i64 = 0
@@ -205,7 +205,7 @@ def _match_ci_at s:String pos:i64 pat:String -> bool
     k += 1
   true
 
-def _starts_remote_scheme s:String start:i64 -> bool
+pub def _starts_remote_scheme s:String start:i64 -> bool
   n = s.length
   mut p = start
   while p < n and (_is_ascii_ws (str_byte_at s p))
@@ -223,7 +223,7 @@ def _starts_remote_scheme s:String start:i64 -> bool
     p += 1
   (_match_ci_at s p "http") or (_match_ci_at s p "//")
 
-def _needs_block_remote html:String -> bool
+pub def _needs_block_remote html:String -> bool
   n = html.length
   mut i: i64 = 0
   while i < n
@@ -254,7 +254,7 @@ def _needs_block_remote html:String -> bool
     i += 1
   false
 
-def _thread_cache_on_set_read old_gen:i64 new_gen:i64 id:i64 read:bool -> ()
+pub def _thread_cache_on_set_read old_gen:i64 new_gen:i64 id:i64 read:bool -> ()
   if THREAD_CACHE_GEN != old_gen
     return ()
   THREAD_CACHE_GEN = new_gen
@@ -322,7 +322,7 @@ pub def init_locks -> ()
   _ = SEARCH_SRV_LATEST.load 0
   _ = MSG_ID_SEQ.load 0
 
-def _atomic_fetch_max a:AtomicUsize v:i64 -> ()
+pub def _atomic_fetch_max a:AtomicUsize v:i64 -> ()
   _ = MAX_ATOMIC_LOCK.raw_lock
   defer MAX_ATOMIC_LOCK.unlock
   if v > (a.load)
@@ -358,66 +358,66 @@ pub def craft_pdf_warm path_s:String -> ()
   store_more.PDF_READY.store true 0
 
 pub struct MailUndo
-  what: String
-  items: Array[(i64, String, Option[(LiveAccount, String, String, String)])]
+  pub what: String
+  pub items: Array[(i64, String, Option[(LiveAccount, String, String, String)])]
 
 pub struct StoreRust
-  mail_undo: Array[MailUndo]
-  mail_undo_text: String
-  window_json: String
-  page_json: String
-  server_searching: bool
-  mail_check_done: String
-  list_json: String
-  image_stats_json: String
-  junk_json: String
-  junk_suspects_json: String
-  revision: i32
-  screenshot_path: String
-  start_section: i32
-  theme: String
-  start_panel: String
-  open_url: String
-  undo_id: i64
-  onboarded: bool
-  signing_in: String
-  registering: String
-  google_project: String
-  attachments_ready: String
-  last_alert_check: i64
-  check_again: bool
-  check_waiting: Array[i32]
-  next_check: i32
-  open_alerts: Array[(String, String)]
-  snoozed_alerts: Array[(i64, String, String)]
-  busy: bool
-  loading: bool
-  status_text: String
-  alerts_json: String
-  signature_json: String
-  decrypted_json: String
-  pgp_status_json: String
-  cloud_uploads_json: String
-  accounts_service: bool
-  accounts_fallback: String
-  accounts_gone: String
-  service_list: Array[json.Json]
-  accounts_watching: bool
-  accounts_copying: bool
-  accounts_reading: bool
-  accounts_read_again: bool
-  accounts_asks: i32
-  accounts_asked: Array[String]
-  new_mail: i32
-  show_requests: i32
-  open_request: String
-  discovered: String
-  spelling: String
-  progress_done: i32
-  progress_total: i32
-  db: Db
-  persist: bool
-  saved_generation: u64
+  pub mail_undo: Array[MailUndo]
+  pub mail_undo_text: String
+  pub window_json: String
+  pub page_json: String
+  pub server_searching: bool
+  pub mail_check_done: String
+  pub list_json: String
+  pub image_stats_json: String
+  pub junk_json: String
+  pub junk_suspects_json: String
+  pub revision: i32
+  pub screenshot_path: String
+  pub start_section: i32
+  pub theme: String
+  pub start_panel: String
+  pub open_url: String
+  pub undo_id: i64
+  pub onboarded: bool
+  pub signing_in: String
+  pub registering: String
+  pub google_project: String
+  pub attachments_ready: String
+  pub last_alert_check: i64
+  pub check_again: bool
+  pub check_waiting: Array[i32]
+  pub next_check: i32
+  pub open_alerts: Array[(String, String)]
+  pub snoozed_alerts: Array[(i64, String, String)]
+  pub busy: bool
+  pub loading: bool
+  pub status_text: String
+  pub alerts_json: String
+  pub signature_json: String
+  pub decrypted_json: String
+  pub pgp_status_json: String
+  pub cloud_uploads_json: String
+  pub accounts_service: bool
+  pub accounts_fallback: String
+  pub accounts_gone: String
+  pub service_list: Array[json.Json]
+  pub accounts_watching: bool
+  pub accounts_copying: bool
+  pub accounts_reading: bool
+  pub accounts_read_again: bool
+  pub accounts_asks: i32
+  pub accounts_asked: Array[String]
+  pub new_mail: i32
+  pub show_requests: i32
+  pub open_request: String
+  pub discovered: String
+  pub spelling: String
+  pub progress_done: i32
+  pub progress_total: i32
+  pub db: Db
+  pub persist: bool
+  pub saved_generation: u64
 
 impl StoreRust
   pub def default -> StoreRust
@@ -561,14 +561,14 @@ impl StoreRust
 
   pub def default_val -> StoreRust = StoreRust.default
 
-struct StoreSlot
-  mut inner: StoreRust
-  mut dirty: bool
+pub struct StoreSlot
+  pub mut inner: StoreRust
+  pub mut dirty: bool
 
-static mut STORE_SLOTS: Array[StoreSlot] = []
+pub static mut STORE_SLOTS: Array[StoreSlot] = []
 
 pub struct Store
-  idx: i64
+  pub idx: i64
 
 impl Store
   pub def from_rust inner:StoreRust -> Store
@@ -938,7 +938,7 @@ impl Store
     STORE_SLOTS[self.idx].dirty = true
     STORE_DIRTY_FLAG.store true 0
 
-def kind_name kind:String -> String
+pub def kind_name kind:String -> String
   match kind
     "trash" -> "Trash"
     "archive" -> "Archive"
@@ -946,10 +946,10 @@ def kind_name kind:String -> String
     "inbox" -> "Inbox"
     _ -> kind
 
-def q v:json.Json -> String
+pub def q v:json.Json -> String
   json.stringify v
 
-def parse s:String -> json.Json
+pub def parse s:String -> json.Json
   (json.try_parse s) ?? json.null_val
 
 pub def url_to_path url:String -> Path
@@ -969,7 +969,7 @@ pub def url_to_path url:String -> Path
     i += 1
   Path (libc.bytes_to_string out)
 
-def _hex_byte s:String -> Result[u8, String]
+pub def _hex_byte s:String -> Result[u8, String]
   if s.length != 2
     return Err "bad"
   h0 = _hex_nibble (str_byte_at s 0)
@@ -978,7 +978,7 @@ def _hex_byte s:String -> Result[u8, String]
     return Err "bad"
   Ok (trunc_u8 ((h0 << 4) | h1))
 
-def _hex_nibble b:i64 -> i64
+pub def _hex_nibble b:i64 -> i64
   if b >= 48 and b <= 57
     b - 48
   elif b >= 97 and b <= 122
@@ -988,17 +988,17 @@ def _hex_nibble b:i64 -> i64
   else
     -1
 
-def new_message_id -> String
+pub def new_message_id -> String
   seq = (MSG_ID_SEQ.fetch_add 1 0) + (1 as u64)
   "<${datetime.Utc.now.timestamp_millis}.$seq@almanac.local>"
 
-def _fmt_float1 v:f64 -> String
+pub def _fmt_float1 v:f64 -> String
   tenths = trunc_i64 (math_round (v * 10.0))
   whole = tenths / 10
   rem = if tenths < 0 then ((0 - tenths) % 10) else (tenths % 10)
   "$whole.$rem"
 
-def _clean_ascii_alnum s:String -> String
+pub def _clean_ascii_alnum s:String -> String
   mut out = ""
   for b in s.bytes
     v = b as i64
@@ -1131,7 +1131,7 @@ impl Store
         if has_subs
           store.sync_subscriptions
 
-  def undo_item self id:i64 to_path:Option[String] -> (i64, String, Option[(LiveAccount, String, String, String)])
+  pub def undo_item self id:i64 to_path:Option[String] -> (i64, String, Option[(LiveAccount, String, String, String)])
     m_opt = self.db.get id
     folder = (m_opt.map (fn (m:Message) = m.folder)) ?? ""
     mut server: Option[(LiveAccount, String, String, String)] = None
@@ -1142,7 +1142,7 @@ impl Store
             server = Some (lt.0, lt.1, to, m.message_id)
     (id, folder, server)
 
-  def remember_undo inout self what:String items:Array[(i64, String, Option[(LiveAccount, String, String, String)])] -> ()
+  pub def remember_undo inout self what:String items:Array[(i64, String, Option[(LiveAccount, String, String, String)])] -> ()
     if items.is_empty
       return ()
     n = items.length
@@ -1187,7 +1187,7 @@ impl Store
     self.set_status_text "${entry.what} undone."
     self.changed
 
-  def push_mail inout self target:Option[(LiveAccount, String, u32)] op:MailOp -> ()
+  pub def push_mail inout self target:Option[(LiveAccount, String, u32)] op:MailOp -> ()
     mut _timed = Timed.new "push_mail"
     if let Some(t) = target
       if t.2 == (trunc_u32 0)
@@ -1202,7 +1202,7 @@ impl Store
       if let Some(gen_n) = STORE_SLOTS[self.idx].inner.db.guard_flags id
         self.send_flags gen_n t op
 
-  def send_flags inout self generation:u64 target:(LiveAccount, String, u32) op:MailOp -> ()
+  pub def send_flags inout self generation:u64 target:(LiveAccount, String, u32) op:MailOp -> ()
     acct = target.0
     path_s = target.1
     uid = target.2
@@ -1331,7 +1331,7 @@ impl Store
       self.checks_done err
     token
 
-  def quick_pull inout self selection:String -> ()
+  pub def quick_pull inout self selection:String -> ()
     mut only: Array[String] = (self.db.folders.filter (fn (f) = f.kind == "inbox")).map (fn (f) = f.id)
     for lf in self.db.live_folders_for selection
       only.push lf.0
@@ -1468,12 +1468,12 @@ impl Store
           STORE_SLOTS[store.idx].inner.check_again = false
           store.refresh_all
 
-  def checks_done inout self error:String -> ()
+  pub def checks_done inout self error:String -> ()
     tokens = STORE_SLOTS[self.idx].inner.check_waiting
     STORE_SLOTS[self.idx].inner.check_waiting = []
     self.answer_checks tokens error
 
-  def answer_checks inout self tokens:Array[i32] error:String -> ()
+  pub def answer_checks inout self tokens:Array[i32] error:String -> ()
     for tok in tokens
       v = Dict { "token": tok, "error": error }
       self.set_mail_check_done (q v)
@@ -1554,7 +1554,7 @@ impl Store
   pub def move_guessed_junk inout self ids:Array[i64] -> ()
     self.move_kind ids.to_vec "junk" false
 
-  def move_kind inout self ids:Array[i64] kind:String lesson:bool -> ()
+  pub def move_kind inout self ids:Array[i64] kind:String lesson:bool -> ()
     mut _timed = Timed.new "move_many"
     mut undo: Array[(i64, String, Option[(LiveAccount, String, String, String)])] = []
     mut ops: Array[(Option[(LiveAccount, String, u32)], Option[String])] = []
@@ -1739,7 +1739,7 @@ impl Store
     self.changed
     id
 
-  def push_event inout self id:i64 -> ()
+  pub def push_event inout self id:i64 -> ()
     mut _timed = Timed.new "push_event"
     (master, overrides) = match self.db.series id
       Some(s) -> s
@@ -2284,7 +2284,7 @@ impl Store
   pub def import_source inout self id:String -> ()
     self.start_jobs [id] []
 
-  def start_jobs inout self imports:Array[String] live_list:Array[LiveAccount] -> ()
+  pub def start_jobs inout self imports:Array[String] live_list:Array[LiveAccount] -> ()
     if lib.offline
       return ()
     if self.busy
@@ -2473,7 +2473,7 @@ impl Store
         if on and full
           store.accounts_service_found
 
-  def accounts_service_event inout self -> ()
+  pub def accounts_service_event inout self -> ()
     was = accounts.is_on
     t = self.qt_thread
     _io_pool_submit fn ()
@@ -2489,13 +2489,13 @@ impl Store
         else
           store.changed
 
-  def accounts_service_found inout self -> ()
+  pub def accounts_service_found inout self -> ()
     if self.db.hearth_migrated
       self.refresh_service_accounts
     else
       self.copy_accounts_to_service
 
-  def copy_accounts_to_service inout self -> ()
+  pub def copy_accounts_to_service inout self -> ()
     if self.accounts_copying
       return ()
     STORE_SLOTS[self.idx].inner.accounts_copying = true
@@ -2552,7 +2552,7 @@ impl Store
           STORE_SLOTS[store.idx].inner.accounts_read_again = false
           store.refresh_service_accounts
 
-  def apply_service_accounts inout self list:Array[json.Json] -> ()
+  pub def apply_service_accounts inout self list:Array[json.Json] -> ()
     plan = accounts.plan_sync self.db.live list
     STORE_SLOTS[self.idx].inner.service_list = list
     mut ch = false
@@ -2635,7 +2635,7 @@ impl Store
           mut store = st
           store.ask_accounts_dialog mode
 
-  def ask_accounts_dialog inout self mode:String -> ()
+  pub def ask_accounts_dialog inout self mode:String -> ()
     n = self.accounts_asks + 1
     STORE_SLOTS[self.idx].inner.accounts_asks = n
     self.set_accounts_fallback "$mode\n$n"
@@ -2793,7 +2793,7 @@ impl Store
       if (not reminders.is_empty) or (not alerts.is_empty)
         self.changed
 
-  def send_now inout self o:Outgoing -> ()
+  pub def send_now inout self o:Outgoing -> ()
     mut _timed = Timed.new "send_now"
     account = ((o.payload.get "account").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
     acct = match self.db.live_account account
@@ -2868,7 +2868,7 @@ impl Store
           fi += 1
         store_more.notify_desktop "${fresh.length} new messages" (top3.join ", ") false
 
-  def push_rule_ops inout self ops:Array[(i64, String, String)] targets:Dict[i64, (LiveAccount, String, u32)] -> ()
+  pub def push_rule_ops inout self ops:Array[(i64, String, String)] targets:Dict[i64, (LiveAccount, String, u32)] -> ()
     for op_item in ops
       id = op_item.0
       kind = op_item.1
@@ -3266,7 +3266,7 @@ impl Store
     self.set_onboarded true
     self.changed
 
-  def show_alert inout self title:String when:String id:i64 start:String notify:bool -> ()
+  pub def show_alert inout self title:String when:String id:i64 start:String notify:bool -> ()
     if notify
       store_more.notify_desktop title when true
     STORE_SLOTS[self.idx].inner.open_alerts.push (title, when)
@@ -3355,7 +3355,7 @@ impl Store
     ans = self.slow_answer key (fn () = _pgp_ready_now me to)
     q (ans ?? (Dict { "pending": true }))
 
-  def folder_kind_of self id:i64 -> String
+  pub def folder_kind_of self id:i64 -> String
     (self.db.get id).and_then (fn (m) = (self.db.folders.find (fn (f:Folder) = f.id == m.folder)).map (fn (f) = f.kind)) ?? ""
 
   pub def learn_junk self ids:Array[i64] spam:bool -> ()
@@ -3367,7 +3367,7 @@ impl Store
         f ()
       junk.learn ids spam
 
-  def first_junk_lessons self -> Option[fn () -> ()]
+  pub def first_junk_lessons self -> Option[fn () -> ()]
     if (not self.db.backed) or (JUNK_STARTED.swap true 0)
       return None
     junk_ids: Array[String] = (self.db.folders.filter (fn (f) = f.kind == "junk")).map (fn (f) = f.id)
@@ -3563,7 +3563,7 @@ impl Store
     store_more.forget_slow_answers
     self.changed
 
-  def slow_answer self key:String work:fn () -> json.Json -> Option[json.Json]
+  pub def slow_answer self key:String work:fn () -> json.Json -> Option[json.Json]
     (cached, should_start) = store_more.slow_answer_poll key
     if should_start
       t = self.qt_thread
@@ -3592,7 +3592,7 @@ impl Store
     pending_keys: Array[json.Json] = accounts_arr.map (fn (a:(String, String)) = Dict { "email": a.0, "name": a.1, "fingerprint": "" })
     q (Dict { "gpg": json.from_bool true, "keys": json.from_array pending_keys, "pending": json.from_bool true })
 
-  def pgp_job self op:String email:String busy_text:String job:fn () -> Result[String, String] -> ()
+  pub def pgp_job self op:String email:String busy_text:String job:fn () -> Result[String, String] -> ()
     t = self.qt_thread
     busy = q (Dict { "op": op, "email": email, "busy": true, "ok": false, "text": busy_text })
     self.queue fn (st)
@@ -3758,7 +3758,7 @@ impl Store
       STORE_SLOTS[self.idx].inner.db.settings.cloud_store = "account"
     self.changed
 
-  def cloud_store_name self provider:String -> String
+  pub def cloud_store_name self provider:String -> String
     match self.db.settings.cloud_store
       "dropbox" -> "Dropbox"
       "box" -> "Box"
@@ -4343,7 +4343,7 @@ impl Store
             if (SEARCH_SRV_LATEST.load 0) == r_gen
               s2.set_server_searching false
 
-  def fetch_more_mail inout self targets:Array[(String, String, LiveAccount, u32)] query_s:String -> ()
+  pub def fetch_more_mail inout self targets:Array[(String, String, LiveAccount, u32)] query_s:String -> ()
     if targets.is_empty
       self.set_status_text "This mailbox isn't on a mail server, so everything is already here."
       return ()
@@ -4471,7 +4471,7 @@ impl Store
   pub def read_text_file self url:String -> String
     (fs.read_text (url_to_path url)) ?? ""
 
-def _parse_i64_arr s:String -> Array[i64]
+pub def _parse_i64_arr s:String -> Array[i64]
   mut out: Array[i64] = []
   if let Ok(v) = json.try_parse s
     if let Some(arr) = v.as_array
@@ -4480,7 +4480,7 @@ def _parse_i64_arr s:String -> Array[i64]
           out.push n
   out
 
-def _json_port v:json.Json k:String def_v:u16 -> u16
+pub def _json_port v:json.Json k:String def_v:u16 -> u16
   if let Some(jv) = v.get_opt k
     if let Some(u) = jv.as_i64
       if u > 0
@@ -4491,7 +4491,7 @@ def _json_port v:json.Json k:String def_v:u16 -> u16
           return trunc_u16 u
   def_v
 
-def _pg_json t:Store msg:String -> ()
+pub def _pg_json t:Store msg:String -> ()
   t.queue fn (st)
     mut store = st
     (done, total) = (live.parse_counted msg) ?? (0, 0)
@@ -4499,11 +4499,11 @@ def _pg_json t:Store msg:String -> ()
     store.set_progress_total (trunc_i32 total)
     store.set_status_text msg
 
-static mut SYNC_STAGE_SEQ: AtomicUsize = AtomicUsize.new 1
-static mut SYNC_STAGE_LOCK: Mutex[i64] = Mutex.new 0
-static mut SYNC_STAGE_RESULTS: Dict[i64, String] = Dict {}
+pub static mut SYNC_STAGE_SEQ: AtomicUsize = AtomicUsize.new 1
+pub static mut SYNC_STAGE_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SYNC_STAGE_RESULTS: Dict[i64, String] = Dict {}
 
-def _stage_kv_raw k:String raw_val:String -> String
+pub def _stage_kv_raw k:String raw_val:String -> String
   "${json.quote k}:$raw_val"
 
 pub def sync_stage_next_id -> i64
@@ -4601,7 +4601,7 @@ pub def sync_stage_decode_payload payload:String -> Option[(Array[Wanted], Known
     return Some (wanted, known)
   None
 
-def _sync_account_stage t:Store acct:LiveAccount known_opt:Option[Known] marks:Dict[String, FolderMark] everything:bool first:bool started:i64 backed:bool -> Option[(Array[Wanted], Known)]
+pub def _sync_account_stage t:Store acct:LiveAccount known_opt:Option[Known] marks:Dict[String, FolderMark] everything:bool first:bool started:i64 backed:bool -> Option[(Array[Wanted], Known)]
   prog = fn (msg:String) = _pg_json t msg
   (imp_in, errors) = if first
     fresh = fn (msgs:Array[Message])
@@ -4719,7 +4719,7 @@ def _sync_account_stage t:Store acct:LiveAccount known_opt:Option[Known] marks:D
     return sync_stage_decode_payload payload
   None
 
-def _deliver_account_texts t:Store acct:LiveAccount wanted:Array[Wanted] lane:Lane backed:bool -> ()
+pub def _deliver_account_texts t:Store acct:LiveAccount wanted:Array[Wanted] lane:Lane backed:bool -> ()
   if wanted.is_empty
     return ()
   prog = fn (msg:String) = _pg_json t msg
@@ -4740,7 +4740,7 @@ def _deliver_account_texts t:Store acct:LiveAccount wanted:Array[Wanted] lane:La
   if let Err(e) = live.fetch_texts acct wanted lane deliver prog
     prog "${acct.name}: $e"
 
-def _source_entry db:Db id:String name:String path_opt:Option[Path] -> json.Json
+pub def _source_entry db:Db id:String name:String path_opt:Option[Path] -> json.Json
   settings = db.sources.find (fn (s) = s.id == id)
   Dict {
     "id": json.from_str id,
@@ -4752,7 +4752,7 @@ def _source_entry db:Db id:String name:String path_opt:Option[Path] -> json.Json
     "counts": db.counts_for id
   }
 
-def _pgp_ready_now me:String to:Array[String] -> json.Json
+pub def _pgp_ready_now me:String to:Array[String] -> json.Json
   to_arr: Array[json.Json] = to.map (fn (s:String) = json.from_str s)
   sm = if smime.available
     sm_miss: Array[String] = smime.missing_certificates to
@@ -4766,14 +4766,14 @@ def _pgp_ready_now me:String to:Array[String] -> json.Json
   pgp_miss_j: Array[json.Json] = pgp_miss.map (fn (s:String) = json.from_str s)
   Dict { "gpg": json.from_bool true, "canSign": json.from_bool ((not me.is_empty) and (pgp.can_sign me)), "missing": json.from_array pgp_miss_j, "smime": sm }
 
-def _report_upload t:Store p:String entry:json.Json -> ()
+pub def _report_upload t:Store p:String entry:json.Json -> ()
   t.queue fn (st)
     mut store = st
     mut all = (json.try_parse store.cloud_uploads_json) ?? (Dict {})
     all.set p entry
     store.set_cloud_uploads_json (q all)
 
-def _do_cloud_upload choice:String service:Option[(String, String, String)] nc_server:String nc_user:String a_opt:Option[LiveAccount] path_s:String name:String size:i64 t:Store -> Result[cloudfiles.Shared, String]
+pub def _do_cloud_upload choice:String service:Option[(String, String, String)] nc_server:String nc_user:String a_opt:Option[LiveAccount] path_s:String name:String size:i64 t:Store -> Result[cloudfiles.Shared, String]
   mut cstore: CloudStore = if (choice == "dropbox" or choice == "box") and service.is_some
     sv = service.unwrap
     tok = (accounts.token sv.0 Resource.Drive)?
@@ -4811,7 +4811,7 @@ def _do_cloud_upload choice:String service:Option[(String, String, String)] nc_s
 ## ── Store Unit Tests ──────────────────────────────────────────────────────────
 
 @test
-def test_store_sample_sidebar_and_settings -> ()
+pub def test_store_sample_sidebar_and_settings -> ()
   mut r = StoreRust.default_val
   r.persist = false
   r.db = Db.sample

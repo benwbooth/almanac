@@ -12,9 +12,9 @@ import data_types as data
 import live_types as live
 import crypto
 import encoding
-from net import TcpListener, TcpStream
+pub from net import TcpListener, TcpStream
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -32,7 +32,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -52,18 +52,18 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -96,7 +96,7 @@ pub const PROVIDERS: Array[(String, String, String)] = [(GOOGLE, "Google", "Gmai
 ## The app registration for a provider, if one comes with the app:
 ## built in when packaged, from the environment, or from `oauth-clients.json`
 ## ({"google": {"client_id": "…", "client_secret": "…"}, …}).
-def _leading_digits s:String -> String
+pub def _leading_digits s:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < s.length
@@ -108,7 +108,7 @@ def _leading_digits s:String -> String
       break
   out
 
-def _poll_fd fd:i64 timeout_ms:i64 -> bool
+pub def _poll_fd fd:i64 timeout_ms:i64 -> bool
   if fd < 0
     return false
   mut ready = false
@@ -127,12 +127,12 @@ def _poll_fd fd:i64 timeout_ms:i64 -> bool
         ready = true
   ready
 
-def _split_once_s s:String sep:String -> Option[(String, String)]
+pub def _split_once_s s:String sep:String -> Option[(String, String)]
   if let Some(i) = s.find sep
     return Some (s[:i], s[i + sep.length:])
   None
 
-def builtin_client provider:String -> Option[(String, String)]
+pub def builtin_client provider:String -> Option[(String, String)]
   mut up = provider.to_upper
   mut built: Option[(String, String)] = None
   if provider == GOOGLE
@@ -171,7 +171,7 @@ pub def providers_json -> json.Json
     items.push obj
   json.from_array items
 
-def _provider_console p:String -> String
+pub def _provider_console p:String -> String
   if p == GOOGLE
     "https://console.cloud.google.com/apis/credentials"
   elif p == MICROSOFT
@@ -181,7 +181,7 @@ def _provider_console p:String -> String
   else
     "https://developer.aol.com/apps/"
 
-def _step title:String detail:String substeps:Array[String] done:String trouble:String url:String action:String -> json.Json
+pub def _step title:String detail:String substeps:Array[String] done:String trouble:String url:String action:String -> json.Json
   mut o = json.empty_obj
   o.set "title" (json.from_str title)
   o.set "detail" (json.from_str detail)
@@ -199,7 +199,7 @@ def _step title:String detail:String substeps:Array[String] done:String trouble:
     o.set "action" (json.from_str action)
   o
 
-def _provider_steps p:String -> json.Json
+pub def _provider_steps p:String -> json.Json
   if p == GOOGLE
     return json.from_array []
   elif p == MICROSOFT
@@ -284,11 +284,11 @@ pub enum Resource
   Drive
 
 ## Stand-in provider used by the automated tests (address from ALMANAC_OAUTH_TEST_BASE).
-const TEST: String = "test"
-def test_base -> String
+pub const TEST: String = "test"
+pub def test_base -> String
   (env.var "ALMANAC_OAUTH_TEST_BASE") ?? ""
 
-def auth_url provider:String tenant:String -> String
+pub def auth_url provider:String tenant:String -> String
   if provider == DROPBOX
     return "https://www.dropbox.com/oauth2/authorize"
   elif provider == BOX
@@ -305,7 +305,7 @@ def auth_url provider:String tenant:String -> String
   t = if tenant.is_empty then "common" else tenant
   "https://login.microsoftonline.com/$t/oauth2/v2.0/authorize"
 
-def token_url provider:String tenant:String -> String
+pub def token_url provider:String tenant:String -> String
   if provider == DROPBOX
     return "https://api.dropboxapi.com/oauth2/token"
   elif provider == BOX
@@ -337,14 +337,14 @@ pub def scopes provider:String r:Resource -> String
     return "offline_access https://graph.microsoft.com/Files.ReadWrite"
   "offline_access openid email https://graph.microsoft.com/User.Read https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/Contacts.ReadWrite"
 
-def _b64_urlsafe_no_pad s:String -> String
+pub def _b64_urlsafe_no_pad s:String -> String
   mut b = (encoding.base64_encode s).replace "+" "-"
   b = b.replace "/" "_"
   while b.ends_with "="
     b = b[0:(b.length - 1)]
   b
 
-def _b64url_val c:i64 -> i64
+pub def _b64url_val c:i64 -> i64
   if c >= 65 and c <= 90
     return c - 65
   if c >= 97 and c <= 122
@@ -357,7 +357,7 @@ def _b64url_val c:i64 -> i64
     return 63
   -1
 
-def _b64_urlsafe_decode s:String -> Result[String, String]
+pub def _b64_urlsafe_decode s:String -> Result[String, String]
   n = s.length
   mut out = ""
   mut acc: i64 = 0
@@ -379,17 +379,17 @@ def _b64_urlsafe_decode s:String -> Result[String, String]
     i += 1
   Ok out
 
-def _bytes_to_str bs:Array[u8] -> String
+pub def _bytes_to_str bs:Array[u8] -> String
   mut out = ""
   for x in bs
     out += str_from_byte (x as i64)
   out
 
-def random_string n:i64 -> String
+pub def random_string n:i64 -> String
   bytes = (crypto.random_bytes n) ?? []
   _b64_urlsafe_no_pad (_bytes_to_str bytes)
 
-def pkce_challenge verifier:String -> String
+pub def pkce_challenge verifier:String -> String
   mut bs: Array[u8] = []
   mut i: i64 = 0
   while i < verifier.length
@@ -398,7 +398,7 @@ def pkce_challenge verifier:String -> String
   d = crypto.sha256_bytes bs
   _b64_urlsafe_no_pad (_bytes_to_str d)
 
-def enc s:String -> String
+pub def enc s:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < s.length
@@ -410,7 +410,7 @@ def enc s:String -> String
     i += 1
   out
 
-def dec s:String -> String
+pub def dec s:String -> String
   mut out: Array[u8] = []
   mut i: i64 = 0
   while i < s.length
@@ -424,7 +424,7 @@ def dec s:String -> String
     i += 1
   libc.bytes_to_string out
 
-def form pairs:Array[(String, String)] -> String
+pub def form pairs:Array[(String, String)] -> String
   mut parts: Array[String] = []
   for p in pairs
     parts.push "${enc p.0}=${enc p.1}"
@@ -432,7 +432,7 @@ def form pairs:Array[(String, String)] -> String
 
 ## Posts a form to a token endpoint. `basic` = (client id, secret) for
 ## providers that want the app's registration in an Authorization header.
-def post_form url:String body:String basic:Option[(String, String)] -> Result[json.Json, String]
+pub def post_form url:String body:String basic:Option[(String, String)] -> Result[json.Json, String]
   mut hdrs = ["Content-Type: application/x-www-form-urlencoded", "Accept: application/json"]
   if let Some(bs) = basic
     mut token = encoding.base64_encode "${bs.0}:${bs.1}"
@@ -459,15 +459,15 @@ def post_form url:String body:String basic:Option[(String, String)] -> Result[js
     return Err "Sign-in failed: unexpected answer from $url"
   Ok v
 
-def basic_for provider:String id:String secret:String -> Option[(String, String)]
+pub def basic_for provider:String id:String secret:String -> Option[(String, String)]
   if ((provider == YAHOO) or (provider == AOL)) and (not secret.is_empty)
     return Some (id, secret)
   None
 
 ## A code pasted by the person from the provider's page.
-static mut PASTED_LOCK: Mutex[i64] = Mutex.new 0
-static mut PASTED_VAL: String = ""
-static mut SIGN_IN_ROUND: sync.AtomicUsize = sync.AtomicUsize.new 0
+pub static mut PASTED_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut PASTED_VAL: String = ""
+pub static mut SIGN_IN_ROUND: sync.AtomicUsize = sync.AtomicUsize.new 0
 pub const SIGN_IN_STOPPED: String = "Sign-in stopped."
 
 pub def cancel_sign_in -> ()
@@ -543,10 +543,10 @@ pub def client_source provider:String -> String
     ""
 
 pub struct SignIn
-  refresh_token: String
-  email: String
+  pub refresh_token: String
+  pub email: String
   ## The permissions granted (Google lets each be unticked on its page).
-  scope: String
+  pub scope: String
 
 ## Checks that a client ID is non-empty and well-formed before
 ## opening a provider's live OAuth page (prevents Google `Error 401: invalid_client`).
@@ -662,7 +662,7 @@ pub def sign_in provider:String client_id:String client_secret:String tenant:Str
   Ok (SignIn { refresh_token: refresh, email: email, scope: res_scope })
 
 ## The signed-in address, from the ID token or the provider's profile.
-def who_am_i provider:String access:String id_token:String -> String
+pub def who_am_i provider:String access:String id_token:String -> String
   if (provider == DROPBOX) or (provider == BOX)
     return ""
   jwt_parts = id_token.split "."
@@ -691,10 +691,10 @@ def who_am_i provider:String access:String id_token:String -> String
         return e
   ""
 
-static mut TOKENS_LOCK: Mutex[i64] = Mutex.new 0
-static mut TOKENS_KEYS: Array[String] = []
-static mut TOKENS_VALS: Array[String] = []
-static mut TOKENS_EXP: Array[i64] = []
+pub static mut TOKENS_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut TOKENS_KEYS: Array[String] = []
+pub static mut TOKENS_VALS: Array[String] = []
+pub static mut TOKENS_EXP: Array[i64] = []
 ## A current access token for the account (refreshed when needed).
 pub def refresh_with provider:String client_id:String client_secret:String tenant:String refresh:String r:Resource -> Result[(String, u64, Option[String]), String]
   mut scope = scopes provider r
@@ -790,14 +790,14 @@ pub def forget_tokens account_id:String -> ()
 
 ## IMAP XOAUTH2 sign-in.
 pub struct XOAuth2
-  user: String
-  token: String
+  pub user: String
+  pub token: String
 
 impl XOAuth2
   pub def response self -> String
     "user=${self.user}\x01auth=Bearer ${self.token}\x01\x01"
 
-def _read_http_req s:TcpStream -> String
+pub def _read_http_req s:TcpStream -> String
   mut head = ""
   mut expected_body: i64 = 0
   while true
@@ -818,7 +818,7 @@ def _read_http_req s:TcpStream -> String
   "$head$body"
 
 ## A tiny stand-in sign-in service: checks PKCE and hands out tokens.
-def fake_provider challenge:Mutex[String] -> String
+pub def fake_provider challenge:Mutex[String] -> String
   l = (TcpListener.bind "127.0.0.1:0").unwrap
   mut base = "http://127.0.0.1:${l.local_addr.unwrap.port}"
   spawn fn ()
@@ -848,7 +848,7 @@ def fake_provider challenge:Mutex[String] -> String
         Err(_) -> break
   base
 
-def query_of url:String -> Dict[String, String]
+pub def query_of url:String -> Dict[String, String]
   mut qs = ""
   if let Some(sp) = _split_once_s url "?"
     qs = sp.1
@@ -859,7 +859,7 @@ def query_of url:String -> Dict[String, String]
   out
 
 @test
-def test_signed_out_errors_are_recognised -> ()
+pub def test_signed_out_errors_are_recognised -> ()
   assert (is_signed_out "Sign-in failed: invalid_grant Token has been expired or revoked. (signed out: press Sign In Again; all your mail is kept)")
   assert (is_signed_out "Sign in again in Accounts (the sign-in has expired).")
   assert (is_signed_out "Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).")
@@ -871,7 +871,7 @@ test "signed_out_errors_are_recognised"
   test_signed_out_errors_are_recognised
 
 @test
-def test_sign_in_round_trip_with_stand_in_provider -> ()
+pub def test_sign_in_round_trip_with_stand_in_provider -> ()
   mut challenge = Mutex.new ""
   env.set_var "ALMANAC_OAUTH_TEST_BASE" (fake_provider challenge)
   mut open = fn (url:String)

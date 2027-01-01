@@ -10,19 +10,19 @@ import data_types
 import live_types
 import pgp
 import mime
-from pgp import Check, Decrypted
+pub from pgp import Check, Decrypted
 
-def sext32 v:i64 -> i64
+pub def sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648 then u - 4294967296 else u
 
-def _bytes_to_str raw:Array[u8] -> String
+pub def _bytes_to_str raw:Array[u8] -> String
   libc.bytes_to_string raw
 
-def _str_to_bytes s:String -> Array[u8]
+pub def _str_to_bytes s:String -> Array[u8]
   libc.string_to_bytes s
 
-def _lines s:String -> Array[String]
+pub def _lines s:String -> Array[String]
   mut out: Array[String] = []
   mut cur = ""
   mut i: i64 = 0
@@ -43,7 +43,7 @@ def _lines s:String -> Array[String]
     out.push cur
   out
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -62,7 +62,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
     out = "0$out"
   out
 
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -84,11 +84,11 @@ def _ben_utf8_chars s:String -> Array[String]
 
 ## ── Cached `libcrypto.so.3` handle & helpers ──────────────────────────────────
 
-static mut LIBCRYPTO_LOCK: Mutex[i64] = Mutex.new 0
-static mut LIBCRYPTO_HDL: i64 = 0
-static mut LEGACY_LOADED: bool = false
+pub static mut LIBCRYPTO_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut LIBCRYPTO_HDL: i64 = 0
+pub static mut LEGACY_LOADED: bool = false
 
-def _libcrypto -> i64
+pub def _libcrypto -> i64
   LIBCRYPTO_LOCK.raw_lock
   mut h = LIBCRYPTO_HDL
   if h == 0
@@ -100,20 +100,20 @@ def _libcrypto -> i64
   LIBCRYPTO_LOCK.unlock
   h
 
-def _csym name:String -> i64
+pub def _csym name:String -> i64
   h = _libcrypto
   if h == 0
     return 0
   unsafe
     ffi.dlsym h name
 
-def _err_clear -> ()
+pub def _err_clear -> ()
   fn_clr = _csym "ERR_clear_error"
   if fn_clr != 0
     unsafe
       _ = ffi.call0 fn_clr
 
-def _why_ssl -> String
+pub def _why_ssl -> String
   fn_get = _csym "ERR_get_error"
   fn_rsn = _csym "ERR_reason_error_string"
   if fn_get == 0
@@ -128,7 +128,7 @@ def _why_ssl -> String
   _err_clear
   if reason.is_empty then "failed" else reason
 
-def _bio_mem_from_bytes bytes:Array[u8] -> (i64, i64)
+pub def _bio_mem_from_bytes bytes:Array[u8] -> (i64, i64)
   ## Returns (bio_ptr, pinned_buf_ptr) — caller must free pinned_buf_ptr AFTER BIO_free!
   fn_new_mb = _csym "BIO_new_mem_buf"
   fn_s_mem = _csym "BIO_s_mem"
@@ -152,7 +152,7 @@ def _bio_mem_from_bytes bytes:Array[u8] -> (i64, i64)
       return (0, 0)
     (b, p)
 
-def _bio_new_mem -> i64
+pub def _bio_new_mem -> i64
   fn_s_mem = _csym "BIO_s_mem"
   fn_new = _csym "BIO_new"
   if fn_s_mem == 0 or fn_new == 0
@@ -161,7 +161,7 @@ def _bio_new_mem -> i64
     m = ffi.call0 fn_s_mem
     ffi.call1 fn_new m
 
-def _bio_read_all bio:i64 -> Array[u8]
+pub def _bio_read_all bio:i64 -> Array[u8]
   if bio == 0
     return []
   fn_ctrl = _csym "BIO_ctrl"
@@ -180,7 +180,7 @@ def _bio_read_all bio:i64 -> Array[u8]
       ffi.free pp_box
   out
 
-def _bio_free bio:i64 buf_ptr:i64=0 -> ()
+pub def _bio_free bio:i64 buf_ptr:i64=0 -> ()
   fn_bf = _csym "BIO_free"
   if bio != 0 and fn_bf != 0
     unsafe
@@ -189,7 +189,7 @@ def _bio_free bio:i64 buf_ptr:i64=0 -> ()
     unsafe
       ffi.free buf_ptr
 
-def _bio_reset bio:i64 -> ()
+pub def _bio_reset bio:i64 -> ()
   fn_ctrl = _csym "BIO_ctrl"
   if bio != 0 and fn_ctrl != 0
     unsafe
@@ -207,7 +207,7 @@ pub enum Kind
   ## application/pkcs7-mime, enveloped-data (or authEnveloped).
   Encrypted
 
-def find hay:Array[u8] needle:Array[u8] -> Option[i64]
+pub def find hay:Array[u8] needle:Array[u8] -> Option[i64]
   if needle.is_empty or hay.length < needle.length
     return None
   limit = hay.length - needle.length
@@ -267,7 +267,7 @@ pub def available -> bool
   _libcrypto != 0
 
 ## The system's trusted certificate authorities.
-def ca_bundle -> Option[String]
+pub def ca_bundle -> Option[String]
   for p in ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/certs/ca-bundle.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"]
     if fs.path_exists p
       return Some p
@@ -278,14 +278,14 @@ def ca_bundle -> Option[String]
 
 ## Almanac's S/MIME folder: `mine` (your certificates and keys) and
 ## `others` (certificates of people who signed mail to you).
-def store_dir which:String -> String
+pub def store_dir which:String -> String
   base = "${data_types.data_dir.display}/smime"
   d = "$base/$which"
   _ = fs.mkdir_p d
   _ = fs.chmod base 0o700
   d
 
-def safe addr:String -> String
+pub def safe addr:String -> String
   chars = (_ben_utf8_chars addr.trim.to_lower).map fn (c:String)
     b = if c.is_empty then -1 else str_byte_at c 0
     ok = ((b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)) or ("@.-_+".contains c)
@@ -293,7 +293,7 @@ def safe addr:String -> String
   chars.join ""
 
 ## Writes a private file (0600) with `bytes`.
-def write_private path_str:String bytes:Array[u8] -> Result[(), String]
+pub def write_private path_str:String bytes:Array[u8] -> Result[(), String]
   mut fd: i64 = -1
   unsafe
     h = ffi.dlopen ""
@@ -336,13 +336,13 @@ def write_private path_str:String bytes:Array[u8] -> Result[(), String]
 
 ## ── X509 Helpers ──────────────────────────────────────────────────────────────
 
-def _x509_free x:i64 -> ()
+pub def _x509_free x:i64 -> ()
   fn_f = _csym "X509_free"
   if x != 0 and fn_f != 0
     unsafe
       _ = ffi.call1 fn_f x
 
-def _read_certs_from_bytes bytes:Array[u8] -> Array[i64]
+pub def _read_certs_from_bytes bytes:Array[u8] -> Array[i64]
   mut out: Array[i64] = []
   fn_read = _csym "PEM_read_bio_X509"
   if fn_read == 0 or bytes.is_empty
@@ -361,7 +361,7 @@ def _read_certs_from_bytes bytes:Array[u8] -> Array[i64]
   _bio_free bio bp
   out
 
-def _read_cert path_str:String -> i64
+pub def _read_cert path_str:String -> i64
   bytes = match fs.read_bytes path_str
     Ok(b) -> b
     Err(_) -> return 0
@@ -374,12 +374,12 @@ def _read_cert path_str:String -> i64
     i += 1
   xs[0]
 
-def _read_certs path_str:String -> Array[i64]
+pub def _read_certs path_str:String -> Array[i64]
   match fs.read_bytes path_str
     Ok(b) -> _read_certs_from_bytes b
     Err(_) -> []
 
-def _cert_to_pem x:i64 -> Option[String]
+pub def _cert_to_pem x:i64 -> Option[String]
   fn_wp = _csym "PEM_write_bio_X509"
   if x == 0 or fn_wp == 0
     return None
@@ -395,7 +395,7 @@ def _cert_to_pem x:i64 -> Option[String]
     return None
   Some (_bytes_to_str bytes)
 
-def _x509_name_text name_ptr:i64 nid:i64 -> Option[String]
+pub def _x509_name_text name_ptr:i64 nid:i64 -> Option[String]
   fn_gt = _csym "X509_NAME_get_text_by_NID"
   if name_ptr == 0 or fn_gt == 0
     return None
@@ -410,7 +410,7 @@ def _x509_name_text name_ptr:i64 nid:i64 -> Option[String]
       ffi.free buf
   out
 
-def _asn1_string_text astr:i64 -> Option[String]
+pub def _asn1_string_text astr:i64 -> Option[String]
   fn_len = _csym "ASN1_STRING_length"
   fn_dat = _csym "ASN1_STRING_get0_data"
   if astr == 0 or fn_len == 0 or fn_dat == 0
@@ -424,7 +424,7 @@ def _asn1_string_text astr:i64 -> Option[String]
       out = Some (_bytes_to_str bytes)
   out
 
-def _cert_emails cert:i64 -> Array[String]
+pub def _cert_emails cert:i64 -> Array[String]
   mut out: Array[String] = []
   fn_ext = _csym "X509_get_ext_d2i"
   fn_skn = _csym "OPENSSL_sk_num"
@@ -476,10 +476,10 @@ def _cert_emails cert:i64 -> Array[String]
                   out.push low
   out
 
-def pad2 n:i64 -> String
+pub def pad2 n:i64 -> String
   if n < 10 then "0$n" else "$n"
 
-def pad4 n:i64 -> String
+pub def pad4 n:i64 -> String
   if n < 10
     return "000$n"
   if n < 100
@@ -488,7 +488,7 @@ def pad4 n:i64 -> String
     return "0$n"
   "$n"
 
-def _cert_info cert:i64 -> (String, String, String)
+pub def _cert_info cert:i64 -> (String, String, String)
   if cert == 0
     return ("", "", "")
   fn_sn = _csym "X509_get_subject_name"
@@ -538,7 +538,7 @@ def _cert_info cert:i64 -> (String, String, String)
           ffi.free tm_buf
   (cn, fpr, r_end)
 
-def cert_info_file path_str:String -> (String, String, String)
+pub def cert_info_file path_str:String -> (String, String, String)
   x = _read_cert path_str
   if x == 0
     return ("", "", "")
@@ -546,7 +546,7 @@ def cert_info_file path_str:String -> (String, String, String)
   _x509_free x
   res
 
-def _expired cert:i64 -> bool
+pub def _expired cert:i64 -> bool
   fn_na = _csym "X509_get0_notAfter"
   fn_cmp = _csym "X509_cmp_time"
   if cert == 0 or fn_na == 0 or fn_cmp == 0
@@ -557,7 +557,7 @@ def _expired cert:i64 -> bool
       return false
     (sext32 (ffi.call2 fn_cmp na 0)) < 0
 
-def _verify_error d:String -> Option[Check]
+pub def _verify_error d:String -> Option[Check]
   mut c = Check.default
   c.state = "error"
   c.trust = "unknown"
@@ -743,7 +743,7 @@ pub def own_certificates -> Array[(String, String, String, String)]
   out.sort_by (fn (a, b) = if a.0 < b.0 then -1 else if a.0 > b.0 then 1 else 0)
   out
 
-def own addr:String -> Option[(String, String, String)]
+pub def own addr:String -> Option[(String, String, String)]
   d = store_dir "mine"
   a = safe addr
   crt = "$d/$a.crt"
@@ -757,7 +757,7 @@ pub def can_sign addr:String -> bool
   (own addr).is_some
 
 ## The certificate to encrypt to someone (theirs from a signed message, or yours).
-def cert_for addr:String -> Option[String]
+pub def cert_for addr:String -> Option[String]
   a = safe addr
   theirs = "${store_dir "others"}/$a.pem"
   if fs.path_exists theirs
@@ -769,7 +769,7 @@ pub def missing_certificates addrs:Array[String] -> Array[String]
   addrs.filter (fn (a:String) = (cert_for a).is_none)
 
 ## OpenSSL 3's legacy ciphers (RC2, 3DES PKCS#12 files), loaded once.
-def legacy_provider -> ()
+pub def legacy_provider -> ()
   LIBCRYPTO_LOCK.raw_lock
   already = LEGACY_LOADED
   if not already
@@ -787,13 +787,13 @@ def legacy_provider -> ()
       ffi.free cd
       ffi.free cl
 
-def _pkey_free pk:i64 -> ()
+pub def _pkey_free pk:i64 -> ()
   fn_f = _csym "EVP_PKEY_free"
   if pk != 0 and fn_f != 0
     unsafe
       _ = ffi.call1 fn_f pk
 
-def _pkcs8_pem pkey:i64 password:String -> Result[Array[u8], String]
+pub def _pkcs8_pem pkey:i64 password:String -> Result[Array[u8], String]
   fn_wp8 = _csym "PEM_write_bio_PKCS8PrivateKey"
   fn_aes = _csym "EVP_aes_256_cbc"
   if fn_wp8 == 0 or fn_aes == 0
@@ -954,19 +954,19 @@ pub def remove_own addr:String -> ()
 
 ## ── Remembered Key Passwords (10-minute TTL) ──────────────────────────────────
 
-static mut REM_LOCK: Mutex[i64] = Mutex.new 0
-static mut REM_ADDRS: Array[String] = []
-static mut REM_PASSES: Array[String] = []
-static mut REM_TIMES: Array[i64] = []
+pub static mut REM_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut REM_ADDRS: Array[String] = []
+pub static mut REM_PASSES: Array[String] = []
+pub static mut REM_TIMES: Array[i64] = []
 
-def clear_remembered -> ()
+pub def clear_remembered -> ()
   REM_LOCK.raw_lock
   REM_ADDRS = []
   REM_PASSES = []
   REM_TIMES = []
   REM_LOCK.unlock
 
-def remembered addr:String -> Option[String]
+pub def remembered addr:String -> Option[String]
   k = safe addr
   now = os_monotonic_ms
   REM_LOCK.raw_lock
@@ -981,7 +981,7 @@ def remembered addr:String -> Option[String]
   REM_LOCK.unlock
   found
 
-def remember addr:String pass:String -> ()
+pub def remember addr:String pass:String -> ()
   k = safe addr
   now = os_monotonic_ms
   REM_LOCK.raw_lock
@@ -1005,7 +1005,7 @@ pub def unlocked addr:String -> bool
   (remembered addr).is_some
 
 ## The key in `path`, decrypted with `password`.
-def load_key path_str:String password:String -> Result[i64, String]
+pub def load_key path_str:String password:String -> Result[i64, String]
   pem = (fs.read_bytes path_str)?
   fn_rpk = _csym "PEM_read_bio_PrivateKey"
   if fn_rpk == 0
@@ -1036,7 +1036,7 @@ pub def unlock addr:String password:String -> Result[(), String]
   Ok ()
 
 ## The password for `addr`'s key: given now (checked and remembered), or remembered.
-def password_for addr:String given:Option[String] -> Result[String, String]
+pub def password_for addr:String given:Option[String] -> Result[String, String]
   if let Some(p) = given
     _ = (unlock addr p)?
     return Ok p
@@ -1170,7 +1170,7 @@ pub def encrypt_to data:Array[u8] recipients:Array[String] me:String -> Result[A
     return Err "Couldn't encrypt: ${_why_ssl}"
   Ok der
 
-def _dec_err d:String -> Option[Decrypted]
+pub def _dec_err d:String -> Option[Decrypted]
   mut r = Decrypted.default
   r.state = "error"
   r.detail = d
@@ -1270,11 +1270,11 @@ pub def decrypt raw:Array[u8] passphrase:Option[String] -> Option[Decrypted]
 
 ## ── Tests & In-Process PKCS#12 Test Certificate Factory ───────────────────────
 
-static mut SEQ_LOCK: Mutex[i64] = Mutex.new 0
-static mut TMP_SEQ: i64 = 0
-static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
+pub static mut SEQ_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut TMP_SEQ: i64 = 0
+pub static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
 
-def _next_tempdir -> String
+pub def _next_tempdir -> String
   SEQ_LOCK.raw_lock
   TMP_SEQ += 1
   n = TMP_SEQ
@@ -1284,7 +1284,7 @@ def _next_tempdir -> String
   _ = fs.mkdir_p d
   d
 
-def _gen_rsa_2048 -> i64
+pub def _gen_rsa_2048 -> i64
   fn_qkg = _csym "EVP_PKEY_Q_keygen"
   if fn_qkg == 0
     return 0
@@ -1294,7 +1294,7 @@ def _gen_rsa_2048 -> i64
     ffi.free c_rsa
     pk
 
-def _build_name cn:String mail:Option[String] -> i64
+pub def _build_name cn:String mail:Option[String] -> i64
   fn_nn = _csym "X509_NAME_new"
   fn_add = _csym "X509_NAME_add_entry_by_NID"
   mut nm: i64 = 0
@@ -1313,7 +1313,7 @@ def _build_name cn:String mail:Option[String] -> i64
       ffi.free c_m
   nm
 
-def _build_x509 serial:i64 subj:i64 issuer:i64 pk:i64 -> i64
+pub def _build_x509 serial:i64 subj:i64 issuer:i64 pk:i64 -> i64
   fn_xn = _csym "X509_new"
   fn_sv = _csym "X509_set_version"
   fn_gs = _csym "X509_get_serialNumber"
@@ -1340,7 +1340,7 @@ def _build_x509 serial:i64 subj:i64 issuer:i64 pk:i64 -> i64
     _ = ffi.call2 fn_ga na (2 * 86400)
     x
 
-def _add_ext cert:i64 issuer_cert:i64 nid:i64 val:String -> ()
+pub def _add_ext cert:i64 issuer_cert:i64 nid:i64 val:String -> ()
   fn_sctx = _csym "X509V3_set_ctx"
   fn_conf = _csym "X509V3_EXT_conf_nid"
   fn_ae = _csym "X509_add_ext"
@@ -1360,7 +1360,7 @@ def _add_ext cert:i64 issuer_cert:i64 nid:i64 val:String -> ()
 
 ## A throwaway certificate authority and a certificate for `email` from it,
 ## as a .p12 with `password` (made in process). Returns the .p12 path.
-def make_p12 dir:String email:String password:String -> String
+pub def make_p12 dir:String email:String password:String -> String
   ca_key = _gen_rsa_2048
   me_key = _gen_rsa_2048
   assert (ca_key != 0 and me_key != 0)
@@ -1423,7 +1423,7 @@ def make_p12 dir:String email:String password:String -> String
     return out
   ""
 
-def _wrap_b64_76 data:Array[u8] -> String
+pub def _wrap_b64_76 data:Array[u8] -> String
   raw = encoding.base64_encode data
   mut lines: Array[String] = []
   mut i: i64 = 0
@@ -1436,7 +1436,7 @@ def _wrap_b64_76 data:Array[u8] -> String
   lines.join "\r\n"
 
 @test
-def test_signed_and_encrypted_mail_reads_back -> ()
+pub def test_signed_and_encrypted_mail_reads_back -> ()
   ONE_AT_A_TIME.raw_lock
   if not available
     ONE_AT_A_TIME.unlock
@@ -1482,7 +1482,7 @@ test "signed_and_encrypted_mail_reads_back"
   test_signed_and_encrypted_mail_reads_back
 
 @test
-def test_kinds_are_told_apart -> ()
+pub def test_kinds_are_told_apart -> ()
   assert_eq (kind (_str_to_bytes "Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; boundary=x\r\n\r\n")) (Some Kind.Signed)
   assert_eq (kind (_str_to_bytes "Content-Type: application/pkcs7-mime; smime-type=signed-data\r\n\r\n")) (Some Kind.Opaque)
   assert_eq (kind (_str_to_bytes "Content-Type: application/x-pkcs7-mime; smime-type=enveloped-data\r\n\r\n")) (Some Kind.Encrypted)

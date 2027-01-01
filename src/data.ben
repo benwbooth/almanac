@@ -17,18 +17,18 @@ import ics
 import data_types
 
 import live_types
-from datetime import Duration
-from datetime import Local
-from datetime import NaiveDate
-from datetime import NaiveDateTime
-from mailstore import Arg
-from mailstore import Gone
-from data_types import SOURCE_LOCAL, BIRTHDAYS, FLAG_NAMES, NO_COLOR, Account, Folder, Message, Calendar, Event, Attendee, Labeled, Contact, Group, SourceSettings, MailDelta, FolderMark, Imported, JunkModel, Condition, RuleAction, MailRule, SmartMailbox, SmartGroup, Outgoing, data_dir, data_file, fmt_dt, parse_dt, display_name, tidy_preview, strip_preview, preview_from, fetched_preview, without_subject
-from live_types import LiveAccount, Text
+pub from datetime import Duration
+pub from datetime import Local
+pub from datetime import NaiveDate
+pub from datetime import NaiveDateTime
+pub from mailstore import Arg
+pub from mailstore import Gone
+pub from data_types import SOURCE_LOCAL, BIRTHDAYS, FLAG_NAMES, NO_COLOR, Account, Folder, Message, Calendar, Event, Attendee, Labeled, Contact, Group, SourceSettings, MailDelta, FolderMark, Imported, JunkModel, Condition, RuleAction, MailRule, SmartMailbox, SmartGroup, Outgoing, data_dir, data_file, fmt_dt, parse_dt, display_name, tidy_preview, strip_preview, preview_from, fetched_preview, without_subject
+pub from live_types import LiveAccount, Text
 
-static mut PREVIEW_CACHE: Dict[i64, String] = Dict {}
+pub static mut PREVIEW_CACHE: Dict[i64, String] = Dict {}
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -53,7 +53,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_fmt_dec val:i64 width:i64 -> String
+pub def _ben_fmt_dec val:i64 width:i64 -> String
   mut neg = false
   mut v = val
   if v < 0
@@ -66,21 +66,21 @@ def _ben_fmt_dec val:i64 width:i64 -> String
   if neg
     return "-$s"
   s
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -99,35 +99,35 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
     out.push xs[i]
     i += 1
   out
-def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
+pub def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
   mut out: Array[String] = []
   for x in a
     out.push x
   for y in b
     out.push y
   out
-def _arr_chain[T] a:Array[T] b:Array[T] -> Array[T]
+pub def _arr_chain[T] a:Array[T] b:Array[T] -> Array[T]
   mut out: Array[T] = []
   for x in a
     out.push x
   for y in b
     out.push y
   out
-def hash_lower s:String -> u64
+pub def hash_lower s:String -> u64
   mut h: u64 = 0xcbf29ce484222325
   for b in s.to_lower.bytes
     h = h ^ (b as u64)
     h = h * 0x100000001b3
   h
 
-def _split_ids s_in:String -> Array[String]
+pub def _split_ids s_in:String -> Array[String]
   mut s = s_in.trim
   mut out: Array[String] = []
   if s.contains "<"
@@ -142,15 +142,15 @@ def _split_ids s_in:String -> Array[String]
   out
 
 
-struct Ids
-  index: Dict[u64, u32]
-  names: Array[String]
-  hashes: Array[u64]
-  parent: Array[u32]
+pub struct Ids
+  pub index: Dict[u64, u32]
+  pub names: Array[String]
+  pub hashes: Array[u64]
+  pub parent: Array[u32]
 
 
 impl Ids
-  def of inout self name:String -> u32
+  pub def of inout self name:String -> u32
     mut h = hash_lower name
     if let Some(mut i) = self.index.get h
       return i
@@ -161,7 +161,7 @@ impl Ids
     self.index.insert h i
     i
 
-  def find inout self x_in:u32 -> u32
+  pub def find inout self x_in:u32 -> u32
     mut x = x_in
     while self.parent[trunc_i64 x] != x
       mut up = self.parent[trunc_i64 x]
@@ -169,7 +169,7 @@ impl Ids
       x = up
     x
 
-  def union inout self a:u32 b:u32 -> ()
+  pub def union inout self a:u32 b:u32 -> ()
     mut (ra, rb) = (self.find a, self.find b)
     if ra != rb
       if self.hashes[trunc_i64 ra] < self.hashes[trunc_i64 rb]
@@ -204,17 +204,17 @@ pub type Outgoing = data_types.Outgoing
 ## `Db::flag_guards`): `pushed` is when the server took it (None: not yet).
 @derive(Debug)
 pub struct FlagGuard
-  generation: u64
-  changed: i64
-  pushed: Option[i64]
+  pub generation: u64
+  pub changed: i64
+  pub pushed: Option[i64]
 
 ## How long a change the server never confirmed (no answer at all) keeps
 ## winning over what a sync says.
-const FLAG_GUARD_MAX: i64 = 600 * 1000
-def _fnv_u64 h:u64 b:u64 -> u64
+pub const FLAG_GUARD_MAX: i64 = 600 * 1000
+pub def _fnv_u64 h:u64 b:u64 -> u64
   (h ^ b) * (0x100000001b3 as u64)
 
-def _fnv_str h0:u64 s:String -> u64
+pub def _fnv_str h0:u64 s:String -> u64
   mut h = h0
   mut i: i64 = 0
   while i < s.length
@@ -224,7 +224,7 @@ def _fnv_str h0:u64 s:String -> u64
 
 ## A message's whole state, its text included (a change after a `SaveJob`
 ## was taken, to keep it in memory for the next save).
-def whole_state m:Message -> u64
+pub def whole_state m:Message -> u64
   mut h: u64 = 0xcbf29ce484222325 as u64
   h = _fnv_u64 h (trunc_u64 m.id)
   h = _fnv_str h m.folder
@@ -246,10 +246,10 @@ def whole_state m:Message -> u64
 ## messages held it ~2 s), and the list's readers wait for it instead
 ## (`mailstore::wait_for_saves`).
 pub struct SaveJob
-  messages: Array[Message]
-  saved: Dict[i64, u64]
-  json: Option[String]
-  states: Dict[i64, u64]
+  pub messages: Array[Message]
+  pub saved: Dict[i64, u64]
+  pub json: Option[String]
+  pub states: Dict[i64, u64]
 
 impl SaveJob
   ## Writes the mail, then data.json (as `Db::save`). Whether the mail was saved.
@@ -268,20 +268,20 @@ impl SaveJob
 
 ## The mail as read at start (see `Db::read_mail`).
 pub struct MailRead
-  messages: Array[Message]
-  moved: bool
-  restyled: bool
-  conversations: Dict[i64, String]
+  pub messages: Array[Message]
+  pub moved: bool
+  pub restyled: bool
+  pub conversations: Dict[i64, String]
 
-def _empty_set_i64 -> Set[i64]
+pub def _empty_set_i64 -> Set[i64]
   mut a: Array[i64] = []
   a
 
-def _empty_set_str -> Set[String]
+pub def _empty_set_str -> Set[String]
   mut a: Array[String] = []
   a
 
-def _clone_mail_counts src:MailCounts -> MailCounts
+pub def _clone_mail_counts src:MailCounts -> MailCounts
   mut by: Dict[String, (i64, i64, Array[i64])] = Dict {}
   for kv in src.by_folder
     cols = kv.1.2
@@ -293,7 +293,7 @@ def _clone_mail_counts src:MailCounts -> MailCounts
     by.insert kv.0 (kv.1.0, kv.1.1, cols_copy)
   MailCounts { by_folder: by, vip: src.vip }
 
-def _adjust_count inout c:MailCounts folder:String read:bool flagged:bool color:u8 step:i64 -> ()
+pub def _adjust_count inout c:MailCounts folder:String read:bool flagged:bool color:u8 step:i64 -> ()
   prev = (c.by_folder.get folder) ?? (0, 0, [0; 7])
   mut tot = prev.0 + step
   mut un = if not read then (prev.1 + step) else prev.1
@@ -305,14 +305,14 @@ def _adjust_count inout c:MailCounts folder:String read:bool flagged:bool color:
     cols[ci] += step
   c.by_folder.insert folder (tot, un, cols)
 
-static mut DB_COUNTS_LOCK: Mutex[i64] = Mutex.new 0
-static mut DB_COUNTS_HAS: bool = false
-static mut DB_COUNTS_PATH: String = ""
-static mut DB_COUNTS_SAVES: u64 = 0
-static mut DB_COUNTS_VAL: MailCounts = MailCounts { by_folder: Dict {}, vip: 0 }
-static mut DB_COUNTS_REFRESHING: sync.AtomicBool = sync.AtomicBool.new false
-static mut DB_COUNTS_ON_REFRESH: Option[fn () -> ()] = None
-static mut DATA_BG_SUBMIT: Option[fn (fn () -> ()) -> ()] = None
+pub static mut DB_COUNTS_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut DB_COUNTS_HAS: bool = false
+pub static mut DB_COUNTS_PATH: String = ""
+pub static mut DB_COUNTS_SAVES: u64 = 0
+pub static mut DB_COUNTS_VAL: MailCounts = MailCounts { by_folder: Dict {}, vip: 0 }
+pub static mut DB_COUNTS_REFRESHING: sync.AtomicBool = sync.AtomicBool.new false
+pub static mut DB_COUNTS_ON_REFRESH: Option[fn () -> ()] = None
+pub static mut DATA_BG_SUBMIT: Option[fn (fn () -> ()) -> ()] = None
 
 pub def set_bg_submitter f:fn (fn () -> ()) -> () -> ()
   DATA_BG_SUBMIT = Some f
@@ -320,26 +320,26 @@ pub def set_bg_submitter f:fn (fn () -> ()) -> () -> ()
 pub def set_counts_refresh_cb f:fn () -> () -> ()
   DB_COUNTS_ON_REFRESH = Some f
 
-def _run_bg job:fn () -> () -> ()
+pub def _run_bg job:fn () -> () -> ()
   if let Some(sub) = DATA_BG_SUBMIT
     sub job
   else
     spawn job
 
-static mut DB_PAGE_LOCK: Mutex[i64] = Mutex.new 0
-static mut DB_PAGE_HAS: bool = false
-static mut DB_PAGE_KEY: String = ""
-static mut DB_PAGE_GEN: u64 = 0
-static mut DB_PAGE_LEN: i64 = 0
-static mut DB_PAGE_ROWS: PageRows = PageRows { groups: [], all: 0, unread: 0 }
+pub static mut DB_PAGE_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut DB_PAGE_HAS: bool = false
+pub static mut DB_PAGE_KEY: String = ""
+pub static mut DB_PAGE_GEN: u64 = 0
+pub static mut DB_PAGE_LEN: i64 = 0
+pub static mut DB_PAGE_ROWS: PageRows = PageRows { groups: [], all: 0, unread: 0 }
 
-static mut DB_PEOPLE_LOCK: Mutex[i64] = Mutex.new 0
-static mut DB_PEOPLE_HAS: bool = false
-static mut DB_PEOPLE_PATH: String = ""
-static mut DB_PEOPLE_SAVES: u64 = 0
-static mut DB_PEOPLE_VAL: Array[Person] = []
-static mut DB_PEOPLE_DELTA: Dict[String, Person] = Dict {}
-static mut DB_PEOPLE_WARMING: sync.AtomicBool = sync.AtomicBool.new false
+pub static mut DB_PEOPLE_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut DB_PEOPLE_HAS: bool = false
+pub static mut DB_PEOPLE_PATH: String = ""
+pub static mut DB_PEOPLE_SAVES: u64 = 0
+pub static mut DB_PEOPLE_VAL: Array[Person] = []
+pub static mut DB_PEOPLE_DELTA: Dict[String, Person] = Dict {}
+pub static mut DB_PEOPLE_WARMING: sync.AtomicBool = sync.AtomicBool.new false
 
 ## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
 pub def init_locks -> ()
@@ -368,7 +368,7 @@ pub def clear_people_cache -> ()
   DB_PEOPLE_DELTA = Dict {}
   DB_PEOPLE_LOCK.unlock
 
-def _note_person_into inout by:Dict[String, Person] name_in:String email_in:String date:i64 written:bool -> ()
+pub def _note_person_into inout by:Dict[String, Person] name_in:String email_in:String date:i64 written:bool -> ()
   email = email_in.trim
   if email.is_empty or (not (email.contains "@"))
     return ()
@@ -386,7 +386,7 @@ def _note_person_into inout by:Dict[String, Person] name_in:String email_in:Stri
     p.last = date
   by.insert key p
 
-def _merge_person_into inout by:Dict[String, Person] src:Person -> ()
+pub def _merge_person_into inout by:Dict[String, Person] src:Person -> ()
   if src.email.is_empty
     return ()
   key = src.email.to_lower
@@ -404,7 +404,7 @@ def _merge_person_into inout by:Dict[String, Person] src:Person -> ()
   else
     by.insert key src
 
-def _note_msg_into inout by:Dict[String, Person] sent:Dict[String, bool] m:Message -> ()
+pub def _note_msg_into inout by:Dict[String, Person] sent:Dict[String, bool] m:Message -> ()
   mine = sent.contains_key m.folder
   if (not m.from_email.is_empty) and (not mine)
     _note_person_into by m.from_name m.from_email m.date false
@@ -418,7 +418,7 @@ def _note_msg_into inout by:Dict[String, Person] sent:Dict[String, bool] m:Messa
     for pr in split_addresses m.reply_to
       _note_person_into by pr.0 pr.1 m.date false
 
-def _note_outgoing_into inout by:Dict[String, Person] o:Outgoing -> ()
+pub def _note_outgoing_into inout by:Dict[String, Person] o:Outgoing -> ()
   to_s = ((o.payload.get_opt "to").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   cc_s = ((o.payload.get_opt "cc").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
   bcc_s = ((o.payload.get_opt "bcc").and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
@@ -433,7 +433,7 @@ def _note_outgoing_into inout by:Dict[String, Person] o:Outgoing -> ()
 
 ## Streams recent message headers row-by-row from SQLite via PersonCursor
 ## without materializing 100k+ PersonRow structs on the heap.
-def _scan_people_from_db sent_ids:Array[String] -> Array[Person]
+pub def _scan_people_from_db sent_ids:Array[String] -> Array[Person]
   mut sent: Dict[String, bool] = Dict {}
   for fid in sent_ids
     sent.insert fid true
@@ -456,44 +456,44 @@ def _scan_people_from_db sent_ids:Array[String] -> Array[Person]
   by.into_values
 
 pub struct Db
-  accounts: Array[Account]
-  folders: Array[Folder]
-  messages: Array[Message]
-  calendars: Array[Calendar]
-  events: Array[Event]
-  contacts: Array[Contact]
-  groups: Array[Group]
-  sources: Array[SourceSettings]
-  next_id: i64
-  theme: String
-  live: Array[LiveAccount]
-  folder_marks: Dict[String, FolderMark]
-  flag_guards: Dict[(String, String, u32), FlagGuard]
-  flag_guard_generation: u64
-  rules: Array[MailRule]
-  smart_mailboxes: Array[SmartMailbox]
-  vips: Array[String]
-  blocked: Array[String]
-  muted: Array[String]
-  signatures: Array[Labeled]
-  smart_groups: Array[SmartGroup]
-  outbox: Array[Outgoing]
-  fired_alerts: Array[String]
-  my_card: i64
-  onboarded: bool
-  hearth_migrated: bool
-  html_version: u32
-  is_sample: bool
-  backed: bool
-  counts_cache: Mutex[i64]
-  subscriptions: Array[Subscription]
-  settings: Settings
-  calendar_looks: Dict[String, (String, String)]
-  conv_cache: Mutex[i64]
-  generation: u64
-  next_reminder_look: i64
-  page_cache: Mutex[i64]
-  people_cache: Mutex[i64]
+  pub accounts: Array[Account]
+  pub folders: Array[Folder]
+  pub messages: Array[Message]
+  pub calendars: Array[Calendar]
+  pub events: Array[Event]
+  pub contacts: Array[Contact]
+  pub groups: Array[Group]
+  pub sources: Array[SourceSettings]
+  pub next_id: i64
+  pub theme: String
+  pub live: Array[LiveAccount]
+  pub folder_marks: Dict[String, FolderMark]
+  pub flag_guards: Dict[(String, String, u32), FlagGuard]
+  pub flag_guard_generation: u64
+  pub rules: Array[MailRule]
+  pub smart_mailboxes: Array[SmartMailbox]
+  pub vips: Array[String]
+  pub blocked: Array[String]
+  pub muted: Array[String]
+  pub signatures: Array[Labeled]
+  pub smart_groups: Array[SmartGroup]
+  pub outbox: Array[Outgoing]
+  pub fired_alerts: Array[String]
+  pub my_card: i64
+  pub onboarded: bool
+  pub hearth_migrated: bool
+  pub html_version: u32
+  pub is_sample: bool
+  pub backed: bool
+  pub counts_cache: Mutex[i64]
+  pub subscriptions: Array[Subscription]
+  pub settings: Settings
+  pub calendar_looks: Dict[String, (String, String)]
+  pub conv_cache: Mutex[i64]
+  pub generation: u64
+  pub next_reminder_look: i64
+  pub page_cache: Mutex[i64]
+  pub people_cache: Mutex[i64]
 
 impl Db
   pub def default -> Db
@@ -653,9 +653,9 @@ pub def filter_new_messages_sqlite msgs:Array[Message] -> Array[Message]
 ## by colour).
 @derive(Debug, Default)
 pub struct MailCounts
-  by_folder: Dict[String, (i64, i64, Array[i64])]
+  pub by_folder: Dict[String, (i64, i64, Array[i64])]
   ## Messages from VIPs (outside Junk and Trash)
-  vip: i64
+  pub vip: i64
 
 impl MailCounts
   pub def default -> MailCounts
@@ -666,9 +666,9 @@ impl MailCounts
 
 @derive(Debug, Default)
 pub struct PageRows
-  groups: Array[Array[i64]]
-  all: i64
-  unread: i64
+  pub groups: Array[Array[i64]]
+  pub all: i64
+  pub unread: i64
 
 impl PageRows
   pub def default -> PageRows
@@ -681,16 +681,16 @@ impl PageRows
 ## Someone met in the mail: as sender, recipient or copied.
 @derive(Debug, Default)
 pub struct Person
-  email: String
-  name: String
+  pub email: String
+  pub name: String
   ## Messages they're in
-  seen: u32
+  pub seen: u32
   ## Messages sent to them from here (counts most: people you write to)
-  written: u32
+  pub written: u32
   ## Newest message they're in, seconds
-  last: i64
+  pub last: i64
   ## Newest message sent to them from here, seconds (0: never)
-  last_written: i64
+  pub last_written: i64
 
 impl Person
   pub def default -> Person
@@ -703,7 +703,7 @@ impl Person
       last_written: 0
   pub def default_val -> Person = Person.default
 
-def _push_addr p_in:String inout out:Array[(String, String)] -> ()
+pub def _push_addr p_in:String inout out:Array[(String, String)] -> ()
   p = p_in.trim
   if p.is_empty
     return ()
@@ -748,74 +748,74 @@ pub def split_addresses list:String -> Array[(String, String)]
 @derive(Debug, Json, FromJson)
 pub struct Settings
   ## Minutes between checks for new mail and changes (0 = only by hand)
-  check_minutes: i64
-  notify_mail: bool
-  notify_alerts: bool
+  pub check_minutes: i64
+  pub notify_mail: bool
+  pub notify_alerts: bool
   ## Seconds to take back a sent message (0 = send straight away)
-  undo_seconds: i64
-  mark_read_on_open: bool
-  show_formatted: bool
+  pub undo_seconds: i64
+  pub mark_read_on_open: bool
+  pub show_formatted: bool
   ## Dark mode: show messages on a dark background (those that set their
   ## own colours still get a light page, as in Apple Mail).
-  dark_messages: bool
+  pub dark_messages: bool
   ## Dark mode: dark logos on see-through pictures made readable (single-
   ## colour ones lightened, others given a light backdrop).
-  readable_logos: bool
+  pub readable_logos: bool
   ## Load pictures from the internet in messages without asking.
-  load_remote: bool
+  pub load_remote: bool
   ## Senders (lower-case addresses) whose remote content always loads.
-  remote_senders: Array[String]
+  pub remote_senders: Array[String]
   ## Message list order: date, from, subject, to, attachments, flags or unread
-  sort_by: String
+  pub sort_by: String
   ## Oldest / A first instead of newest / Z first
-  sort_ascending: bool
+  pub sort_ascending: bool
   ## Turn Markdown typed in new messages into formatting
-  markdown_compose: bool
+  pub markdown_compose: bool
   ## Write new messages as plain text (text/plain only, no formatting)
-  plain_compose: bool
+  pub plain_compose: bool
   ## Ask before sending a message without a subject (Settings › Mail).
-  warn_no_subject: bool
+  pub warn_no_subject: bool
   ## Ask before sending when an attachment is mentioned but none is attached.
-  warn_missing_attachment: bool
+  pub warn_missing_attachment: bool
   ## Attachments too big for the mail account: "ask" to upload them to cloud
   ## storage and send links, "always" upload them, or "never".
-  cloud_attachments: String
+  pub cloud_attachments: String
   ## Lists left with Unsubscribe (their List-Id, or the sender's address).
-  unsubscribed: Array[String]
+  pub unsubscribed: Array[String]
   ## What the junk filter does with mail it thinks is junk: "mark" (says so
   ## on the message and in the list), "move" (to Junk) or "off".
-  junk_filter: String
+  pub junk_filter: String
   ## Where big attachments go: "account" (the mail account's own Google
   ## Drive or OneDrive), "dropbox", "box" or "nextcloud".
-  cloud_store: String
+  pub cloud_store: String
   ## The Nextcloud server and user Almanac signed in to (its app password
   ## is in the keychain).
-  cloud_nextcloud_server: String
-  cloud_nextcloud_user: String
+  pub cloud_nextcloud_server: String
+  pub cloud_nextcloud_user: String
   ## Underline misspelled words while writing
-  spell_check: bool
+  pub spell_check: bool
   ## …and grammar problems too
-  grammar_check: bool
+  pub grammar_check: bool
   ## Words taught to the spelling checker ("Learn Spelling")
-  spelling_words: Array[String]
+  pub spelling_words: Array[String]
   ## Keep a copy of every message on this computer (as Apple Mail and
   ## Thunderbird do); off: only the newest messages of each mailbox.
-  download_all_mail: bool
+  pub download_all_mail: bool
   ## "standard" (list beside the message) or "classic" (list above it)
-  mail_layout: String
-  conversations: bool
+  pub mail_layout: String
+  pub conversations: bool
   ## mail, calendar or contacts
-  start_section: String
+  pub start_section: String
   ## -1 = as the system does, 0 = Sunday, 1 = Monday, 6 = Saturday
-  week_start: i64
-  default_calendar: String
+  pub week_start: i64
+  pub default_calendar: String
   ## Minutes before; None = no alert
-  default_alert: Option[i64]
-  event_minutes: i64
-  time_zone_support: bool
-  contacts_sort_first: bool
-  contacts_last_first: bool
-  calendar_view: String
+  pub default_alert: Option[i64]
+  pub event_minutes: i64
+  pub time_zone_support: bool
+  pub contacts_sort_first: bool
+  pub contacts_last_first: bool
+  pub calendar_view: String
 
 impl Settings
   pub def default -> Settings
@@ -825,9 +825,9 @@ impl Settings
 
 @derive(Debug, Default, Json, FromJson)
 pub struct Subscription
-  calendar: String
-  url: String
-  last_sync: String
+  pub calendar: String
+  pub url: String
+  pub last_sync: String
 
 impl Subscription
   pub def default -> Subscription
@@ -885,7 +885,7 @@ pub def thread_key subject:String -> String
   s.to_lower
 
 ## The email addresses in a To/Cc/From text, lower case.
-def addresses s:String -> Array[String]
+pub def addresses s:String -> Array[String]
   mut out: Array[String] = []
   for raw_p in s.split ","
     mut p = raw_p.trim
@@ -908,43 +908,43 @@ def addresses s:String -> Array[String]
 ## What a list read a page at a time lists (see `Db::window_plan`).
 @derive(Debug)
 pub struct WindowPlan
-  folders: Array[String]
+  pub folders: Array[String]
   ## Any other list (a search, VIPs, Flagged, another order): its messages
   ## as SQL (see `Db::list_filter`), the folders then unused.
-  filter: Option[(String, Array[Arg])]
-  sort_by: String
-  ascending: bool
+  pub filter: Option[(String, Array[Arg])]
+  pub sort_by: String
+  pub ascending: bool
   ## The mail's generation (Db::generation): a list worked out whole is kept
   ## until the mail changes.
-  generation: u64
-  threaded: bool
+  pub generation: u64
+  pub threaded: bool
   ## Only rows with unread mail (or the one with this message).
-  unread_or: Option[i64]
-  show_folder: bool
+  pub unread_or: Option[i64]
+  pub show_folder: bool
   ## A search of mailboxes (the folders) by date: its full-text words (see
   ## `mailstore::search_rows`), read from the index rather than every row.
-  search: Option[String]
+  pub search: Option[String]
   ## A search's words (see `searchhl::words`): each row shows the part of its
   ## text where they are, not its first lines.
-  words: Array[String]
+  pub words: Array[String]
   ## What the server's searches found is kept by (see `server_hits`).
-  hits_key: String
+  pub hits_key: String
   ## What every result of a query has, through the index (see `query::Node::must_match`).
-  must: Array[String]
+  pub must: Array[String]
   ## A query (from:, is:, "…": see `query`): SQL over the messages as `m`,
   ## and its arguments; the folders then are where it looks.
-  cond: Option[(String, Array[Arg])]
+  pub cond: Option[(String, Array[Arg])]
   ## The list's request (the window's count of lists asked for): one asked
   ## for since is newer, and this one isn't worked out any more (see
   ## `LIST_WANTED`). -1: always worked out.
-  token: i64
+  pub token: i64
 
 ## What the server's search found for the words being searched (see
 ## `Store::search_server_quietly`): message ids here, shown with what the
 ## search here finds (their text may not be downloaded, so it can't).
-static mut SERVER_HITS_LOCK: Mutex[i64] = Mutex.new 0
-static mut SERVER_HITS_EXPR: String = ""
-static mut SERVER_HITS_IDS: Array[i64] = []
+pub static mut SERVER_HITS_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SERVER_HITS_EXPR: String = ""
+pub static mut SERVER_HITS_IDS: Array[i64] = []
 
 ## Notes what the server found for a search's words (`mailstore::search_expr`).
 pub def set_server_hits expr:String ids_in:Array[i64] -> ()
@@ -966,13 +966,13 @@ pub def server_hits expr:String -> Array[i64]
   SERVER_HITS_LOCK.unlock
   out
 
-static mut TB_LOCK: Mutex[i64] = Mutex.new 0
-static mut TB_HAS: bool = false
-static mut TB_SEL: String = ""
-static mut TB_ID: i64 = 0
-static mut TB_KNOWN: Array[String] = []
-static mut TB_IDS: Array[i64] = []
-static mut TB_NEWEST: i64 = 0
+pub static mut TB_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut TB_HAS: bool = false
+pub static mut TB_SEL: String = ""
+pub static mut TB_ID: i64 = 0
+pub static mut TB_KNOWN: Array[String] = []
+pub static mut TB_IDS: Array[i64] = []
+pub static mut TB_NEWEST: i64 = 0
 
 ## The newest list the window asked for (its token): searches typed letter by
 ## letter ask for a list per letter, and those overtaken while waiting aren't
@@ -1024,7 +1024,7 @@ pub def fetch_window_checked plan:WindowPlan offset:i64 count:i64 counted:bool -
 pub def fetch_window plan:WindowPlan offset:i64 count:i64 counted:bool -> (Array[Array[Message]], i64, i64)
   (fetch_window_checked plan offset count counted) ?? ([], 0, 0)
 
-def fetch_window_rows_res plan:WindowPlan offset:i64 count:i64 counted:bool -> Result[(Array[Array[Message]], i64, i64), String]
+pub def fetch_window_rows_res plan:WindowPlan offset:i64 count:i64 counted:bool -> Result[(Array[Array[Message]], i64, i64), String]
   if plan.filter.is_some
     mut whole = whole_list plan
     min_val = offset + count
@@ -1092,7 +1092,7 @@ pub enum ListItem
   Conversation(String, String)
 
 impl ListItem
-  def messages self -> Array[Message]
+  pub def messages self -> Array[Message]
     match self
       ListItem.Message(id) ->
         match mailstore.by_id id
@@ -1106,16 +1106,16 @@ impl ListItem
 ## order and how many have unread mail. Kept until the mail changes or another
 ## list is asked for, so each page after the first is only its rows' reading.
 pub struct WholeList
-  rows: Array[ListItem]
-  unread: i64
+  pub rows: Array[ListItem]
+  pub unread: i64
 
-static mut WL_LOCK: Mutex[i64] = Mutex.new 0
-static mut WL_KEY: String = ""
-static mut WL_HAS: bool = false
-static mut WL_ROWS: Array[ListItem] = []
-static mut WL_UNREAD: i64 = 0
+pub static mut WL_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut WL_KEY: String = ""
+pub static mut WL_HAS: bool = false
+pub static mut WL_ROWS: Array[ListItem] = []
+pub static mut WL_UNREAD: i64 = 0
 
-def whole_list plan:WindowPlan -> WholeList
+pub def whole_list plan:WindowPlan -> WholeList
   let Some((mut filter, mut args)) = plan.filter else
     return WholeList { rows: [], unread: 0 }
   mut hits = if (plan.hits_key.is_empty) == true then [] else (server_hits plan.hits_key)
@@ -1283,66 +1283,66 @@ pub def conversation_keys msgs:Array[Message] -> Dict[i64, String]
     out.insert m.id key
   out
 
-def lc s:String -> String
+pub def lc s:String -> String
   s.to_lower
 
-def _kv_raw key:String raw_val:String -> String
+pub def _kv_raw key:String raw_val:String -> String
   "${json.quote key}:$raw_val"
 
-def _str_arr_json xs:Array[String] -> String
+pub def _str_arr_json xs:Array[String] -> String
   json.arr (xs.map json.quote)
 
-def _i64_arr_json xs:Array[i64] -> String
+pub def _i64_arr_json xs:Array[i64] -> String
   json.arr (xs.map (fn (n:i64) -> String = "$n"))
 
-def _j_str v:json.Json key:String def_v:String -> String
+pub def _j_str v:json.Json key:String def_v:String -> String
   (v.get key).as_str ?? def_v
 
-def _j_i64 v:json.Json key:String def_v:i64 -> i64
+pub def _j_i64 v:json.Json key:String def_v:i64 -> i64
   (v.get key).as_i64 ?? def_v
 
-def _j_bool v:json.Json key:String def_v:bool -> bool
+pub def _j_bool v:json.Json key:String def_v:bool -> bool
   (v.get key).as_bool ?? def_v
 
-def _j_arr v:json.Json key:String -> Array[json.Json]
+pub def _j_arr v:json.Json key:String -> Array[json.Json]
   (v.get key).as_array ?? []
 
-def _j_str_arr v:json.Json key:String -> Array[String]
+pub def _j_str_arr v:json.Json key:String -> Array[String]
   mut out: Array[String] = []
   for x in _j_arr v key
     if let Some(s) = x.as_str
       out.push s
   out
 
-def _j_i64_arr v:json.Json key:String -> Array[i64]
+pub def _j_i64_arr v:json.Json key:String -> Array[i64]
   mut out: Array[i64] = []
   for x in _j_arr v key
     if let Some(n) = x.as_i64
       out.push n
   out
 
-def _labeled_to_json l:Labeled -> String
+pub def _labeled_to_json l:Labeled -> String
   json.obj [json.kv "label" l.label, json.kv "value" l.value]
 
-def _labeled_from_json v:json.Json -> Labeled
+pub def _labeled_from_json v:json.Json -> Labeled
   Labeled { label: _j_str v "label" "", value: _j_str v "value" "" }
 
-def _labeled_arr_from_json v:json.Json key:String -> Array[Labeled]
+pub def _labeled_arr_from_json v:json.Json key:String -> Array[Labeled]
   (_j_arr v key).map _labeled_from_json
 
-def _account_to_json a:Account -> String
+pub def _account_to_json a:Account -> String
   json.obj [json.kv "id" a.id, json.kv "name" a.name, json.kv "email" a.email, json.kv "source" a.source]
 
-def _account_from_json v:json.Json -> Account
+pub def _account_from_json v:json.Json -> Account
   Account { id: _j_str v "id" "", name: _j_str v "name" "", email: _j_str v "email" "", source: _j_str v "source" "" }
 
-def _folder_to_json f:Folder -> String
+pub def _folder_to_json f:Folder -> String
   json.obj [json.kv "id" f.id, json.kv "account" f.account, json.kv "name" f.name, json.kv "kind" f.kind, json.kv "path" f.path]
 
-def _folder_from_json v:json.Json -> Folder
+pub def _folder_from_json v:json.Json -> Folder
   Folder { id: _j_str v "id" "", account: _j_str v "account" "", name: _j_str v "name" "", kind: _j_str v "kind" "", path: _j_str v "path" "" }
 
-def _message_from_json v:json.Json -> Message
+pub def _message_from_json v:json.Json -> Message
   Message {
     id: _j_i64 v "id" 0,
     preview: _j_str v "preview" "",
@@ -1372,23 +1372,23 @@ def _message_from_json v:json.Json -> Message
     list_heads: _j_str v "list_heads" ""
   }
 
-def _calendar_to_json c:Calendar -> String
+pub def _calendar_to_json c:Calendar -> String
   json.obj [json.kv "id" c.id, json.kv "name" c.name, json.kv "color" c.color, json.kv_bool "visible" c.visible, json.kv "source" c.source, json.kv "url" c.url, json.kv "account" c.account]
 
-def _calendar_from_json v:json.Json -> Calendar
+pub def _calendar_from_json v:json.Json -> Calendar
   Calendar { id: _j_str v "id" "", name: _j_str v "name" "", color: _j_str v "color" "", visible: _j_bool v "visible" false, source: _j_str v "source" "", url: _j_str v "url" "", account: _j_str v "account" "" }
 
-def _attendee_to_json a:Attendee -> String
+pub def _attendee_to_json a:Attendee -> String
   json.obj [json.kv "email" a.email, json.kv "name" a.name, json.kv "status" a.status]
 
-def _attendee_from_json v:json.Json -> Attendee
+pub def _attendee_from_json v:json.Json -> Attendee
   Attendee { email: _j_str v "email" "", name: _j_str v "name" "", status: _j_str v "status" "" }
 
-def _event_to_json e:Event -> String
+pub def _event_to_json e:Event -> String
   atts = json.arr (e.attendees.map _attendee_to_json)
   json.obj [json.kv_int "id" e.id, json.kv "calendar" e.calendar, json.kv "title" e.title, json.kv "start" e.start, json.kv "end" e.r_end, json.kv_bool "all_day" e.all_day, json.kv "location" e.location, json.kv "notes" e.notes, json.kv "rrule" e.rrule, json.kv "source" e.source, json.kv "tz" e.tz, _kv_raw "exdates" (_str_arr_json e.exdates), json.kv "uid" e.uid, json.kv "href" e.href, json.kv "etag" e.etag, json.kv "raw" e.raw, _kv_raw "alarms" (_i64_arr_json e.alarms), _kv_raw "attendees" atts, json.kv "organizer" e.organizer, json.kv "notes_html" e.notes_html, json.kv "url" e.url, json.kv "recurrence_id" e.recurrence_id]
 
-def _event_from_json v:json.Json -> Event
+pub def _event_from_json v:json.Json -> Event
   end_s = if (v.get "end").is_string then (_j_str v "end" "") else (_j_str v "r_end" "")
   Event {
     id: _j_i64 v "id" 0,
@@ -1415,13 +1415,13 @@ def _event_from_json v:json.Json -> Event
     recurrence_id: _j_str v "recurrence_id" ""
   }
 
-def _contact_to_json c:Contact -> String
+pub def _contact_to_json c:Contact -> String
   es = json.arr (c.emails.map _labeled_to_json)
   ps = json.arr (c.phones.map _labeled_to_json)
   us = json.arr (c.urls.map _labeled_to_json)
   json.obj [json.kv_int "id" c.id, json.kv "first" c.first, json.kv "last" c.last, json.kv "company" c.company, json.kv "job_title" c.job_title, _kv_raw "emails" es, _kv_raw "phones" ps, json.kv "address" c.address, json.kv "birthday" c.birthday, json.kv "notes" c.notes, _kv_raw "groups" (_str_arr_json c.groups), json.kv "source" c.source, json.kv "uid" c.uid, json.kv "href" c.href, json.kv "etag" c.etag, json.kv "raw" c.raw, json.kv "nickname" c.nickname, _kv_raw "urls" us, json.kv "photo" c.photo]
 
-def _contact_from_json v:json.Json -> Contact
+pub def _contact_from_json v:json.Json -> Contact
   Contact {
     id: _j_i64 v "id" 0,
     first: _j_str v "first" "",
@@ -1444,22 +1444,22 @@ def _contact_from_json v:json.Json -> Contact
     photo: _j_str v "photo" ""
   }
 
-def _group_to_json g:Group -> String
+pub def _group_to_json g:Group -> String
   json.obj [json.kv "id" g.id, json.kv "name" g.name, json.kv "source" g.source, json.kv "url" g.url]
 
-def _group_from_json v:json.Json -> Group
+pub def _group_from_json v:json.Json -> Group
   Group { id: _j_str v "id" "", name: _j_str v "name" "", source: _j_str v "source" "", url: _j_str v "url" "" }
 
-def _source_to_json s:SourceSettings -> String
+pub def _source_to_json s:SourceSettings -> String
   json.obj [json.kv "id" s.id, json.kv_bool "auto_import" s.auto_import, json.kv "last_import" s.last_import]
 
-def _source_from_json v:json.Json -> SourceSettings
+pub def _source_from_json v:json.Json -> SourceSettings
   SourceSettings { id: _j_str v "id" "", auto_import: _j_bool v "auto_import" false, last_import: _j_str v "last_import" "" }
 
-def _live_to_json a:LiveAccount -> String
+pub def _live_to_json a:LiveAccount -> String
   json.obj [json.kv "id" a.id, json.kv "name" a.name, json.kv "email" a.email, json.kv "full_name" a.full_name, json.kv "username" a.username, json.kv "imap_host" a.imap_host, json.kv_int "imap_port" (a.imap_port as i64), json.kv "smtp_host" a.smtp_host, json.kv_int "smtp_port" (a.smtp_port as i64), json.kv "caldav_url" a.caldav_url, json.kv "carddav_url" a.carddav_url, json.kv "last_sync" a.last_sync, json.kv "last_error" a.last_error, json.kv "provider" a.provider, json.kv "client_id" a.client_id, json.kv "client_secret" a.client_secret, json.kv "tenant" a.tenant, json.kv "incoming" a.incoming, json.kv "hearth" a.hearth]
 
-def _live_from_json v:json.Json -> LiveAccount
+pub def _live_from_json v:json.Json -> LiveAccount
   LiveAccount {
     id: _j_str v "id" "",
     name: _j_str v "name" "",
@@ -1482,57 +1482,57 @@ def _live_from_json v:json.Json -> LiveAccount
     hearth: _j_str v "hearth" ""
   }
 
-def _folder_mark_to_json m:FolderMark -> String
+pub def _folder_mark_to_json m:FolderMark -> String
   json.obj [json.kv_int "validity" (m.validity as i64), json.kv_int "uid_next" (m.uid_next as i64), json.kv_int "exists" (m.exists as i64), json.kv_int "modseq" (trunc_i64 m.modseq)]
 
-def _folder_mark_from_json v:json.Json -> FolderMark
+pub def _folder_mark_from_json v:json.Json -> FolderMark
   FolderMark { validity: trunc_u32 (_j_i64 v "validity" 0), uid_next: trunc_u32 (_j_i64 v "uid_next" 0), exists: trunc_u32 (_j_i64 v "exists" 0), modseq: trunc_u64 (_j_i64 v "modseq" 0) }
 
-def _condition_to_json c:Condition -> String
+pub def _condition_to_json c:Condition -> String
   json.obj [json.kv "field" c.field, json.kv "op" c.op, json.kv "value" c.value]
 
-def _condition_from_json v:json.Json -> Condition
+pub def _condition_from_json v:json.Json -> Condition
   Condition { field: _j_str v "field" "", op: _j_str v "op" "", value: _j_str v "value" "" }
 
-def _rule_action_to_json a:RuleAction -> String
+pub def _rule_action_to_json a:RuleAction -> String
   json.obj [json.kv "kind" a.kind, json.kv "value" a.value]
 
-def _rule_action_from_json v:json.Json -> RuleAction
+pub def _rule_action_from_json v:json.Json -> RuleAction
   RuleAction { kind: _j_str v "kind" "", value: _j_str v "value" "" }
 
-def _rule_to_json r:MailRule -> String
+pub def _rule_to_json r:MailRule -> String
   cs = json.arr (r.conditions.map _condition_to_json)
   acts = json.arr (r.actions.map _rule_action_to_json)
   json.obj [json.kv "id" r.id, json.kv "name" r.name, json.kv_bool "enabled" r.enabled, json.kv_bool "match_all" r.match_all, _kv_raw "conditions" cs, _kv_raw "actions" acts]
 
-def _rule_from_json v:json.Json -> MailRule
+pub def _rule_from_json v:json.Json -> MailRule
   MailRule { id: _j_str v "id" "", name: _j_str v "name" "", enabled: _j_bool v "enabled" false, match_all: _j_bool v "match_all" false, conditions: (_j_arr v "conditions").map _condition_from_json, actions: (_j_arr v "actions").map _rule_action_from_json }
 
-def _smart_mailbox_to_json s:SmartMailbox -> String
+pub def _smart_mailbox_to_json s:SmartMailbox -> String
   cs = json.arr (s.conditions.map _condition_to_json)
   json.obj [json.kv "id" s.id, json.kv "name" s.name, json.kv_bool "match_all" s.match_all, _kv_raw "conditions" cs, json.kv_bool "include_trash" s.include_trash]
 
-def _smart_mailbox_from_json v:json.Json -> SmartMailbox
+pub def _smart_mailbox_from_json v:json.Json -> SmartMailbox
   SmartMailbox { id: _j_str v "id" "", name: _j_str v "name" "", match_all: _j_bool v "match_all" false, conditions: (_j_arr v "conditions").map _condition_from_json, include_trash: _j_bool v "include_trash" false }
 
-def _smart_group_to_json g:SmartGroup -> String
+pub def _smart_group_to_json g:SmartGroup -> String
   cs = json.arr (g.conditions.map _condition_to_json)
   json.obj [json.kv "id" g.id, json.kv "name" g.name, json.kv_bool "match_all" g.match_all, _kv_raw "conditions" cs]
 
-def _smart_group_from_json v:json.Json -> SmartGroup
+pub def _smart_group_from_json v:json.Json -> SmartGroup
   SmartGroup { id: _j_str v "id" "", name: _j_str v "name" "", match_all: _j_bool v "match_all" false, conditions: (_j_arr v "conditions").map _condition_from_json }
 
-def _outgoing_to_json o:Outgoing -> String
+pub def _outgoing_to_json o:Outgoing -> String
   p_raw = if o.payload.found then o.payload.raw else "null"
   json.obj [json.kv_int "id" o.id, _kv_raw "payload" p_raw, json.kv_int "send_at" o.send_at, json.kv_bool "scheduled" o.scheduled]
 
-def _outgoing_from_json v:json.Json -> Outgoing
+pub def _outgoing_from_json v:json.Json -> Outgoing
   Outgoing { id: _j_i64 v "id" 0, payload: v.get "payload", send_at: _j_i64 v "send_at" 0, scheduled: _j_bool v "scheduled" false }
 
-def _subscription_to_json s:Subscription -> String
+pub def _subscription_to_json s:Subscription -> String
   json.obj [json.kv "calendar" s.calendar, json.kv "url" s.url, json.kv "last_sync" s.last_sync]
 
-def _subscription_from_json v:json.Json -> Subscription
+pub def _subscription_from_json v:json.Json -> Subscription
   Subscription { calendar: _j_str v "calendar" "", url: _j_str v "url" "", last_sync: _j_str v "last_sync" "" }
 
 pub def settings_to_json s:Settings -> String
@@ -1547,7 +1547,7 @@ pub def smart_mailbox_to_json s:SmartMailbox -> String
 pub def contact_to_json c:Contact -> String
   _contact_to_json c
 
-def _settings_to_json s:Settings -> String
+pub def _settings_to_json s:Settings -> String
   da = match s.default_alert
     Some(n) -> "$n"
     None -> "null"
@@ -1591,7 +1591,7 @@ def _settings_to_json s:Settings -> String
     json.kv "calendar_view" s.calendar_view
   ]
 
-def _settings_from_json v:json.Json -> Settings
+pub def _settings_from_json v:json.Json -> Settings
   mut s = Settings.default
   if not v.is_object
     return s
@@ -1638,7 +1638,7 @@ def _settings_from_json v:json.Json -> Settings
   s.calendar_view = _j_str v "calendar_view" s.calendar_view
   s
 
-def _sort_msgs_by_date_desc msgs:Array[Message] -> Array[Message]
+pub def _sort_msgs_by_date_desc msgs:Array[Message] -> Array[Message]
   n = msgs.length
   if n <= 1
     return msgs
@@ -1711,7 +1711,7 @@ def _sort_msgs_by_date_desc msgs:Array[Message] -> Array[Message]
     out.push msgs[j]
   out
 
-def _sugg_word_starts s:String p:String -> bool
+pub def _sugg_word_starts s:String p:String -> bool
   mut cur = ""
   mut i: i64 = 0
   n = s.length
@@ -1727,7 +1727,7 @@ def _sugg_word_starts s:String p:String -> bool
     i += 1
   (not cur.is_empty) and cur.starts_with p
 
-def _sugg_match_tier p:String name:String email:String -> i64
+pub def _sugg_match_tier p:String name:String email:String -> i64
   le = email.to_lower
   ln = name.to_lower
   if (le.starts_with p) or (ln.starts_with p) or (_sugg_word_starts ln p)
@@ -1740,10 +1740,10 @@ def _sugg_match_tier p:String name:String email:String -> i64
     return 1
   0
 
-def _sugg_matches p:String name:String email:String -> bool
+pub def _sugg_matches p:String name:String email:String -> bool
   (_sugg_match_tier p name email) > 0
 
-def _trim_angle s:String -> String
+pub def _trim_angle s:String -> String
   mut cur = s.trim
   while (cur.starts_with "<") or (cur.starts_with ">")
     cur = cur[1:]
@@ -1751,7 +1751,7 @@ def _trim_angle s:String -> String
     cur = cur[0:(cur.length - 1)]
   cur
 
-def _digits_only s:String -> String
+pub def _digits_only s:String -> String
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < s.length
@@ -1761,7 +1761,7 @@ def _digits_only s:String -> String
     i += 1
   out.join ""
 
-def text_match hay:String c:Condition -> bool
+pub def text_match hay:String c:Condition -> bool
   mut h = hay.to_lower
   mut v = c.value.to_lower
   match c.op
@@ -2064,7 +2064,7 @@ impl Db
       i += 1
 
   ## What the list shows under the subject.
-  def preview_of self m:Message -> String
+  pub def preview_of self m:Message -> String
     if not m.preview.is_empty
       return without_subject (tidy_preview m.preview) m.subject
     if let Some(hit) = PREVIEW_CACHE.get m.id
@@ -2077,7 +2077,7 @@ impl Db
 
   ## Messages whose text matches `query` (the database's search index; the
   ## text in memory when there's no database).
-  def text_hits self query:String -> Option[Set[i64]]
+  pub def text_hits self query:String -> Option[Set[i64]]
     mailstore.search query
 
   ## Saves everything; false when the mail couldn't be saved.
@@ -2169,12 +2169,12 @@ impl Db
     (self.query_messages selection "" None "date" false 50000000).0
 
   ## Folder ids of a kind, for queries.
-  def folders_of_kind self kinds:Array[String] -> Array[String]
+  pub def folders_of_kind self kinds:Array[String] -> Array[String]
     (self.folders.filter (fn (f:Folder) = kinds.contains f.kind)).map (fn (f:Folder) = f.id)
 
   ## A mailbox selection as SQL over the list's columns (None: worked out
   ## here, for smart mailboxes).
-  def selection_sql self selection:String -> Option[(String, Array[Arg])]
+  pub def selection_sql self selection:String -> Option[(String, Array[Arg])]
     mut args: Array[Arg] = []
     if selection.starts_with "smart:"
       return None
@@ -2250,7 +2250,7 @@ impl Db
   ## A list's messages as SQL over the list's columns (the mailbox or kind,
   ## the search, only unread or the one open), or None for a smart mailbox
   ## (its conditions are checked here, not in SQL).
-  def list_filter self selection:String query:String unread_or:Option[i64] -> Option[(String, Array[Arg])]
+  pub def list_filter self selection:String query:String unread_or:Option[i64] -> Option[(String, Array[Arg])]
     mut (base, args) = (self.selection_sql selection)?
     mut sql = "($base)"
     if query.has_operators query
@@ -2278,7 +2278,7 @@ impl Db
       sql += " AND (read = 0 OR id = ?${args.length})"
     Some (sql, args)
 
-  def query_messages self selection:String query:String unread_or:Option[i64] sort_by:String ascending:bool limit:i64 -> (Array[Message], bool)
+  pub def query_messages self selection:String query:String unread_or:Option[i64] sort_by:String ascending:bool limit:i64 -> (Array[Message], bool)
     mut kinds = self.folder_kinds
     mut q = lc query.trim
     mut hits_once = None
@@ -2514,7 +2514,7 @@ impl Db
     (out, more)
 
   ## The list a page at a time, from the database (see `message_page`).
-  def message_page_backed self selection:String query:String threaded:bool sort_by:String ascending:bool unread_only:bool keep:i64 limit:i64 -> json.Json
+  pub def message_page_backed self selection:String query:String threaded:bool sort_by:String ascending:bool unread_only:bool keep:i64 limit:i64 -> json.Json
     mut unread_or = if (unread_only) == true then Some keep else None
     max_val = 50
     mut want = ((if (limit > max_val) == true then limit else max_val) * (if (threaded) == true then 2 else 1)) + 1
@@ -2648,7 +2648,7 @@ impl Db
       return None
     self.selection_sql "kind:vip"
 
-  def _apply_mem_counts self inout c:MailCounts -> ()
+  pub def _apply_mem_counts self inout c:MailCounts -> ()
     mut here: Set[i64] = self.messages.map (fn (m:Message) = m.id)
     for m in self.messages
       if let Some(st) = mailstore.saved_state m.id
@@ -2695,7 +2695,7 @@ impl Db
 
   ## Non-blocking counts for UI sidebar: returns cached counts immediately when
   ## available and refreshes stale counts asynchronously on the background pool.
-  def _mail_counts_for_ui self -> MailCounts
+  pub def _mail_counts_for_ui self -> MailCounts
     mut saves = mailstore.SAVES.load 0
     cur_path = "${mailstore.db_path.display}"
     _ = DB_COUNTS_LOCK.raw_lock
@@ -2716,7 +2716,7 @@ impl Db
     self.mail_counts
 
   ## The sidebar's counts from the database (see `mail_sidebar`).
-  def mail_sidebar_backed self -> json.Json
+  pub def mail_sidebar_backed self -> json.Json
     mut c = self._mail_counts_for_ui
     mut kinds = self.folder_kinds
     mut smart = [("kind:inbox", "Inbox", "inbox"), ("kind:vip", "VIPs", "star"), ("kind:flagged", "Flagged", "flag"), ("kind:drafts", "Drafts", "draft"), ("kind:sent", "Sent", "send"), ("kind:junk", "Junk", "junk"), ("kind:trash", "Trash", "trash"), ("kind:archive", "Archive", "archive")]
@@ -2764,7 +2764,7 @@ impl Db
   ## A message's conversation (within a selection), from the database: its
   ## earlier messages (by the Message-IDs it refers to) and the later ones
   ## replying to any of them.
-  def thread_backed self selection:String id:i64 -> json.Json
+  pub def thread_backed self selection:String id:i64 -> json.Json
     let Some(mut m) = self.get id else
       return []
     helper = fn (known:Array[String], r_from:i64) -> Array[Message]
@@ -2882,13 +2882,13 @@ impl Db
     self.next_id += 1
     self.next_id
 
-  def folder self id:String -> Option[Folder]
+  pub def folder self id:String -> Option[Folder]
     self.folders.find (fn (f:Folder) = f.id == id)
 
   pub def folder_kind self id:String -> String
     ((self.folder id).map (fn (f) = f.kind)) ?? "other"
 
-  def message_in self m:Message selection:String -> bool
+  pub def message_in self m:Message selection:String -> bool
     self.message_in_k m selection None
 
   ## Each folder's kind, for looking up many messages quickly.
@@ -2896,7 +2896,7 @@ impl Db
     self.folders.map (fn (f:Folder) = (f.id, f.kind))
 
   ## `message_in`, with the folder kinds looked up in `kinds` when given.
-  def message_in_k self m:Message selection:String kinds:Option[Dict[String, String]] -> bool
+  pub def message_in_k self m:Message selection:String kinds:Option[Dict[String, String]] -> bool
     helper = fn (f:String) -> String
       match kinds
         Some(mut k) ->
@@ -3028,7 +3028,7 @@ impl Db
   ## Runs `f` with the conversation of every message (see conversation_keys).
   ## Which messages there are (their headers never change once here; a
   ## changed draft comes back as a new message): quick to check each time.
-  def messages_fingerprint self -> u64
+  pub def messages_fingerprint self -> u64
     mut h: u64 = 0xcbf29ce484222325 as u64
     h = _fnv_u64 h (trunc_u64 self.messages.length)
     mut sum: u64 = 0 as u64
@@ -3134,7 +3134,7 @@ impl Db
       self.set_read id true
 
   ## The messages of a mailbox selection matching a search, newest first.
-  def matching self selection:String query:String -> Array[Message]
+  pub def matching self selection:String query:String -> Array[Message]
     mut q = lc query.trim
     mut kinds = self.folder_kinds
     mut hits_once = None
@@ -3149,7 +3149,7 @@ impl Db
 
   ## One row of the message list (a message, or with `group` a conversation
   ## shown by its newest message).
-  def list_row self group:Array[Message] show_folder:bool -> json.Json
+  pub def list_row self group:Array[Message] show_folder:bool -> json.Json
     mut m = group[0]
     mut folder = self.folder m.folder
     call_res = folder.and_then fn (f)
@@ -3160,7 +3160,7 @@ impl Db
   ## The message list, a page at a time: the first `limit` rows of a mailbox
   ## selection, sorted and filtered (so big mailboxes stay quick), with the
   ## totals. The row of `keep` is always included (the open message).
-  def window_folders self selection:String query:String sort_by:String -> Option[Array[String]]
+  pub def window_folders self selection:String query:String sort_by:String -> Option[Array[String]]
     if ((not self.backed) or (not query.trim.is_empty)) or (not ((sort_by == "date") or sort_by.is_empty))
       return None
     text = selection
@@ -3181,7 +3181,7 @@ impl Db
   ## The folders of a search that the full-text index can answer alone (a
   ## mailbox or a kind of mailbox, by date, with words to look for, once each
   ## message's folder and date are in the small table), or None.
-  def search_folders self selection:String query:String sort_by:String -> Option[Array[String]]
+  pub def search_folders self selection:String query:String sort_by:String -> Option[Array[String]]
     if ((not self.backed) or (not ((sort_by == "date") or sort_by.is_empty))) or (mailstore.fts_match_expr query).is_empty
       return None
     if not mailstore.conversations_ready
@@ -3321,7 +3321,7 @@ impl Db
     Dict { "rows": out, "total": total, "all": rows.all, "unread": rows.unread }
 
   ## A mailbox's rows, grouped into conversations (when `threaded`) and sorted.
-  def page_rows self selection:String query:String threaded:bool sort_by:String ascending:bool -> PageRows
+  pub def page_rows self selection:String query:String threaded:bool sort_by:String ascending:bool -> PageRows
     mut id_to_idx: Dict[i64, i64] = Dict {}
     mut idx_i: i64 = 0
     while idx_i < self.messages.length
@@ -3394,7 +3394,7 @@ impl Db
       out_groups.push row_idxs
     PageRows { groups: out_groups, all: all, unread: unread }
 
-  def messages_flat self selection:String query:String -> json.Json
+  pub def messages_flat self selection:String query:String -> json.Json
     mut q = lc query.trim
     mut hits_once = None
     mut list: Array[Message] = (self.messages.filter (fn (m:Message) = self.message_in m selection)).filter fn (m:Message)
@@ -3421,10 +3421,10 @@ impl Db
       None ->
         json.null_val
 
-  def message_json self m:Message -> json.Json
+  pub def message_json self m:Message -> json.Json
     self.message_json_with_text m (self.text_of m.id) false
 
-  def message_json_with_text self m:Message txt:(String, String, String) need_gist:bool -> json.Json
+  pub def message_json_with_text self m:Message txt:(String, String, String) need_gist:bool -> json.Json
     mut folder = self.folder m.folder
     body = txt.0
     html = txt.1
@@ -3788,7 +3788,7 @@ impl Db
   ## A sync's read/flag rows without those for messages changed here that
   ## the sync (begun at `started`) can't have seen yet. Guards such a sync
   ## is past are dropped.
-  def unguarded_flags inout self src:String started:i64 rows:Array[(String, u32, bool, bool, u8)] -> Array[(String, u32, bool, bool, u8)]
+  pub def unguarded_flags inout self src:String started:i64 rows:Array[(String, u32, bool, bool, u8)] -> Array[(String, u32, bool, bool, u8)]
     helper = fn (g:FlagGuard)
       match g.pushed
         Some(mut p) ->
@@ -3830,7 +3830,7 @@ impl Db
         self.messages[i].flag_color = if c < (trunc_u8 6) then c else (trunc_u8 6)
 
   ## Folder of the given kind in the same account as `folder_id`, made if missing.
-  def sibling_folder inout self folder_id:String kind:String -> String
+  pub def sibling_folder inout self folder_id:String kind:String -> String
     mut account = ((self.folder folder_id).map (fn (f) = f.account)) ?? "local"
     if let Some(mut f) = self.folders.find (fn (f:Folder) = (f.account == account) and (f.kind == kind))
       return f.id
@@ -3855,7 +3855,7 @@ impl Db
     else
       self.move_to id "trash"
 
-  def local_folder inout self kind:String -> String
+  pub def local_folder inout self kind:String -> String
     if not (self.accounts.any (fn (a:Account) = a.id == "local"))
       self.accounts.insert 0 (Account { id: "local", name: "On My Computer", email: "me@example.com", source: SOURCE_LOCAL })
     self.sibling_folder "local/inbox" kind
@@ -3895,7 +3895,7 @@ impl Db
       i += 1
 
   ## The Birthdays calendar shows every contact's birthday each year.
-  def birthday_events self -> Array[Event]
+  pub def birthday_events self -> Array[Event]
     if not (self.calendars.any (fn (c:Calendar) = c.id == BIRTHDAYS))
       return []
     self.contacts.filter_map fn (c:Contact)
@@ -3930,7 +3930,7 @@ impl Db
     self.subscriptions.retain (fn (s) = s.calendar != id)
 
   ## Occurrences of `e` overlapping local [from, to): (local start, local end, wall start).
-  def expand e:Event r_from:NaiveDateTime to:NaiveDateTime -> Array[(NaiveDateTime, NaiveDateTime, NaiveDateTime)]
+  pub def expand e:Event r_from:NaiveDateTime to:NaiveDateTime -> Array[(NaiveDateTime, NaiveDateTime, NaiveDateTime)]
     let (Some(mut s), Some(mut en)) = (parse_dt e.start, parse_dt e.r_end) else
       return []
     max_val = Duration.seconds (en.to_utc_secs - s.to_utc_secs)
@@ -3947,7 +3947,7 @@ impl Db
         out.push (ls, le, occ)
     out
 
-  def event_json self e:Event cal:Calendar ls:NaiveDateTime le:NaiveDateTime wall:NaiveDateTime -> json.Json
+  pub def event_json self e:Event cal:Calendar ls:NaiveDateTime le:NaiveDateTime wall:NaiveDateTime -> json.Json
     atts = e.attendees.map (fn (a:Attendee) -> json.Json = Dict { "email": a.email, "name": a.name, "status": a.status })
     Dict { "id": e.id, "title": e.title, "start": fmt_dt ls, "end": fmt_dt le, "allDay": e.all_day, "location": e.location, "notes": e.notes, "calendar": e.calendar, "color": cal.color, "repeats": not e.rrule.is_empty, "seriesStart": e.start, "seriesEnd": e.r_end, "occurrence": fmt_dt wall, "rrule": e.rrule, "tz": e.tz, "virtual": e.id < 0, "contactId": -e.id, "live": not cal.account.is_empty, "readOnly": cal.source.starts_with "sub:", "alarms": e.alarms, "attendees": atts, "organizer": e.organizer, "notesHtml": e.notes_html, "url": e.url, "override": not e.recurrence_id.is_empty }
 
@@ -4292,10 +4292,10 @@ impl Db
     self.groups.push (Group { id: id, name: name, source: SOURCE_LOCAL, url: "" })
     id
 
-  def _sent_folder_ids self -> Array[String]
+  pub def _sent_folder_ids self -> Array[String]
     (self.folders.filter (fn (f:Folder) = f.kind == "sent")).map (fn (f:Folder) = f.id)
 
-  def _sent_folder_map self -> Dict[String, bool]
+  pub def _sent_folder_map self -> Dict[String, bool]
     mut m: Dict[String, bool] = Dict {}
     for f in self.folders
       if f.kind == "sent"
@@ -4514,7 +4514,7 @@ impl Db
   pub def apply_import_ui inout self imp_in:Imported -> (Array[i64], Array[(String, u32, bool, bool, u8)])
     self._apply_import_impl imp_in true
 
-  def _apply_import_impl inout self imp_in:Imported ui_only:bool -> (Array[i64], Array[(String, u32, bool, bool, u8)])
+  pub def _apply_import_impl inout self imp_in:Imported ui_only:bool -> (Array[i64], Array[(String, u32, bool, bool, u8)])
     mut imp = imp_in
     mut _t = Timed.new "applying a mail check"
     mut new_ids: Array[i64] = []
@@ -5225,7 +5225,7 @@ impl Db
         m.date >= (datetime.Local.now.sub_duration (datetime.Duration.days days)).timestamp
       _ -> false
 
-  def _all_or_any_msg self m:Message conds:Array[Condition] match_all:bool -> bool
+  pub def _all_or_any_msg self m:Message conds:Array[Condition] match_all:bool -> bool
     if conds.is_empty
       return false
     if match_all
@@ -5260,7 +5260,7 @@ impl Db
           false
       _ -> false
 
-  def _all_or_any_contact self ct:Contact conds:Array[Condition] match_all:bool -> bool
+  pub def _all_or_any_contact self ct:Contact conds:Array[Condition] match_all:bool -> bool
     if conds.is_empty
       return false
     if match_all
@@ -5603,7 +5603,7 @@ pub def contact_from_vcard v:VCard groups:Array[String] source:String -> Contact
   mut photo = if (v.photo.is_empty) == true then "" else (ics.store_photo v.photo)
   Contact { id: 0, first: v.first, last: v.last, company: v.org, job_title: v.title, emails: v.emails.map (fn ((a, b)) = Labeled { label: a, value: b }), phones: v.phones.map (fn ((a, b)) = Labeled { label: a, value: b }), address: v.address, birthday: v.birthday, notes: v.notes, groups: groups, source: source, uid: v.uid, href: "", etag: "", raw: "", nickname: v.nickname, urls: v.urls.map (fn ((a, b)) = Labeled { label: a, value: b }), photo: photo }
 
-def _trim_start_non_alnum s:String -> String
+pub def _trim_start_non_alnum s:String -> String
   mut i: i64 = 0
   n = s.length
   while i < n
@@ -5617,7 +5617,7 @@ def _trim_start_non_alnum s:String -> String
   else
     s[i:]
 
-def _first_alpha_upper s:String -> String
+pub def _first_alpha_upper s:String -> String
   if s.is_empty
     return "#"
   b = str_byte_at s 0
@@ -5629,7 +5629,7 @@ def _first_alpha_upper s:String -> String
       return chs[0].to_upper
   "#"
 
-def sort_key c:Contact -> String
+pub def sort_key c:Contact -> String
   mut k = if (not c.last.is_empty) == true then "${c.last} ${c.first}" else (display_name c)
   lc (_trim_start_non_alnum k)
 
@@ -5667,21 +5667,21 @@ pub def kind_icon kind:String -> String
     _ ->
       "folder"
 
-struct _SidebarTreeNode
-  mut id: String
-  mut name: String
-  mut leaf: String
-  mut kind: String
-  mut icon: String
-  mut badge: i64
-  mut subtree_badge: i64
-  mut is_virtual: bool
-  mut lower_path: String
-  mut fold_key: String
-  mut depth: i64
-  mut children: Array[i64]
+pub struct _SidebarTreeNode
+  pub mut id: String
+  pub mut name: String
+  pub mut leaf: String
+  pub mut kind: String
+  pub mut icon: String
+  pub mut badge: i64
+  pub mut subtree_badge: i64
+  pub mut is_virtual: bool
+  pub mut lower_path: String
+  pub mut fold_key: String
+  pub mut depth: i64
+  pub mut children: Array[i64]
 
-def _sidebar_kind_rank kind:String -> i64
+pub def _sidebar_kind_rank kind:String -> i64
   match kind
     "inbox" -> 0
     "drafts" -> 1
@@ -5692,7 +5692,7 @@ def _sidebar_kind_rank kind:String -> i64
     "other" -> 7
     _ -> 6
 
-def _sidebar_node_less a:_SidebarTreeNode b:_SidebarTreeNode -> bool
+pub def _sidebar_node_less a:_SidebarTreeNode b:_SidebarTreeNode -> bool
   ra = _sidebar_kind_rank a.kind
   rb = _sidebar_kind_rank b.kind
   if ra != rb
@@ -5705,7 +5705,7 @@ def _sidebar_node_less a:_SidebarTreeNode b:_SidebarTreeNode -> bool
     return a.leaf < b.leaf
   a.id < b.id
 
-def _sidebar_sort_indices nodes:Array[_SidebarTreeNode] inout idxs:Array[i64] -> ()
+pub def _sidebar_sort_indices nodes:Array[_SidebarTreeNode] inout idxs:Array[i64] -> ()
   mut i: i64 = 1
   while i < idxs.length
     cur = idxs[i]
@@ -5716,7 +5716,7 @@ def _sidebar_sort_indices nodes:Array[_SidebarTreeNode] inout idxs:Array[i64] ->
     idxs[j + 1] = cur
     i += 1
 
-def _sidebar_compute_subtree_badges inout nodes:Array[_SidebarTreeNode] idx:i64 -> i64
+pub def _sidebar_compute_subtree_badges inout nodes:Array[_SidebarTreeNode] idx:i64 -> i64
   mut sum = nodes[idx].badge
   kids = nodes[idx].children
   for cid in kids
@@ -5724,7 +5724,7 @@ def _sidebar_compute_subtree_badges inout nodes:Array[_SidebarTreeNode] idx:i64 
   nodes[idx].subtree_badge = sum
   sum
 
-def _sidebar_emit_preorder nodes:Array[_SidebarTreeNode] idx:i64 ancestors:Array[String] inout out:Array[json.Json] -> ()
+pub def _sidebar_emit_preorder nodes:Array[_SidebarTreeNode] idx:i64 ancestors:Array[String] inout out:Array[json.Json] -> ()
   n = nodes[idx]
   mut anc_j: Array[json.Json] = []
   for a in ancestors
@@ -5976,7 +5976,7 @@ pub def has_formatting html:String -> bool
   mut lower = html.to_lower
   ["<span", "<a ", "<b>", "<i>", "<u>", "<s>", "<ul", "<ol", "<table", "<h1", "<h2", "<h3", "<h4", "<blockquote", "<hr", "<img", "<pre", "<code", "align=", "margin-left:18px", "font-weight", "font-style", "text-decoration", "color:"].any (fn (t) = lower.contains t)
 
-def msg id:i64 subject:String r_from:String to:String mid:String irt:String refs:String date:i64 -> Message
+pub def msg id:i64 subject:String r_from:String to:String mid:String irt:String refs:String date:i64 -> Message
   mut x = Message.default_val
   x.id = id
   x.subject = subject
@@ -5989,7 +5989,7 @@ def msg id:i64 subject:String r_from:String to:String mid:String irt:String refs
   x
 
 @test
-def test_groups_by_headers_not_just_subject -> ()
+pub def test_groups_by_headers_not_just_subject -> ()
   mut list = [msg 1 "Invoice" "shop@a.com" "me@x.com" "<i1@a.com>" "" "" 10, msg 2 "Invoice" "bills@b.com" "me@x.com" "<i2@b.com>" "" "" 20, msg 3 "Lunch?" "sam@x.com" "me@x.com" "<l1@x.com>" "" "" 30, msg 4 "Re: Lunch?" "me@x.com" "sam@x.com" "<l2@x.com>" "<l1@x.com>" "<l1@x.com>" 40, msg 5 "Re: Re: Lunch?" "sam@x.com" "me@x.com" "<l3@x.com>" "<l2@x.com>" "<l1@x.com> <l2@x.com>" 50, msg 6 "Re: Lunch?" "sam@x.com" "Me <me@x.com>" "<l4@x.com>" "" "" 60, msg 7 "Re: Lunch?" "pat@y.com" "kim@y.com" "<o1@y.com>" "" "" 70]
   mut k = conversation_keys list
   assert_ne k[1] k[2]
@@ -6001,7 +6001,7 @@ def test_groups_by_headers_not_just_subject -> ()
 test "groups_by_headers_not_just_subject"
   test_groups_by_headers_not_just_subject
 
-def m uid:u32 subject:String -> Message
+pub def m uid:u32 subject:String -> Message
   mut x = Message.default_val
   x.folder = "live:a:mail/INBOX"
   x.source = "live:a"
@@ -6010,7 +6010,7 @@ def m uid:u32 subject:String -> Message
   x.date = trunc_i64 uid
   x
 
-def sync_of lo:i64 hi:i64 -> Imported
+pub def sync_of lo:i64 hi:i64 -> Imported
   mut msgs: Array[Message] = []
   mut u = lo
   while u <= hi
@@ -6019,7 +6019,7 @@ def sync_of lo:i64 hi:i64 -> Imported
   Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "a@x.com", source: "live:a" }], folders: [Folder { id: "live:a:mail/INBOX", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }], messages: msgs, calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] }
 
 @test
-def test_sync_keeps_older_mail_and_load_older_skips_duplicates -> ()
+pub def test_sync_keeps_older_mail_and_load_older_skips_duplicates -> ()
   mut db = Db.empty
   db.apply_import (sync_of 6 10)
   mut add_in: Array[Message] = []
@@ -6041,18 +6041,18 @@ def test_sync_keeps_older_mail_and_load_older_skips_duplicates -> ()
 test "sync_keeps_older_mail_and_load_older_skips_duplicates"
   test_sync_keeps_older_mail_and_load_older_skips_duplicates
 
-def _fg_msg uid:i64 -> Message
+pub def _fg_msg uid:i64 -> Message
   mut x = Message.default_val
   x.folder = "live:a:mail/INBOX"
   x.source = "live:a"
   x.uid = trunc_u32 uid
   x
 
-def delta_import delta:MailDelta -> Imported
+pub def delta_import delta:MailDelta -> Imported
   Imported { mail_delta: Some delta, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "a@x.com", source: "live:a" }], folders: [Folder { id: "live:a:mail/INBOX", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] }
 
 @test
-def test_a_sync_begun_before_a_message_was_opened_does_not_mark_it_unread_again -> ()
+pub def test_a_sync_begun_before_a_message_was_opened_does_not_mark_it_unread_again -> ()
   mut db = Db.empty
   db.apply_import (delta_import (MailDelta { started: os_monotonic_ms, new: [_fg_msg 1, _fg_msg 2], flags: [], gone: [], marks: [] }))
   mut id1 = (db.messages.find (fn (mm:Message) = mm.uid == (trunc_u32 1))).unwrap.id
@@ -6074,7 +6074,7 @@ test "a_sync_begun_before_a_message_was_opened_does_not_mark_it_unread_again"
   test_a_sync_begun_before_a_message_was_opened_does_not_mark_it_unread_again
 
 @test
-def test_syncing_changes_keeps_what_is_here -> ()
+pub def test_syncing_changes_keeps_what_is_here -> ()
   mut db = Db.empty
   mut first = db.apply_import (delta_import (MailDelta { started: os_monotonic_ms, new: [_fg_msg 1, _fg_msg 2, _fg_msg 3], flags: [], gone: [], marks: [] }))
   assert first.is_empty
@@ -6100,7 +6100,7 @@ def test_syncing_changes_keeps_what_is_here -> ()
 test "syncing_changes_keeps_what_is_here"
   test_syncing_changes_keeps_what_is_here
 
-def big n:u32 -> Db
+pub def big n:u32 -> Db
   mut db = Db.empty
   db.apply_import (Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "a@x.com", source: "live:a" }], folders: [Folder { id: "live:a:mail/INBOX", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] })
   mut msgs: Array[Message] = []
@@ -6121,7 +6121,7 @@ def big n:u32 -> Db
   db
 
 @test
-def test_pages_reach_back_to_the_oldest_and_stay_quick -> ()
+pub def test_pages_reach_back_to_the_oldest_and_stay_quick -> ()
   mut db = big 100000
   mut started = os_monotonic_ms
   mut page = db.message_page "kind:inbox" "" true "date" false false -1 300
@@ -6137,7 +6137,7 @@ test "pages_reach_back_to_the_oldest_and_stay_quick"
   test_pages_reach_back_to_the_oldest_and_stay_quick
 
 @test
-def test_the_open_message_is_always_in_the_page -> ()
+pub def test_the_open_message_is_always_in_the_page -> ()
   mut db = big 1000
   mut oldest = (db.messages.find (fn (m:Message) = m.uid == 1)).unwrap.id
   mut page = db.message_page "kind:inbox" "" false "date" false false oldest 50
@@ -6149,7 +6149,7 @@ test "the_open_message_is_always_in_the_page"
   test_the_open_message_is_always_in_the_page
 
 @test
-def test_unread_only_and_sorting -> ()
+pub def test_unread_only_and_sorting -> ()
   mut db = big 70
   mut page = db.message_page "kind:inbox" "" false "date" false true -1 300
   assert_eq page["total"] 10
@@ -6162,14 +6162,14 @@ test "unread_only_and_sorting"
   test_unread_only_and_sorting
 
 @test
-def test_addresses_split_with_names_and_quotes -> ()
+pub def test_addresses_split_with_names_and_quotes -> ()
   mut v = split_addresses "\"Lee, Ann\" <ann@x.com>, bob@y.org; Cy <cy@z.net>"
   assert_eq v [("Lee, Ann", "ann@x.com"), ("", "bob@y.org"), ("Cy", "cy@z.net")]
 
 test "addresses_split_with_names_and_quotes"
   test_addresses_split_with_names_and_quotes
 
-def _sugg_msg folder:String uid:i64 fnm:String fe:String to:String cc:String dt:i64 -> Message
+pub def _sugg_msg folder:String uid:i64 fnm:String fe:String to:String cc:String dt:i64 -> Message
   mut x = Message.default_val
   x.folder = folder
   x.source = "live:a"
@@ -6182,7 +6182,7 @@ def _sugg_msg folder:String uid:i64 fnm:String fe:String to:String cc:String dt:
   x
 
 @test
-def test_suggestions_come_from_the_whole_mail_history -> ()
+pub def test_suggestions_come_from_the_whole_mail_history -> ()
   mut db = Db.empty
   db.apply_import (Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "me@x.com", source: "live:a" }], folders: [Folder { id: "f/in", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }, Folder { id: "f/sent", account: "live:a:mail", name: "Sent", kind: "sent", path: "Sent" }], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] })
   mut now = datetime.Utc.now.timestamp
@@ -6203,7 +6203,7 @@ test "suggestions_come_from_the_whole_mail_history"
   test_suggestions_come_from_the_whole_mail_history
 
 @test
-def test_my_own_address_doesnt_crowd_out_others -> ()
+pub def test_my_own_address_doesnt_crowd_out_others -> ()
   mut db = Db.empty
   db.apply_import (Imported { mail_delta: None, source: "live:a", accounts: [Account { id: "live:a:mail", name: "Gmail", email: "ben@x.com", source: "live:a" }], folders: [Folder { id: "f/in", account: "live:a:mail", name: "Inbox", kind: "inbox", path: "INBOX" }], messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] })
   mut now = datetime.Utc.now.timestamp
@@ -6264,7 +6264,7 @@ pub def big_account -> Db
   db
 
 @test
-def test_what_a_click_costs -> ()
+pub def test_what_a_click_costs -> ()
   if (env.get "ALMANAC_BENCH_TEST").is_none
     return ()
   mut db = big_account
@@ -6365,7 +6365,7 @@ test "what_a_click_costs"
 ## Looks at one message of a COPY of a real mailbox:
 ## ALMANAC_COPY=/dir/with/mail.sqlite+data.json ALMANAC_ID=123 cargo test real_copy -- --ignored --nocapture
 @test
-def test_open_one_message_from_a_copy -> ()
+pub def test_open_one_message_from_a_copy -> ()
   let Some(mut r_from) = env.get "ALMANAC_COPY" else
     return ()
   call_res = (env.get "ALMANAC_ID").and_then fn (v:String)
@@ -6401,7 +6401,7 @@ test "open_one_message_from_a_copy"
 ## What every change costs the window's thread on a COPY of a real mailbox:
 ## ALMANAC_COPY=/dir/with/mail.sqlite+data.json cargo test change_costs -- --ignored --nocapture
 @test
-def test_change_costs_on_a_copy -> ()
+pub def test_change_costs_on_a_copy -> ()
   let Some(mut r_from) = env.get "ALMANAC_COPY" else
     return ()
   mut dir = data_dir
@@ -6554,7 +6554,7 @@ test "change_costs_on_a_copy"
   test_change_costs_on_a_copy
 
 @test
-def test_most_recently_written_to_comes_first -> ()
+pub def test_most_recently_written_to_comes_first -> ()
   mut db = Db.empty
   db.folders.push (Folder { id: "local/sent", account: "local", name: "Sent", kind: "sent", path: "" })
   db.folders.push (Folder { id: "local/inbox", account: "local", name: "Inbox", kind: "inbox", path: "" })
@@ -6576,7 +6576,7 @@ test "most_recently_written_to_comes_first"
   test_most_recently_written_to_comes_first
 
 @test
-def test_suggestions_reply_to_and_immediate_send_freshness -> ()
+pub def test_suggestions_reply_to_and_immediate_send_freshness -> ()
   init_locks
   clear_people_cache
   mut db = Db.empty
@@ -6596,10 +6596,10 @@ def test_suggestions_reply_to_and_immediate_send_freshness -> ()
 test "suggestions_reply_to_and_immediate_send_freshness"
   test_suggestions_reply_to_and_immediate_send_freshness
 
-def sync labels:Array[String] -> Imported
+pub def sync labels:Array[String] -> Imported
   Imported { mail_delta: Some MailDelta.default_val, source: "live:a", accounts: [Account { id: "live:a:mail", name: "A", email: "a@x.com", source: "live:a" }], folders: labels.map (fn (l:String) = Folder { id: "live:a:mail/$l", account: "live:a:mail", name: l, kind: "other", path: l }), messages: [], calendars: [], events: [], contacts: [], groups: [], server_truth: true, failed: [] }
 
-def _lbl_msg folder:String uid:i64 subj:String -> Message
+pub def _lbl_msg folder:String uid:i64 subj:String -> Message
   mut x = Message.default_val
   x.folder = folder
   x.uid = trunc_u32 uid
@@ -6607,7 +6607,7 @@ def _lbl_msg folder:String uid:i64 subj:String -> Message
   x
 
 @test
-def test_a_deleted_label_stays_deleted -> ()
+pub def test_a_deleted_label_stays_deleted -> ()
   mut db = Db.empty
   db.apply_import (sync ["INBOX", "Old Label"])
   db.apply_import (sync ["INBOX"])
@@ -6624,7 +6624,7 @@ test "a_deleted_label_stays_deleted"
   test_a_deleted_label_stays_deleted
 
 @test
-def test_a_deleted_label_goes_as_soon_as_the_list_is_read -> ()
+pub def test_a_deleted_label_goes_as_soon_as_the_list_is_read -> ()
   mut db = Db.empty
   mut first = sync ["INBOX", "Old Label"]
   first.mail_delta = Some (MailDelta { started: os_monotonic_ms, new: [_lbl_msg "live:a:mail/Old Label" 7 "old", _lbl_msg "live:a:mail/INBOX" 8 "kept"], flags: [], gone: [], marks: [] })
@@ -6642,11 +6642,11 @@ test "a_deleted_label_goes_as_soon_as_the_list_is_read"
   test_a_deleted_label_goes_as_soon_as_the_list_is_read
 
 ## The tests here share one database file: one at a time.
-static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
+pub static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
 ## A message waiting for its text in one Gmail label is filled in from its
 ## copy already downloaded in another (All Mail), not fetched again.
 @test
-def test_copies_in_other_folders_are_filled_not_downloaded -> ()
+pub def test_copies_in_other_folders_are_filled_not_downloaded -> ()
   ONE_AT_A_TIME.raw_lock
   fs.mkdir_p data_dir
   mut src = "live:dup"
@@ -6694,7 +6694,7 @@ test "copies_in_other_folders_are_filled_not_downloaded"
 ## server number, so nothing done to it later lands on another message
 ## with that number; when the server shows it in Trash, that row takes its place.
 @test
-def test_a_moved_message_never_keeps_its_old_number -> ()
+pub def test_a_moved_message_never_keeps_its_old_number -> ()
   ONE_AT_A_TIME.raw_lock
   fs.mkdir_p data_dir
   mut src = "live:mv"
@@ -6743,7 +6743,7 @@ test "a_moved_message_never_keeps_its_old_number"
 ## A conversation whose first message isn't here (GitHub notifications all
 ## point at a pull request's opening message): opening the newest shows all.
 @test
-def test_a_thread_without_its_first_message_shows_whole -> ()
+pub def test_a_thread_without_its_first_message_shows_whole -> ()
   ONE_AT_A_TIME.raw_lock
   fs.mkdir_p data_dir
   mut src = "live:gh"
@@ -6782,7 +6782,7 @@ def test_a_thread_without_its_first_message_shows_whole -> ()
 test "a_thread_without_its_first_message_shows_whole"
   test_a_thread_without_its_first_message_shows_whole
 
-def _test_uid_id db:Db src:String inbox:String uid:u32 -> i64
+pub def _test_uid_id db:Db src:String inbox:String uid:u32 -> i64
   mut found = mailstore.id_at src inbox uid
   if found.is_some
     return found.unwrap
@@ -6791,7 +6791,7 @@ def _test_uid_id db:Db src:String inbox:String uid:u32 -> i64
       return m.id
   panic "missing uid $uid"
 
-def _test_inbox_badge db:Db target_fid:String -> i64
+pub def _test_inbox_badge db:Db target_fid:String -> i64
   mut s = db.mail_sidebar
   mut accts = s["accounts"].as_array.unwrap
   mut folders = accts[0]["folders"].as_array.unwrap
@@ -6803,7 +6803,7 @@ def _test_inbox_badge db:Db target_fid:String -> i64
 ## Mail in the database, read as needed: lists, conversations, counts,
 ## changes (saved and not yet), changes from the server, search.
 @test
-def test_mail_read_from_the_database_as_needed -> ()
+pub def test_mail_read_from_the_database_as_needed -> ()
   ONE_AT_A_TIME.raw_lock
   fs.mkdir_p data_dir
   mut src = "live:bt"
@@ -6913,7 +6913,7 @@ test "mail_read_from_the_database_as_needed"
 ## with what's typed: subject, people, text), a page at a time, with and
 ## without conversations; lists overtaken by a newer one aren't worked out.
 @test
-def test_searches_come_from_the_index -> ()
+pub def test_searches_come_from_the_index -> ()
   ONE_AT_A_TIME.raw_lock
   fs.mkdir_p data_dir
   mut src = "live:fs"
@@ -7028,7 +7028,7 @@ test "searches_come_from_the_index"
 ## the list a page at a time takes, top, middle and bottom.
 ## XDG_DATA_HOME=<copy> cargo test window_timings -- --ignored --nocapture
 @test
-def test_window_timings -> ()
+pub def test_window_timings -> ()
   if (env.get "ALMANAC_WINDOW_TEST").is_none
     return ()
   mut t = os_monotonic_ms
@@ -7067,7 +7067,7 @@ test "window_timings"
 ## and without conversations. Prints only counts and times.
 ## ALMANAC_WINDOW_TEST=1 XDG_DATA_HOME=<copy> cargo test search_timings -- --ignored --nocapture
 @test
-def test_search_timings -> ()
+pub def test_search_timings -> ()
   if (env.get "ALMANAC_WINDOW_TEST").is_none
     return ()
   mut db = Db.load
@@ -7173,7 +7173,7 @@ test "search_timings"
   test_search_timings
 
 @test
-def test_formatted_notes_are_kept_and_plain_ones_are_not -> ()
+pub def test_formatted_notes_are_kept_and_plain_ones_are_not -> ()
   mut d = Db.default_val
   arg_val = do
     mut body: String = "<p>Bring the <span style=\" font-weight:700;\">plan</span></p>"
@@ -7193,7 +7193,7 @@ test "formatted_notes_are_kept_and_plain_ones_are_not"
 ## A message whose text is only an empty line of HTML (photos sent with no
 ## words) isn't asked for again once fetched.
 @test
-def test_a_message_without_words_is_fetched_once -> ()
+pub def test_a_message_without_words_is_fetched_once -> ()
   mut db = Db.empty
   db.folders.push (Folder { id: "live:x:mail/INBOX", account: "live:x:mail", name: "Inbox", kind: "inbox", path: "INBOX" })
   mut mpw = Message.default_val
@@ -7213,7 +7213,7 @@ test "a_message_without_words_is_fetched_once"
   test_a_message_without_words_is_fetched_once
 
 @test
-def test_summaries_leave_out_web_addresses -> ()
+pub def test_summaries_leave_out_web_addresses -> ()
   assert_eq (strip_preview "Google AI Studio<https://c.gle/AGSJxQz5l8m8>\n\nIntroducing Gemini, now in the API.") "Google AI Studio Introducing Gemini, now in the API."
   assert_eq (strip_preview "View online: https://x.example/a?b=c\nHello (https://y.example) there") "View online: Hello there"
   assert_eq (strip_preview "Mail me <mailto:a@b.example> or see www.example.com.") "Mail me or see"
@@ -7232,7 +7232,7 @@ test "summaries_leave_out_web_addresses"
   test_summaries_leave_out_web_addresses
 
 @test
-def test_upsert_live_and_update_calendar_mutate_in_place -> ()
+pub def test_upsert_live_and_update_calendar_mutate_in_place -> ()
   mut db = Db.empty
   mut a = LiveAccount.default_val
   a.id = "acct_g"
@@ -7264,7 +7264,7 @@ test "upsert_live_and_update_calendar_mutate_in_place"
   test_upsert_live_and_update_calendar_mutate_in_place
 
 @test
-def test_mail_counts_no_cache_drift_and_direct_sqlite_invalidation -> ()
+pub def test_mail_counts_no_cache_drift_and_direct_sqlite_invalidation -> ()
   ONE_AT_A_TIME.raw_lock
   _ = fs.mkdir_p data_dir
   mut src = "live:cnttest"

@@ -10,14 +10,14 @@ import fs
 import json
 import process
 
-def assert_true cond:bool msg:String inout passed:i64 inout failed:i64 -> ()
+pub def assert_true cond:bool msg:String inout passed:i64 inout failed:i64 -> ()
   if cond
     passed += 1
   else
     failed += 1
     eprint "FAIL: $msg"
 
-def find_by_id node:json.Json target_id:String -> Option[json.Json]
+pub def find_by_id node:json.Json target_id:String -> Option[json.Json]
   if let Some(id_v) = (node.get_opt "id").and_then (fn (_x:json.Json) = _x.as_str)
     if id_v == target_id
       return Some node
@@ -27,7 +27,7 @@ def find_by_id node:json.Json target_id:String -> Option[json.Json]
         return Some found
   None
 
-def find_by_id_in_view node:json.Json view_type:String target_id:String -> Option[json.Json]
+pub def find_by_id_in_view node:json.Json view_type:String target_id:String -> Option[json.Json]
   if let Some(tv) = (node.get_opt "t").and_then (fn (_x:json.Json) = _x.as_str)
     if tv == view_type
       return find_by_id node target_id
@@ -37,7 +37,7 @@ def find_by_id_in_view node:json.Json view_type:String target_id:String -> Optio
         return Some found
   None
 
-def find_text_contains node:json.Json needle:String -> bool
+pub def find_text_contains node:json.Json needle:String -> bool
   if let Some(tv) = (node.get_opt "text").and_then (fn (_x:json.Json) = _x.as_str)
     if tv.contains needle
       return true
@@ -47,7 +47,7 @@ def find_text_contains node:json.Json needle:String -> bool
         return true
   false
 
-def load_root dump_path:String -> Option[json.Json]
+pub def load_root dump_path:String -> Option[json.Json]
   raw = (fs.read_text (Path dump_path)) ?? ""
   if raw.is_empty
     return None
@@ -57,16 +57,16 @@ def load_root dump_path:String -> Option[json.Json]
         return arr[0].get_opt "root"
   None
 
-def num_field node:json.Json key:String -> f64
+pub def num_field node:json.Json key:String -> f64
   ((node.get_opt key).and_then (fn (_x:json.Json) = _x.as_f64)) ?? (-1.0)
 
-def first_child_w node:json.Json -> f64
+pub def first_child_w node:json.Json -> f64
   if let Some(kids) = (node.get_opt "c").and_then (fn (_x:json.Json) = _x.as_array)
     if kids.length > 0
       return num_field kids[0] "w"
   -1.0
 
-def find_by_type_in_view node:json.Json view_type:String target_type:String -> Option[json.Json]
+pub def find_by_type_in_view node:json.Json view_type:String target_type:String -> Option[json.Json]
   if let Some(tv) = (node.get_opt "t").and_then (fn (_x:json.Json) = _x.as_str)
     if tv == view_type
       return find_by_type node target_type
@@ -76,7 +76,7 @@ def find_by_type_in_view node:json.Json view_type:String target_type:String -> O
         return Some found
   None
 
-def find_by_type node:json.Json target_type:String -> Option[json.Json]
+pub def find_by_type node:json.Json target_type:String -> Option[json.Json]
   if let Some(tv) = (node.get_opt "t").and_then (fn (_x:json.Json) = _x.as_str)
     if tv == target_type
       return Some node
@@ -86,7 +86,7 @@ def find_by_type node:json.Json target_type:String -> Option[json.Json]
         return Some found
   None
 
-def run_probe bin:String cfg_dir:String data_dir:String out_dir:String name:String script:String -> bool
+pub def run_probe bin:String cfg_dir:String data_dir:String out_dir:String name:String script:String -> bool
   _ = fs.mkdir_p cfg_dir
   _ = fs.mkdir_p data_dir
   _ = fs.mkdir_p out_dir
@@ -96,7 +96,7 @@ def run_probe bin:String cfg_dir:String data_dir:String out_dir:String name:Stri
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 BEN_TEST_RESTORE=1 XDG_CONFIG_HOME=\"$2\" XDG_DATA_HOME=\"$3\" UIPROBE_SCRIPT=\"$4\" UIPROBE_OUT=\"$5\" \"$1\" --sample 2>\"$6\"", "_", bin, cfg_dir, data_dir, probe, out_dir, err_log]
   r.is_ok
 
-def verify_view_sidebar out_dir:String view_type:String prefix:String target_w:f64 inout passed:i64 inout failed:i64 -> ()
+pub def verify_view_sidebar out_dir:String view_type:String prefix:String target_w:f64 inout passed:i64 inout failed:i64 -> ()
   # 1. Initial 220px
   if let Some(r0) = load_root "$out_dir/${prefix}_init.json"
     if let Some(sb) = find_by_id_in_view r0 view_type "sidebarPane"
@@ -170,7 +170,7 @@ def verify_view_sidebar out_dir:String view_type:String prefix:String target_w:f
   else
     assert_true false "$view_type reset dump parsed" passed failed
 
-def main -> ()
+pub def main -> ()
   mut bin = env.get "ALMANAC_BIN" ?? "/home/ben/.local/state/ben-dev/almanac/bin/almanac"
   if not (fs.path_exists bin)
     bin = "/home/ben/.local/bin/almanac"

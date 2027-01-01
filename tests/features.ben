@@ -38,35 +38,35 @@ import process
 import sqlite
 import string
 
-def REPO_DIR -> String = "/home/ben/src/almanac"
+pub def REPO_DIR -> String = "/home/ben/src/almanac"
 
-struct CmdResult
-  rc: i64
-  stdout: String
-  stderr: String
+pub struct CmdResult
+  pub rc: i64
+  pub stdout: String
+  pub stderr: String
 
-struct ProbeResult
-  cmd: CmdResult
-  out_dir: String
-  crashes: Array[String]
-  js_errors: Array[String]
-  tmp_dir: String
+pub struct ProbeResult
+  pub cmd: CmdResult
+  pub out_dir: String
+  pub crashes: Array[String]
+  pub js_errors: Array[String]
+  pub tmp_dir: String
 
-struct TextNode
-  text: String
-  id: String
-  x: f64
-  y: f64
+pub struct TextNode
+  pub text: String
+  pub id: String
+  pub x: f64
+  pub y: f64
 
-struct SuiteState
-  passed: i64
-  failed: i64
-  failures: Array[String]
-  baseline_js: Array[String]
+pub struct SuiteState
+  pub passed: i64
+  pub failed: i64
+  pub failures: Array[String]
+  pub baseline_js: Array[String]
 
 ## ── Formatting & String Utilities ────────────────────────────────────────────
 
-def fmt_secs ms:i64 -> String
+pub def fmt_secs ms:i64 -> String
   centis = if ms < 0 then 0 else (ms / 10)
   whole = centis / 100
   frac = centis % 100
@@ -74,7 +74,7 @@ def fmt_secs ms:i64 -> String
     return "${whole}.0${frac}s"
   "${whole}.${frac}s"
 
-def fmt_f1 v:f64 -> String
+pub def fmt_f1 v:f64 -> String
   scaled = if v >= 0.0 then (trunc_i64 (v * 10.0 + 0.5)) else (trunc_i64 (v * 10.0 - 0.5))
   neg = scaled < 0
   a = if neg then -scaled else scaled
@@ -84,7 +84,7 @@ def fmt_f1 v:f64 -> String
     return "-${w}.${f}"
   "${w}.${f}"
 
-def fmt_f4 v:f64 -> String
+pub def fmt_f4 v:f64 -> String
   scaled = if v >= 0.0 then (trunc_i64 (v * 10000.0 + 0.5)) else (trunc_i64 (v * 10000.0 - 0.5))
   neg = scaled < 0
   a = if neg then -scaled else scaled
@@ -97,18 +97,18 @@ def fmt_f4 v:f64 -> String
     return "-${w}.${fs_s}"
   "${w}.${fs_s}"
 
-def tail_snip s:String max_len:i64 -> String
+pub def tail_snip s:String max_len:i64 -> String
   if s.length <= max_len
     return s
   s[(s.length - max_len):s.length]
 
-def str_in_array xs:Array[String] needle:String -> bool
+pub def str_in_array xs:Array[String] needle:String -> bool
   for x in xs
     if x == needle
       return true
   false
 
-def arrays_equal a:Array[String] b:Array[String] -> bool
+pub def arrays_equal a:Array[String] b:Array[String] -> bool
   if a.length != b.length
     return false
   mut i: i64 = 0
@@ -118,7 +118,7 @@ def arrays_equal a:Array[String] b:Array[String] -> bool
     i += 1
   true
 
-def expand_home raw:String -> String
+pub def expand_home raw:String -> String
   if raw == "~"
     return env.get_env_or "HOME" "/tmp"
   if raw.starts_with "~/"
@@ -126,7 +126,7 @@ def expand_home raw:String -> String
     return "$home/${raw[2:]}"
   raw
 
-def resolve_binary repo:String -> String
+pub def resolve_binary repo:String -> String
   ov = env.get_env_or "ALMANAC_BIN" ""
   if (not ov.is_empty) and (path.new ov).is_file
     return ov
@@ -152,7 +152,7 @@ def resolve_binary repo:String -> String
 
 ## ── JS Error & Crash File Scanning ───────────────────────────────────────────
 
-def _has_word_token lower:String tok:String -> bool
+pub def _has_word_token lower:String tok:String -> bool
   n = lower.length
   m = tok.length
   if m == 0 or n < m
@@ -172,7 +172,7 @@ def _has_word_token lower:String tok:String -> bool
     pos = at + 1
   false
 
-def _has_two_word_token lower:String w1:String w2:String -> bool
+pub def _has_two_word_token lower:String w1:String w2:String -> bool
   n = lower.length
   m1 = w1.length
   m2 = w2.length
@@ -200,7 +200,7 @@ def _has_two_word_token lower:String w1:String w2:String -> bool
     pos = at + 1
   false
 
-def _line_has_js_error line:String -> bool
+pub def _line_has_js_error line:String -> bool
   low = line.string.to_ascii_lower
   if (_has_word_token low "typeerror") or (_has_word_token low "referenceerror")
     return true
@@ -210,7 +210,7 @@ def _line_has_js_error line:String -> bool
     return true
   false
 
-def extract_js_errors stdout:String stderr:String -> Array[String]
+pub def extract_js_errors stdout:String stderr:String -> Array[String]
   mut errs: Array[String] = []
   combined = "${stderr}\n${stdout}"
   for line in combined.lines
@@ -222,14 +222,14 @@ def extract_js_errors stdout:String stderr:String -> Array[String]
         errs.push t
   errs
 
-def filter_new_js js_list:Array[String] baseline:Array[String] -> Array[String]
+pub def filter_new_js js_list:Array[String] baseline:Array[String] -> Array[String]
   mut out: Array[String] = []
   for e in js_list
     if not (str_in_array baseline e)
       out.push e
   out
 
-def list_crash_files crash_dir:String -> Array[String]
+pub def list_crash_files crash_dir:String -> Array[String]
   mut out: Array[String] = []
   if not (fs.path_exists crash_dir)
     return out
@@ -243,7 +243,7 @@ def list_crash_files crash_dir:String -> Array[String]
 
 ## ── Isolated Process Runner (file-backed stdout/stderr, zero 64KB pipe deadlock) ─
 
-def build_isolated_cmd bin:String args:Array[String] td:String timeout_sec:i64 extra_env:Array[(String, String)] -> process.Command
+pub def build_isolated_cmd bin:String args:Array[String] td:String timeout_sec:i64 extra_env:Array[(String, String)] -> process.Command
   for sub in ["config", "data", "cache/cef", "state", "crashes"]
     _ = fs.mkdir_p "$td/$sub"
   mut cmd = process.Command.new "/bin/sh"
@@ -272,7 +272,7 @@ def build_isolated_cmd bin:String args:Array[String] td:String timeout_sec:i64 e
   _ = cmd.stdin 2
   cmd
 
-def exec_cmd cmd:process.Command td:String -> CmdResult
+pub def exec_cmd cmd:process.Command td:String -> CmdResult
   match cmd.status
     Ok(st) ->
       rc_val = (st.code ?? -1) as i64
@@ -282,7 +282,7 @@ def exec_cmd cmd:process.Command td:String -> CmdResult
     Err(e) ->
       CmdResult { rc: -1, stdout: "", stderr: e }
 
-def run_cli bin:String args:Array[String] timeout_sec:i64=30 -> (CmdResult, Array[String])
+pub def run_cli bin:String args:Array[String] timeout_sec:i64=30 -> (CmdResult, Array[String])
   td = match fs.mkdtemp "almanac_cli_"
     Ok(d) -> d
     Err(e) -> return (CmdResult { rc: -1, stdout: "", stderr: "mkdtemp failed: $e" }, [])
@@ -292,7 +292,7 @@ def run_cli bin:String args:Array[String] timeout_sec:i64=30 -> (CmdResult, Arra
   _ = fs.remove_tree td
   (r, crashes)
 
-def run_probe bin:String app_args:Array[String] script_lines:Array[String] extra_env:Array[(String, String)] timeout_sec:i64=90 -> ProbeResult
+pub def run_probe bin:String app_args:Array[String] script_lines:Array[String] extra_env:Array[(String, String)] timeout_sec:i64=90 -> ProbeResult
   td = match fs.mkdtemp "almanac_ui_"
     Ok(d) -> d
     Err(e) ->
@@ -325,14 +325,14 @@ def run_probe bin:String app_args:Array[String] script_lines:Array[String] extra
     tmp_dir: td
   }
 
-def cleanup_probe pr:ProbeResult -> ()
+pub def cleanup_probe pr:ProbeResult -> ()
   if not pr.tmp_dir.is_empty
     _ = fs.remove_tree pr.tmp_dir
   ()
 
 ## ── PNG Image Analysis (Pure-BenLang via stdlib/image.ben) ───────────────────
 
-def decode_png file_path:String -> Result[image.DynamicImage, String]
+pub def decode_png file_path:String -> Result[image.DynamicImage, String]
   if not (path.new file_path).is_file
     return Err "missing PNG: $file_path"
   raw = match fs.read_bytes file_path
@@ -342,7 +342,7 @@ def decode_png file_path:String -> Result[image.DynamicImage, String]
     return Err "invalid PNG header: $file_path"
   image.load_from_memory raw
 
-def region_diff_ratio img1:image.DynamicImage img2:image.DynamicImage x0_in:i64 y0_in:i64 x1_in:i64 y1_in:i64 step:i64=2 -> Result[f64, String]
+pub def region_diff_ratio img1:image.DynamicImage img2:image.DynamicImage x0_in:i64 y0_in:i64 x1_in:i64 y1_in:i64 step:i64=2 -> Result[f64, String]
   w1 = img1.width_val
   h1 = img1.height_val
   w2 = img2.width_val
@@ -380,7 +380,7 @@ def region_diff_ratio img1:image.DynamicImage img2:image.DynamicImage x0_in:i64 
     return Ok 0.0
   Ok ((diff as f64) / (total as f64))
 
-def region_unique_colors img:image.DynamicImage x0_in:i64 y0_in:i64 x1_in:i64 y1_in:i64 step:i64=4 -> i64
+pub def region_unique_colors img:image.DynamicImage x0_in:i64 y0_in:i64 x1_in:i64 y1_in:i64 step:i64=4 -> i64
   w = img.width_val
   h = img.height_val
   x0 = if x0_in < 0 then 0 else x0_in
@@ -414,7 +414,7 @@ def region_unique_colors img:image.DynamicImage x0_in:i64 y0_in:i64 x1_in:i64 y1
 
 ## ── Scene-Tree Dump Helpers ──────────────────────────────────────────────────
 
-def load_dump_array out_dir:String name:String -> json.Json
+pub def load_dump_array out_dir:String name:String -> json.Json
   if out_dir.is_empty
     return json.parse ""
   p = "$out_dir/$name.json"
@@ -423,7 +423,7 @@ def load_dump_array out_dir:String name:String -> json.Json
     return json.parse ""
   json.parse raw
 
-def load_dump_root out_dir:String name:String -> Option[json.Json]
+pub def load_dump_root out_dir:String name:String -> Option[json.Json]
   data = load_dump_array out_dir name
   if not data.is_array or data.length == 0
     return None
@@ -435,7 +435,7 @@ def load_dump_root out_dir:String name:String -> Option[json.Json]
     return None
   Some root
 
-def _collect_texts_rec node:json.Json inout out:Array[TextNode] -> ()
+pub def _collect_texts_rec node:json.Json inout out:Array[TextNode] -> ()
   if not node.is_object
     return ()
   t = node.s "text"
@@ -444,12 +444,12 @@ def _collect_texts_rec node:json.Json inout out:Array[TextNode] -> ()
   for ch in (node.arr "c")
     _collect_texts_rec ch out
 
-def collect_texts root:json.Json -> Array[TextNode]
+pub def collect_texts root:json.Json -> Array[TextNode]
   mut out: Array[TextNode] = []
   _collect_texts_rec root out
   out
 
-def _find_nodes_rec node:json.Json id_name:String type_name:String inout out:Array[json.Json] -> ()
+pub def _find_nodes_rec node:json.Json id_name:String type_name:String inout out:Array[json.Json] -> ()
   if not node.is_object
     return ()
   mut ok = true
@@ -462,32 +462,32 @@ def _find_nodes_rec node:json.Json id_name:String type_name:String inout out:Arr
   for ch in (node.arr "c")
     _find_nodes_rec ch id_name type_name out
 
-def find_nodes root:json.Json id_name:String type_name:String -> Array[json.Json]
+pub def find_nodes root:json.Json id_name:String type_name:String -> Array[json.Json]
   mut out: Array[json.Json] = []
   _find_nodes_rec root id_name type_name out
   out
 
-def header_texts root:json.Json -> Array[String]
+pub def header_texts root:json.Json -> Array[String]
   mut out: Array[String] = []
   for n in (collect_texts root)
     if n.x >= 220.0 and n.x <= 460.0 and n.y < 50.0
       out.push n.text
   out
 
-def row_subjects root:json.Json -> Array[String]
+pub def row_subjects root:json.Json -> Array[String]
   mut out: Array[String] = []
   for n in (collect_texts root)
     if n.id == "rowSubject"
       out.push n.text
   out
 
-def all_text_strings root:json.Json -> Array[String]
+pub def all_text_strings root:json.Json -> Array[String]
   mut out: Array[String] = []
   for n in (collect_texts root)
     out.push n.text
   out
 
-def _hex_nibble b:i64 -> i64
+pub def _hex_nibble b:i64 -> i64
   if b >= 48 and b <= 57
     return b - 48
   if b >= 65 and b <= 70
@@ -496,12 +496,12 @@ def _hex_nibble b:i64 -> i64
     return b - 87
   0
 
-def _hex_byte s:String pos:i64 -> i64
+pub def _hex_byte s:String pos:i64 -> i64
   if pos + 2 > s.length
     return 0
   ((_hex_nibble (str_byte_at s pos)) << 4) | (_hex_nibble (str_byte_at s (pos + 1)))
 
-def color_luminance hex_color:String -> f64
+pub def color_luminance hex_color:String -> f64
   mut s = hex_color
   if s.starts_with "#"
     s = s[1:]
@@ -516,7 +516,7 @@ def color_luminance hex_color:String -> f64
 
 ## ── Test Runner Accounting ───────────────────────────────────────────────────
 
-def record_test inout st:SuiteState name:String ok:bool detail:String t0_ms:i64 -> ()
+pub def record_test inout st:SuiteState name:String ok:bool detail:String t0_ms:i64 -> ()
   dt = fmt_secs (os_monotonic_ms - t0_ms)
   if ok
     st.passed += 1
@@ -532,7 +532,7 @@ def record_test inout st:SuiteState name:String ok:bool detail:String t0_ms:i64 
 
 ## ── Memory RSS Sampling Helper ───────────────────────────────────────────────
 
-def read_proc_vmrss_kb pid:i64 -> i64
+pub def read_proc_vmrss_kb pid:i64 -> i64
   raw = (fs.read_text "/proc/$pid/status") ?? ""
   if raw.is_empty
     return -1
@@ -552,7 +552,7 @@ def read_proc_vmrss_kb pid:i64 -> i64
 
 ## ── Pure-BenLang Wayland Wire Proxy (AF_UNIX + recvmsg/sendmsg SCM_RIGHTS) ───
 
-def _wl_build_sockaddr_un sock_path:String -> i64
+pub def _wl_build_sockaddr_un sock_path:String -> i64
   unsafe
     sa = ffi.alloc 112
     if sa == 0
@@ -572,7 +572,7 @@ def _wl_build_sockaddr_un sock_path:String -> i64
     return sa
   0
 
-def _wl_close_cmsg_fds cmsg_buf:i64 controllen:i64 -> ()
+pub def _wl_close_cmsg_fds cmsg_buf:i64 controllen:i64 -> ()
   if controllen < 16 or cmsg_buf == 0
     return ()
   unsafe
@@ -597,7 +597,7 @@ def _wl_close_cmsg_fds cmsg_buf:i64 controllen:i64 -> ()
       off += aligned
   ()
 
-def _wl_forward_msg src_fd:i64 dst_fd:i64 fn_recvmsg:i64 fn_sendmsg:i64 data_buf:i64 cmsg_buf:i64 iov_buf:i64 hdr_buf:i64 record:bool inout captured:Array[u8] -> i64
+pub def _wl_forward_msg src_fd:i64 dst_fd:i64 fn_recvmsg:i64 fn_sendmsg:i64 data_buf:i64 cmsg_buf:i64 iov_buf:i64 hdr_buf:i64 record:bool inout captured:Array[u8] -> i64
   ## Returns >0 if bytes/cmsg forwarded, 0 on clean EOF, -1 on error, -2 on EAGAIN
   mut n: i64 = -1
   unsafe
@@ -658,7 +658,7 @@ def _wl_forward_msg src_fd:i64 dst_fd:i64 fn_recvmsg:i64 fn_sendmsg:i64 data_buf
     return n
   1
 
-def bytes_find haystack:Array[u8] needle:Array[u8] -> i64
+pub def bytes_find haystack:Array[u8] needle:Array[u8] -> i64
   n = haystack.length
   m = needle.length
   if m == 0 or m > n
@@ -677,7 +677,7 @@ def bytes_find haystack:Array[u8] needle:Array[u8] -> i64
     i += 1
   -1
 
-def bytes_contains_ci haystack:Array[u8] ascii_lower_needle:String -> bool
+pub def bytes_contains_ci haystack:Array[u8] ascii_lower_needle:String -> bool
   n = haystack.length
   m = ascii_lower_needle.length
   if m == 0 or m > n
@@ -699,7 +699,7 @@ def bytes_contains_ci haystack:Array[u8] ascii_lower_needle:String -> bool
     i += 1
   false
 
-def read_u32_le buf:Array[u8] off:i64 -> i64
+pub def read_u32_le buf:Array[u8] off:i64 -> i64
   b0 = buf[off] as i64
   b1 = buf[off + 1] as i64
   b2 = buf[off + 2] as i64
@@ -708,7 +708,7 @@ def read_u32_le buf:Array[u8] off:i64 -> i64
 
 ## ── Test 20: Bounded RSS Over 6s Idle ────────────────────────────────────────
 
-def run_test_rss_bounded_idle inout st:SuiteState bin:String -> ()
+pub def run_test_rss_bounded_idle inout st:SuiteState bin:String -> ()
   t0 = os_monotonic_ms
   td = match fs.mkdtemp "almanac_rss_"
     Ok(d) -> d
@@ -813,7 +813,7 @@ def run_test_rss_bounded_idle inout st:SuiteState bin:String -> ()
 
 ## ── Test 21: Wayland Wire xdg_toplevel.set_app_id('almanac') ─────────────────
 
-def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
+pub def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
   t0 = os_monotonic_ms
   xdg = env.get_env_or "XDG_RUNTIME_DIR" ""
   wl_disp = env.get_env_or "WAYLAND_DISPLAY" ""
@@ -1044,7 +1044,7 @@ def run_test_wayland_app_id inout st:SuiteState bin:String -> ()
 
 ## ── Test 22: SQLite-Backed Inbox Not Stuck Loading ───────────────────────────
 
-def run_test_backed_inbox inout st:SuiteState repo:String bin:String -> ()
+pub def run_test_backed_inbox inout st:SuiteState repo:String bin:String -> ()
   t0 = os_monotonic_ms
   store_src = (fs.read_text "$repo/src/store.ben") ?? ""
   bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
@@ -1141,7 +1141,7 @@ def run_test_backed_inbox inout st:SuiteState repo:String bin:String -> ()
 
 ## ── Test 23: CEF 2x HiDPI Scaling & Plain Wheel No Zoom ──────────────────────
 
-def run_test_cef_hidpi_2x inout st:SuiteState repo:String bin:String -> ()
+pub def run_test_cef_hidpi_2x inout st:SuiteState repo:String bin:String -> ()
   t0 = os_monotonic_ms
   web_ben = (fs.read_text "$repo/src/WebBackend.ben") ?? ""
   bridge_src = (fs.read_text "$repo/src/bridge.ben") ?? ""
@@ -1208,7 +1208,7 @@ def run_test_cef_hidpi_2x inout st:SuiteState repo:String bin:String -> ()
 
 ## ── Main Entrypoint ──────────────────────────────────────────────────────────
 
-def main -> ()
+pub def main -> ()
   suite_t0 = os_monotonic_ms
   repo = env.get_env_or "ALMANAC_REPO" REPO_DIR
   bin = resolve_binary repo

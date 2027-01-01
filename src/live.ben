@@ -3,9 +3,9 @@ import json
 import fs
 import env
 import path
-from path import Path
+pub from path import Path
 import sync
-from sync import AtomicUsize, Mutex
+pub from sync import AtomicUsize, Mutex
 import datetime
 import sqlite
 import string
@@ -13,11 +13,11 @@ import libc
 import encoding
 import tls
 import imap_pipe
-from imap_pipe import Auth, Pipe, quote
+pub from imap_pipe import Auth, Pipe, quote
 import data_types
 import data
-from data_types import Account, Folder, FolderMark, Imported, MailDelta, Message, Calendar, Event, Attendee, Contact, Group, parse_dt
-from data import Db
+pub from data_types import Account, Folder, FolderMark, Imported, MailDelta, Message, Calendar, Event, Attendee, Contact, Group, parse_dt
+pub from data import Db
 import live_types
 import ics
 import mime
@@ -25,18 +25,18 @@ import tz
 import lib
 import accounts
 import oauth
-from oauth import Resource
+pub from oauth import Resource
 import pop
 import ews
 import unsubscribe
 import query
 import mailstore
-from mailstore import Arg
+pub from mailstore import Arg
 import smime
 import pgp
 import cloud
 import dav
-from dav import Dav
+pub from dav import Dav
 
 ## Re-export core live types cleanly so callers importing `live` or `live_types` share identical structs.
 pub type LiveAccount = live_types.LiveAccount
@@ -71,7 +71,7 @@ pub def counted label:String done:i64 total:i64 -> String
 pub def parse_counted s:String -> Option[(i64, i64)]
   live_types.parse_counted s
 
-def _trim_start_matches s:String pat:String -> String
+pub def _trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -79,7 +79,7 @@ def _trim_start_matches s:String pat:String -> String
     cur = cur[pat.length:]
   cur
 
-def _trim_end_matches s:String pat:String -> String
+pub def _trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -87,7 +87,7 @@ def _trim_end_matches s:String pat:String -> String
     cur = cur[0:(cur.length - pat.length)]
   cur
 
-def _fmt_float val:f64 prec:i64 -> String
+pub def _fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -113,28 +113,28 @@ def _fmt_float val:f64 prec:i64 -> String
     fs = "0$fs"
   "$sgn$w_out.$fs"
 
-def _fmt_pad s:String width:i64 -> String
+pub def _fmt_pad s:String width:i64 -> String
   mut out = s
   while out.length < width
     out += " "
   out
 
 ## Internal keychain name (kept from before the app was named Almanac, so saved passwords keep working).
-const KEYCHAIN_SERVICE: String = "craft-pim"
+pub const KEYCHAIN_SERVICE: String = "craft-pim"
 ## How many of the newest messages to keep per folder.
-const MAIL_PER_FOLDER: u32 = 400
+pub const MAIL_PER_FOLDER: u32 = 400
 ## Only the first part of very large messages is downloaded for reading.
-const BODY_BYTES: u32 = 400000
+pub const BODY_BYTES: u32 = 400000
 ## Messages up to this size are downloaded whole, so their attachments can be kept as files straight away.
-const WHOLE_BYTES: u32 = 8000000
+pub const WHOLE_BYTES: u32 = 8000000
 ## Background download of a whole account takes less: up to this size whole, bigger ones just their start.
-const BG_WHOLE_BYTES: u32 = 150000
+pub const BG_WHOLE_BYTES: u32 = 150000
 ## Messages whose text is downloaded per server round trip.
-const TEXT_BATCH: i64 = 20
+pub const TEXT_BATCH: i64 = 20
 ## The longest a new-mail or background download waits, in all, for messages someone opened to come first.
-const WAIT_FOR_OPENED: i64 = 10 * 1000
+pub const WAIT_FOR_OPENED: i64 = 10 * 1000
 ## How many of each mailbox's newest messages a regular check refreshes the read / flagged state of.
-const RECENT_FLAGS: i64 = 2000
+pub const RECENT_FLAGS: i64 = 2000
 
 ## An access token for a Google / Microsoft account.
 pub def token a:LiveAccount r:Resource -> Result[String, String]
@@ -160,20 +160,20 @@ pub def bridge_running -> bool
     Err(_) -> false
 
 ## Plain connections upgraded to encrypted ones (STARTTLS): standard port and Proton Mail Bridge.
-def imap_starttls port:u16 -> bool
+pub def imap_starttls port:u16 -> bool
   (port == (trunc_u16 143)) or (port == (trunc_u16 1143))
 
 ## Connections Almanac has open to one mail server at most.
-const MAX_CONNECTIONS: i64 = 8
-static mut OPEN_LOCK: Mutex[i64] = Mutex.new 0
-static mut OPEN_MAP: Dict[String, i64] = Dict {}
+pub const MAX_CONNECTIONS: i64 = 8
+pub static mut OPEN_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut OPEN_MAP: Dict[String, i64] = Dict {}
 
 pub struct Place
-  server: String
-  held: bool
+  pub server: String
+  pub held: bool
 
 impl Place
-  def take server:String -> Place
+  pub def take server:String -> Place
     while true
       OPEN_LOCK.raw_lock
       cur = (OPEN_MAP.get server) ?? 0
@@ -185,7 +185,7 @@ impl Place
       sync.sleep_ms 50
     Place { server: server, held: true }
 
-  def release inout self -> ()
+  pub def release inout self -> ()
     if not self.held
       return ()
     self.held = false
@@ -196,7 +196,7 @@ impl Place
     OPEN_LOCK.unlock
 
 ## The encrypted connection holding its place in MAX_CONNECTIONS.
-def tls_stream host:String port:u16 -> Result[(tls.Stream, Place), String]
+pub def tls_stream host:String port:u16 -> Result[(tls.Stream, Place), String]
   if lib.offline
     return Err "offline (ALMANAC_OFFLINE)"
   mut place = Place.take host.to_lower
@@ -211,41 +211,41 @@ def tls_stream host:String port:u16 -> Result[(tls.Stream, Place), String]
 
 ## ── Pure-BenLang IMAP4rev1 Session over tls.Stream ─────────────────────────────────
 
-struct MailboxInfo
-  exists: u32
-  uid_validity: Option[u32]
-  uid_next: Option[u32]
-  highest_mod_seq: Option[u64]
+pub struct MailboxInfo
+  pub exists: u32
+  pub uid_validity: Option[u32]
+  pub uid_next: Option[u32]
+  pub highest_mod_seq: Option[u64]
 
 impl MailboxInfo
-  def default -> MailboxInfo
+  pub def default -> MailboxInfo
     MailboxInfo { exists: (trunc_u32 0), uid_validity: None, uid_next: None, highest_mod_seq: None }
 
-struct ImapFetch
-  uid: Option[u32]
-  flags: Array[String]
-  internal_date: Option[i64]
-  r_header: Option[Array[u8]]
-  body: Option[Array[u8]]
-  size: Option[u32]
+pub struct ImapFetch
+  pub uid: Option[u32]
+  pub flags: Array[String]
+  pub internal_date: Option[i64]
+  pub r_header: Option[Array[u8]]
+  pub body: Option[Array[u8]]
+  pub size: Option[u32]
 
 impl ImapFetch
-  def default -> ImapFetch
+  pub def default -> ImapFetch
     ImapFetch { uid: None, flags: [], internal_date: None, r_header: None, body: None, size: None }
 
-struct ImapReply
-  ok: bool
-  info: String
-  lines: Array[String]
-  caps: Array[String]
-  mailbox: MailboxInfo
-  fetches: Array[ImapFetch]
-  search: Array[u32]
-  lists: Array[(String, String, Array[String])]
-  statuses: Array[(String, FolderMark)]
+pub struct ImapReply
+  pub ok: bool
+  pub info: String
+  pub lines: Array[String]
+  pub caps: Array[String]
+  pub mailbox: MailboxInfo
+  pub fetches: Array[ImapFetch]
+  pub search: Array[u32]
+  pub lists: Array[(String, String, Array[String])]
+  pub statuses: Array[(String, FolderMark)]
 
 impl ImapReply
-  def default -> ImapReply
+  pub def default -> ImapReply
     ImapReply {
       ok: false,
       info: "",
@@ -258,17 +258,17 @@ impl ImapReply
       statuses: []
     }
 
-def _parse_u32 s:String -> u32
+pub def _parse_u32 s:String -> u32
   match s.trim.parse[i64]
     Some(v) -> if v < 0 then (trunc_u32 0) else (trunc_u32 v)
     None -> (trunc_u32 0)
 
-def _parse_u64 s:String -> u64
+pub def _parse_u64 s:String -> u64
   match s.trim.parse[i64]
     Some(v) -> if v < 0 then (0 as u64) else (v as u64)
     None -> (0 as u64)
 
-def _find_lit_size line:String -> Option[i64]
+pub def _find_lit_size line:String -> Option[i64]
   t = line.trim_end
   if not (t.ends_with "}")
     return None
@@ -279,7 +279,7 @@ def _find_lit_size line:String -> Option[i64]
     return inner.parse[i64]
   None
 
-def _imap_read_quoted_or_atom s:String start:i64 -> (String, i64)
+pub def _imap_read_quoted_or_atom s:String start:i64 -> (String, i64)
   mut i = start
   n = s.length
   while i < n and ((str_byte_at s i) == 32 or (str_byte_at s i) == 9)
@@ -306,7 +306,7 @@ def _imap_read_quoted_or_atom s:String start:i64 -> (String, i64)
     j += 1
   (s[i:j], j)
 
-def _imap_paren_tokens s:String -> Array[String]
+pub def _imap_paren_tokens s:String -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   n = s.length
@@ -330,7 +330,7 @@ def _imap_paren_tokens s:String -> Array[String]
     i = j
   out
 
-def _imap_flag_name f:String -> String
+pub def _imap_flag_name f:String -> String
   match f
     "\\Seen" -> "Seen"
     "\\Answered" -> "Answered"
@@ -340,7 +340,7 @@ def _imap_flag_name f:String -> String
     "\\Recent" -> "Recent"
     _ -> "Custom($f)"
 
-def _imap_internal_date s:String -> Option[i64]
+pub def _imap_internal_date s:String -> Option[i64]
   parts = s.trim.split " "
   if parts.length < 3
     return None
@@ -380,7 +380,7 @@ def _imap_internal_date s:String -> Option[i64]
   utc_secs = ((days * 86400) + (hh * 3600) + (mm * 60) + ss) - tz_off_secs
   Some utc_secs
 
-def _imap_read_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
+pub def _imap_read_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
   first = libc.bytes_to_string ((s.read_until_lf)?)
   if first.is_empty
     return Ok ("", [])
@@ -401,7 +401,7 @@ def _imap_read_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
     trimmed += " $tail"
   Ok (trimmed, lit)
 
-def _imap_apply_fetch rest:String lit:Array[u8] inout reply:ImapReply -> ()
+pub def _imap_apply_fetch rest:String lit:Array[u8] inout reply:ImapReply -> ()
   mut f = ImapFetch.default
   if not lit.is_empty
     upper = rest.to_upper
@@ -441,13 +441,13 @@ def _imap_apply_fetch rest:String lit:Array[u8] inout reply:ImapReply -> ()
       idx += 1
   reply.fetches.push f
 
-def _imap_extract_bracket rest:String -> Option[String]
+pub def _imap_extract_bracket rest:String -> Option[String]
   if let Some(lb) = rest.find "["
     if let Some(rb) = rest[lb:].find "]"
       return Some rest[(lb + 1):(lb + rb)]
   None
 
-def _imap_apply_untagged line:String lit:Array[u8] inout reply:ImapReply -> ()
+pub def _imap_apply_untagged line:String lit:Array[u8] inout reply:ImapReply -> ()
   reply.lines.push line
   rest = _trim_start_matches line "* "
   upper = rest.to_upper
@@ -523,15 +523,15 @@ def _imap_apply_untagged line:String lit:Array[u8] inout reply:ImapReply -> ()
     _imap_apply_fetch rest lit reply
 
 pub struct ImapSession
-  tls: tls.Stream
-  place: Place
-  next: i64
+  pub tls: tls.Stream
+  pub place: Place
+  pub next: i64
 
 impl ImapSession
-  def new tls:tls.Stream place:Place -> ImapSession
+  pub def new tls:tls.Stream place:Place -> ImapSession
     ImapSession { tls: tls, place: place, next: 1 }
 
-  def read_greeting inout self -> Result[(), String]
+  pub def read_greeting inout self -> Result[(), String]
     while true
       blk = (_imap_read_block self.tls)?
       if blk.0.is_empty
@@ -540,7 +540,7 @@ impl ImapSession
         return Ok ()
     Ok ()
 
-  def cmd_reply inout self command:String -> Result[ImapReply, String]
+  pub def cmd_reply inout self command:String -> Result[ImapReply, String]
     tag = "a${self.next}"
     self.next += 1
     (self.tls.write_str "$tag $command\r\n")?
@@ -572,29 +572,29 @@ impl ImapSession
         return Ok reply
     Ok reply
 
-  def cmd_ok inout self command:String -> Result[ImapReply, String]
+  pub def cmd_ok inout self command:String -> Result[ImapReply, String]
     r = (self.cmd_reply command)?
     if not r.ok
       return Err r.info
     Ok r
 
-  def capabilities inout self -> Result[Array[String], String]
+  pub def capabilities inout self -> Result[Array[String], String]
     r = (self.cmd_ok "CAPABILITY")?
     Ok r.caps
 
-  def examine inout self path:String -> Result[MailboxInfo, String]
+  pub def examine inout self path:String -> Result[MailboxInfo, String]
     r = (self.cmd_ok "EXAMINE ${quote path}")?
     Ok r.mailbox
 
-  def select inout self path:String -> Result[MailboxInfo, String]
+  pub def select inout self path:String -> Result[MailboxInfo, String]
     r = (self.cmd_ok "SELECT ${quote path}")?
     Ok r.mailbox
 
-  def list inout self ref_name:String pattern:String -> Result[Array[(String, String, Array[String])], String]
+  pub def list inout self ref_name:String pattern:String -> Result[Array[(String, String, Array[String])], String]
     r = (self.cmd_ok "LIST ${quote ref_name} ${quote pattern}")?
     Ok r.lists
 
-  def list_status inout self ref_name:String pattern:String items:String -> Result[Array[(String, String, Array[String], Option[FolderMark])], String]
+  pub def list_status inout self ref_name:String pattern:String items:String -> Result[Array[(String, String, Array[String], Option[FolderMark])], String]
     r = (self.cmd_ok "LIST ${quote ref_name} ${quote pattern} RETURN (STATUS $items)")?
     mut status_map: Dict[String, FolderMark] = Dict {}
     for st in r.statuses
@@ -604,35 +604,35 @@ impl ImapSession
       out.push (l.0, l.1, l.2, status_map.get l.0)
     Ok out
 
-  def uid_search inout self query:String -> Result[Array[u32], String]
+  pub def uid_search inout self query:String -> Result[Array[u32], String]
     r = (self.cmd_ok "UID SEARCH $query")?
     Ok r.search
 
-  def uid_fetch inout self set:String query:String -> Result[Array[ImapFetch], String]
+  pub def uid_fetch inout self set:String query:String -> Result[Array[ImapFetch], String]
     r = (self.cmd_ok "UID FETCH $set $query")?
     Ok r.fetches
 
-  def uid_store inout self set:String mods:String -> Result[(), String]
+  pub def uid_store inout self set:String mods:String -> Result[(), String]
     _ = (self.cmd_ok "UID STORE $set $mods")?
     Ok ()
 
-  def uid_mv inout self set:String to:String -> Result[(), String]
+  pub def uid_mv inout self set:String to:String -> Result[(), String]
     _ = (self.cmd_ok "UID MOVE $set ${quote to}")?
     Ok ()
 
-  def uid_copy inout self set:String to:String -> Result[(), String]
+  pub def uid_copy inout self set:String to:String -> Result[(), String]
     _ = (self.cmd_ok "UID COPY $set ${quote to}")?
     Ok ()
 
-  def uid_expunge inout self set:String -> Result[(), String]
+  pub def uid_expunge inout self set:String -> Result[(), String]
     _ = (self.cmd_ok "UID EXPUNGE $set")?
     Ok ()
 
-  def expunge inout self -> Result[(), String]
+  pub def expunge inout self -> Result[(), String]
     _ = (self.cmd_ok "EXPUNGE")?
     Ok ()
 
-  def append_bytes inout self path:String raw:Array[u8] flags:Array[String] -> Result[(), String]
+  pub def append_bytes inout self path:String raw:Array[u8] flags:Array[String] -> Result[(), String]
     tag = "a${self.next}"
     self.next += 1
     fstr = if flags.is_empty then "" else "(${flags.join " "}) "
@@ -660,7 +660,7 @@ impl ImapSession
     Ok ()
 
   ## Runs IMAP IDLE until the mailbox changes (`Ok(Some arrived)`) or timeout/clean cycle (`Ok(None)`).
-  def idle_wait inout self timeout_ms:i64 -> Result[Option[bool], String]
+  pub def idle_wait inout self timeout_ms:i64 -> Result[Option[bool], String]
     tag = "a${self.next}"
     self.next += 1
     _ = self.tls.set_read_timeout (Some timeout_ms)
@@ -703,12 +703,12 @@ impl ImapSession
         break
     if changed then (Ok (Some arrived)) else (Ok None)
 
-  def logout inout self -> ()
+  pub def logout inout self -> ()
     _ = self.tls.write_str "a${self.next} LOGOUT\r\n"
     self.tls.close
     self.place.release
 
-def _imap_open_stream host:String port:u16 -> Result[(ImapSession, bool), String]
+pub def _imap_open_stream host:String port:u16 -> Result[(ImapSession, bool), String]
   if lib.offline
     return Err "offline (ALMANAC_OFFLINE)"
   mut place = Place.take host.to_lower
@@ -745,7 +745,7 @@ def _imap_open_stream host:String port:u16 -> Result[(ImapSession, bool), String
         return Err "Could not reach the mail app on this computer ($host:$port). If this is Proton Mail, is Proton Mail Bridge running? ($e)"
       Err "Could not reach $host: $e"
 
-def imap_connect a:LiveAccount -> Result[ImapSession, String]
+pub def imap_connect a:LiveAccount -> Result[ImapSession, String]
   if lib.offline
     return Err "offline (ALMANAC_OFFLINE)"
   if not a.provider.is_empty
@@ -766,7 +766,7 @@ def imap_connect a:LiveAccount -> Result[ImapSession, String]
     return Err "${a.imap_host} did not accept the sign-in: $e"
   Ok sess
 
-def folder_kind name:String attrs:Array[String] -> String
+pub def folder_kind name:String attrs:Array[String] -> String
   for at in attrs
     match (_trim_start_matches at "\\").to_lower
       "sent" -> return "sent"
@@ -780,7 +780,7 @@ def folder_kind name:String attrs:Array[String] -> String
     return "inbox"
   data.guess_kind name
 
-def _push_utf8_codepoint cp:i64 inout out:Array[u8] -> ()
+pub def _push_utf8_codepoint cp:i64 inout out:Array[u8] -> ()
   if cp < 0x80
     out.push (trunc_u8 cp)
   elif cp < 0x800
@@ -796,7 +796,7 @@ def _push_utf8_codepoint cp:i64 inout out:Array[u8] -> ()
     out.push (trunc_u8 (0x80 | ((cp >> 6) & 0x3F)))
     out.push (trunc_u8 (0x80 | (cp & 0x3F)))
 
-def _utf16be_to_string bytes:Array[u8] -> String
+pub def _utf16be_to_string bytes:Array[u8] -> String
   mut out: Array[u8] = []
   mut i: i64 = 0
   while i + 1 < bytes.length
@@ -813,7 +813,7 @@ def _utf16be_to_string bytes:Array[u8] -> String
   libc.bytes_to_string out
 
 ## IMAP folder names use "modified UTF-7"; turn "&AOQ-" style parts into text.
-def decode_mutf7 s:String -> String
+pub def decode_mutf7 s:String -> String
   mut out = ""
   mut rest = s
   while let Some(i) = rest.find "&"
@@ -1021,7 +1021,7 @@ pub def sync_mail_lazy a:LiveAccount inout imp:Imported known_opt:Option[Dict[St
   s.logout
   Ok ()
 
-def _folder_priority k:String -> i64
+pub def _folder_priority k:String -> i64
   match k
     "inbox" -> 0
     "sent" -> 1
@@ -1030,7 +1030,7 @@ def _folder_priority k:String -> i64
     "trash" -> 5
     _ -> 2
 
-def _push_flag_deltas fetched:Array[ImapFetch] here_set:Dict[u32, bool] folder_id:String inout delta:MailDelta -> ()
+pub def _push_flag_deltas fetched:Array[ImapFetch] here_set:Dict[u32, bool] folder_id:String inout delta:MailDelta -> ()
   for x in fetched
     if let Some(uid) = x.uid
       if here_set.contains_key uid
@@ -1043,7 +1043,7 @@ def _push_flag_deltas fetched:Array[ImapFetch] here_set:Dict[u32, bool] folder_i
         )
 
 ## The mailboxes that hold mail, (path, name shown, kind): the Inbox first, then special ones, then by name.
-def mailbox_list names:Array[(String, String, Array[String])] -> Array[(String, String, String)]
+pub def mailbox_list names:Array[(String, String, Array[String])] -> Array[(String, String, String)]
   mut folders: Array[(String, String, String)] = []
   for item in names
     path = item.0
@@ -1079,7 +1079,7 @@ def mailbox_list names:Array[(String, String, Array[String])] -> Array[(String, 
     i += 1
   folders
 
-def _mailbox_order k:String -> i64
+pub def _mailbox_order k:String -> i64
   order = ["inbox", "drafts", "sent", "archive", "junk", "trash"]
   mut i: i64 = 0
   while i < order.length
@@ -1088,8 +1088,8 @@ def _mailbox_order k:String -> i64
     i += 1
   9
 
-static mut WATCH_LOCK: Mutex[i64] = Mutex.new 0
-static mut WATCHING: Dict[String, bool] = Dict {}
+pub static mut WATCH_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut WATCHING: Dict[String, bool] = Dict {}
 
 ## Watches an account's Inbox over a connection of its own (IMAP IDLE).
 pub def watch_inbox a:LiveAccount on_change:fn (bool) -> () -> ()
@@ -1140,19 +1140,19 @@ pub def watch_inbox a:LiveAccount on_change:fn (bool) -> () -> ()
       n = pause * 2
       pause = if n < 600 then n else 600
 
-struct Plan
-  path: String
-  id: String
-  pretty: String
-  before: Option[FolderMark]
-  now: FolderMark
-  first: i64
-  new_at: Option[i64]
-  flags_at: Option[i64]
-  search_at: Option[i64]
-  recheck_at: Option[i64]
+pub struct Plan
+  pub path: String
+  pub id: String
+  pub pretty: String
+  pub before: Option[FolderMark]
+  pub now: FolderMark
+  pub first: i64
+  pub new_at: Option[i64]
+  pub flags_at: Option[i64]
+  pub search_at: Option[i64]
+  pub recheck_at: Option[i64]
 
-def _u32_chunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
+pub def _u32_chunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
   mut out: Array[Array[u32]] = []
   mut i: i64 = 0
   while i < xs.length
@@ -1161,7 +1161,7 @@ def _u32_chunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
     i = end
   out
 
-def _u32_rchunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
+pub def _u32_rchunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
   mut out: Array[Array[u32]] = []
   mut end = xs.length
   while end > 0
@@ -1170,7 +1170,7 @@ def _u32_rchunks xs:Array[u32] sz:i64 -> Array[Array[u32]]
     end = start
   out
 
-def _item_chunks xs:Array[(i64, u32)] sz:i64 -> Array[Array[(i64, u32)]]
+pub def _item_chunks xs:Array[(i64, u32)] sz:i64 -> Array[Array[(i64, u32)]]
   mut out: Array[Array[(i64, u32)]] = []
   mut i: i64 = 0
   while i < xs.length
@@ -1182,7 +1182,7 @@ def _item_chunks xs:Array[(i64, u32)] sz:i64 -> Array[Array[(i64, u32)]]
 ## Quick check via IMAP pipelining (LIST-STATUS + CONDSTORE).
 ## When `known_opt` is `None`, loads UIDs lazily via `mailstore.known_uids_in`
 ## ONLY for changed folders (or INBOX during hourly recheck).
-def quick_check a:LiveAccount inout imp:Imported known_opt:Option[Dict[String, Array[u32]]] marks:Dict[String, FolderMark] progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] only:Option[Array[String]] -> Result[bool, String]
+pub def quick_check a:LiveAccount inout imp:Imported known_opt:Option[Dict[String, Array[u32]]] marks:Dict[String, FolderMark] progress:fn (String) -> () batch:Option[fn (Array[Message]) -> ()] only:Option[Array[String]] -> Result[bool, String]
   if (imap_starttls a.imap_port) or (is_local a.imap_host)
     return Ok false
   auth = if a.provider.is_empty
@@ -1441,11 +1441,11 @@ def quick_check a:LiveAccount inout imp:Imported known_opt:Option[Dict[String, A
   imp.mail_delta = Some delta
   Ok true
 
-const RECHECK_EVERY: i64 = (60 * 60) * 1000
-static mut RECHECK_LOCK: Mutex[i64] = Mutex.new 0
-static mut RECHECKED: Dict[String, i64] = Dict {}
+pub const RECHECK_EVERY: i64 = (60 * 60) * 1000
+pub static mut RECHECK_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut RECHECKED: Dict[String, i64] = Dict {}
 
-def recheck_due account:String -> bool
+pub def recheck_due account:String -> bool
   RECHECK_LOCK.raw_lock
   val = RECHECKED.get account
   RECHECK_LOCK.unlock
@@ -1453,13 +1453,13 @@ def recheck_due account:String -> bool
     Some(t) -> (os_monotonic_ms - t) >= RECHECK_EVERY
     None -> true
 
-def recheck_done account:String -> ()
+pub def recheck_done account:String -> ()
   RECHECK_LOCK.raw_lock
   RECHECKED.insert account os_monotonic_ms
   RECHECK_LOCK.unlock
 
 ## The first UID of the newest RECENT_FLAGS messages here.
-def recent_from here:Array[u32] -> Option[u32]
+pub def recent_from here:Array[u32] -> Option[u32]
   if here.is_empty
     return None
   mut uids = here.to_vec
@@ -1467,8 +1467,8 @@ def recent_from here:Array[u32] -> Option[u32]
   i = if uids.length > RECENT_FLAGS then (uids.length - RECENT_FLAGS) else 0
   Some uids[i]
 
-static mut DEEP_DONE_LOCK: Mutex[i64] = Mutex.new 0
-static mut DEEP_DONE_MARKS: Dict[String, (u32, u32, u32)] = Dict {}
+pub static mut DEEP_DONE_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut DEEP_DONE_MARKS: Dict[String, (u32, u32, u32)] = Dict {}
 
 pub def init_locks -> ()
   _ = OPEN_LOCK.raw_lock
@@ -1482,32 +1482,32 @@ pub def init_locks -> ()
   _ = DL_LOCK.raw_lock
   DL_LOCK.unlock
 
-def _deep_done_matches folder_id:String now:FolderMark -> bool
+pub def _deep_done_matches folder_id:String now:FolderMark -> bool
   _ = DEEP_DONE_LOCK.raw_lock
   matched = (DEEP_DONE_MARKS.get folder_id) == (Some (now.validity, now.uid_next, now.exists))
   DEEP_DONE_LOCK.unlock
   matched
 
-def _deep_done_mark folder_id:String now:FolderMark -> ()
+pub def _deep_done_mark folder_id:String now:FolderMark -> ()
   _ = DEEP_DONE_LOCK.raw_lock
   DEEP_DONE_MARKS.insert folder_id (now.validity, now.uid_next, now.exists)
   DEEP_DONE_LOCK.unlock
 
-def same_messages before:FolderMark now:FolderMark here:i64 deep:bool -> bool
+pub def same_messages before:FolderMark now:FolderMark here:i64 deep:bool -> bool
   ((((now.uid_next > (trunc_u32 0)) and (before.validity == now.validity)) and (before.uid_next == now.uid_next)) and (before.exists == now.exists)) and ((not deep) or (here >= (trunc_i64 now.exists)) or (now.exists <= MAIL_PER_FOLDER))
 
-def same_messages_for folder_id:String before:FolderMark now:FolderMark here:i64 deep:bool -> bool
+pub def same_messages_for folder_id:String before:FolderMark now:FolderMark here:i64 deep:bool -> bool
   ((((now.uid_next > (trunc_u32 0)) and (before.validity == now.validity)) and (before.uid_next == now.uid_next)) and (before.exists == now.exists)) and ((not deep) or (here >= (trunc_i64 now.exists)) or (now.exists <= MAIL_PER_FOLDER) or (_deep_done_matches folder_id now))
 
-def unchanged before:Option[FolderMark] now:FolderMark here:i64 deep:bool -> bool
+pub def unchanged before:Option[FolderMark] now:FolderMark here:i64 deep:bool -> bool
   before.is_some_and (fn (b:FolderMark) = ((b.modseq > (0 as u64)) and (b.modseq == now.modseq)) and (same_messages b now here deep))
 
-def unchanged_for folder_id:String before:Option[FolderMark] now:FolderMark here:i64 deep:bool -> bool
+pub def unchanged_for folder_id:String before:Option[FolderMark] now:FolderMark here:i64 deep:bool -> bool
   before.is_some_and (fn (b:FolderMark) = ((b.modseq > (0 as u64)) and (b.modseq == now.modseq)) and (same_messages_for folder_id b now here deep))
 
-const FLAG_BITS: Array[String] = ["\$MailFlagBit0", "\$MailFlagBit1", "\$MailFlagBit2"]
+pub const FLAG_BITS: Array[String] = ["\$MailFlagBit0", "\$MailFlagBit1", "\$MailFlagBit2"]
 
-def flag_color flags:Array[String] -> u8
+pub def flag_color flags:Array[String] -> u8
   mut c = 0
   mut any = false
   for (i, k) in FLAG_BITS.enumerate
@@ -1519,12 +1519,12 @@ def flag_color flags:Array[String] -> u8
   else
     data_types.NO_COLOR
 
-def header_message f:ImapFetch folder_id:String source:String -> Option[Message]
+pub def header_message f:ImapFetch folder_id:String source:String -> Option[Message]
   if let Some(h) = f.r_header
     return header_parts (f.uid ?? (trunc_u32 0)) f.flags f.internal_date h folder_id source
   None
 
-def header_parts uid:u32 flags:Array[String] internal_date:Option[i64] head:Array[u8] folder_id:String source:String -> Option[Message]
+pub def header_parts uid:u32 flags:Array[String] internal_date:Option[i64] head:Array[u8] folder_id:String source:String -> Option[Message]
   mut raw = head.to_vec
   raw.push (trunc_u8 13)
   raw.push (trunc_u8 10)
@@ -1554,7 +1554,7 @@ def header_parts uid:u32 flags:Array[String] internal_date:Option[i64] head:Arra
   m.partial = true
   Some m
 
-def fetch_headers inout s:ImapSession uids:Array[u32] folder_id:String source:String -> Result[Array[Message], String]
+pub def fetch_headers inout s:ImapSession uids:Array[u32] folder_id:String source:String -> Result[Array[Message], String]
   mut out: Array[Message] = []
   for chunk in _u32_chunks uids 200
     set = (chunk.map (fn (u:u32) = "$u")).join ","
@@ -1611,11 +1611,11 @@ pub def search_server a:LiveAccount path:String folder_id:String query:String ->
   s.logout
   r
 
-def _imap_escape_str s:String -> String
+pub def _imap_escape_str s:String -> String
   fmt = (s.replace "\\" "\\\\").replace "\"" "\\\""
   "\"$fmt\""
 
-def server_search_cmd a:LiveAccount q_in:String -> String
+pub def server_search_cmd a:LiveAccount q_in:String -> String
   q = q_in.trim
   charset = if q.is_ascii then "" else "CHARSET UTF-8 "
   if is_gmail a
@@ -1675,23 +1675,23 @@ pub enum Lane
   Recent
   Whole
 
-static mut RECENT_ROUND: AtomicUsize = AtomicUsize.new 0
-static mut WHOLE_ROUND: AtomicUsize = AtomicUsize.new 0
-static mut OPENING: AtomicUsize = AtomicUsize.new 0
+pub static mut RECENT_ROUND: AtomicUsize = AtomicUsize.new 0
+pub static mut WHOLE_ROUND: AtomicUsize = AtomicUsize.new 0
+pub static mut OPENING: AtomicUsize = AtomicUsize.new 0
 
-const PIECE_BYTES: u64 = 12000000
-const WHOLE_CONNECTIONS: i64 = 2
-const GMAIL_DAILY_BYTES: u64 = 2200000000
+pub const PIECE_BYTES: u64 = 12000000
+pub const WHOLE_CONNECTIONS: i64 = 2
+pub const GMAIL_DAILY_BYTES: u64 = 2200000000
 
-def is_gmail a:LiveAccount -> bool
+pub def is_gmail a:LiveAccount -> bool
   h = a.imap_host.to_lower
   (h.ends_with "gmail.com") or (h.ends_with "googlemail.com")
 
-static mut DL_LOCK: Mutex[i64] = Mutex.new 0
-static mut DL_DAY: String = ""
-static mut DL_MAP: Dict[String, u64] = Dict {}
+pub static mut DL_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut DL_DAY: String = ""
+pub static mut DL_MAP: Dict[String, u64] = Dict {}
 
-def downloaded_today account:String add:u64 -> u64
+pub def downloaded_today account:String add:u64 -> u64
   today = "${datetime.Local.now.format "%Y-%m-%d"}"
   dl_path = data_types.data_dir.join "downloaded-today.json"
   DL_LOCK.raw_lock
@@ -1779,13 +1779,13 @@ pub def fetch_texts a:LiveAccount wanted:Array[Wanted] lane:Lane deliver:fn (Arr
     OPENING.fetch_sub 1 0
   res
 
-def _build_fetched_text raw:Array[u8] id:i64 whole:bool -> Text
+pub def _build_fetched_text raw:Array[u8] id:i64 whole:bool -> Text
   mut p = mime.parse raw
   if whole and (not p.attachments.is_empty)
     mailstore.store_attachments_from id raw p.attachments
   Text { id: id, body: p.body, html: p.html, invite: p.invite, attachments: p.attachments, complete: whole }
 
-def opened_quick a:LiveAccount wanted:Array[Wanted] deliver:fn (Array[Text]) -> () -> Result[(), String]
+pub def opened_quick a:LiveAccount wanted:Array[Wanted] deliver:fn (Array[Text]) -> () -> Result[(), String]
   if (imap_starttls a.imap_port) or (is_local a.imap_host) or wanted.is_empty
     return Err "not for this server"
   auth = if a.provider.is_empty
@@ -1853,25 +1853,25 @@ def opened_quick a:LiveAccount wanted:Array[Wanted] deliver:fn (Array[Text]) -> 
   place.release
   Ok ()
 
-struct Job
-  a: LiveAccount
-  lane: Lane
-  round: u64
-  deliver: fn (Array[Text]) -> ()
-  progress: fn (String) -> ()
-  done: AtomicUsize
-  total: i64
-  label: String
-  waited_ms: AtomicUsize
+pub struct Job
+  pub a: LiveAccount
+  pub lane: Lane
+  pub round: u64
+  pub deliver: fn (Array[Text]) -> ()
+  pub progress: fn (String) -> ()
+  pub done: AtomicUsize
+  pub total: i64
+  pub label: String
+  pub waited_ms: AtomicUsize
 
 impl Job
-  def current self -> bool
+  pub def current self -> bool
     match self.lane
       Lane.Opened -> true
       Lane.Recent -> (RECENT_ROUND.load 0) == self.round
       Lane.Whole -> (WHOLE_ROUND.load 0) == self.round
 
-  def wait_turn self -> ()
+  pub def wait_turn self -> ()
     if self.lane == Lane.Opened
       return ()
     budget = trunc_u64 WAIT_FOR_OPENED
@@ -1883,7 +1883,7 @@ impl Job
       total_w = (self.waited_ms.fetch_add waited 0) + waited
       eprint "almanac: ${self.label}: waited ${_fmt_float (((trunc_i64 waited) as f64) / 1000.0) 1} s for opened messages (${_fmt_float (((trunc_i64 total_w) as f64) / 1000.0) 1} s in all)"
 
-  def run self wanted:Array[Wanted] -> Result[(), String]
+  pub def run self wanted:Array[Wanted] -> Result[(), String]
     mut left = wanted.to_vec
     mut tries = 0
     while true
@@ -1899,14 +1899,14 @@ impl Job
           sync.sleep_ms ((5 * tries) * 1000)
     Ok ()
 
-  def remaining_wanted self wanted:Array[Wanted] finished:Dict[i64, bool] -> Array[Wanted]
+  pub def remaining_wanted self wanted:Array[Wanted] finished:Dict[i64, bool] -> Array[Wanted]
     mut out: Array[Wanted] = []
     for w in wanted
       if not (finished.contains_key w.0)
         out.push w
     out
 
-  def run_once self wanted:Array[Wanted] -> Result[(), (String, Array[Wanted])]
+  pub def run_once self wanted:Array[Wanted] -> Result[(), (String, Array[Wanted])]
     mut s = match imap_connect self.a
       Ok(sess) -> sess
       Err(e) -> return Err (e, wanted.to_vec)
@@ -2084,22 +2084,22 @@ pub def mail_op_many a:LiveAccount folder_path:String uids_in:Array[u32] op:Mail
 ## ── Pure RFC 5322 / MIME Builder + SMTP over tls.Stream ─────────────────────────
 
 pub struct BuiltMsg
-  raw: Array[u8]
-  from_addr: String
-  rcpts: Array[String]
+  pub raw: Array[u8]
+  pub from_addr: String
+  pub rcpts: Array[String]
 
 impl BuiltMsg
   pub def formatted self -> Array[u8]
     self.raw
 
-def content_type_for path:String -> String
+pub def content_type_for path:String -> String
   p = path.to_lower
   for pair in [(".pdf", "application/pdf"), (".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".gif", "image/gif"), (".txt", "text/plain"), (".ics", "text/calendar"), (".vcf", "text/vcard"), (".zip", "application/zip"), (".doc", "application/msword"), (".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), (".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), (".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation")]
     if p.ends_with pair.0
       return pair.1
   "application/octet-stream"
 
-def _wrap_b64 b64:String -> String
+pub def _wrap_b64 b64:String -> String
   if b64.is_empty
     return ""
   mut out = ""
@@ -2112,16 +2112,16 @@ def _wrap_b64 b64:String -> String
     i = end
   out
 
-def _rfc2047_if_needed s:String -> String
+pub def _rfc2047_if_needed s:String -> String
   if s.is_ascii
     return s
   "=?UTF-8?B?${encoding.base64_encode s}?="
 
-def _rfc2822_now -> String
+pub def _rfc2822_now -> String
   utc = datetime.Utc.now
   "${utc.format "%a, %d %b %Y %H:%M:%S"} +0000"
 
-def _extract_email s:String -> Option[String]
+pub def _extract_email s:String -> Option[String]
   t = s.trim
   if t.is_empty
     return None
@@ -2136,7 +2136,7 @@ def _extract_email s:String -> Option[String]
     return None
   Some candidate
 
-def _parse_addr_list raw_list:String -> Result[Array[(String, String)], String]
+pub def _parse_addr_list raw_list:String -> Result[Array[(String, String)], String]
   mut out: Array[(String, String)] = []
   t = _trim_end_matches raw_list.trim ","
   if t.is_empty
@@ -2168,15 +2168,15 @@ def _parse_addr_list raw_list:String -> Result[Array[(String, String)], String]
       return Err "Invalid email address: $c"
   Ok out
 
-def _rand_boundary tag:String -> String
+pub def _rand_boundary tag:String -> String
   "----=_Almanac_${tag}_${os_monotonic_ms}"
 
-def _mime_text_part ct:String body:String -> Array[u8]
+pub def _mime_text_part ct:String body:String -> Array[u8]
   enc = _wrap_b64 (encoding.base64_encode body)
   s = "Content-Type: $ct\r\nContent-Transfer-Encoding: base64\r\n\r\n$enc\r\n"
   s.bytes
 
-def _mime_bytes_part ct_line:String disp:String raw_bytes:Array[u8] -> Array[u8]
+pub def _mime_bytes_part ct_line:String disp:String raw_bytes:Array[u8] -> Array[u8]
   enc = _wrap_b64 (mime.b64_encode_bytes raw_bytes)
   mut hdr = "Content-Type: $ct_line\r\nContent-Transfer-Encoding: base64\r\n"
   if not disp.is_empty
@@ -2184,7 +2184,7 @@ def _mime_bytes_part ct_line:String disp:String raw_bytes:Array[u8] -> Array[u8]
   hdr += "\r\n$enc\r\n"
   hdr.bytes
 
-def _mime_multipart subtype:String extra:String boundary:String parts:Array[Array[u8]] -> Array[u8]
+pub def _mime_multipart subtype:String extra:String boundary:String parts:Array[Array[u8]] -> Array[u8]
   mut out: Array[u8] = []
   hdr = "Content-Type: multipart/$subtype; boundary=\"$boundary\"$extra\r\n\r\n"
   out.extend hdr.bytes
@@ -2303,7 +2303,7 @@ pub def build_message a:LiveAccount m:OutMsg -> Result[BuiltMsg, String]
   raw.extend content
   Ok (BuiltMsg { raw: raw, from_addr: sender_addr, rcpts: rcpts })
 
-def _smtp_read_reply inout s:tls.Stream -> Result[(i64, String), String]
+pub def _smtp_read_reply inout s:tls.Stream -> Result[(i64, String), String]
   mut full = ""
   mut code: i64 = 0
   while true
@@ -2320,14 +2320,14 @@ def _smtp_read_reply inout s:tls.Stream -> Result[(i64, String), String]
       break
   Ok (code, full)
 
-def _smtp_cmd inout s:tls.Stream cmd:String expect_prefix:i64 -> Result[String, String]
+pub def _smtp_cmd inout s:tls.Stream cmd:String expect_prefix:i64 -> Result[String, String]
   (s.write_str "$cmd\r\n")?
   rep = (_smtp_read_reply s)?
   if (rep.0 / 100) != expect_prefix
     return Err rep.1
   Ok rep.1
 
-def _smtp_dot_stuff raw:Array[u8] -> Array[u8]
+pub def _smtp_dot_stuff raw:Array[u8] -> Array[u8]
   mut out: Array[u8] = []
   mut at_line_start = true
   for b in raw
@@ -2338,7 +2338,7 @@ def _smtp_dot_stuff raw:Array[u8] -> Array[u8]
     at_line_start = v == 10
   out
 
-def _smtp_send a:LiveAccount msg:BuiltMsg -> Result[(), String]
+pub def _smtp_send a:LiveAccount msg:BuiltMsg -> Result[(), String]
   if lib.offline
     return Err "offline (ALMANAC_OFFLINE)"
   verify = not (is_local a.smtp_host)
@@ -2482,7 +2482,7 @@ pub def move_back a:LiveAccount from_path:String message_ids:Array[String] to_pa
   s.logout
   Ok uids.length
 
-def remove_by_message_id inout s:ImapSession folder:String message_id:String -> Result[(), String]
+pub def remove_by_message_id inout s:ImapSession folder:String message_id:String -> Result[(), String]
   (s.select folder)?
   id = message_id.replace "\"" ""
   uids = (s.uid_search "HEADER Message-ID \"$id\"")?
@@ -2570,7 +2570,7 @@ pub def send_invitation a:LiveAccount ev_in:Event method:String -> Result[(), St
   m.calendar = Some (method, ics_txt)
   send_msg a m None
 
-def sync_calendars a:LiveAccount d:Dav inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+pub def sync_calendars a:LiveAccount d:Dav inout imp:Imported progress:fn (String) -> () -> Result[(), String]
   cals = (d.calendars a.caldav_url)?
   r_from = "${(datetime.Utc.now.sub_duration (datetime.Duration.days 400)).format "%Y%m%dT000000Z"}"
   to = "${(datetime.Utc.now.add_duration (datetime.Duration.days 800)).format "%Y%m%dT000000Z"}"
@@ -2592,7 +2592,7 @@ def sync_calendars a:LiveAccount d:Dav inout imp:Imported progress:fn (String) -
         imp.events.push e
   Ok ()
 
-def sync_contacts a:LiveAccount d:Dav inout imp:Imported progress:fn (String) -> () -> Result[(), String]
+pub def sync_contacts a:LiveAccount d:Dav inout imp:Imported progress:fn (String) -> () -> Result[(), String]
   for book in (d.address_books a.carddav_url)?
     progress "${a.name}: reading contacts ${book.name}…"
     group_id = "${a.source}:${book.url}"
@@ -2778,7 +2778,7 @@ pub def zone_note -> String
 ## ── Tests ──────────────────────────────────────────────────────────────────────
 
 @test
-def test_apple_flag_colours_from_server_keywords -> ()
+pub def test_apple_flag_colours_from_server_keywords -> ()
   assert_eq (flag_color ["Flagged"]) (trunc_u8 0)
   assert_eq (flag_color ["Flagged", "Custom(\"\$MailFlagBit0\")"]) (trunc_u8 1)
   assert_eq (flag_color ["Flagged", "Custom(\"\$MailFlagBit2\")"]) (trunc_u8 4)
@@ -2789,7 +2789,7 @@ test "apple_flag_colours_from_server_keywords"
   test_apple_flag_colours_from_server_keywords
 
 @test
-def test_the_daily_download_adds_up_and_is_kept -> ()
+pub def test_the_daily_download_adds_up_and_is_kept -> ()
   fs.mkdir_p data_types.data_dir
   before = downloaded_today "budget-test" (0 as u64)
   assert_eq (downloaded_today "budget-test" (500 as u64)) (before + (500 as u64))
@@ -2804,7 +2804,7 @@ test "the_daily_download_adds_up_and_is_kept"
   test_the_daily_download_adds_up_and_is_kept
 
 @test
-def test_recheck_starts_at_the_newest_few_thousand -> ()
+pub def test_recheck_starts_at_the_newest_few_thousand -> ()
   assert_eq (recent_from []) None
   assert_eq (recent_from [trunc_u32 9, trunc_u32 3, trunc_u32 5]) (Some (trunc_u32 3))
   mut many: Array[u32] = []
@@ -2818,7 +2818,7 @@ test "recheck_starts_at_the_newest_few_thousand"
   test_recheck_starts_at_the_newest_few_thousand
 
 @test
-def test_recheck_is_due_at_first_then_hourly -> ()
+pub def test_recheck_is_due_at_first_then_hourly -> ()
   assert (recheck_due "test-recheck")
   recheck_done "test-recheck"
   assert (not (recheck_due "test-recheck"))
@@ -2827,7 +2827,7 @@ test "recheck_is_due_at_first_then_hourly"
   test_recheck_is_due_at_first_then_hourly
 
 @test
-def test_round_trip -> ()
+pub def test_round_trip -> ()
   s = counted "Work: downloading messages" 40 1200
   assert_eq s "Work: downloading messages (40 of 1200)…"
   assert_eq (parse_counted s) (Some (40, 1200))
@@ -2838,7 +2838,7 @@ test "round_trip"
   test_round_trip
 
 @test
-def test_every_offered_provider_has_what_it_needs -> ()
+pub def test_every_offered_provider_has_what_it_needs -> ()
   list = providers_json
   for p in list.as_array.unwrap
     how = p["how"].as_str.unwrap
@@ -2858,7 +2858,7 @@ test "every_offered_provider_has_what_it_needs"
   test_every_offered_provider_has_what_it_needs
 
 @test
-def test_drafts_keep_their_message_id_and_need_no_recipient -> ()
+pub def test_drafts_keep_their_message_id_and_need_no_recipient -> ()
   mut a = LiveAccount.default_val
   a.name = "Me"
   a.email = "me@example.com"
@@ -2877,7 +2877,7 @@ test "drafts_keep_their_message_id_and_need_no_recipient"
   test_drafts_keep_their_message_id_and_need_no_recipient
 
 @test
-def test_folder_names -> ()
+pub def test_folder_names -> ()
   assert_eq (decode_mutf7 "Entw&APw-rfe") "Entwürfe"
   assert_eq (decode_mutf7 "A&-B") "A&B"
 
@@ -2885,7 +2885,7 @@ test "folder_names"
   test_folder_names
 
 @test
-def test_changed_occurrence_round_trip -> ()
+pub def test_changed_occurrence_round_trip -> ()
   ics_txt = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nDTSTART;TZID=Europe/Berlin:20260105T090000\r\nDTEND;TZID=Europe/Berlin:20260105T093000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Sync\r\nBEGIN:VALARM\r\nTRIGGER:-PT10M\r\nACTION:DISPLAY\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=Europe/Berlin:20260112T090000\r\nDTSTART;TZID=Europe/Berlin:20260112T110000\r\nDTEND;TZID=Europe/Berlin:20260112T113000\r\nSUMMARY:Sync (moved)\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
   evs = data.events_from_resource ics_txt "c" "local"
   assert_eq evs.length 2
@@ -2903,7 +2903,7 @@ test "changed_occurrence_round_trip"
   test_changed_occurrence_round_trip
 
 @test
-def test_imap_session_mock_and_mailbox_list -> ()
+pub def test_imap_session_mock_and_mailbox_list -> ()
   mock_rx = (
     "* OK IMAP4rev1 Service Ready\r\n" +
     "* CAPABILITY IMAP4rev1 CONDSTORE LIST-STATUS IDLE\r\n" +
@@ -2937,7 +2937,7 @@ test "imap_session_mock_and_mailbox_list"
   test_imap_session_mock_and_mailbox_list
 
 @test
-def test_reaches_a_server_with_time_limits -> ()
+pub def test_reaches_a_server_with_time_limits -> ()
   if (env.get "ALMANAC_NET_TEST").is_none
     return ()
   assert (_imap_open_stream "imap.gmail.com" (trunc_u16 993)).is_ok

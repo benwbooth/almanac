@@ -9,11 +9,11 @@ import live_types as live
 import tz
 import ics
 import mime
-from data_types import Calendar, Attendee, Event, Labeled, Contact, Group, Imported, parse_dt, fmt_dt, display_name
-from live_types import LiveAccount
-from datetime import DateTime, Duration, NaiveDateTime, Utc
+pub from data_types import Calendar, Attendee, Event, Labeled, Contact, Group, Imported, parse_dt, fmt_dt, display_name
+pub from live_types import LiveAccount
+pub from datetime import DateTime, Duration, NaiveDateTime, Utc
 
-def _ben_fmt_dec val:i64 width:i64 -> String
+pub def _ben_fmt_dec val:i64 width:i64 -> String
   mut neg = false
   mut v = val
   if v < 0
@@ -27,7 +27,7 @@ def _ben_fmt_dec val:i64 width:i64 -> String
     return "-$s"
   s
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -46,7 +46,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
     out = "0$out"
   out
 
-def _trim_alpha_end s:String -> String
+pub def _trim_alpha_end s:String -> String
   mut cur = s
   while not cur.is_empty
     b = str_byte_at cur (cur.length - 1)
@@ -56,7 +56,7 @@ def _trim_alpha_end s:String -> String
       break
   cur
 
-def enc s:String -> String
+pub def enc s:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < s.length
@@ -69,7 +69,7 @@ def enc s:String -> String
   out
 
 ## One JSON request. Returns the parsed body (Null for empty bodies).
-def api token:String method:String url:String body:Option[json.Json] extra:Array[(String, String)] -> Result[json.Json, String]
+pub def api token:String method:String url:String body:Option[json.Json] extra:Array[(String, String)] -> Result[json.Json, String]
   mut hdrs = ["Authorization: Bearer $token", "Accept: application/json"]
   for pair in extra
     hdrs.push "${pair.0}: ${pair.1}"
@@ -88,7 +88,7 @@ def api token:String method:String url:String body:Option[json.Json] extra:Array
   Ok v
 
 ## All items of a paged list (Google "nextPageToken" or Graph "@odata.nextLink").
-def list_all token:String url:String items_key:String extra:Array[(String, String)] -> Result[Array[json.Json], String]
+pub def list_all token:String url:String items_key:String extra:Array[(String, String)] -> Result[Array[json.Json], String]
   mut out: Array[json.Json] = []
   mut next: Option[String] = Some url
   mut guard: i64 = 0
@@ -113,22 +113,22 @@ def list_all token:String url:String items_key:String extra:Array[(String, Strin
       break
   Ok out
 
-def s v:json.Json k:String -> String
+pub def s v:json.Json k:String -> String
   ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
 
-def utc_rfc3339 t:NaiveDateTime -> String
+pub def utc_rfc3339 t:NaiveDateTime -> String
   "${_ben_fmt_dec t.date.year 4}-${_ben_fmt_dec t.date.month 2}-${_ben_fmt_dec t.date.day 2}T${_ben_fmt_dec t.time.hour 2}:${_ben_fmt_dec t.time.minute 2}:${_ben_fmt_dec t.time.second 2}Z"
 
 ## An RFC 3339 time ("2026-11-03T09:00:00-08:00") as UTC.
-def parse_rfc3339 v:String -> Option[NaiveDateTime]
+pub def parse_rfc3339 v:String -> Option[NaiveDateTime]
   if let Ok(d) = datetime.parse_rfc3339 v
     return Some d.to_utc.naive_utc
   None
 
-const GCAL: String = "https://www.googleapis.com/calendar/v3"
-const PEOPLE: String = "https://people.googleapis.com/v1"
+pub const GCAL: String = "https://www.googleapis.com/calendar/v3"
+pub const PEOPLE: String = "https://people.googleapis.com/v1"
 
-def g_time v:json.Json zone:String -> Option[(NaiveDateTime, bool)]
+pub def g_time v:json.Json zone:String -> Option[(NaiveDateTime, bool)]
   if let Some(d) = (v.get_opt "date").and_then (fn (_jv:json.Json) = _jv.as_str)
     if let Some(t) = parse_dt d
       return Some (t, true)
@@ -138,7 +138,7 @@ def g_time v:json.Json zone:String -> Option[(NaiveDateTime, bool)]
       return Some (tz.utc_to_wall utc zone, false)
   None
 
-def g_status st:String -> String
+pub def g_status st:String -> String
   match st
     "accepted" -> "ACCEPTED"
     "tentative" -> "TENTATIVE"
@@ -274,7 +274,7 @@ pub def google_sync_calendars a:LiveAccount token:String inout imp:Imported prog
     imp.events.extend evs
   Ok ()
 
-def g_event_body e:Event with_recurrence:bool -> json.Json
+pub def g_event_body e:Event with_recurrence:bool -> json.Json
   mut zone = if e.tz.is_empty then tz.system_zone else e.tz
   mut st_o = json.empty_obj
   if e.all_day
@@ -324,7 +324,7 @@ def g_event_body e:Event with_recurrence:bool -> json.Json
   v
 
 ## The id of one occurrence of a Google series (to change just that one).
-def g_instance_id token:String cal:String master:Event wall:String -> Result[String, String]
+pub def g_instance_id token:String cal:String master:Event wall:String -> Result[String, String]
   opt_t = parse_dt wall
   if opt_t.is_none
     return Err "bad time"
@@ -432,7 +432,7 @@ pub def google_sync_contacts a:LiveAccount token:String inout imp:Imported progr
     imp.contacts.push ct
   Ok ()
 
-def g_person c:Contact -> json.Json
+pub def g_person c:Contact -> json.Json
   mut n_o = json.empty_obj
   n_o.set "givenName" (json.from_str c.first)
   n_o.set "familyName" (json.from_str c.last)
@@ -513,31 +513,31 @@ pub def google_delete_contact token:String href:String -> Result[(), String]
   _ = (api token "DELETE" "$PEOPLE/$href:deleteContact" None [])?
   Ok ()
 
-const GRAPH: String = "https://graph.microsoft.com/v1.0"
-const UTC_PREF: (String, String) = ("Prefer", "outlook.timezone=\"UTC\"")
-const DAYS: Array[(String, String)] = [("monday", "MO"), ("tuesday", "TU"), ("wednesday", "WE"), ("thursday", "TH"), ("friday", "FR"), ("saturday", "SA"), ("sunday", "SU")]
-const INDEX: Array[(String, i32)] = [("first", 1), ("second", 2), ("third", 3), ("fourth", 4), ("last", -1)]
+pub const GRAPH: String = "https://graph.microsoft.com/v1.0"
+pub const UTC_PREF: (String, String) = ("Prefer", "outlook.timezone=\"UTC\"")
+pub const DAYS: Array[(String, String)] = [("monday", "MO"), ("tuesday", "TU"), ("wednesday", "WE"), ("thursday", "TH"), ("friday", "FR"), ("saturday", "SA"), ("sunday", "SU")]
+pub const INDEX: Array[(String, i32)] = [("first", 1), ("second", 2), ("third", 3), ("fourth", 4), ("last", -1)]
 
-def _day_long_from_abbr abbr:String -> String
+pub def _day_long_from_abbr abbr:String -> String
   for d in DAYS
     if abbr.ends_with d.1
       return d.0
   "monday"
 
-def _day_abbr_from_long long_n:String -> String
+pub def _day_abbr_from_long long_n:String -> String
   lw = long_n.to_lower
   for d in DAYS
     if d.0 == lw
       return d.1
   ""
 
-def _index_word ord:i64 -> String
+pub def _index_word ord:i64 -> String
   for pair in INDEX
     if (pair.1 as i64) == ord
       return pair.0
   "first"
 
-def _index_num name:String -> i64
+pub def _index_num name:String -> i64
   for pair in INDEX
     if pair.0 == name
       return pair.1 as i64
@@ -696,7 +696,7 @@ pub def rrule_to_graph rule:String start:String zone:String -> json.Json
   out.set "range" range
   out
 
-def m_time v:json.Json zone:String all_day:bool -> Option[NaiveDateTime]
+pub def m_time v:json.Json zone:String all_day:bool -> Option[NaiveDateTime]
   mut t = s v "dateTime"
   if t.length > 19
     t = t[:19]
@@ -706,7 +706,7 @@ def m_time v:json.Json zone:String all_day:bool -> Option[NaiveDateTime]
     return Some (tz.utc_to_wall utc zone)
   None
 
-def m_status r:String -> String
+pub def m_status r:String -> String
   match r
     "accepted" -> "ACCEPTED"
     "organizer" -> "ACCEPTED"
@@ -714,7 +714,7 @@ def m_status r:String -> String
     "declined" -> "DECLINED"
     _ -> "NEEDS-ACTION"
 
-def m_event it:json.Json cal_id:String a:LiveAccount -> Option[Event]
+pub def m_event it:json.Json cal_id:String a:LiveAccount -> Option[Event]
   all_day = ((it.get_opt "isAllDay").and_then (fn (_jv:json.Json) = _jv.as_bool)) ?? false
   mut zone = if all_day then "" else (tz.canonical (s it "originalStartTimeZone"))
   if zone.is_empty and (not all_day)
@@ -821,7 +821,7 @@ pub def graph_sync_calendars a:LiveAccount token:String inout imp:Imported progr
     ci += 1
   Ok ()
 
-def m_event_body e:Event with_recurrence:bool -> json.Json
+pub def m_event_body e:Event with_recurrence:bool -> json.Json
   mut zone = if e.all_day or e.tz.is_empty then tz.system_zone else e.tz
   mut st_o = json.empty_obj
   st_o.set "dateTime" (json.from_str "${if e.all_day then "${if e.start.length >= 10 then e.start[:10] else e.start}T00:00" else e.start}:00")
@@ -863,7 +863,7 @@ def m_event_body e:Event with_recurrence:bool -> json.Json
     v.set "recurrence" (rrule_to_graph e.rrule e.start zone)
   v
 
-def m_instance_id token:String master:Event wall:String -> Result[String, String]
+pub def m_instance_id token:String master:Event wall:String -> Result[String, String]
   opt_t = parse_dt wall
   if opt_t.is_none
     return Err "bad time"
@@ -979,7 +979,7 @@ pub def graph_push_contact token:String c:Contact -> Result[(String, String), St
   Ok (s r "id", s r "@odata.etag")
 
 @test
-def test_graph_recurrence_round_trip -> ()
+pub def test_graph_recurrence_round_trip -> ()
   mut pat = json.empty_obj
   pat.set "type" (json.from_str "relativeMonthly")
   pat.set "interval" (json.from_i64 1)

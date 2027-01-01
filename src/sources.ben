@@ -11,26 +11,26 @@ import ics
 import mime
 import datetime
 import tz
-from datetime import Utc
-from path import Path
-from sqlite import Connection, Row
-from data_types import Account, Calendar, Contact, Event, Folder, Group, Imported, Labeled, Message, fmt_dt, parse_dt, guess_kind
+pub from datetime import Utc
+pub from path import Path
+pub from sqlite import Connection, Row
+pub from data_types import Account, Calendar, Contact, Event, Folder, Group, Imported, Labeled, Message, fmt_dt, parse_dt, guess_kind
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -49,27 +49,27 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
     out.push xs[i]
     i += 1
   out
-type ThunderbirdRow = (String, String, String, i64, i64, String, i64, Option[i64])
+pub type ThunderbirdRow = (String, String, String, i64, i64, String, i64, Option[i64])
 
-const MAX_PER_FOLDER: i64 = 400
-const TAIL_BYTES: i64 = (12 * 1024) * 1024
-def home -> Path
+pub const MAX_PER_FOLDER: i64 = 400
+pub const TAIL_BYTES: i64 = (12 * 1024) * 1024
+pub def home -> Path
   h = (env.get "HOME") ?? ((env.get "USERPROFILE") ?? "")
   Path { raw: h }
 
-def appdata -> Option[Path]
+pub def appdata -> Option[Path]
   (env.get "APPDATA").map (fn (_p:String) = Path { raw: _p })
 
 ## Copies an SQLite file (and its write-ahead log) somewhere private so it
 ## can be read while the other app is running.
-def open_copy path:Path -> Option[(Connection, Path)]
+pub def open_copy path:Path -> Option[(Connection, Path)]
   if not path.exists
     return None
   mut dir = env.temp_dir.join "almanac-import-${process.id}"
@@ -91,12 +91,12 @@ def open_copy path:Path -> Option[(Connection, Path)]
     return Some (conn, dest)
   None
 
-def cleanup dest:Path -> ()
+pub def cleanup dest:Path -> ()
   _ = fs.remove_file dest.display
   _ = fs.remove_file "${dest.display}-wal"
   _ = fs.remove_file "${dest.display}-shm"
 
-def color_for i:i64 -> String
+pub def color_for i:i64 -> String
   mut COLORS: Array[String] = ["#2f7cf6", "#e8453c", "#34a853", "#f5a623", "#9b59d0", "#1abc9c", "#e67e22", "#7f8c8d"]
   "${COLORS[i % COLORS.length]}"
 
@@ -151,7 +151,7 @@ pub def thunderbird_profile -> Option[Path]
   None
 
 ## user_pref("key", value); lines of prefs.js
-def read_prefs profile:Path -> Dict[String, String]
+pub def read_prefs profile:Path -> Dict[String, String]
   mut out = Dict {}
   let Ok(mut text) = fs.read_text (profile.join "prefs.js") else
     return out
@@ -168,7 +168,7 @@ def read_prefs profile:Path -> Dict[String, String]
     out.insert key val
   out
 
-def read_tail path:Path -> Option[(Array[u8], bool, u64)]
+pub def read_tail path:Path -> Option[(Array[u8], bool, u64)]
   if let Ok(all) = fs.read_bytes path.display
     len = all.length
     tb = TAIL_BYTES
@@ -176,13 +176,13 @@ def read_tail path:Path -> Option[(Array[u8], bool, u64)]
     return Some (all[start:], start > 0, trunc_u64 start)
   None
 
-def _slice_eq_5 a:Array[u8] idx:i64 -> bool
+pub def _slice_eq_5 a:Array[u8] idx:i64 -> bool
   if idx + 5 > a.length
     return false
   a[idx] == 70 and a[idx + 1] == 114 and a[idx + 2] == 111 and a[idx + 3] == 109 and a[idx + 4] == 32
 
 ## Splits mbox text into messages (without the "From " separator line).
-def mbox_messages buf:Array[u8] partial:bool -> Array[(i64, Array[u8])]
+pub def mbox_messages buf:Array[u8] partial:bool -> Array[(i64, Array[u8])]
   mut starts: Array[i64] = []
   if (not partial) and (_slice_eq_5 buf 0)
     starts.push 0
@@ -207,7 +207,7 @@ def mbox_messages buf:Array[u8] partial:bool -> Array[(i64, Array[u8])]
     si += 1
   out
 
-def walk_mbox dir:Path rel:String inout out:Array[(Path, String)] -> ()
+pub def walk_mbox dir:Path rel:String inout out:Array[(Path, String)] -> ()
   mut entries = match fs.read_dir dir.display
     Ok(es) -> es
     Err(_) -> return ()
@@ -228,7 +228,7 @@ def walk_mbox dir:Path rel:String inout out:Array[(Path, String)] -> ()
       mut full = if rel.is_empty then name else "$rel/$name"
       out.push (p, full)
 
-def pretty_folder rel:String -> String
+pub def pretty_folder rel:String -> String
   parts = rel.split "/"
   last = if parts.length > 0 then parts[parts.length - 1] else rel
   if last.eq_ignore_ascii_case "inbox"
@@ -604,7 +604,7 @@ pub def mailspring_dir -> Option[Path]
       return Some d
   None
 
-def find_accounts v:json.Json inout out:Array[(String, String, String)] -> ()
+pub def find_accounts v:json.Json inout out:Array[(String, String, String)] -> ()
   mut matched = false
   if not matched
     if (v.as_object.is_some)
@@ -625,7 +625,7 @@ def find_accounts v:json.Json inout out:Array[(String, String, String)] -> ()
     matched = true
     ()
 
-def role_kind role:String path:String -> String
+pub def role_kind role:String path:String -> String
   match role
     "inbox" ->
       "inbox"
@@ -644,10 +644,10 @@ def role_kind role:String path:String -> String
     _ ->
       guess_kind path
 
-def s v:json.Json k:String -> String
+pub def s v:json.Json k:String -> String
   ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_str)) ?? ""
 
-def people v:json.Json k:String -> String
+pub def people v:json.Json k:String -> String
   call_res = ((v.get_opt k).and_then (fn (_jv:json.Json) = _jv.as_array)).map fn (a:Array[json.Json])
     call_res_2 = a.map fn (p:json.Json)
       mut (n, e) = (s p "name", s p "email")
@@ -658,7 +658,7 @@ def people v:json.Json k:String -> String
     call_res_2.join ", "
   call_res ?? ""
 
-def find_vcard v:json.Json -> Option[String]
+pub def find_vcard v:json.Json -> Option[String]
   match v
     json.Json.String(mut s) if s.contains "BEGIN:VCARD" -> Some s
     json.Json.Object(mut m) -> m.values.find_map find_vcard

@@ -11,7 +11,7 @@ import accounts
 import live_types
 import mailstore
 import store
-from store import Store
+pub from store import Store
 import bridge
 import IconsData
 import WebBackend
@@ -25,10 +25,10 @@ import ui_scene
 extern "C"
   def mallopt param:i32 value:i32 -> i32
 
-def _hex_icon_svg svg:String ink:String panel:String -> String
+pub def _hex_icon_svg svg:String ink:String panel:String -> String
   (svg.replace "INK" ink).replace "PANEL" panel
 
-const ICONS: Array[(String, String)] = [
+pub const ICONS: Array[(String, String)] = [
   ("almanac", @embed_str("../icons/almanac.svg")),
   ("almanac-tray", @embed_str("../icons/almanac-tray.svg")),
   ("almanac-tray-unread", @embed_str("../icons/almanac-tray-unread.svg"))
@@ -37,7 +37,7 @@ const ICONS: Array[(String, String)] = [
 pub def icon_path name:String -> Path
   lib.icon_path name
 
-def install_icons -> ()
+pub def install_icons -> ()
   _ = fs.mkdir_p (data.data_dir.join "icons")
   for pair in ICONS
     name = pair.0
@@ -80,11 +80,11 @@ def install_icons -> ()
         _ = fs.write_text p pair.1
     _ = fs.write_text stamp want_stamp
 
-static mut G_PUMP_TIMER: i64 = -1
-static mut G_FRAME_ANIM: i64 = -1
-static mut G_CEF_DISABLED: bool = false
+pub static mut G_PUMP_TIMER: i64 = -1
+pub static mut G_FRAME_ANIM: i64 = -1
+pub static mut G_CEF_DISABLED: bool = false
 
-def _on_frame_tick _a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_frame_tick _a:Array[ui_js.Val] -> ui_js.Val
   dt_s = if G_FRAME_ANIM >= 0 and ui_core.alive G_FRAME_ANIM then ui_core.peek_num G_FRAME_ANIM "frameTime" else 0.016
   scroll_active = bridge.step_web_scroll dt_s
   bridge.pump
@@ -93,7 +93,7 @@ def _on_frame_tick _a:Array[ui_js.Val] -> ui_js.Val
       ui_core.write_raw G_FRAME_ANIM "running" (ui_js.bool false)
   ui_js.Val.Undef
 
-def _on_wake_hook -> ()
+pub def _on_wake_hook -> ()
   if (not G_CEF_DISABLED) and bridge.should_prewarm_cef
     WebBackend.init_async
     bridge.ensure_pump_timer_running
@@ -101,7 +101,7 @@ def _on_wake_hook -> ()
   if bridge.needs_pump_timer
     bridge.ensure_pump_timer_running
 
-def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
   if (not G_CEF_DISABLED) and bridge.should_prewarm_cef
     WebBackend.init_async
   bridge.pump
@@ -112,7 +112,7 @@ def _on_pump_tick _a:Array[ui_js.Val] -> ui_js.Val
       ui_core.write_raw G_PUMP_TIMER "running" (ui_js.bool false)
   ui_js.Val.Undef
 
-def main -> ()
+pub def main -> ()
   unsafe
     ## Cap glibc thread arenas (M_ARENA_MAX = -8) to prevent 6-8 x 64 MiB retained arenas.
     _ = mallopt -8 2

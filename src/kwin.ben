@@ -6,9 +6,9 @@ import path
 import process
 import dbus
 import data_types as data
-from path import Path
+pub from path import Path
 
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -16,7 +16,7 @@ def _ben_trim_end_matches s:String pat:String -> String
     cur = cur[0:(cur.length - pat.length)]
   cur
 
-def _lines s:String -> Array[String]
+pub def _lines s:String -> Array[String]
   if s.is_empty
     return []
   mut trimmed = if s.ends_with "\n" then s[0:(s.length - 1)] else s
@@ -24,14 +24,14 @@ def _lines s:String -> Array[String]
   for l in str_lines trimmed
     out.push (if l.ends_with "\r" then l[0:(l.length - 1)] else l)
   out
-def _round_i64 x:f64 -> i64
+pub def _round_i64 x:f64 -> i64
   if x >= 0.0
     trunc_i64 (x + 0.5)
   else
     -(trunc_i64 ((-x) + 0.5))
 
 ## The rule's name in KWin's rules (kwinrulesrc).
-const RULE: String = "almanac-main-window"
+pub const RULE: String = "almanac-main-window"
 
 ## Plasma on Wayland (where this is needed and KWin can do it).
 pub def wanted -> bool
@@ -42,7 +42,7 @@ pub def wanted -> bool
 
 ## KWin's rules file (ALMANAC_KWIN_CONFIG: the folder it's in, for checks run
 ## with a config folder of their own).
-def rules_file -> Path
+pub def rules_file -> Path
   base = (env.get "ALMANAC_KWIN_CONFIG") ?? ((env.get "XDG_CONFIG_HOME") ?? "")
   mut dir = if base.is_empty then ((Path { raw: (env.get "HOME") ?? "" }).join ".config") else (Path { raw: base })
   dir.join "kwinrulesrc"
@@ -50,7 +50,7 @@ def rules_file -> Path
 ## KWin's rules with Almanac's added (None: it's there already, and stays as
 ## it is: KWin keeps the remembered place in it). `seed`: where the window
 ## was last time, if known, so the first start with the rule comes back there.
-def with_rule text:String seed:Option[(f64, f64)] maximized:bool -> Option[String]
+pub def with_rule text:String seed:Option[(f64, f64)] maximized:bool -> Option[String]
   mut sec_names: Array[String] = [""]
   mut sec_lines: Array[Array[String]] = [[]]
   if not text.is_empty
@@ -143,7 +143,7 @@ def with_rule text:String seed:Option[(f64, f64)] maximized:bool -> Option[Strin
   sec_lines.push rule
   Some (join sec_names sec_lines)
 
-def join names:Array[String] lines_list:Array[Array[String]] -> String
+pub def join names:Array[String] lines_list:Array[Array[String]] -> String
   mut out = ""
   mut i: i64 = 0
   while i < names.length
@@ -169,7 +169,7 @@ pub def remember_place seed:Option[(f64, f64)] maximized:bool -> bool
   true
 
 ## Window scripts earlier versions of Almanac gave KWin: taken out again.
-def forget_old_scripts -> ()
+pub def forget_old_scripts -> ()
   for name in fs.list_dir data.data_dir.display
     if (name.starts_with "almanac-window-") and (name.ends_with ".js")
       _ = dbus.call_method dbus.BUS_SESSION "org.kde.KWin" "/Scripting" "org.kde.kwin.Scripting" "unloadScript" [_ben_trim_end_matches name ".js"] 1500
@@ -200,7 +200,7 @@ pub def bring_forward -> bool
   ok
 
 @test
-def test_rule_is_added_once_beside_others -> ()
+pub def test_rule_is_added_once_beside_others -> ()
   mut theirs = "[General]\ncount=1\nrules=kog-main-window\n\n[kog-main-window]\nDescription=Kog\npositionrule=4\nwmclass=org.kog.player\n"
   mut out = (with_rule theirs (Some (300.0, 200.0)) false).unwrap
   assert (out.starts_with "[General]\ncount=2\nrules=kog-main-window,almanac-main-window\n\n[kog-main-window]\n")

@@ -2,7 +2,7 @@
 import string
 import mime
 
-def _trim_start_chars s:String -> String
+pub def _trim_start_chars s:String -> String
   mut i: i64 = 0
   while i < s.length
     b = str_byte_at s i
@@ -12,7 +12,7 @@ def _trim_start_chars s:String -> String
       break
   s[i:]
 
-def _trim_end_punct s:String -> String
+pub def _trim_end_punct s:String -> String
   mut e = s.length
   while e > 0
     b = str_byte_at s (e - 1)
@@ -21,14 +21,14 @@ def _trim_end_punct s:String -> String
     else
       break
   s[0:e]
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -47,7 +47,7 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
@@ -61,8 +61,8 @@ def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
 ## directly…", "Unsubscribe"), so the flow of a conversation can be followed
 ## with its messages closed.
 ## At most this many sentences, and about this many characters.
-const SENTENCES: i64 = 3
-const CHARS: i64 = 280
+pub const SENTENCES: i64 = 3
+pub const CHARS: i64 = 280
 ## The gist of a message from its plain text, or its HTML when there's none.
 pub def gist body:String html:String -> String
   mut text = do
@@ -81,7 +81,7 @@ pub def gist body:String html:String -> String
 
 ## HTML without what it quotes: blockquotes (all of each, however nested) and
 ## Gmail's / Outlook's quoted part (from where it starts to the end).
-def _find_str_from s:String pat:String start:i64 -> Option[i64]
+pub def _find_str_from s:String pat:String start:i64 -> Option[i64]
   plen = pat.length
   slen = s.length
   if plen == 0
@@ -105,7 +105,7 @@ def _find_str_from s:String pat:String start:i64 -> Option[i64]
     i += 1
   None
 
-def without_html_quotes html:String -> String
+pub def without_html_quotes html:String -> String
   mut lower = html.to_lower
   mut r_end = html.length
   for marker in ["class=\"gmail_quote", "id=\"appendonsend", "id=\"divrplyfwdmsg", "class=\"yahoo_quoted", "id=\"stopspelling"]
@@ -144,7 +144,7 @@ def without_html_quotes html:String -> String
   parts.join ""
 
 ## Where what follows is no longer the person's own words.
-def ends_here line:String next:String -> bool
+pub def ends_here line:String next:String -> bool
   mut l = line.trim
   mut low = l.to_lower
   if (((((l == "--") or (l == "—")) or (l == "––")) or (low.starts_with "-----original message")) or (low.starts_with "---------- forwarded message")) or ((l.length >= 8) and ((_ben_utf8_chars l).all (fn (c:String) = (c == "_") or (c == "-"))))
@@ -166,7 +166,7 @@ def ends_here line:String next:String -> bool
   false
 
 ## Lines that aren't the person's words but don't end them either.
-def skipped line:String -> bool
+pub def skipped line:String -> bool
   mut l = line.trim
   if l.is_empty or (l.starts_with ">")
     return true
@@ -187,11 +187,11 @@ def skipped line:String -> bool
   false
 
 ## Sign-offs: what follows is a name.
-def sign_off line:String -> bool
+pub def sign_off line:String -> bool
   mut low = _trim_end_punct (line.trim.to_lower)
   (low.length <= 25) and (["thanks", "thank you", "thanks again", "many thanks", "best", "best regards", "regards", "kind regards", "cheers", "sincerely", "all the best", "warm regards", "talk soon", "take care"].contains low)
 
-def heart_lines text:String -> Array[String]
+pub def heart_lines text:String -> Array[String]
   mut lines: Array[String] = str_lines text
   mut kept: Array[String] = []
   for (mut k, mut line) in lines.enumerate
@@ -203,7 +203,7 @@ def heart_lines text:String -> Array[String]
   kept
 
 ## Markdown links to their words, markup marks dropped, spaces collapsed.
-def tidy s:String -> String
+pub def tidy s:String -> String
   mut parts: Array[String] = []
   mut chars: Array[String] = _ben_utf8_chars s
   mut i = 0
@@ -235,7 +235,7 @@ def tidy s:String -> String
   ((out.split " ").filter (fn (w:String) = not w.trim.is_empty)).join " "
 
 ## The first few sentences, cut at a word if they run long.
-def first_sentences s:String -> String
+pub def first_sentences s:String -> String
   mut chars: Array[String] = _ben_utf8_chars s
   mut count = 0
   mut r_end = chars.length
@@ -271,7 +271,7 @@ def first_sentences s:String -> String
   out
 
 @test
-def test_a_github_comment_is_just_what_was_said -> ()
+pub def test_a_github_comment_is_just_what_was_said -> ()
   mut body = "adamcstephens left a comment (NixOS/nixpkgs#582838)\r\n\r\nSorry if this merge was too quick for others. I clearly wasn't paying enough attention to its length of being open, but stand by my merge. Even if this package was being kept up to date\r\n\r\nI'm always happy to reconsider or roll back.\r\n\r\n-- \r\nReply to this email directly or view it on GitHub:\r\nhttps://github.com/NixOS/nixpkgs/pull/582838#issuecomment-1\r\nYou are receiving this because you are subscribed to this thread.\r\n"
   mut g = gist body ""
   assert (g.starts_with "Sorry if this merge was too quick for others.")
@@ -282,7 +282,7 @@ test "a_github_comment_is_just_what_was_said"
   test_a_github_comment_is_just_what_was_said
 
 @test
-def test_a_reply_quoting_the_one_before_keeps_only_the_reply -> ()
+pub def test_a_reply_quoting_the_one_before_keeps_only_the_reply -> ()
   mut body = "MagicRB left a comment (NixOS/nixpkgs#582838)\n\n> Why don't you drop Nyxt? It's a browser, and has no maintainers too.\n\nnyxt relies on webkitgtk which is technically the browser and that has maintainers. Same cannot be said for brave.\n\n-- \nReply to this email directly"
   mut g = gist body ""
   assert (g.starts_with "nyxt relies on webkitgtk")
@@ -292,7 +292,7 @@ test "a_reply_quoting_the_one_before_keeps_only_the_reply"
   test_a_reply_quoting_the_one_before_keeps_only_the_reply
 
 @test
-def test_an_ordinary_reply_loses_greeting_quote_and_sign_off -> ()
+pub def test_an_ordinary_reply_loses_greeting_quote_and_sign_off -> ()
   mut body = "Hi Ben,\n\nSounds good, Saturday works for me. I'll bring the map.\n\nThanks,\nSam\n\nOn Fri, 6 Nov 2026 at 17:57, Ben Booth <ben@example.com>\nwrote:\n> Want to do the lake loop trail?\n"
   assert_eq (gist body "") "Sounds good, Saturday works for me. I'll bring the map."
 
@@ -300,7 +300,7 @@ test "an_ordinary_reply_loses_greeting_quote_and_sign_off"
   test_an_ordinary_reply_loses_greeting_quote_and_sign_off
 
 @test
-def test_an_outlook_reply_stops_at_the_quoted_header -> ()
+pub def test_an_outlook_reply_stops_at_the_quoted_header -> ()
   mut body = "Approved, go ahead with the order.\n\nFrom: Jordan Diaz <jordan@example.com>\nSent: Thursday, November 5, 2026 9:12 AM\nTo: Me\nSubject: Draft budget\n\nHere is the draft budget."
   assert_eq (gist body "") "Approved, go ahead with the order."
 
@@ -308,7 +308,7 @@ test "an_outlook_reply_stops_at_the_quoted_header"
   test_an_outlook_reply_stops_at_the_quoted_header
 
 @test
-def test_html_without_plain_text_drops_its_quotes -> ()
+pub def test_html_without_plain_text_drops_its_quotes -> ()
   mut html = "<div>Looks great, ship it!</div><div class=\"gmail_quote\"><div>On Thu, Taylor wrote:</div><blockquote>Here's the new layout.</blockquote></div>"
   assert_eq (gist "" html) "Looks great, ship it!"
   mut inline = "<p>Agreed.</p><blockquote><p>Should we <blockquote>nested</blockquote> merge?</p></blockquote><p>Merging now.</p>"
@@ -318,7 +318,7 @@ test "html_without_plain_text_drops_its_quotes"
   test_html_without_plain_text_drops_its_quotes
 
 @test
-def test_a_newsletter_keeps_its_opening_and_loses_its_footer -> ()
+pub def test_a_newsletter_keeps_its_opening_and_loses_its_footer -> ()
   mut body = "Garden Club · Spring\n\nPlant swap Saturday 10–2 at the community hall. Workshops every Tuesday evening. Bring cuttings and seeds. Tomato contest in June.\n\nUnsubscribe | View this email in your browser"
   mut g = gist body ""
   assert (g.contains "Plant swap Saturday")
@@ -328,7 +328,7 @@ test "a_newsletter_keeps_its_opening_and_loses_its_footer"
   test_a_newsletter_keeps_its_opening_and_loses_its_footer
 
 @test
-def test_lists_and_numbers_dont_end_sentences_early -> ()
+pub def test_lists_and_numbers_dont_end_sentences_early -> ()
   mut body = "Some data here:\n\n1. Over the past year the lag was ~1.25 days. 2. Brave itself lags 1 day. 3. Exploited CVEs lag more. 4. More."
   mut g = gist body ""
   assert (((g.contains "1.25 days") and (g.contains "lags 1 day")) and (g.contains "lag more."))
@@ -338,7 +338,7 @@ test "lists_and_numbers_dont_end_sentences_early"
   test_lists_and_numbers_dont_end_sentences_early
 
 @test
-def test_long_sentences_are_cut_at_a_word -> ()
+pub def test_long_sentences_are_cut_at_a_word -> ()
   mut body = str_repeat "word " 200
   mut g = gist body ""
   assert (((_ben_utf8_chars g).length <= 281) and (g.ends_with "…"))

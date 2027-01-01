@@ -7,7 +7,7 @@ import process
 import ffi
 import mime
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -15,7 +15,7 @@ def _ben_trim_start_matches s:String pat:String -> String
     cur = cur[pat.length:]
   cur
 
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -23,7 +23,7 @@ def _ben_trim_end_matches s:String pat:String -> String
     cur = cur[0:(cur.length - pat.length)]
   cur
 
-def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
+pub def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
   mut out: Array[String] = []
   for x in a
     out.push x
@@ -31,13 +31,13 @@ def _ben_arr_concat_str a:Array[String] b:Array[String] -> Array[String]
     out.push y
   out
 
-def _bytes_to_str raw:Array[u8] -> String
+pub def _bytes_to_str raw:Array[u8] -> String
   libc.bytes_to_string raw
 
-def _str_to_bytes s:String -> Array[u8]
+pub def _str_to_bytes s:String -> Array[u8]
   libc.string_to_bytes s
 
-def _lines s:String -> Array[String]
+pub def _lines s:String -> Array[String]
   mut out: Array[String] = []
   mut cur = ""
   mut i: i64 = 0
@@ -74,15 +74,15 @@ pub enum Kind
 @derive(Debug, Default, Eq, Json)
 pub struct Check
   ## "good", "bad", "expired", "revoked", "unknown-key", "error"
-  state: String
+  pub state: String
   ## Who signed it, as the key says ("Name <address>"); "" if not known.
-  signer: String
+  pub signer: String
   ## The key's fingerprint (or its id, when the key isn't here).
-  key: String
+  pub key: String
   ## How far the key is trusted: "ultimate", "full", "marginal", "never", "unknown".
-  trust: String
+  pub trust: String
   ## A line of explanation for errors.
-  detail: String
+  pub detail: String
 
 impl Check
   pub def default -> Check
@@ -95,7 +95,7 @@ impl Check
   pub def default_val -> Check = Check.default
 
 ## The top-level headers of a raw message (unfolded), and where its body starts.
-def headers raw:Array[u8] -> (Array[(String, String)], i64)
+pub def headers raw:Array[u8] -> (Array[(String, String)], i64)
   mut text = _bytes_to_str raw
   mut r_end = text.length
   if let Some(p) = text.find "\r\n\r\n"
@@ -119,7 +119,7 @@ def headers raw:Array[u8] -> (Array[(String, String)], i64)
   (out, r_end)
 
 ## A parameter of a header value ("boundary", "protocol"), unquoted.
-def param value:String name:String -> Option[String]
+pub def param value:String name:String -> Option[String]
   parts = value.split ";"
   mut pi: i64 = 1
   while pi < parts.length
@@ -134,7 +134,7 @@ def param value:String name:String -> Option[String]
     pi += 1
   None
 
-def _find_header h:Array[(String, String)] key:String -> Option[String]
+pub def _find_header h:Array[(String, String)] key:String -> Option[String]
   for pair in h
     if pair.0 == key
       return Some pair.1
@@ -169,7 +169,7 @@ pub def looks_signed attachments:Array[String] body:String html:String -> bool
   found or (body.contains "-----BEGIN PGP") or (html.contains "-----BEGIN PGP")
 
 ## Line endings made CRLF (how signed MIME parts are signed).
-def crlf b:Array[u8] -> Array[u8]
+pub def crlf b:Array[u8] -> Array[u8]
   mut out: Array[u8] = []
   mut i: i64 = 0
   while i < b.length
@@ -180,7 +180,7 @@ def crlf b:Array[u8] -> Array[u8]
     i += 1
   out
 
-def _find_byte_from buf:Array[u8] start:i64 target:u8 -> Option[i64]
+pub def _find_byte_from buf:Array[u8] start:i64 target:u8 -> Option[i64]
   mut i = start
   while i < buf.length
     if buf[i] == target
@@ -188,7 +188,7 @@ def _find_byte_from buf:Array[u8] start:i64 target:u8 -> Option[i64]
     i += 1
   None
 
-def _bytes_starts_with buf:Array[u8] pfx:Array[u8] -> bool
+pub def _bytes_starts_with buf:Array[u8] pfx:Array[u8] -> bool
   if buf.length < pfx.length
     return false
   mut i: i64 = 0
@@ -198,7 +198,7 @@ def _bytes_starts_with buf:Array[u8] pfx:Array[u8] -> bool
     i += 1
   true
 
-def _line_at body:Array[u8] s:i64 -> Array[u8]
+pub def _line_at body:Array[u8] s:i64 -> Array[u8]
   e = (_find_byte_from body s 10) ?? body.length
   mut end_idx = e
   if (end_idx > s) and (body[end_idx - 1] == 13)
@@ -210,14 +210,14 @@ def _line_at body:Array[u8] s:i64 -> Array[u8]
     i += 1
   out
 
-def _after_line body:Array[u8] s:i64 -> i64
+pub def _after_line body:Array[u8] s:i64 -> i64
   if let Some(nl) = _find_byte_from body s 10
     return nl + 1
   body.length
 
 ## A multipart/signed message's signed part, exactly as signed (its own
 ## headers and body, lines ending CRLF), and its signature.
-def signed_parts raw:Array[u8] -> Option[(Array[u8], Array[u8])]
+pub def signed_parts raw:Array[u8] -> Option[(Array[u8], Array[u8])]
   (h, body_at) = headers raw
   ct = (_find_header h "content-type")?
   boundary = (param ct "boundary")?
@@ -266,7 +266,7 @@ def signed_parts raw:Array[u8] -> Option[(Array[u8], Array[u8])]
   Some (signed, _str_to_bytes text[sig_at:sig_end])
 
 ## The `gpg` program, if there is one.
-def gpg -> Option[String]
+pub def gpg -> Option[String]
   for name in ["gpg", "gpg2"]
     mut cmd = process.Command.new name
     cmd.arg "--version"
@@ -277,7 +277,7 @@ def gpg -> Option[String]
         return Some name
   None
 
-def _split_3_ws rest:String -> (String, String, String)
+pub def _split_3_ws rest:String -> (String, String, String)
   s1 = str_index_of rest " "
   if s1 < 0
     return (rest, "", "")
@@ -289,7 +289,7 @@ def _split_3_ws rest:String -> (String, String, String)
   (tag, r1[0:s2], r1[(s2 + 1):])
 
 ## Reads gpg's status lines (--status-fd) into a Check.
-def from_status status:String -> Check
+pub def from_status status:String -> Check
   mut c = Check { state: "", signer: "", key: "", trust: "unknown", detail: "" }
   for line in _lines status
     if not (line.starts_with "[GNUPG:] ")
@@ -336,7 +336,7 @@ def from_status status:String -> Check
     c.detail = "No signature could be checked"
   c
 
-def _write_fd_all fd:i64 data:Array[u8] -> bool
+pub def _write_fd_all fd:i64 data:Array[u8] -> bool
   if fd < 0
     return false
   if data.is_empty
@@ -360,7 +360,7 @@ def _write_fd_all fd:i64 data:Array[u8] -> bool
     ffi.free ptr
   ok
 
-def _close_fd fd:i64 -> ()
+pub def _close_fd fd:i64 -> ()
   if fd >= 0
     unsafe
       h = ffi.dlopen ""
@@ -368,7 +368,7 @@ def _close_fd fd:i64 -> ()
       if fn_cl != 0
         _ = ffi.call1 fn_cl fd
 
-def _spawn_stdin_writer mut ch:process.Child data:Array[u8] -> (process.Child, Option[i64])
+pub def _spawn_stdin_writer mut ch:process.Child data:Array[u8] -> (process.Child, Option[i64])
   mut fd: i64 = -1
   if let Some(p) = ch.stdin
     fd = p.fd
@@ -388,7 +388,7 @@ def _spawn_stdin_writer mut ch:process.Child data:Array[u8] -> (process.Child, O
   ## Actually wait_with_output blocks on gpg stdout EOF which implies gpg consumed or closed stdin.
   (ch, None)
 
-def _run_with_stdin cmd_in:process.Command input:Array[u8] -> Result[process.Output, String]
+pub def _run_with_stdin cmd_in:process.Command input:Array[u8] -> Result[process.Output, String]
   mut cmd = cmd_in
   cmd.stdin 1
   cmd.stdout 1
@@ -446,13 +446,13 @@ pub def verify raw:Array[u8] -> Option[Check]
 @derive(Debug, Default, Json)
 pub struct Decrypted
   ## "ok" or "error"
-  state: String
-  body: String
-  html: String
-  attachments: Array[String]
+  pub state: String
+  pub body: String
+  pub html: String
+  pub attachments: Array[String]
   ## A signature inside the encrypted part, if there was one.
-  signature: Option[Check]
-  detail: String
+  pub signature: Option[Check]
+  pub detail: String
 
 impl Decrypted
   pub def default -> Decrypted
@@ -535,7 +535,7 @@ pub def addresses list:String -> Array[String]
 
 ## Whether the keyring has a key that can encrypt to this address (not
 ## expired, revoked or disabled).
-def has_encryption_key gpg_bin:String addr:String -> bool
+pub def has_encryption_key gpg_bin:String addr:String -> bool
   mut cmd = process.Command.new gpg_bin
   cmd.args ["--batch", "--with-colons", "--list-keys", "<$addr>"]
   out = match cmd.output
@@ -589,14 +589,14 @@ pub def missing_keys addrs:Array[String] -> Array[String]
       return copy
   addrs.filter (fn (a:String) = not (has_encryption_key gpg_bin a))
 
-def _last_gpg_err s:String fallback:String -> String
+pub def _last_gpg_err s:String fallback:String -> String
   mut found = fallback
   for l in _lines s
     if l.starts_with "gpg:"
       found = _ben_trim_start_matches l "gpg: "
   found
 
-def run_gpg args:Array[String] input:Array[u8] -> Result[Array[u8], String]
+pub def run_gpg args:Array[String] input:Array[u8] -> Result[Array[u8], String]
   gpg_bin = match gpg
     Some(g) -> g
     None -> return Err "GnuPG isn't installed"
@@ -613,7 +613,7 @@ def run_gpg args:Array[String] input:Array[u8] -> Result[Array[u8], String]
 pub const NEED_PASSPHRASE: String = "Your key's passphrase is needed"
 pub const BAD_PASSPHRASE: String = "That passphrase isn't right"
 
-def _write_secret_passphrase passphrase:String -> Result[String, String]
+pub def _write_secret_passphrase passphrase:String -> Result[String, String]
   tmp_base = env.get_env_or "TMPDIR" "/tmp"
   p = "$tmp_base/almanac-pp-${next_seq}"
   mut fd: i64 = -1
@@ -637,7 +637,7 @@ def _write_secret_passphrase passphrase:String -> Result[String, String]
 ## gpg run for something that uses your secret key. GnuPG's own passphrase
 ## prompt (pinentry) isn't relied on: Almanac supplies any passphrase via a
 ## private 0600 file in loopback mode; without one, a cached passphrase is used.
-def gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> Result[process.Output, String]
+pub def gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> Result[process.Output, String]
   gpg_bin = match gpg
     Some(g) -> g
     None -> return Err "GnuPG isn't installed"
@@ -655,14 +655,14 @@ def gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> R
   res
 
 ## Why a secret-key operation failed, from gpg's status lines and messages.
-def secret_failure stderr:String given:bool -> String
+pub def secret_failure stderr:String given:bool -> String
   if ((stderr.contains "[GNUPG:] BAD_PASSPHRASE") or (stderr.contains "Bad passphrase")) and given
     return BAD_PASSPHRASE
   if (stderr.contains "[GNUPG:] BAD_PASSPHRASE") or (stderr.contains "[GNUPG:] MISSING_PASSPHRASE") or (stderr.contains "[GNUPG:] NEED_PASSPHRASE") or (stderr.contains "No pinentry") or (stderr.contains "can't get input")
     return if given then BAD_PASSPHRASE else NEED_PASSPHRASE
   _last_gpg_err stderr "gpg failed"
 
-def run_gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> Result[Array[u8], String]
+pub def run_gpg_secret args:Array[String] input:Array[u8] passphrase:Option[String] -> Result[Array[u8], String]
   out = (gpg_secret args input passphrase)?
   if not out.status.success
     return Err (secret_failure out.stderr passphrase.is_some)
@@ -756,10 +756,10 @@ pub def look_up addr:String -> Result[String, String]
   _ = (run_gpg ["--auto-key-locate", "clear,wkd,keyserver", "--keyserver", "hkps://keys.openpgp.org", "--locate-external-keys", addr] [])?
   Ok "Found a key for $addr"
 
-static mut SEQ_LOCK: Mutex[i64] = Mutex.new 0
-static mut TMP_SEQ: i64 = 0
+pub static mut SEQ_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut TMP_SEQ: i64 = 0
 
-def next_seq -> String
+pub def next_seq -> String
   SEQ_LOCK.raw_lock
   TMP_SEQ += 1
   n = TMP_SEQ
@@ -767,7 +767,7 @@ def next_seq -> String
   "${process.id}-$n"
 
 ## A private scratch folder for one check (removed after).
-def tempdir -> Option[String]
+pub def tempdir -> Option[String]
   tmp_base = env.get_env_or "TMPDIR" "/tmp"
   d = "$tmp_base/almanac-pgp-${next_seq}"
   (fs.mkdir_p d).ok?
@@ -775,10 +775,10 @@ def tempdir -> Option[String]
   Some d
 
 ## (The tests set GNUPGHOME for the whole process: one at a time.)
-static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
+pub static mut ONE_AT_A_TIME: Mutex[i64] = Mutex.new 0
 
 ## A throwaway keyring with one new key (no passphrase), for the tests.
-def test_home -> Option[String]
+pub def test_home -> Option[String]
   _ = gpg?
   home = tempdir?
   mut cmd = process.Command.new "gpg"
@@ -792,20 +792,20 @@ def test_home -> Option[String]
   _ = fs.remove_dir_all home
   None
 
-def sign home:String data:Array[u8] -> String
+pub def sign home:String data:Array[u8] -> String
   mut cmd = process.Command.new "gpg"
   cmd.env "GNUPGHOME" home
   cmd.args ["--batch", "--armor", "--detach-sign", "--digest-algo", "SHA256"]
   out = (_run_with_stdin cmd data).unwrap
   out.stdout
 
-def signed_message home:String text:String -> Array[u8]
+pub def signed_message home:String text:String -> Array[u8]
   part = "Content-Type: text/plain; charset=utf-8\r\n\r\n$text\r\n"
   sig = sign home (_str_to_bytes part)
   _str_to_bytes "From: Test Signer <signer@example.org>\r\nTo: me@example.com\r\nSubject: Signed\r\nMIME-Version: 1.0\r\nContent-Type: multipart/signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"; boundary=\"XYZ\"\r\n\r\n--XYZ\r\n$part\r\n--XYZ\r\nContent-Type: application/pgp-signature; name=\"signature.asc\"\r\n\r\n$sig\r\n--XYZ--\r\n"
 
 @test
-def test_a_pgp_mime_encrypted_message_is_decrypted -> ()
+pub def test_a_pgp_mime_encrypted_message_is_decrypted -> ()
   ONE_AT_A_TIME.raw_lock
   home = match test_home
     Some(h) -> h
@@ -851,7 +851,7 @@ test "a_pgp_mime_encrypted_message_is_decrypted"
   test_a_pgp_mime_encrypted_message_is_decrypted
 
 @test
-def test_a_key_is_made_for_an_address -> ()
+pub def test_a_key_is_made_for_an_address -> ()
   ONE_AT_A_TIME.raw_lock
   if gpg.is_none
     ONE_AT_A_TIME.unlock
@@ -897,7 +897,7 @@ test "a_key_is_made_for_an_address"
   test_a_key_is_made_for_an_address
 
 @test
-def test_kinds_are_told_apart -> ()
+pub def test_kinds_are_told_apart -> ()
   signed = _str_to_bytes "Content-Type: multipart/signed; protocol=\"application/pgp-signature\"; boundary=x\r\n\r\n--x\r\n"
   assert_eq (kind signed) (Some Kind.Signed)
   assert_eq (kind (_str_to_bytes "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=y\r\n\r\n")) (Some Kind.Encrypted)
@@ -911,7 +911,7 @@ test "kinds_are_told_apart"
   test_kinds_are_told_apart
 
 @test
-def test_a_pgp_mime_signature_is_checked -> ()
+pub def test_a_pgp_mime_signature_is_checked -> ()
   ONE_AT_A_TIME.raw_lock
   home = match test_home
     Some(h) -> h

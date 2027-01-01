@@ -4,23 +4,23 @@ import ffi
 import string
 import libc
 
-def sext32 v:i64 -> i64
+pub def sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648 then u - 4294967296 else u
 
-def _libc sym:String -> i64
+pub def _libc sym:String -> i64
   unsafe
     h = ffi.dlopen ""
     ffi.dlsym h sym
 
-def _libssl -> i64
+pub def _libssl -> i64
   unsafe
     mut h = ffi.dlopen "libssl.so.3"
     if h == 0
       h = ffi.dlopen "libssl.so"
     h
 
-def _ssl sym:String -> i64
+pub def _ssl sym:String -> i64
   unsafe
     h = _libssl
     if h == 0
@@ -91,14 +91,14 @@ pub def tcp_connect host:String port:i64 timeout_ms:i64=90000 -> Result[i64, Str
   Ok out_fd
 
 pub struct Stream
-  fd: i64
-  ctx: i64
-  ssl: i64
-  is_mock: bool
-  mock_rx: Array[u8]
-  mock_pos: i64
-  mock_tx: Array[u8]
-  rbuf: Array[u8]
+  pub fd: i64
+  pub ctx: i64
+  pub ssl: i64
+  pub is_mock: bool
+  pub mock_rx: Array[u8]
+  pub mock_pos: i64
+  pub mock_tx: Array[u8]
+  pub rbuf: Array[u8]
 
 impl Stream
   pub def from_mock rx:Array[u8] -> Stream
@@ -183,7 +183,7 @@ impl Stream
       ffi.free tv
     Ok ()
 
-  def _raw_read inout self want:i64 -> Result[Array[u8], String]
+  pub def _raw_read inout self want:i64 -> Result[Array[u8], String]
     mut out: Array[u8] = []
     if self.is_mock
       mut i: i64 = 0
@@ -329,7 +329,7 @@ impl Stream
         self.fd = -1
 
 @test
-def test_tls_mock_and_openssl_symbols -> ()
+pub def test_tls_mock_and_openssl_symbols -> ()
   assert (_ssl "TLS_client_method") != 0
   assert (_ssl "SSL_CTX_new") != 0
   mut s = Stream.from_mock "+OK hello\r\n.\r\n".bytes

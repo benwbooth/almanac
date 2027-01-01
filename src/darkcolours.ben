@@ -2,7 +2,7 @@
 import string
 import regex
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -20,7 +20,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -40,25 +40,25 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -77,12 +77,12 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-type Rgb = (u8, u8, u8)
-def hex c:Rgb -> String
+pub type Rgb = (u8, u8, u8)
+pub def hex c:Rgb -> String
   "#${_ben_fmt_hex (c.0 as i64) 2 false}${_ben_fmt_hex (c.1 as i64) 2 false}${_ben_fmt_hex (c.2 as i64) 2 false}"
 
 ## `#abc`, `#aabbcc`, `#aabbccdd`, `rgb(…)`, `rgba(…)` or a common colour name.
-def parse s:String -> Option[Rgb]
+pub def parse s:String -> Option[Rgb]
   mut s = s.trim.to_lower
   text = s
   prefix_str = "#"
@@ -224,7 +224,7 @@ def parse s:String -> Option[Rgb]
     _ -> return None
   Some named
 
-def luminance c:Rgb -> f64
+pub def luminance c:Rgb -> f64
   helper = fn (v:u8)
     mut v = ((trunc_i64 v) as f64) / 255.0
     if v <= 0.04045
@@ -255,11 +255,11 @@ def luminance c:Rgb -> f64
   ((0.2126 * arg_val) + (0.7152 * arg_val_2)) + (0.0722 * arg_val_3)
 
 ## WCAG contrast, 1 to 21.
-def ratio a:Rgb b:Rgb -> f64
+pub def ratio a:Rgb b:Rgb -> f64
   mut (x, y) = (luminance a, luminance b)
   ((if (x > y) == true then x else y) + 0.05) / ((if (x < y) == true then x else y) + 0.05)
 
-def to_hsl c:Rgb -> (f64, f64, f64)
+pub def to_hsl c:Rgb -> (f64, f64, f64)
   mut (r, g, b) = (((trunc_i64 c.0) as f64) / 255.0, ((trunc_i64 c.1) as f64) / 255.0, ((trunc_i64 c.2) as f64) / 255.0)
   max_val = if (r > g) == true then r else g
   min_val = if (r < g) == true then r else g
@@ -278,7 +278,7 @@ def to_hsl c:Rgb -> (f64, f64, f64)
       ((r - g) / d) + 4.0
   (h / 6.0, s, l)
 
-def from_hsl h:f64 s:f64 l:f64 -> Rgb
+pub def from_hsl h:f64 s:f64 l:f64 -> Rgb
   mut l = if (l < 0.0) == true then 0.0 else (if (l > 1.0) == true then 1.0 else l)
   if s == 0.0
     mut v = trunc_u8 (math_round (l * 255.0))
@@ -357,7 +357,7 @@ def from_hsl h:f64 s:f64 l:f64 -> Rgb
 
 ## Text: kept if it's readable on the dark page, otherwise the same hue made
 ## light (mirrored lightness, then lighter until it reads well).
-def text_colour c:Rgb page:Rgb -> Option[Rgb]
+pub def text_colour c:Rgb page:Rgb -> Option[Rgb]
   if (ratio c page) >= 4.5
     return None
   mut (h, s, l) = to_hsl c
@@ -374,14 +374,14 @@ def text_colour c:Rgb page:Rgb -> Option[Rgb]
 
 ## Backgrounds: light ones (made for a white page) become dark, same hue;
 ## dark ones stay.
-def background_colour c:Rgb page:Rgb -> Option[Rgb]
+pub def background_colour c:Rgb page:Rgb -> Option[Rgb]
   mut (h, s, l) = to_hsl c
   if l <= 0.5
     return None
   mut (_, _, page_l) = to_hsl page
   Some (from_hsl h (s * 0.6) (page_l + ((1.0 - l) * 0.35)))
 
-def _replace_caps re:regex.Regex text:String cb:fn (regex.Captures) -> String -> String
+pub def _replace_caps re:regex.Regex text:String cb:fn (regex.Captures) -> String -> String
   mut parts: Array[String] = []
   mut pos: i64 = 0
   for c in re.captures_iter text
@@ -459,9 +459,9 @@ pub def restore html:String back:Dict[String, String] -> String
     m0 = c.get_str 0
     (back.get m0.to_lower) ?? m0
 
-const PAGE: String = "#1e1e1e"
+pub const PAGE: String = "#1e1e1e"
 @test
-def test_black_text_turns_light_and_comes_back -> ()
+pub def test_black_text_turns_light_and_comes_back -> ()
   mut html = "<div style=\"color: rgb(0, 0, 0); font-family: Calibri\">Hello</div><p style=\"color:#0b5394\">link-ish</p><p style=\"color:#ffffff\">white</p>"
   mut (dark, back) = adapt html PAGE
   mut page = (parse PAGE).unwrap
@@ -477,7 +477,7 @@ test "black_text_turns_light_and_comes_back"
   test_black_text_turns_light_and_comes_back
 
 @test
-def test_light_backgrounds_turn_dark_and_come_back -> ()
+pub def test_light_backgrounds_turn_dark_and_come_back -> ()
   mut html = "<table bgcolor=\"#ffffff\"><tr><td style=\"background-color: rgb(252, 252, 252)\">x</td><td style=\"background:#222\">y</td></tr></table>"
   mut (dark, back) = adapt html PAGE
   ts_val = ((regex.Regex.new "bgcolor=\"(#[0-9a-f]{6})\"").unwrap.captures dark).unwrap.get_str 1
@@ -492,7 +492,7 @@ test "light_backgrounds_turn_dark_and_come_back"
   test_light_backgrounds_turn_dark_and_come_back
 
 @test
-def test_border_colours_and_plain_words_are_left_alone -> ()
+pub def test_border_colours_and_plain_words_are_left_alone -> ()
   mut html = "<p style=\"border-color:#000;border-left:2px solid #c8c8ce\">the color: is fine</p>"
   mut (dark, _) = adapt html PAGE
   assert (dark.contains "border-color:#000")

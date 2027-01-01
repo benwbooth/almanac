@@ -13,28 +13,28 @@ import lib
 import data_types as data
 import live_types
 import query
-from data_types import data_dir, Message, JunkModel
-from live_types import Text
-from lib import Timed
-from sqlite import Connection, SqliteValue, Row, Stmt
-from path import Path
-from sync import Mutex
+pub from data_types import data_dir, Message, JunkModel
+pub from live_types import Text
+pub from lib import Timed
+pub from sqlite import Connection, SqliteValue, Row, Stmt
+pub from path import Path
+pub from sync import Mutex
 
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -57,11 +57,11 @@ def _ben_utf8_chars s:String -> Array[String]
 ## A value for a query's `?` (text or a number).
 pub type Arg = data.Arg
 
-def _empty_set_i64 -> Set[i64]
+pub def _empty_set_i64 -> Set[i64]
   mut a: Array[i64] = []
   a
 
-def _args_to_sql_vals args:Array[Arg] -> Array[SqliteValue]
+pub def _args_to_sql_vals args:Array[Arg] -> Array[SqliteValue]
   mut out: Array[SqliteValue] = []
   for a in args
     match a
@@ -71,7 +71,7 @@ def _args_to_sql_vals args:Array[Arg] -> Array[SqliteValue]
       Arg.Null -> out.push sqlite.val_null
   out
 
-def _parse_json_str_array s:String -> Array[String]
+pub def _parse_json_str_array s:String -> Array[String]
   mut out: Array[String] = []
   if let Ok(v) = json.try_parse s
     if let Some(arr) = v.as_array
@@ -80,7 +80,7 @@ def _parse_json_str_array s:String -> Array[String]
           out.push t
   out
 
-def _encode_json_str_array xs:Array[String] -> String
+pub def _encode_json_str_array xs:Array[String] -> String
   if xs.is_empty
     return "[]"
   mut quoted: Array[String] = []
@@ -88,13 +88,13 @@ def _encode_json_str_array xs:Array[String] -> String
     quoted.push (json.quote x)
   "[${quoted.join ","}]"
 
-def _encode_json_i64_array xs:Array[i64] -> String
+pub def _encode_json_i64_array xs:Array[i64] -> String
   mut parts: Array[String] = []
   for x in xs
     parts.push "$x"
   "[${parts.join ","}]"
 
-def _clamp_u8 n:i64 lo:i64 hi:i64 -> u8
+pub def _clamp_u8 n:i64 lo:i64 hi:i64 -> u8
   mut v = n
   if v < lo
     v = lo
@@ -102,40 +102,40 @@ def _clamp_u8 n:i64 lo:i64 hi:i64 -> u8
     v = hi
   trunc_u8 v
 
-def _meta_text c:Connection key:String -> Option[String]
+pub def _meta_text c:Connection key:String -> Option[String]
   match c.query_row_opt "SELECT value FROM meta WHERE key = ?1" [sqlite.val_text key]
     Ok(Some(r)) -> Some (r.get_text 0)
     _ -> None
 
-def _meta_int c:Connection key:String -> Option[i64]
+pub def _meta_int c:Connection key:String -> Option[i64]
   match c.query_row_opt "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1" [sqlite.val_text key]
     Ok(Some(r)) -> r.get_opt_int 0
     _ -> None
 
-def _opt_row_int nr:Option[Row] -> i64
+pub def _opt_row_int nr:Option[Row] -> i64
   if let Some(rr) = nr
     return rr.get_int 0
   0
 
-static mut SAVED_LOCK: Mutex[i64] = Mutex.new 0
-static mut SAVED_READY: bool = false
-static mut SAVED_MAP: Dict[i64, u64] = Dict {}
+pub static mut SAVED_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SAVED_READY: bool = false
+pub static mut SAVED_MAP: Dict[i64, u64] = Dict {}
 ## For messages in memory that are also saved: their folder, read and flagged.
-static mut STATE_LOCK: Mutex[i64] = Mutex.new 0
-static mut STATE_MAP: Dict[i64, (String, bool, bool)] = Dict {}
+pub static mut STATE_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut STATE_MAP: Dict[i64, (String, bool, bool)] = Dict {}
 ## Goes up with each save (counts read from the database are kept until then).
 pub static mut SAVES: sync.AtomicUsize = sync.AtomicUsize.new 0
 ## Raised when the search index must be built again from the stored mail.
-const SEARCH_VERSION: String = "2"
-static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
-static mut SCHEMA_LOCK: Mutex[i64] = Mutex.new 0
-static mut RO_POOL_LOCK: Mutex[i64] = Mutex.new 0
-static mut RO_POOL_PATH: String = ""
-static mut RO_POOL: Array[Connection] = []
-static mut MAIN_TID: i64 = 0
-static mut SCHEMA_READY_PATH: String = ""
-static mut PARTIAL_NEEDED_READY_PATH: String = ""
-static mut READY_CONV_CACHE: sync.AtomicBool = sync.AtomicBool.new false
+pub const SEARCH_VERSION: String = "2"
+pub static mut CONN_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SCHEMA_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut RO_POOL_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut RO_POOL_PATH: String = ""
+pub static mut RO_POOL: Array[Connection] = []
+pub static mut MAIN_TID: i64 = 0
+pub static mut SCHEMA_READY_PATH: String = ""
+pub static mut PARTIAL_NEEDED_READY_PATH: String = ""
+pub static mut READY_CONV_CACHE: sync.AtomicBool = sync.AtomicBool.new false
 
 ## Eagerly initializes static mutexes and atomics on the main thread before spawning workers.
 pub def init_locks -> ()
@@ -164,7 +164,7 @@ pub def release_heap -> ()
   unsafe
     _ = malloc_trim (0 as u64)
 
-def _flush_ro_pool -> ()
+pub def _flush_ro_pool -> ()
   _ = RO_POOL_LOCK.raw_lock
   while not RO_POOL.is_empty
     mut c = RO_POOL.pop
@@ -172,7 +172,7 @@ def _flush_ro_pool -> ()
   RO_POOL_PATH = ""
   RO_POOL_LOCK.unlock
 
-def _cur_tid -> i64
+pub def _cur_tid -> i64
   mut t: i64 = 0
   unsafe
     t = pthread_self
@@ -183,7 +183,7 @@ pub def mark_main_thread -> ()
   MAIN_TID = _cur_tid
   CONN_LOCK.unlock
 
-def _open_fast_at path:Path -> Result[Connection, String]
+pub def _open_fast_at path:Path -> Result[Connection, String]
   d = path.parent
   _ = fs.mkdir_p d
   mut c = (Connection.open path.display)?
@@ -193,7 +193,7 @@ def _open_fast_at path:Path -> Result[Connection, String]
 
 ## Ensures tables, indexes, and triggers exist for `path` once per path (and
 ## whenever a path was recreated). Resets conversation/thread-key/pool caches on switch.
-def _ensure_schema path:Path -> ()
+pub def _ensure_schema path:Path -> ()
   pstr = "${path.display}"
   existed = path.exists
   _ = SCHEMA_LOCK.raw_lock
@@ -213,7 +213,7 @@ def _ensure_schema path:Path -> ()
 ## Opens a dedicated read-only SQLite connection (WAL allows lock-free parallel
 ## readers across threads with zero contention against each other or writers).
 ## Caller MUST call `c.close` when done.
-def _open_ro_at path:Path -> Result[Connection, String]
+pub def _open_ro_at path:Path -> Result[Connection, String]
   _ensure_schema path
   mut res = sqlite.open_with_flags path.display sqlite.SQLITE_OPEN_READONLY
   if res.is_err
@@ -227,7 +227,7 @@ def _open_ro_at path:Path -> Result[Connection, String]
 ## Checks out a pooled read-only connection for `path` (eliminates repeated
 ## sqlite3_open_v2 + WAL shm attach overhead on hot paths). Must be returned
 ## via `_checkin_ro_at path c`.
-def _checkout_ro_at path:Path -> Result[Connection, String]
+pub def _checkout_ro_at path:Path -> Result[Connection, String]
   _ensure_schema path
   pstr = "${path.display}"
   _ = RO_POOL_LOCK.raw_lock
@@ -249,7 +249,7 @@ def _checkout_ro_at path:Path -> Result[Connection, String]
     return Ok c
   res
 
-def _checkin_ro_at path:Path c_in:Connection -> ()
+pub def _checkin_ro_at path:Path c_in:Connection -> ()
   mut c = c_in
   pstr = "${path.display}"
   _ = RO_POOL_LOCK.raw_lock
@@ -262,12 +262,12 @@ def _checkin_ro_at path:Path c_in:Connection -> ()
 
 ## Opens a dedicated read-write SQLite connection with WAL + 15s busy_timeout.
 ## Caller MUST call `c.close` when done.
-def _open_rw_at path:Path -> Result[Connection, String]
+pub def _open_rw_at path:Path -> Result[Connection, String]
   _ensure_schema path
   _open_fast_at path
 
 ## Sender, recipients and copies, for searching.
-def people m:Message -> String
+pub def people m:Message -> String
   "${m.from_name} ${m.from_email} ${m.to} ${m.cc}"
 
 pub def db_path -> Path
@@ -316,7 +316,7 @@ pub def store_attachments_from id:i64 raw:Array[u8] names:Array[String] -> ()
       if let Some(att) = mime.extract_attachment raw name
         _ = store_attachment id name att.0
 
-def open_at path:Path -> Result[Connection, String]
+pub def open_at path:Path -> Result[Connection, String]
   d = path.parent
   _ = fs.mkdir_p d
   mut c = (Connection.open path.display)?
@@ -396,9 +396,9 @@ def open_at path:Path -> Result[Connection, String]
 
 ## A message's conversation, from its headers: the first message it refers
 ## to (References, else In-Reply-To), else its own Message-ID.
-const THREAD_KEY: String = "lower(CASE\n    WHEN instr(refs, '<') > 0 THEN substr(refs, instr(refs, '<') + 1, instr(substr(refs, instr(refs, '<')), '>') - 2)\n    WHEN instr(in_reply_to, '<') > 0 THEN substr(in_reply_to, instr(in_reply_to, '<') + 1, instr(substr(in_reply_to, instr(in_reply_to, '<')), '>') - 2)\n    WHEN instr(message_id, '<') > 0 THEN substr(message_id, instr(message_id, '<') + 1, instr(substr(message_id, instr(message_id, '<')), '>') - 2)\n    WHEN trim(message_id) <> '' THEN trim(message_id)\n    ELSE '#' || date || '|' || from_email || '|' || subject END)"
+pub const THREAD_KEY: String = "lower(CASE\n    WHEN instr(refs, '<') > 0 THEN substr(refs, instr(refs, '<') + 1, instr(substr(refs, instr(refs, '<')), '>') - 2)\n    WHEN instr(in_reply_to, '<') > 0 THEN substr(in_reply_to, instr(in_reply_to, '<') + 1, instr(substr(in_reply_to, instr(in_reply_to, '<')), '>') - 2)\n    WHEN instr(message_id, '<') > 0 THEN substr(message_id, instr(message_id, '<') + 1, instr(substr(message_id, instr(message_id, '<')), '>') - 2)\n    WHEN trim(message_id) <> '' THEN trim(message_id)\n    ELSE '#' || date || '|' || from_email || '|' || subject END)"
 
-def convs_ready c:Connection -> Result[(), String]
+pub def convs_ready c:Connection -> Result[(), String]
   mut has_tk = match c.prepare "SELECT tk FROM messages LIMIT 0"
     Ok(mut st) ->
       _ = st.finalize
@@ -416,7 +416,7 @@ def convs_ready c:Connection -> Result[(), String]
   c.execute_batch "BEGIN;\n         DROP TRIGGER IF EXISTS convs_add;\n         DROP TRIGGER IF EXISTS convs_drop;\n         DROP TRIGGER IF EXISTS convs_change;\n         DROP INDEX IF EXISTS messages_by_thread;\n         DROP TABLE IF EXISTS convs;\n         CREATE TABLE IF NOT EXISTS msg_threads(id INTEGER PRIMARY KEY, folder TEXT NOT NULL, tk TEXT NOT NULL,\n                                                date INTEGER NOT NULL, read INTEGER NOT NULL);\n         CREATE INDEX IF NOT EXISTS msg_threads_by_conv ON msg_threads(folder, tk, date);\n$THREADS_TRIGGERS\n         INSERT OR REPLACE INTO meta(key, value) VALUES('threads_triggers', '2');\n         INSERT OR REPLACE INTO meta(key, value) VALUES('convs', 'building');\n         COMMIT;"
 
 ## The triggers that keep each message's conversation (msg_threads) right.
-const THREADS_TRIGGERS: String = "\n         DROP TRIGGER IF EXISTS threads_add;\n         DROP TRIGGER IF EXISTS threads_drop;\n         DROP TRIGGER IF EXISTS threads_change;\n         CREATE TRIGGER threads_add AFTER INSERT ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = NEW.id;\n             INSERT INTO msg_threads VALUES (NEW.id, NEW.folder, NEW.tk, NEW.date, NEW.read);\n         END;\n         CREATE TRIGGER threads_drop AFTER DELETE ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = OLD.id;\n         END;\n         CREATE TRIGGER threads_change AFTER UPDATE OF folder, read, date, refs, in_reply_to, message_id ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = NEW.id;\n             INSERT INTO msg_threads VALUES (NEW.id, NEW.folder, NEW.tk, NEW.date, NEW.read);\n         END;\n"
+pub const THREADS_TRIGGERS: String = "\n         DROP TRIGGER IF EXISTS threads_add;\n         DROP TRIGGER IF EXISTS threads_drop;\n         DROP TRIGGER IF EXISTS threads_change;\n         CREATE TRIGGER threads_add AFTER INSERT ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = NEW.id;\n             INSERT INTO msg_threads VALUES (NEW.id, NEW.folder, NEW.tk, NEW.date, NEW.read);\n         END;\n         CREATE TRIGGER threads_drop AFTER DELETE ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = OLD.id;\n         END;\n         CREATE TRIGGER threads_change AFTER UPDATE OF folder, read, date, refs, in_reply_to, message_id ON messages BEGIN\n             DELETE FROM msg_threads WHERE id = NEW.id;\n             INSERT INTO msg_threads VALUES (NEW.id, NEW.folder, NEW.tk, NEW.date, NEW.read);\n         END;\n"
 
 ## Whether each folder's conversations are all worked out.
 pub def conversations_ready -> bool
@@ -763,7 +763,7 @@ pub def conv_position folders:Array[String] unread_or:Option[i64] ascending:bool
     c.close
   out
 
-def conv_filter c:Connection folders:Array[String] unread_or:Option[i64] -> (String, Array[Arg])
+pub def conv_filter c:Connection folders:Array[String] unread_or:Option[i64] -> (String, Array[Arg])
   mut args: Array[Arg] = []
   mut marks: Array[String] = []
   mut fi: i64 = 1
@@ -800,7 +800,7 @@ pub def list_orders sort_by:String ascending:bool -> (String, String)
   conv_key = if sort_by == "unread" then "(c.unread > 0)" else "$key /*s.k*/"
   ("$key $dir, date DESC, id DESC", "$conv_key $dir, c.latest DESC, c.top_id DESC")
 
-def filtered_convs filter:String order:String -> String
+pub def filtered_convs filter:String order:String -> String
   join = if order.contains "/*s.k*/" then "JOIN messages ON messages.id = c.top_id" else ""
   "convs c $join WHERE (c.folder, c.tkey) IN (SELECT t.folder, t.tk FROM msg_threads t WHERE t.id IN (SELECT id FROM messages INDEXED BY messages_for_list WHERE $filter))"
 
@@ -895,7 +895,7 @@ pub def query_rows folders:Array[String] cond:String cond_args:Array[Arg] must:A
     c.close
   (if threaded then (SearchRows.Conversations []) else (SearchRows.Messages []), 0)
 
-def search_rows_sql folders:Array[String] expr:String extra:Array[i64] unread_or:Option[i64] threaded:bool ascending:bool -> (String, Array[Arg])
+pub def search_rows_sql folders:Array[String] expr:String extra:Array[i64] unread_or:Option[i64] threaded:bool ascending:bool -> (String, Array[Arg])
   mut args: Array[Arg] = [Arg.Text expr]
   mut marks: Array[String] = []
   for f in folders
@@ -1079,7 +1079,7 @@ pub def whole_here ids:Array[i64] -> Set[i64]
 
 ## Fetches list columns for `(date, id)` pairs strictly through the covering
 ## index `messages_for_list`, never touching the 14 GB HTML table pages.
-def _fetch_list_msgs_by_date_id c:Connection pairs:Array[(i64, i64)] -> Result[Dict[i64, Message], String]
+pub def _fetch_list_msgs_by_date_id c:Connection pairs:Array[(i64, i64)] -> Result[Dict[i64, Message], String]
   mut out: Dict[i64, Message] = Dict {}
   if pairs.is_empty
     return Ok out
@@ -1103,7 +1103,7 @@ def _fetch_list_msgs_by_date_id c:Connection pairs:Array[(i64, i64)] -> Result[D
     out.insert m.id m
   Ok out
 
-def _sort_msgs_desc inout msgs:Array[Message] -> ()
+pub def _sort_msgs_desc inout msgs:Array[Message] -> ()
   mut i: i64 = 1
   while i < msgs.length
     cur = msgs[i]
@@ -1114,7 +1114,7 @@ def _sort_msgs_desc inout msgs:Array[Message] -> ()
     msgs[j + 1] = cur
     i += 1
 
-def _by_ids_conn c:Connection ids:Array[i64] -> Result[Array[Message], String]
+pub def _by_ids_conn c:Connection ids:Array[i64] -> Result[Array[Message], String]
   if ids.is_empty
     return Ok []
   mut date_pairs: Array[(i64, i64)] = []
@@ -1380,7 +1380,7 @@ pub def conv_messages_batch_pairs pairs_in:Array[(String, String)] -> Array[Arra
 pub def list_heads id:i64 synced:bool -> Option[String]
   list_heads_at db_path id synced
 
-def list_heads_at path:Path id:i64 synced:bool -> Option[String]
+pub def list_heads_at path:Path id:i64 synced:bool -> Option[String]
   if not path.exists
     return None
   mut out: Option[String] = None
@@ -1495,12 +1495,12 @@ pub def junk_examples junk_folders:Array[String] inbox_folders:Array[String] goo
   out
 
 pub struct RecentMessage
-  date: i64
-  from_name: String
-  from_email: String
-  subject: String
-  body: String
-  html: String
+  pub date: i64
+  pub from_name: String
+  pub from_email: String
+  pub subject: String
+  pub body: String
+  pub html: String
 
 pub def recent_messages since:i64 limit:i64 -> Array[RecentMessage]
   mut out: Array[RecentMessage] = []
@@ -1520,7 +1520,7 @@ pub def text id:i64 -> Option[(String, String, String)]
 pub def texts ids:Array[i64] -> Dict[i64, (String, String, String)]
   texts_at db_path ids
 
-def texts_at path:Path ids:Array[i64] -> Dict[i64, (String, String, String)]
+pub def texts_at path:Path ids:Array[i64] -> Dict[i64, (String, String, String)]
   mut out: Dict[i64, (String, String, String)] = Dict {}
   if ids.is_empty or (not path.exists)
     return out
@@ -1546,7 +1546,7 @@ def texts_at path:Path ids:Array[i64] -> Dict[i64, (String, String, String)]
     c.close
   out
 
-def text_at path:Path id:i64 -> Option[(String, String, String)]
+pub def text_at path:Path id:i64 -> Option[(String, String, String)]
   if not path.exists
     return None
   mut out: Option[(String, String, String)] = None
@@ -1560,7 +1560,7 @@ def text_at path:Path id:i64 -> Option[(String, String, String)]
 pub def search query_s:String -> Option[Set[i64]]
   search_at db_path query_s
 
-def _split_alnum_words q:String -> Array[String]
+pub def _split_alnum_words q:String -> Array[String]
   mut out: Array[String] = []
   mut cur = ""
   for ch in _ben_utf8_chars q
@@ -1575,7 +1575,7 @@ def _split_alnum_words q:String -> Array[String]
     out.push cur
   out
 
-def search_at path:Path query_s:String -> Option[Set[i64]]
+pub def search_at path:Path query_s:String -> Option[Set[i64]]
   if not path.exists
     return None
   mut raw_words = _split_alnum_words query_s
@@ -1594,10 +1594,10 @@ def search_at path:Path query_s:String -> Option[Set[i64]]
     c.close
   out_opt
 
-def _fnv_step h:i64 b:i64 -> i64
+pub def _fnv_step h:i64 b:i64 -> i64
   (h ^ (b & 255)) * 1099511628211
 
-def _fnv_str inout h:i64 s:String -> ()
+pub def _fnv_str inout h:i64 s:String -> ()
   mut nh = _fnv_step h s.length
   mut i: i64 = 0
   while i < s.length
@@ -1605,7 +1605,7 @@ def _fnv_str inout h:i64 s:String -> ()
     i += 1
   h = _fnv_step nh 255
 
-def _fnv_i64 inout h:i64 v:i64 -> ()
+pub def _fnv_i64 inout h:i64 v:i64 -> ()
   mut x = v
   mut nh = h
   mut k: i64 = 0
@@ -1615,7 +1615,7 @@ def _fnv_i64 inout h:i64 v:i64 -> ()
     k += 1
   h = nh
 
-def fingerprint m:Message -> u64
+pub def fingerprint m:Message -> u64
   mut h: i64 = 1469598103934665603
   _fnv_i64 h m.id
   _fnv_str h m.folder
@@ -1652,9 +1652,9 @@ pub def saved_fingerprint_matches m:Message -> bool
 pub def has_text m:Message -> bool
   ((not m.body.is_empty) or (not m.html.is_empty)) or (not m.invite.is_empty)
 
-const LIST_COLUMNS: String = "date, id, folder, source, uid, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to"
+pub const LIST_COLUMNS: String = "date, id, folder, source, uid, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to"
 
-def load_from path:Path -> Result[Array[Message], String]
+pub def load_from path:Path -> Result[Array[Message], String]
   mut c = (_open_ro_at path)?
   r_rows = c.query_params "SELECT id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to FROM messages INDEXED BY messages_for_list ORDER BY date" []
   if let Err(e) = r_rows
@@ -1703,7 +1703,7 @@ def load_from path:Path -> Result[Array[Message], String]
     idx += 1
   Ok all
 
-def save_to path:Path messages:Array[Message] inout saved:Dict[i64, u64] -> Result[Array[i64], String]
+pub def save_to path:Path messages:Array[Message] inout saved:Dict[i64, u64] -> Result[Array[i64], String]
   mut now: Dict[i64, u64] = Dict {}
   mut changed: Array[Message] = []
   for m in messages
@@ -1831,8 +1831,8 @@ pub def saved_snapshot -> Dict[i64, u64]
   SAVED_LOCK.unlock
   copy
 
-static mut SAVING_PENDING: sync.AtomicUsize = sync.AtomicUsize.new 0
-static mut SAVING_WRITING: sync.AtomicUsize = sync.AtomicUsize.new 0
+pub static mut SAVING_PENDING: sync.AtomicUsize = sync.AtomicUsize.new 0
+pub static mut SAVING_WRITING: sync.AtomicUsize = sync.AtomicUsize.new 0
 
 pub def save_started -> ()
   _ = SAVING_PENDING.fetch_add 1 0
@@ -1850,7 +1850,7 @@ pub def writing_finished -> ()
   if cur > 0
     _ = SAVING_WRITING.fetch_sub 1 0
 
-def wait_while_pending pending_only:bool -> ()
+pub def wait_while_pending pending_only:bool -> ()
   mut deadline = os_monotonic_ms + (30 * 1000)
   while true
     busy = if pending_only then ((SAVING_PENDING.load 0) > 0) else ((SAVING_WRITING.load 0) > 0)
@@ -1904,8 +1904,8 @@ pub def save_with messages:Array[Message] before:Dict[i64, u64] -> bool
       eprint "almanac: couldn't save mail: $e"
       false
 
-const ROW_COLS: String = "id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to"
-def row_message r:Row -> Result[Message, String]
+pub const ROW_COLS: String = "id, folder, source, uid, date, from_name, from_email, to_addr, cc, subject, preview, read, flagged, attachments, raw_ref, remind_at, message_id, partial, in_reply_to, refs, reply_to"
+pub def row_message r:Row -> Result[Message, String]
   mut m = Message.default
   m.id = r.get_int 0
   m.folder = r.get_text 1
@@ -1930,7 +1930,7 @@ def row_message r:Row -> Result[Message, String]
   m.reply_to = r.get_text 20
   Ok m
 
-def _stmt_message st:sqlite.Stmt -> Message
+pub def _stmt_message st:sqlite.Stmt -> Message
   mut m = Message.default
   m.id = st.column_int64 0
   m.folder = st.column_text 1
@@ -1955,7 +1955,7 @@ def _stmt_message st:sqlite.Stmt -> Message
   m.reply_to = st.column_text 20
   m
 
-def colors_of c:Connection inout msgs:Array[Message] -> ()
+pub def colors_of c:Connection inout msgs:Array[Message] -> ()
   mut any_flagged = false
   for m in msgs
     if m.flagged
@@ -2473,7 +2473,7 @@ pub def store_texts texts:Array[Text] -> Array[i64]
 ## Lazily backfills `partial_needed` ONCE ever (on background sync, never on startup)
 ## using the partial index `messages_partial_mid` so `fill_from_copies` and
 ## `partial_ids_with_message_id` never scan the 14 GB `messages` table.
-def _ensure_partial_needed path:Path -> ()
+pub def _ensure_partial_needed path:Path -> ()
   _ensure_schema path
   pstr = "${path.display}"
   _ = SCHEMA_LOCK.raw_lock
@@ -2615,13 +2615,13 @@ pub def forget ids:Array[i64] -> ()
   STATE_LOCK.unlock
 
 pub struct PersonRow
-  folder: String
-  from_name: String
-  from_email: String
-  to_addr: String
-  cc: String
-  reply_to: String
-  date: i64
+  pub folder: String
+  pub from_name: String
+  pub from_email: String
+  pub to_addr: String
+  pub cc: String
+  pub reply_to: String
+  pub date: i64
 
 pub def db_file_size -> i64
   p = db_path
@@ -2633,9 +2633,9 @@ pub def db_file_size -> i64
 ## connection: allocates O(1) memory (1 row at a time) instead of materializing
 ## 100k+ Row/PersonRow structs on the heap.
 pub struct PersonCursor
-  conn: Connection
-  stmt: Stmt
-  open: bool
+  pub conn: Connection
+  pub stmt: Stmt
+  pub open: bool
 
 impl PersonCursor
   pub def next inout self -> Option[PersonRow]
@@ -2702,7 +2702,7 @@ pub def each_person_row limit:i64 f_in:fn (String, String, String, String, Strin
     cur.close
 
 @test
-def test_saves_only_changes_and_reads_back -> ()
+pub def test_saves_only_changes_and_reads_back -> ()
   mut dir = env.temp_dir.join "almanac-mailstore-${process.id}"
   _ = fs.remove_dir_all dir
   mut path = dir.join "mail.sqlite"
@@ -2791,7 +2791,7 @@ test "saves_only_changes_and_reads_back"
   test_saves_only_changes_and_reads_back
 
 @test
-def test_list_read_time -> ()
+pub def test_list_read_time -> ()
   extracted = env.get "ALMANAC_REAL_DATA"
   if extracted.is_none
     return ()
@@ -2811,7 +2811,7 @@ test "list_read_time"
   test_list_read_time
 
 @test
-def test_attachment_names_are_safe -> ()
+pub def test_attachment_names_are_safe -> ()
   assert_eq (safe_name "../../etc/passwd") "_.._etc_passwd"
   assert_eq (safe_name "a:b?.pdf") "a_b_.pdf"
   assert_eq (safe_name "") "attachment"

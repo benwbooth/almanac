@@ -17,24 +17,24 @@ import data_types as data
 import oauth
 import crypto
 import encoding
-from path import Path
-from sync import Mutex
-from net import TcpStream
+pub from path import Path
+pub from sync import Mutex
+pub from net import TcpStream
 
-static mut CANCEL: sync.AtomicBool = sync.AtomicBool.new false
+pub static mut CANCEL: sync.AtomicBool = sync.AtomicBool.new false
 
 ## Stops a running browser setup at its next check.
 pub def cancel -> ()
   CANCEL.store true 0
 
-const STOPPED: String = "Browser setup stopped."
+pub const STOPPED: String = "Browser setup stopped."
 
 ## A Chrome-family browser on this computer.
 pub struct Installed
-  name: String
-  exe: Path
+  pub name: String
+  pub exe: Path
   ## Its normal profile folder (where it notes the remote-control port).
-  user_data: Option[Path]
+  pub user_data: Option[Path]
 
 impl Installed
   ## Whether it's open right now.
@@ -44,7 +44,7 @@ impl Installed
     mut d = self.user_data.unwrap
     (fs.symlink_metadata (d.join "SingletonLock").display).is_ok or (d.join "lockfile").is_file or (port_file d).is_some
 
-def home -> Path
+pub def home -> Path
   h = (env.get "HOME") ?? ((env.get "USERPROFILE") ?? "")
   Path { raw: h }
 
@@ -90,15 +90,15 @@ pub def find_browser -> Option[(String, Path)]
     return None
   Some (list[0].name, list[0].exe)
 
-def profile_dir -> Path
+pub def profile_dir -> Path
   data.data_dir.join "setup-browser"
 
-def downloads_dir -> Path
+pub def downloads_dir -> Path
   data.data_dir.join "setup-browser-downloads"
 
 ## The remote-control address a running browser has written down
 ## (port, path), if it answers.
-def port_file dir:Path -> Option[(u16, String)]
+pub def port_file dir:Path -> Option[(u16, String)]
   text_res = fs.read_text (dir.join "DevToolsActivePort").display
   if text_res.is_err
     return None
@@ -119,7 +119,7 @@ def port_file dir:Path -> Option[(u16, String)]
     return Some (port, req_path)
   None
 
-def browser_ws_url port:u16 req_path:String -> Result[String, String]
+pub def browser_ws_url port:u16 req_path:String -> Result[String, String]
   if req_path.starts_with "/devtools/browser/"
     return Ok "ws://127.0.0.1:$port$req_path"
   opts = http_client.default_options 5000
@@ -159,7 +159,7 @@ pub def launch exe:Path profile:Path url:String headless:bool -> Result[(u16, St
 ## Connects to the person's own, already-open browser. If remote control
 ## isn't on yet, opens its switch page and waits for the person to turn it
 ## on (and to press Allow).
-def attach_own b:Installed progress:fn (String) -> () -> Result[Page, String]
+pub def attach_own b:Installed progress:fn (String) -> () -> Result[Page, String]
   if b.user_data.is_none
     return Err "Couldn't find ${b.name}'s profile folder."
   mut dir = b.user_data.unwrap
@@ -181,7 +181,7 @@ def attach_own b:Installed progress:fn (String) -> () -> Result[Page, String]
   progress "Connecting to ${b.name}. If it asks “Allow remote debugging?”, press Allow."
   Page.open_tab ((browser_ws_url pp.0 pp.1)?)
 
-def _fd_write_all fd:i64 bytes:Array[u8] -> Result[(), String]
+pub def _fd_write_all fd:i64 bytes:Array[u8] -> Result[(), String]
   if fd < 0
     return Err "invalid fd"
   if bytes.is_empty
@@ -205,7 +205,7 @@ def _fd_write_all fd:i64 bytes:Array[u8] -> Result[(), String]
     return Err err
   Ok ()
 
-def _fd_read_exact fd:i64 want:i64 -> Result[Array[u8], String]
+pub def _fd_read_exact fd:i64 want:i64 -> Result[Array[u8], String]
   mut out: Array[u8] = []
   if fd < 0
     return Err "invalid fd"
@@ -231,10 +231,10 @@ def _fd_read_exact fd:i64 want:i64 -> Result[Array[u8], String]
     return Err err
   Ok out
 
-def _ws_random_bytes n:i64 -> Array[u8]
+pub def _ws_random_bytes n:i64 -> Array[u8]
   (crypto.random_bytes n) ?? []
 
-def _ws_send_frame fd:i64 opcode:i64 data:Array[u8] -> Result[(), String]
+pub def _ws_send_frame fd:i64 opcode:i64 data:Array[u8] -> Result[(), String]
   mut f: Array[u8] = [trunc_u8 (128 | (opcode & 15))]
   n = data.length
   if n < 126
@@ -263,7 +263,7 @@ def _ws_send_frame fd:i64 opcode:i64 data:Array[u8] -> Result[(), String]
     i += 1
   _fd_write_all fd f
 
-def _ws_recv fd:i64 -> Result[String, String]
+pub def _ws_recv fd:i64 -> Result[String, String]
   mut msg: Array[u8] = []
   while true
     h = (_fd_read_exact fd 2)?
@@ -303,7 +303,7 @@ def _ws_recv fd:i64 -> Result[String, String]
         return Ok (libc.bytes_to_string msg)
   Err "unreachable"
 
-def _ws_connect url:String -> Result[TcpStream, String]
+pub def _ws_connect url:String -> Result[TcpStream, String]
   if not (url.starts_with "ws://")
     return Err "not a ws:// address"
   rest = url[5:]
@@ -334,15 +334,15 @@ def _ws_connect url:String -> Result[TcpStream, String]
 
 ## Page helpers injected before every script: find things by their visible
 ## text or label, click them, show Almanac's banner.
-const HELPERS: String = "window.__alm = window.__alm || (function () {\n  const A = {};\n  A.vis = e => { if (!e || !e.getBoundingClientRect) return false; const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };\n  A.all = sel => { const out = []; const walk = root => { root.querySelectorAll(sel).forEach(e => out.push(e)); root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) walk(e.shadowRoot); }); }; walk(document); return out; };\n  A.label = e => ((e.innerText || e.value || '') + ' ' + (e.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim();\n  A.clickables = 'button,a,[role=button],[role=option],[role=radio],[role=tab],[role=menuitem],[role=menuitemradio],[role=checkbox],[role=combobox],[role=listbox],mat-option,mat-radio-button,mat-select,cfc-select,label,li,input[type=submit]';\n  A.find = (re, sel) => { const rx = new RegExp(re, 'i'); let best = null; for (const e of A.all(sel || A.clickables)) { if (!A.vis(e)) continue; const t = A.label(e); if (!t || t.length > 140 || !rx.test(t)) continue; if (!best || t.length < best.t.length) best = { e: e, t: t }; } return best ? best.e : null; };\n  A.field = re => { const rx = new RegExp(re, 'i'); for (const e of A.all('input,textarea')) { if (!A.vis(e) || ['hidden', 'checkbox', 'radio', 'submit', 'button'].indexOf(e.type) >= 0) continue; const ff = e.closest('mat-form-field,.mat-mdc-form-field,cfc-form-field,label,[role=dialog]'); const forl = e.id ? document.querySelector('label[for=\"' + e.id + '\"]') : null; const lab = [e.getAttribute('aria-label'), e.placeholder, e.name, forl ? forl.innerText : '', ff ? ff.innerText : ''].join(' '); if (rx.test(lab)) return e; } return null; };\n  A.center = e => { e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: !!(e.disabled || e.getAttribute('aria-disabled') === 'true') }; };\n  A.mark = e => { A.all('[data-almanac-mark]').forEach(x => { x.style.outline = ''; x.removeAttribute('data-almanac-mark'); }); if (e) { e.setAttribute('data-almanac-mark', '1'); e.style.outline = '4px solid #ff9500'; e.style.outlineOffset = '3px'; } };\n  A.text = () => document.body ? document.body.innerText : '';\n  A.banner = (msg, warn) => { let b = document.getElementById('__almanac_banner'); if (!b) { b = document.createElement('div'); b.id = '__almanac_banner'; (document.body || document.documentElement).appendChild(b); } b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;width:min(760px,90vw);box-sizing:border-box;padding:14px 20px;border-radius:12px;font:600 16px/1.45 system-ui,sans-serif;color:#fff;box-shadow:0 8px 30px rgba(0,0,0,.35);pointer-events:none;white-space:pre-line;background:' + (warn ? '#b35400' : '#0a66d8'); b.textContent = 'Almanac: ' + msg; };\n  A.email = () => { for (const e of A.all('[aria-label]')) { const m = (e.getAttribute('aria-label') || '').match(/Google Account:[^(]*\\(([^()\\s]+@[^()\\s]+)\\)/); if (m) return m[1]; } return ''; };\n  return A;\n})()"
+pub const HELPERS: String = "window.__alm = window.__alm || (function () {\n  const A = {};\n  A.vis = e => { if (!e || !e.getBoundingClientRect) return false; const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };\n  A.all = sel => { const out = []; const walk = root => { root.querySelectorAll(sel).forEach(e => out.push(e)); root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) walk(e.shadowRoot); }); }; walk(document); return out; };\n  A.label = e => ((e.innerText || e.value || '') + ' ' + (e.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim();\n  A.clickables = 'button,a,[role=button],[role=option],[role=radio],[role=tab],[role=menuitem],[role=menuitemradio],[role=checkbox],[role=combobox],[role=listbox],mat-option,mat-radio-button,mat-select,cfc-select,label,li,input[type=submit]';\n  A.find = (re, sel) => { const rx = new RegExp(re, 'i'); let best = null; for (const e of A.all(sel || A.clickables)) { if (!A.vis(e)) continue; const t = A.label(e); if (!t || t.length > 140 || !rx.test(t)) continue; if (!best || t.length < best.t.length) best = { e: e, t: t }; } return best ? best.e : null; };\n  A.field = re => { const rx = new RegExp(re, 'i'); for (const e of A.all('input,textarea')) { if (!A.vis(e) || ['hidden', 'checkbox', 'radio', 'submit', 'button'].indexOf(e.type) >= 0) continue; const ff = e.closest('mat-form-field,.mat-mdc-form-field,cfc-form-field,label,[role=dialog]'); const forl = e.id ? document.querySelector('label[for=\"' + e.id + '\"]') : null; const lab = [e.getAttribute('aria-label'), e.placeholder, e.name, forl ? forl.innerText : '', ff ? ff.innerText : ''].join(' '); if (rx.test(lab)) return e; } return null; };\n  A.center = e => { e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: !!(e.disabled || e.getAttribute('aria-disabled') === 'true') }; };\n  A.mark = e => { A.all('[data-almanac-mark]').forEach(x => { x.style.outline = ''; x.removeAttribute('data-almanac-mark'); }); if (e) { e.setAttribute('data-almanac-mark', '1'); e.style.outline = '4px solid #ff9500'; e.style.outlineOffset = '3px'; } };\n  A.text = () => document.body ? document.body.innerText : '';\n  A.banner = (msg, warn) => { let b = document.getElementById('__almanac_banner'); if (!b) { b = document.createElement('div'); b.id = '__almanac_banner'; (document.body || document.documentElement).appendChild(b); } b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;width:min(760px,90vw);box-sizing:border-box;padding:14px 20px;border-radius:12px;font:600 16px/1.45 system-ui,sans-serif;color:#fff;box-shadow:0 8px 30px rgba(0,0,0,.35);pointer-events:none;white-space:pre-line;background:' + (warn ? '#b35400' : '#0a66d8'); b.textContent = 'Almanac: ' + msg; };\n  A.email = () => { for (const e of A.all('[aria-label]')) { const m = (e.getAttribute('aria-label') || '').match(/Google Account:[^(]*\\(([^()\\s]+@[^()\\s]+)\\)/); if (m) return m[1]; } return ''; };\n  return A;\n})()"
 
 pub struct Page
-  ws_lock: Mutex[i64]
-  ws_fd: i64
-  next: sync.AtomicUsize
+  pub ws_lock: Mutex[i64]
+  pub ws_fd: i64
+  pub next: sync.AtomicUsize
   ## The tab Almanac opened (commands go to it; the rest of the browser is
   ## left alone).
-  session: String
+  pub session: String
 
 impl Page
   ## Opens a new tab in the browser at `browser_ws` and attaches to it.
@@ -410,7 +410,7 @@ impl Page
       return Err d_msg
     Ok ((r.pointer "/result/value") ?? json.null_val)
 
-  def eval_str self expr:String -> String
+  pub def eval_str self expr:String -> String
     if let Ok(v) = self.eval expr
       return v.as_str ?? ""
     ""
@@ -438,7 +438,7 @@ impl Page
   pub def banner self msg:String warn:bool -> ()
     _ = self.eval "__alm.banner(${json.quote msg}, $warn)"
 
-  def mouse_click self x:f64 y:f64 -> Result[(), String]
+  pub def mouse_click self x:f64 y:f64 -> Result[(), String]
     for kind in ["mouseMoved", "mousePressed", "mouseReleased"]
       mut p = json.empty_obj
       p.set "type" (json.from_str kind)
@@ -524,7 +524,7 @@ impl Page
       p.click re
     self.wait secs click_fn
 
-def check_cancel -> Result[(), String]
+pub def check_cancel -> Result[(), String]
   if CANCEL.load 0
     Err STOPPED
   else
@@ -534,7 +534,7 @@ def check_cancel -> Result[(), String]
 ## `act` tries to do it (once: some steps must not be repeated, such as
 ## creating something); if that doesn't finish it, the page banner tells the
 ## person what to do and Almanac waits for `done`.
-def step page:Page progress:fn (String) -> () title:String manual:String done:fn (Page) -> bool act:fn (Page) -> Result[(), String] -> Result[(), String]
+pub def step page:Page progress:fn (String) -> () title:String manual:String done:fn (Page) -> bool act:fn (Page) -> Result[(), String] -> Result[(), String]
   check_cancel?
   if done page
     progress "✓ $title (already done)"
@@ -557,17 +557,17 @@ def step page:Page progress:fn (String) -> () title:String manual:String done:fn
   Err "“$title” wasn't finished in time. Run Set Up in Browser again; finished steps are skipped."
 
 pub struct GoogleSetup
-  page: Page
-  project: String
-  email: String
-  client_id: String
-  client_secret: String
+  pub page: Page
+  pub project: String
+  pub email: String
+  pub client_id: String
+  pub client_secret: String
 
-def console cpath:String project:String -> String
+pub def console cpath:String project:String -> String
   mut sep = if cpath.contains "?" then "&" else "?"
   "https://console.cloud.google.com/$cpath${sep}project=$project"
 
-def find_client_in text:String -> Option[(String, String)]
+pub def find_client_in text:String -> Option[(String, String)]
   re_id = regex.re "\\b[0-9]{6,}-[a-z0-9]{10,}\\.apps\\.googleusercontent\\.com\\b"
   mut id = ""
   if let Some(m) = re_id.find text
@@ -580,7 +580,7 @@ def find_client_in text:String -> Option[(String, String)]
     secret = m2.text
   Some (id, secret)
 
-def _file_mtime_ms p:String -> i64
+pub def _file_mtime_ms p:String -> i64
   mut mtime: i64 = 0
   unsafe
     h = ffi.dlopen ""
@@ -599,13 +599,13 @@ def _file_mtime_ms p:String -> i64
         ffi.free st_b
   mtime
 
-def find_client_download since:i64 -> Option[(String, String)]
+pub def find_client_download since:i64 -> Option[(String, String)]
   for dir in [downloads_dir, home.join "Downloads"]
     if let Some(found) = find_client_download_in dir since
       return Some found
   None
 
-def find_client_download_in dir:Path since:i64 -> Option[(String, String)]
+pub def find_client_download_in dir:Path since:i64 -> Option[(String, String)]
   for name in fs.list_dir dir.display
     if (not (name.starts_with "client_secret")) or (not (name.ends_with ".json"))
       continue
@@ -835,7 +835,7 @@ pub def coach_sign_in page:Page email:String done:sync.AtomicBool -> ()
 ## Drives a real headless Chrome/Brave on a local page: finding by text,
 ## typing, clicking, the banner, reading results back.
 @test
-def test_drives_a_local_page -> ()
+pub def test_drives_a_local_page -> ()
   fb = find_browser
   if fb.is_none
     eprint "no Chrome-family browser here; skipped"
@@ -873,7 +873,7 @@ test "drives_a_local_page"
   test_drives_a_local_page
 
 @test
-def test_finds_client_ids_in_text -> ()
+pub def test_finds_client_ids_in_text -> ()
   mut t = "OAuth client created\nClient ID\n123456789012-abcdefghijklmnop0123.apps.googleusercontent.com\nClient secret\nGOCSPX-AbCdEf_123456-xyz\nOK"
   mut got = (find_client_in t).unwrap
   assert_eq got.0 "123456789012-abcdefghijklmnop0123.apps.googleusercontent.com"

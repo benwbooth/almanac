@@ -3,16 +3,16 @@ import json
 import regex
 import http_client
 import live_types as live
-from live_types import LiveAccount
+pub from live_types import LiveAccount
 
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def get url:String -> Option[String]
+pub def get url:String -> Option[String]
   opts = http_client.default_options 8000
   res = http_client.request_bytes "GET" url [] [] opts
   if (not res.error.is_empty) or res.status < 200 or res.status >= 300
@@ -66,7 +66,7 @@ pub def parse_autoconfig xml:String email:String -> Option[LiveAccount]
 
 ## The domain's mail hosts (MX records), most preferred first, asked over
 ## DNS-over-HTTPS (only the domain is sent).
-def mx_hosts domain:String -> Array[String]
+pub def mx_hosts domain:String -> Array[String]
   let Some(mut body) = get "https://dns.google/resolve?name=$domain&type=MX" else
     return []
   let Ok(mut v) = json.try_parse body else
@@ -183,7 +183,7 @@ pub def discover email:String -> Option[(LiveAccount, String)]
   None
 
 @test
-def test_reads_an_autoconfig_file -> ()
+pub def test_reads_an_autoconfig_file -> ()
   mut xml = "<clientConfig version=\"1.1\"><emailProvider id=\"example.org\">\n            <incomingServer type=\"pop3\"><hostname>pop.example.org</hostname><port>995</port></incomingServer>\n            <incomingServer type=\"imap\"><hostname>imap.example.org</hostname><port>993</port>\n              <socketType>SSL</socketType><username>%EMAILLOCALPART%</username></incomingServer>\n            <outgoingServer type=\"smtp\"><hostname>smtp.example.org</hostname><port>587</port>\n              <socketType>STARTTLS</socketType><username>%EMAILADDRESS%</username></outgoingServer>\n        </emailProvider></clientConfig>"
   mut a = (parse_autoconfig xml "ann@example.org").unwrap
   assert_eq a.imap_host "imap.example.org"
@@ -200,7 +200,7 @@ test "reads_an_autoconfig_file"
   test_reads_an_autoconfig_file
 
 @test
-def test_knows_big_providers_by_their_mail_hosts -> ()
+pub def test_knows_big_providers_by_their_mail_hosts -> ()
   assert_eq (provider_for_mx "aspmx.l.google.com") (Some "gmail.com")
   assert_eq (provider_for_mx "example-org.mail.protection.outlook.com") (Some "outlook.com")
   assert_eq (provider_for_mx "mail.protonmail.ch") (Some "proton.me")

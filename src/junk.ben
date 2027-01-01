@@ -5,10 +5,10 @@ import sqlite
 import mailstore
 import mime
 import data_types as data
-from data_types import Message
-from sync import Mutex
+pub from data_types import Message
+pub from sync import Mutex
 
-def _ben_fmt_float val:f64 prec:i64 -> String
+pub def _ben_fmt_float val:f64 prec:i64 -> String
   mut neg = false
   mut v = val
   if v < 0.0
@@ -33,7 +33,7 @@ def _ben_fmt_float val:f64 prec:i64 -> String
   while fs.length < prec
     fs = "0$fs"
   "$sgn$w_out.$fs"
-def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
+pub def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
   if s.length >= width
     return s
   ch = if fill.is_empty == true then " " else fill[0:1]
@@ -65,21 +65,21 @@ def _ben_fmt_pad s:String width:i64 fill:String align:i64 -> String
     rp += ch
     ri += 1
   lp + s + rp
-def _ben_trim_start_matches s:String pat:String -> String
+pub def _ben_trim_start_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.starts_with pat
     cur = cur[pat.length:]
   cur
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -98,14 +98,14 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
+pub def _ben_arr_take_str xs:Array[String] k:i64 -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   while i < xs.length and i < k
     out.push xs[i]
     i += 1
   out
-def _count_sub hay:String pat:String -> i64
+pub def _count_sub hay:String pat:String -> i64
   if pat.is_empty
     return 0
   mut cnt: i64 = 0
@@ -118,7 +118,7 @@ def _count_sub hay:String pat:String -> i64
       break
   cnt
 
-def _is_tok_char ch:String -> bool
+pub def _is_tok_char ch:String -> bool
   if ch.is_empty
     return false
   b = str_byte_at ch 0
@@ -126,7 +126,7 @@ def _is_tok_char ch:String -> bool
     return (ch == "€") or (ch == "£") or ch.is_alphanumeric
   (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 39 or b == 36
 
-def _all_digits w:String -> bool
+pub def _all_digits w:String -> bool
   mut i: i64 = 0
   while i < w.length
     b = str_byte_at w i
@@ -135,7 +135,7 @@ def _all_digits w:String -> bool
     i += 1
   not w.is_empty
 
-def _add_tokens prefix:String text:String inout out:Set[String] -> ()
+pub def _add_tokens prefix:String text:String inout out:Set[String] -> ()
   mut cur = ""
   for ch in _ben_utf8_chars text
     if _is_tok_char ch
@@ -208,19 +208,19 @@ pub def tokens m:Message body:String list_heads:String -> Set[String]
 pub type Model = data.JunkModel
 
 ## The most telling tokens a score is made of.
-const TELLING: i64 = 15
+pub const TELLING: i64 = 15
 ## How much a token's own counts must outweigh "no idea" (Robinson's s).
-const STRENGTH: f64 = 0.3
+pub const STRENGTH: f64 = 0.3
 
 ## (A switch for the whole filter.)
 pub const ENABLED: bool = true
 ## Above this a message is junk.
 pub const THRESHOLD: f64 = 0.99
-static mut MODEL: Mutex[Option[Model]] = Mutex.new None
+pub static mut MODEL: Mutex[Option[Model]] = Mutex.new None
 
 ## A stored message's tokens (its text from the database; its preview while
 ## the text is still downloading).
-def tokens_of id:i64 -> Option[Set[String]]
+pub def tokens_of id:i64 -> Option[Set[String]]
   mut m = (mailstore.by_id id)?
   txts = (mailstore.text id) ?? ("", "", "")
   body = txts.0
@@ -229,7 +229,7 @@ def tokens_of id:i64 -> Option[Set[String]]
   heads = (mailstore.list_heads id false) ?? ""
   Some (tokens m text heads)
 
-def _load_model -> Model
+pub def _load_model -> Model
   mailstore.junk_model ?? Model.default
 
 ## Whether the filter has learned anything yet.
@@ -285,7 +285,7 @@ pub def score id:i64 -> f64
 pub def taught id:i64 -> Option[bool]
   (mailstore.junk_learned [id]).get id
 
-def msg r_from:String subject:String -> Message
+pub def msg r_from:String subject:String -> Message
   mut updated = Message.default
   updated.from_email = r_from
   updated.subject = subject
@@ -293,7 +293,7 @@ def msg r_from:String subject:String -> Message
   updated
 
 @test
-def test_learns_what_junk_looks_like -> ()
+pub def test_learns_what_junk_looks_like -> ()
   mut model = Model.default_val
   for i in 0..20
     mut m = msg "winner${i}0000@prizes.example" "CLAIM YOUR PRIZE NOW!"
@@ -323,7 +323,7 @@ test "learns_what_junk_looks_like"
 ## time learning from four fifths and scoring the fifth left out.
 ## ALMANAC_JUNK_EVAL=<copy of mail.sqlite> cargo test --release junk_on_real_mail -- --ignored --nocapture
 @test
-def test_junk_on_real_mail -> ()
+pub def test_junk_on_real_mail -> ()
   let Ok(mut path) = env.var "ALMANAC_JUNK_EVAL" else
     return ()
   mut c = (sqlite.open_with_flags path sqlite.SQLITE_OPEN_READONLY).unwrap

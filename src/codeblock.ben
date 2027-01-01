@@ -3,7 +3,7 @@ import string
 import json
 import libc
 
-def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
+pub def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   digits = if upper == true then "0123456789ABCDEF" else "0123456789abcdef"
   if val == 0
     mut z = "0"
@@ -21,7 +21,7 @@ def _ben_fmt_hex val:i64 width:i64 upper:bool -> String
   while out.length < width
     out = "0$out"
   out
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -41,25 +41,25 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
   while cur.ends_with pat
     cur = cur[0:(cur.length - pat.length)]
   cur
-def _ben_utf8_chars s:String -> Array[String]
+pub def _ben_utf8_chars s:String -> Array[String]
   mut out: Array[String] = []
   n = s.length
   mut i: i64 = 0
@@ -78,7 +78,7 @@ def _ben_utf8_chars s:String -> Array[String]
     out.push s[i:end]
     i = end
   out
-const KNOWN_SYNTAXES: Array[String] = [
+pub const KNOWN_SYNTAXES: Array[String] = [
   "Plain Text", "Bourne Again Shell (bash)", "C", "C#", "C++", "CSS",
   "Clojure", "D", "Diff", "Erlang", "Go", "Groovy", "HTML", "Haskell",
   "Java", "JavaScript", "JSON", "LaTeX", "Lisp", "Lua", "Makefile",
@@ -87,24 +87,24 @@ const KNOWN_SYNTAXES: Array[String] = [
   "Batch File"
 ]
 
-struct SyntaxReference
-  name: String
+pub struct SyntaxReference
+  pub name: String
 
-struct Style
-  fg: String
-  bold: bool
-  italic: bool
+pub struct Style
+  pub fg: String
+  pub bold: bool
+  pub italic: bool
 
 ## The colours of a block in the editor (light or dark) and what's sent.
-struct Look
-  label_bg: String
-  label_fg: String
-  code_bg: String
-  theme: String
+pub struct Look
+  pub label_bg: String
+  pub label_fg: String
+  pub code_bg: String
+  pub theme: String
 
-const LIGHT: Look = Look { label_bg: "#eaeef2", label_fg: "#57606a", code_bg: "#f6f8fa", theme: "InspiredGitHub" }
-const DARK: Look = Look { label_bg: "#2c2e37", label_fg: "#a0a4ad", code_bg: "#1f2028", theme: "base16-ocean.dark" }
-def look dark:bool -> Look
+pub const LIGHT: Look = Look { label_bg: "#eaeef2", label_fg: "#57606a", code_bg: "#f6f8fa", theme: "InspiredGitHub" }
+pub const DARK: Look = Look { label_bg: "#2c2e37", label_fg: "#a0a4ad", code_bg: "#1f2028", theme: "base16-ocean.dark" }
+pub def look dark:bool -> Look
   if dark
     DARK
   else
@@ -120,20 +120,20 @@ pub def languages -> Array[String]
   out
 
 ## The highlighter's own name for a language shown by its usual one.
-def real_name shown:String -> String
+pub def real_name shown:String -> String
   if shown.eq_ignore_ascii_case "bash"
     "Bourne Again Shell (bash)"
   else
     shown
 
 ## …and the other way.
-def shown_name real:String -> String
+pub def shown_name real:String -> String
   if real == "Bourne Again Shell (bash)"
     "Bash"
   else
     real
 
-def syntax_named name:String -> Option[SyntaxReference]
+pub def syntax_named name:String -> Option[SyntaxReference]
   mut rname = real_name name
   for s in KNOWN_SYNTAXES
     if s.eq_ignore_ascii_case rname
@@ -142,7 +142,7 @@ def syntax_named name:String -> Option[SyntaxReference]
 
 ## The syntax for a language as people write it after ``` ("py", "rust",
 ## "C++", "sh"…); plain text when it's not known.
-def syntax_for lang:String -> SyntaxReference
+pub def syntax_for lang:String -> SyntaxReference
   mut l = lang.trim.to_lower
   alias = match l
     "sh" -> "Bash"
@@ -234,16 +234,16 @@ pub def language_name lang:String -> String
     return "TypeScript"
   shown_name (syntax_for lang).name
 
-def esc t:String -> String
+pub def esc t:String -> String
   ((t.replace "&" "&amp;").replace "<" "&lt;").replace ">" "&gt;"
 
-def _is_word_char b:i64 -> bool
+pub def _is_word_char b:i64 -> bool
   (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 95
 
-def _is_digit_b b:i64 -> bool
+pub def _is_digit_b b:i64 -> bool
   b >= 48 and b <= 57
 
-def _is_keyword sname:String word:String -> bool
+pub def _is_keyword sname:String word:String -> bool
   match word
     "if" | "else" | "elif" | "while" | "for" | "in" | "return" | "break" | "continue" | "match" | "switch" | "case" | "default" | "true" | "false" | "null" | "None" | "True" | "False" | "nil" -> return true
     _ -> ()
@@ -271,18 +271,18 @@ def _is_keyword sname:String word:String -> bool
         _ -> false
     _ -> false
 
-def _hash_comment_lang sname:String -> bool
+pub def _hash_comment_lang sname:String -> bool
   match sname
     "Python" | "Bourne Again Shell (bash)" | "Ruby" | "Perl" | "R" | "YAML" | "Makefile" -> true
     _ -> false
 
-def _slash_comment_lang sname:String -> bool
+pub def _slash_comment_lang sname:String -> bool
   match sname
     "Rust" | "JavaScript" | "C" | "C++" | "C#" | "Go" | "Java" | "CSS" | "Scala" | "PHP" | "Objective-C" | "D" | "Groovy" -> true
     _ -> false
 
 ## The code's lines as coloured runs (style, text), each line without its end.
-def coloured lang:String code:String dark:bool sending:bool -> Array[Array[(Style, String)]]
+pub def coloured lang:String code:String dark:bool sending:bool -> Array[Array[(Style, String)]]
   sname = (syntax_for lang).name
   use_dark = dark and (not sending)
   fg_plain = if use_dark then "#c0c5ce" else "#333333"
@@ -373,7 +373,7 @@ def coloured lang:String code:String dark:bool sending:bool -> Array[Array[(Styl
     out.push runs
   out
 
-def run_html s:Style text:String -> String
+pub def run_html s:Style text:String -> String
   mut css = "color:${s.fg};"
   if s.bold
     css += "font-weight:bold;"
@@ -409,7 +409,7 @@ pub def sent_block lang:String code:String -> String
   "<pre style=\"background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:12px;margin:8px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:13px;line-height:1.45;white-space:pre;overflow-x:auto;color:#24292f\"><code class=\"language-$r_class\">$code_html</code></pre>"
 
 ## HTML text → plain text (tags dropped, entities read).
-def text_of html:String -> String
+pub def text_of html:String -> String
   mut out = ""
   mut in_tag = false
   for c in _ben_utf8_chars html
@@ -432,7 +432,7 @@ def text_of html:String -> String
       ()
   decode out
 
-def _char_from_u32 cp:i64 -> Option[String]
+pub def _char_from_u32 cp:i64 -> Option[String]
   if cp <= 0 or cp > 1114111 or (cp >= 55296 and cp <= 57343)
     return None
   if cp < 128
@@ -443,7 +443,7 @@ def _char_from_u32 cp:i64 -> Option[String]
     return Some (libc.bytes_to_string [(trunc_u8 (224 | (cp >> 12))), (trunc_u8 (128 | ((cp >> 6) & 63))), (trunc_u8 (128 | (cp & 63)))])
   Some (libc.bytes_to_string [(trunc_u8 (240 | (cp >> 18))), (trunc_u8 (128 | ((cp >> 12) & 63))), (trunc_u8 (128 | ((cp >> 6) & 63))), (trunc_u8 (128 | (cp & 63)))])
 
-def decode s:String -> String
+pub def decode s:String -> String
   mut out = ""
   mut rest = s
   while let Some(i) = rest.find "&"
@@ -483,7 +483,7 @@ def decode s:String -> String
   out.replace "\u{a0}" " "
 
 ## A cell's inner HTML (as the editor writes it) → its lines.
-def cell_text inner:String -> String
+pub def cell_text inner:String -> String
   mut lower = inner.to_lower
   mut lines: Array[String] = []
   if lower.contains "<p"
@@ -499,7 +499,7 @@ def cell_text inner:String -> String
     lines.push (br_lines inner)
   lines.join "\n"
 
-def br_lines html:String -> String
+pub def br_lines html:String -> String
   mut s = html
   for b in ["<br />", "<br/>", "<br>", "<BR>"]
     s = s.replace b "\n"
@@ -507,7 +507,7 @@ def br_lines html:String -> String
 
 ## The editor's code blocks: (start, end) of each table in `html`, its
 ## language and its code.
-def editor_blocks html:String -> Array[(i64, i64, String, String)]
+pub def editor_blocks html:String -> Array[(i64, i64, String, String)]
   mut lower = html.to_lower
   mut out = []
   mut at = 0
@@ -551,7 +551,7 @@ pub def refresh html:String dark:bool -> Option[String]
 
 ## A block made again, the cursor's mark (U+E000) kept at its place in the
 ## code (or in the language) and left out of the colouring.
-def with_mark lang:String code:String make:fn (String, String) -> String _plain:fn (String, String) -> String -> String
+pub def with_mark lang:String code:String make:fn (String, String) -> String _plain:fn (String, String) -> String -> String
   mut MARK: String = "\u{e000}"
   if let Some(mut i) = code.find MARK
     mut clean = code.replacen MARK "" 1
@@ -564,7 +564,7 @@ def with_mark lang:String code:String make:fn (String, String) -> String _plain:
     return built.replacen "</span></p></td></tr>" "\u{e000}</span></p></td></tr>" 1
   make lang code
 
-def _utf8_step_at s:String pos:i64 -> i64
+pub def _utf8_step_at s:String pos:i64 -> i64
   if pos >= s.length
     return 1
   b = str_byte_at s pos
@@ -579,7 +579,7 @@ def _utf8_step_at s:String pos:i64 -> i64
 
 ## Puts the mark into a made block's code after `chars` characters of text
 ## (on line `line`).
-def place_mark block:String chars:i64 line:i64 -> String
+pub def place_mark block:String chars:i64 line:i64 -> String
   found_idx = str_rfind block "<td"
   mut cell: i64 = 0
   if found_idx >= 0
@@ -688,7 +688,7 @@ pub def for_editing html:String dark:bool -> String
   out += html[last:]
   out
 
-def _inline_md s:String -> String
+pub def _inline_md s:String -> String
   mut out = ""
   mut i: i64 = 0
   n = s.length
@@ -837,7 +837,7 @@ pub def looks_like_markdown t:String -> bool
   signs >= 2
 
 @test
-def test_list_syntaxes -> ()
+pub def test_list_syntaxes -> ()
   formatted = KNOWN_SYNTAXES.join " | "
   eprint "$formatted"
 
@@ -845,7 +845,7 @@ test "list_syntaxes"
   test_list_syntaxes
 
 @test
-def test_languages_by_their_usual_names -> ()
+pub def test_languages_by_their_usual_names -> ()
   assert_eq (language_name "py") "Python"
   assert_eq (language_name "rust") "Rust"
   assert_eq (language_name "sh") "Bash"
@@ -858,7 +858,7 @@ test "languages_by_their_usual_names"
   test_languages_by_their_usual_names
 
 @test
-def test_code_is_coloured_and_comes_back_out -> ()
+pub def test_code_is_coloured_and_comes_back_out -> ()
   mut b = editor_block "python" "def f(x):\n    return x  # done" false
   assert (b.contains "color:#")
   mut found = editor_blocks "<p>hi</p>$b<p>after</p>"
@@ -870,7 +870,7 @@ test "code_is_coloured_and_comes_back_out"
   test_code_is_coloured_and_comes_back_out
 
 @test
-def test_sent_as_pre_code_and_opened_again_as_a_block -> ()
+pub def test_sent_as_pre_code_and_opened_again_as_a_block -> ()
   formatted = editor_block "rust" "fn main() {\n    let a = 1 < 2;\n}" false
   mut editor = "<p>hi</p>$formatted"
   mut sent = for_sending editor
@@ -886,7 +886,7 @@ test "sent_as_pre_code_and_opened_again_as_a_block"
   test_sent_as_pre_code_and_opened_again_as_a_block
 
 @test
-def test_the_cursor_mark_stays_in_place -> ()
+pub def test_the_cursor_mark_stays_in_place -> ()
   mut editor = editor_block "python" "ab\ncd" false
   mut marked = editor.replacen ">cd<" ">c\u{e000}d<" 1
   assert_ne marked editor
@@ -900,7 +900,7 @@ test "the_cursor_mark_stays_in_place"
   test_the_cursor_mark_stays_in_place
 
 @test
-def test_pasted_markdown_becomes_formatting -> ()
+pub def test_pasted_markdown_becomes_formatting -> ()
   mut md = "# Title\n\nSome **bold** text.\n\n```js\nconst a = 1;\n```\n"
   assert (looks_like_markdown md)
   mut html = markdown_html md false

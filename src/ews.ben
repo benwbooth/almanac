@@ -10,16 +10,16 @@ import live_types as live
 import data_types as data
 import pop
 import mime
-from data_types import Account
-from data_types import Folder
-from data_types import Imported
-from data_types import MailDelta
-from data_types import Message
-from live_types import LiveAccount
-from live_types import MailOp
+pub from data_types import Account
+pub from data_types import Folder
+pub from data_types import Imported
+pub from data_types import MailDelta
+pub from data_types import Message
+pub from live_types import LiveAccount
+pub from live_types import MailOp
 ## EWS XML + Base64 helpers
 
-def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
+pub def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
   if s.is_empty
     return Err "empty"
   mut acc: i64 = 0
@@ -39,18 +39,18 @@ def _ben_from_str_radix_i64 s:String radix:i64 -> Result[i64, String]
     i += 1
   Ok acc
 
-def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
+pub def _ben_from_str_radix_u8 s:String radix:i64 -> Result[u8, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u8 r.unwrap)
 
-def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
+pub def _ben_from_str_radix_u32 s:String radix:i64 -> Result[u32, String]
   r = _ben_from_str_radix_i64 s radix
   if r.is_err
     return Err "invalid"
   Ok (trunc_u32 r.unwrap)
-def _ben_trim_end_matches s:String pat:String -> String
+pub def _ben_trim_end_matches s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -59,10 +59,10 @@ def _ben_trim_end_matches s:String pat:String -> String
   cur
 @derive(Debug, Default)
 pub struct Node
-  name: String
-  attrs: Array[(String, String)]
-  children: Array[Node]
-  text: String
+  pub name: String
+  pub attrs: Array[(String, String)]
+  pub children: Array[Node]
+  pub text: String
 
 impl Node
   pub def default -> Node
@@ -103,7 +103,7 @@ impl Node
     ((self.find name).map (fn (n) = n.text)) ?? ""
 
 
-def _xmlnode_to_node doc:xml.XmlDocument nid:i64 -> Node
+pub def _xmlnode_to_node doc:xml.XmlDocument nid:i64 -> Node
   x = doc.nodes[nid]
   mut attrs: Array[(String, String)] = []
   for a in x.attrs
@@ -127,13 +127,13 @@ pub def parse xml_src:String -> Option[Node]
       None
     Err(_) -> None
 
-def _bytes_to_str bs:Array[u8] -> String
+pub def _bytes_to_str bs:Array[u8] -> String
   mut out = ""
   for b in bs
     out += str_from_byte (b as i64)
   out
 
-def _str_to_bytes s:String -> Array[u8]
+pub def _str_to_bytes s:String -> Array[u8]
   mut out: Array[u8] = []
   mut i: i64 = 0
   while i < s.length
@@ -141,14 +141,14 @@ def _str_to_bytes s:String -> Array[u8]
     i += 1
   out
 
-def esc s:String -> String
+pub def esc s:String -> String
   (((s.replace "&" "&amp;").replace "<" "&lt;").replace ">" "&gt;").replace "\"" "&quot;"
 
-def basic user:String pass:String -> String
+pub def basic user:String pass:String -> String
   formatted = encoding.base64_encode "$user:$pass".bytes
   "Basic $formatted"
 
-def _ews_post url:String user:String pass:String xml_body:String -> Result[(i64, String), String]
+pub def _ews_post url:String user:String pass:String xml_body:String -> Result[(i64, String), String]
   opts = http_client.default_options 120000
   hdrs = ["Authorization: ${basic user pass}", "Content-Type: text/xml; charset=utf-8"]
   res = http_client.request_bytes "POST" url xml_body.bytes hdrs opts
@@ -156,11 +156,11 @@ def _ews_post url:String user:String pass:String xml_body:String -> Result[(i64,
     return Err res.error
   Ok (res.status, res.body)
 
-def envelope body:String -> String
+pub def envelope body:String -> String
   "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"\n  xmlns:t=\"http://schemas.microsoft.com/exchange/services/2006/types\"\n  xmlns:m=\"http://schemas.microsoft.com/exchange/services/2006/messages\">\n<soap:Header><t:RequestServerVersion Version=\"Exchange2013\"/></soap:Header>\n<soap:Body>$body</soap:Body></soap:Envelope>"
 
 ## The account's EWS address: the one given, else found by Autodiscover (kept for the run).
-def endpoint a:LiveAccount pass:String -> Result[String, String]
+pub def endpoint a:LiveAccount pass:String -> Result[String, String]
   if (a.imap_host.starts_with "https://") or (a.imap_host.starts_with "http://")
     return Ok a.imap_host
   if let Some(found) = autodiscover a.email a.username pass
@@ -198,7 +198,7 @@ pub def ews_url_in xml_src:String -> Option[String]
   None
 
 ## One EWS call; the answer's tree, or the server's error in words.
-def call a:LiveAccount body:String -> Result[Node, String]
+pub def call a:LiveAccount body:String -> Result[Node, String]
   mut pass = (live.need_password a)?
   mut url = (endpoint a pass)?
   r = ((_ews_post url a.username pass (envelope body)).map_err (fn (e) = "Could not reach the Exchange server: $e"))?
@@ -217,16 +217,16 @@ def call a:LiveAccount body:String -> Result[Node, String]
         return Err "Exchange: ${rm.text_of "MessageText"}"
   Ok doc
 
-def _safe_acct acct:String -> String
+pub def _safe_acct acct:String -> String
   ((acct.replace "/" "_").replace "\\" "_").replace ":" "_"
 
 ## Exchange's long ids for messages, by (folder, the number Almanac uses) —
 ## kept in a file so changes can be sent back after a restart.
-static mut IDS: Mutex[Option[Dict[String, Dict[String, String]]]] = Mutex.new None
-def ids_file acct:String -> Path
+pub static mut IDS: Mutex[Option[Dict[String, Dict[String, String]]]] = Mutex.new None
+pub def ids_file acct:String -> Path
   (data.data_dir.join "ews").join "${_safe_acct acct}.json"
 
-def _load_ids acct:String -> Dict[String, String]
+pub def _load_ids acct:String -> Dict[String, String]
   mut map: Dict[String, String] = Dict {}
   if let Ok(s) = fs.read_text (ids_file acct)
     if let Ok(j) = json.try_parse s
@@ -235,14 +235,14 @@ def _load_ids acct:String -> Dict[String, String]
           map[k] = obj[k].to_str
   map
 
-def _store_id acct:String k:String val:String -> ()
+pub def _store_id acct:String k:String val:String -> ()
   mut all = (IDS.get) ?? Dict {}
   mut m = if all.has acct then all[acct] else _load_ids acct
   m[k] = val
   all[acct] = m
   IDS.set (Some all)
 
-def save_ids acct:String -> ()
+pub def save_ids acct:String -> ()
   mut all = (IDS.get) ?? Dict {}
   mut m = if all.has acct then all[acct] else _load_ids acct
   mut path = ids_file acct
@@ -252,7 +252,7 @@ def save_ids acct:String -> ()
     pairs.push (k, json.from_str m[k])
   _ = fs.write_text path (json.stringify (json.from_entries pairs))
 
-def key folder_path:String uid:u32 -> String
+pub def key folder_path:String uid:u32 -> String
   "$folder_path#$uid"
 
 ## Folders and new mail, with read / flagged changes and mail gone from the server.
@@ -445,7 +445,7 @@ pub def test a:LiveAccount -> Result[(), String]
   (call a "<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape><m:FolderIds><t:DistinguishedFolderId Id=\"inbox\"/></m:FolderIds></m:GetFolder>").map (fn (_) = ())
 
 @test
-def test_finds_the_server_in_an_autodiscover_answer -> ()
+pub def test_finds_the_server_in_an_autodiscover_answer -> ()
   mut xml = "<?xml version=\"1.0\"?><Autodiscover xmlns=\"http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006\">\n          <Response xmlns=\"http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a\"><Account>\n          <Protocol><Type>WEB</Type></Protocol>\n          <Protocol><Type>EXPR</Type><EwsUrl>https://mail.example.org/EWS/Exchange.asmx</EwsUrl></Protocol>\n          <Protocol><Type>EXCH</Type><EwsUrl>https://exch01.corp.example.org/EWS/Exchange.asmx</EwsUrl></Protocol>\n          </Account></Response></Autodiscover>"
   assert_eq (ews_url_in xml) (Some "https://exch01.corp.example.org/EWS/Exchange.asmx")
 
@@ -453,7 +453,7 @@ test "finds_the_server_in_an_autodiscover_answer"
   test_finds_the_server_in_an_autodiscover_answer
 
 @test
-def test_reads_a_find_item_answer -> ()
+pub def test_reads_a_find_item_answer -> ()
   mut xml = "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>\n          <m:FindItemResponse xmlns:m=\"m\" xmlns:t=\"t\"><m:ResponseMessages><m:FindItemResponseMessage ResponseClass=\"Success\">\n          <m:RootFolder TotalItemsInView=\"2\" IncludesLastItemInRange=\"true\"><t:Items>\n            <t:Message><t:ItemId Id=\"AAMkAD1=\" ChangeKey=\"CQ\"/><t:IsRead>true</t:IsRead><t:Flag><t:FlagStatus>Flagged</t:FlagStatus></t:Flag></t:Message>\n            <t:Message><t:ItemId Id=\"AAMkAD2=\" ChangeKey=\"CQ\"/><t:IsRead>false</t:IsRead></t:Message>\n          </t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></s:Body></s:Envelope>"
   mut doc = (parse xml).unwrap
   mut msgs = doc.list "Message"

@@ -4,7 +4,7 @@ import encoding
 import libc
 import tls
 
-def _trim_start s:String pat:String -> String
+pub def _trim_start s:String pat:String -> String
   if pat.is_empty
     return s
   mut cur = s
@@ -14,11 +14,11 @@ def _trim_start s:String pat:String -> String
 
 ## One message's part of a FETCH answer.
 pub struct Fetched
-  uid: u32
-  flags: Array[String]
-  internal_date: Option[i64]
-  r_header: Option[Array[u8]]
-  size: Option[u32]
+  pub uid: u32
+  pub flags: Array[String]
+  pub internal_date: Option[i64]
+  pub r_header: Option[Array[u8]]
+  pub size: Option[u32]
 
 impl Fetched
   pub def default -> Fetched
@@ -28,14 +28,14 @@ impl Fetched
 
 ## What came back for one command.
 pub struct Reply
-  ok: bool
-  info: String
-  fetches: Array[Fetched]
-  search: Array[u32]
+  pub ok: bool
+  pub info: String
+  pub fetches: Array[Fetched]
+  pub search: Array[u32]
   ## LIST: (name, delimiter, attributes as the `imap` crate words them)
-  lists: Array[(String, String, Array[String])]
+  pub lists: Array[(String, String, Array[String])]
   ## LIST-STATUS: (name, messages, uidnext, uidvalidity, highestmodseq)
-  statuses: Array[(String, u32, u32, u32, u64)]
+  pub statuses: Array[(String, u32, u32, u32, u64)]
 
 impl Reply
   pub def default -> Reply
@@ -44,15 +44,15 @@ impl Reply
   pub def default_val -> Reply = Reply.default
 
 pub struct Pipe
-  tls: tls.Stream
-  next: i64
+  pub tls: tls.Stream
+  pub next: i64
 
 pub enum Auth
   OAuth(String, String)
   Password(String, String)
 
 ## A flag as the `imap` crate's `{:?}` shows it, so the same checks work on both.
-def flag_name f:String -> String
+pub def flag_name f:String -> String
   match f
     "\\Seen" -> "Seen"
     "\\Answered" -> "Answered"
@@ -63,7 +63,7 @@ def flag_name f:String -> String
     _ -> "Custom($f)"
 
 ## "06-Nov-2026 10:00:00 -0800" (the day may start with a space).
-def internal_date s:String -> Option[i64]
+pub def internal_date s:String -> Option[i64]
   parts = s.trim.split " "
   if parts.length < 3
     return None
@@ -108,7 +108,7 @@ pub def quote s:String -> String
   inner = (s.replace "\\" "\\\\").replace "\"" "\\\""
   "\"$inner\""
 
-def _find_literal_size line:String -> Option[i64]
+pub def _find_literal_size line:String -> Option[i64]
   t = line.trim_end
   if not (t.ends_with "}")
     return None
@@ -116,19 +116,19 @@ def _find_literal_size line:String -> Option[i64]
     return t[(lb + 1):(t.length - 1)].parse[i64]
   None
 
-def _parse_u32 s:String -> u32
+pub def _parse_u32 s:String -> u32
   match s.trim.parse[i64]
     Some(v) ->
       if v < 0 then (trunc_u32 0) else (trunc_u32 v)
     None -> (trunc_u32 0)
 
-def _parse_u64 s:String -> u64
+pub def _parse_u64 s:String -> u64
   match s.trim.parse[i64]
     Some(v) ->
       if v < 0 then (0 as u64) else (v as u64)
     None -> (0 as u64)
 
-def _read_quoted_or_atom s:String start:i64 -> (String, i64)
+pub def _read_quoted_or_atom s:String start:i64 -> (String, i64)
   mut i = start
   n = s.length
   while i < n and ((str_byte_at s i) == 32 or (str_byte_at s i) == 9)
@@ -155,7 +155,7 @@ def _read_quoted_or_atom s:String start:i64 -> (String, i64)
     j += 1
   (s[i:j], j)
 
-def _parse_paren_tokens s:String -> Array[String]
+pub def _parse_paren_tokens s:String -> Array[String]
   mut out: Array[String] = []
   mut i: i64 = 0
   n = s.length
@@ -179,7 +179,7 @@ def _parse_paren_tokens s:String -> Array[String]
     i = j
   out
 
-def _read_imap_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
+pub def _read_imap_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
   first = libc.bytes_to_string ((s.read_until_lf)?)
   mut trimmed = first
   if trimmed.ends_with "\n"
@@ -198,7 +198,7 @@ def _read_imap_block inout s:tls.Stream -> Result[(String, Array[u8]), String]
     trimmed += " $tail"
   Ok (trimmed, lit)
 
-def _apply_fetch line:String lit:Array[u8] inout reply:Reply -> ()
+pub def _apply_fetch line:String lit:Array[u8] inout reply:Reply -> ()
   mut f = Fetched.default
   if not lit.is_empty
     f.r_header = Some lit
@@ -234,7 +234,7 @@ def _apply_fetch line:String lit:Array[u8] inout reply:Reply -> ()
       idx += 1
   reply.fetches.push f
 
-def _apply_untagged line:String lit:Array[u8] inout reply:Reply -> ()
+pub def _apply_untagged line:String lit:Array[u8] inout reply:Reply -> ()
   rest = _trim_start line "* "
   upper = rest.to_upper
   if upper.starts_with "SEARCH"
@@ -302,7 +302,7 @@ impl Pipe
       return Err "the server didn't accept the sign-in: ${r[0].info}"
     Ok p
 
-  def greeting inout self -> Result[(), String]
+  pub def greeting inout self -> Result[(), String]
     while true
       blk = (self.read_block)?
       line = blk.0
@@ -312,7 +312,7 @@ impl Pipe
         return Ok ()
     Ok ()
 
-  def read_block inout self -> Result[(String, Array[u8]), String]
+  pub def read_block inout self -> Result[(String, Array[u8]), String]
     _read_imap_block self.tls
 
   ## Sends all the commands at once, then reads every answer.
@@ -371,7 +371,7 @@ impl Pipe
     self.tls.close
 
 @test
-def test_flags_read_as_the_imap_crate_words_them -> ()
+pub def test_flags_read_as_the_imap_crate_words_them -> ()
   assert_eq (flag_name "\\Seen") "Seen"
   assert_eq (flag_name "\\Flagged") "Flagged"
   assert ((flag_name "\$MailFlagBit1").contains "\$MailFlagBit1")
@@ -382,7 +382,7 @@ test "flags_read_as_the_imap_crate_words_them"
   test_flags_read_as_the_imap_crate_words_them
 
 @test
-def test_pipelined_imap_mock -> ()
+pub def test_pipelined_imap_mock -> ()
   mock = (
     "* OK IMAP4rev1 Ready\r\n" +
     "* 1 FETCH (UID 42 FLAGS (\\Seen \\Flagged) RFC822.SIZE 120 BODY[HEADER] {11}\r\nSubject: Hi\r\n)\r\n" +

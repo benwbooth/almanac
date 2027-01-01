@@ -5,9 +5,9 @@ import json
 import fs
 import env
 import path
-from path import Path
+pub from path import Path
 import sync
-from sync import AtomicBool, Mutex
+pub from sync import AtomicBool, Mutex
 import datetime
 import libc
 import ffi
@@ -23,31 +23,31 @@ import live
 import query
 import unsubscribe
 import mime
-from data_types import Message, data_dir
-from live_types import LiveAccount
-from unsubscribe import ListInfo
+pub from data_types import Message, data_dir
+pub from live_types import LiveAccount
+pub from unsubscribe import ListInfo
 
 ## Page count limit for inline PDF attachment previews.
 pub const PDF_PAGES: i32 = 50
 
 ## Global shared caches & locks (replacing local Mutex[Option[...]] / __DEFAULT__).
-static mut PDFS_OPEN_LOCK: Mutex[i64] = Mutex.new 0
-static mut PDFS_OPEN: Array[(i64, String)] = []
+pub static mut PDFS_OPEN_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut PDFS_OPEN: Array[(i64, String)] = []
 
-static mut MAKING_LOCK: Mutex[i64] = Mutex.new 0
-static mut MAKING: Array[(i64, String)] = []
+pub static mut MAKING_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut MAKING: Array[(i64, String)] = []
 
-static mut ASKED_LOCK: Mutex[i64] = Mutex.new 0
-static mut ASKED: Array[i64] = []
+pub static mut ASKED_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut ASKED: Array[i64] = []
 
-static mut SEEN_IMG_LOCK: Mutex[i64] = Mutex.new 0
-static mut SEEN_IMG: Dict[String, json.Json] = Dict {}
-static mut LIFT_LUT_LOCK: Mutex[i64] = Mutex.new 0
-static mut LIFT_LUT: Array[f64] = []
+pub static mut SEEN_IMG_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SEEN_IMG: Dict[String, json.Json] = Dict {}
+pub static mut LIFT_LUT_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut LIFT_LUT: Array[f64] = []
 
-static mut SLOW_LOCK: Mutex[i64] = Mutex.new 0
-static mut SLOW_VALUES: Dict[String, (json.Json, i64)] = Dict {}
-static mut SLOW_BUSY: Dict[String, bool] = Dict {}
+pub static mut SLOW_LOCK: Mutex[i64] = Mutex.new 0
+pub static mut SLOW_VALUES: Dict[String, (json.Json, i64)] = Dict {}
+pub static mut SLOW_BUSY: Dict[String, bool] = Dict {}
 
 pub static mut PDF_READY: AtomicBool = AtomicBool.new false
 
@@ -331,7 +331,7 @@ pub def picture_bytes src:String -> Option[Array[u8]]
 
 ## Decodes PNG with alpha via libpng16 (PNG_FORMAT_RGBA = 3 -> 4 bytes/px),
 ## sampling directly from the native buffer to <= ~4096 pixels to avoid multi-MB copies.
-def _decode_png_sampled raw:Array[u8] -> Option[(i64, i64, Array[u8])]
+pub def _decode_png_sampled raw:Array[u8] -> Option[(i64, i64, Array[u8])]
   if raw.length < 8 or (raw[0] as i64) != 137 or (raw[1] as i64) != 80 or (raw[2] as i64) != 78 or (raw[3] as i64) != 71
     return None
   mut sw: i64 = 0
@@ -396,10 +396,10 @@ def _decode_png_sampled raw:Array[u8] -> Option[(i64, i64, Array[u8])]
       ffi.free st
   if ok then (Some (sw, sh, rgba)) else None
 
-def _srgb_lin c:f64 -> f64
+pub def _srgb_lin c:f64 -> f64
   if c <= 0.04045 then (c / 12.92) else (math_exp ((math_log ((c + 0.055) / 1.055)) * 2.4))
 
-def _get_lift_lut -> Array[f64]
+pub def _get_lift_lut -> Array[f64]
   LIFT_LUT_LOCK.raw_lock
   if LIFT_LUT.length != 2560
     mut lut: Array[f64] = []
@@ -418,7 +418,7 @@ def _get_lift_lut -> Array[f64]
   LIFT_LUT_LOCK.unlock
   res
 
-def _rem_euclid6 a:f64 -> f64
+pub def _rem_euclid6 a:f64 -> f64
   mut r = a
   while r < 0.0
     r += 6.0
@@ -426,7 +426,7 @@ def _rem_euclid6 a:f64 -> f64
     r -= 6.0
   r
 
-def _sort_f64 inout arr:Array[f64] -> ()
+pub def _sort_f64 inout arr:Array[f64] -> ()
   n = arr.length
   if n <= 1
     return ()
@@ -664,7 +664,7 @@ pub def forget_slow_answers -> ()
   SLOW_LOCK.unlock
 
 @test
-def test_desktop_takes_notifications -> ()
+pub def test_desktop_takes_notifications -> ()
   if (env.get "ALMANAC_NOTIFY_TEST").is_none
     return ()
   assert (dbus.dbus_notify "Almanac" "Almanac test" "Checking notifications work" 2)
@@ -673,7 +673,7 @@ test "desktop_takes_notifications"
   test_desktop_takes_notifications
 
 @test
-def test_pictures_are_told_apart -> ()
+pub def test_pictures_are_told_apart -> ()
   b_mono = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAYCAYAAACmwZ5SAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfqCwgUDwxcbtDyAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTExLTA4VDIwOjE1OjEyKzAwOjAwIgfZvQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMS0wOFQyMDoxNToxMiswMDowMFNaYQEAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTEtMDhUMjA6MTU6MTIrMDA6MDAET0DeAAAAS0lEQVRYw+3PsREAEBBE0aMcrShJrCStaIdMIDZurP/CjfabAXhZ2IecyvA+dVrrdXVG7zO3EayOYHUEqyNYHcHqCFZHsLrvggExE9geBCK+Qfv/AAAAAElFTkSuQmCC"
   mono = (picture_stats (mime.b64_decode b_mono.bytes)).expect "read"
   assert (mono["transparent"].as_f64.unwrap > 0.2)
@@ -710,7 +710,7 @@ test "pictures_are_told_apart"
   test_pictures_are_told_apart
 
 @test
-def test_bcc_line_is_read_from_the_sent_copy -> ()
+pub def test_bcc_line_is_read_from_the_sent_copy -> ()
   mut raw = "From: me@example.org\r\nTo: a@example.org\r\nBcc: =?UTF-8?Q?Jos=C3=A9?= <jose@example.org>,\r\n b@example.org\r\nSubject: Hi\r\n\r\nBcc: not@this.one\r\n".bytes
   assert_eq (bcc_of raw) "José <jose@example.org>, b@example.org"
   assert_eq (bcc_of "To: a@example.org\n\nhello".bytes) ""
@@ -719,7 +719,7 @@ test "bcc_line_is_read_from_the_sent_copy"
   test_bcc_line_is_read_from_the_sent_copy
 
 @test
-def test_only_what_the_message_shows_counts -> ()
+pub def test_only_what_the_message_shows_counts -> ()
   styled = "<html><head><style>td{font-family:Arial}</style></head><body><p style=\"font-family:x\">Your visit today</p><span style=\"display:none\">family</span><a href=\"https://x.example/family\">Directions</a></body></html>"
   mut m = Message.default_val
   m.subject = "Visit"

@@ -7,51 +7,51 @@ import libc
 import string
 import wayland
 
-struct MenuItem
-  id: i64
-  parent_id: i64
-  is_menu: bool
-  is_sep: bool
-  enabled: bool
-  checkable: bool
-  checked: bool
-  action: String
-  label: String
-  icon: String
+pub struct MenuItem
+  pub id: i64
+  pub parent_id: i64
+  pub is_menu: bool
+  pub is_sep: bool
+  pub enabled: bool
+  pub checkable: bool
+  pub checked: bool
+  pub action: String
+  pub label: String
+  pub icon: String
 
-struct DBusSyms
-  lib: i64
-  bus_get: i64
-  bus_get_unique_name: i64
-  conn_read_write: i64
-  conn_pop_message: i64
-  conn_send: i64
-  conn_flush: i64
-  msg_get_type: i64
-  msg_get_path: i64
-  msg_get_interface: i64
-  msg_get_member: i64
-  msg_new_return: i64
-  msg_new_signal: i64
-  msg_unref: i64
-  iter_init: i64
-  iter_get_arg_type: i64
-  iter_get_basic: i64
-  iter_next: i64
-  iter_init_append: i64
-  iter_append_basic: i64
-  iter_open_container: i64
-  iter_close_container: i64
+pub struct DBusSyms
+  pub lib: i64
+  pub bus_get: i64
+  pub bus_get_unique_name: i64
+  pub conn_read_write: i64
+  pub conn_pop_message: i64
+  pub conn_send: i64
+  pub conn_flush: i64
+  pub msg_get_type: i64
+  pub msg_get_path: i64
+  pub msg_get_interface: i64
+  pub msg_get_member: i64
+  pub msg_new_return: i64
+  pub msg_new_signal: i64
+  pub msg_unref: i64
+  pub iter_init: i64
+  pub iter_get_arg_type: i64
+  pub iter_get_basic: i64
+  pub iter_next: i64
+  pub iter_init_append: i64
+  pub iter_append_basic: i64
+  pub iter_open_container: i64
+  pub iter_close_container: i64
 
-def _mget p:i64 idx:i64 -> i64
+pub def _mget p:i64 idx:i64 -> i64
   unsafe
     ffi.read_i64 p (idx * 8)
 
-def _mset p:i64 idx:i64 v:i64 -> ()
+pub def _mset p:i64 idx:i64 v:i64 -> ()
   unsafe
     ffi.write_i64 p (idx * 8) v
 
-def load_dbus_syms -> DBusSyms
+pub def load_dbus_syms -> DBusSyms
   mut tbl: i64 = 0
   unsafe
     tbl = ffi.global_get 36
@@ -109,7 +109,7 @@ def load_dbus_syms -> DBusSyms
     iter_open_container: _mget tbl 20
     iter_close_container: _mget tbl 21
 
-def parse_spec spec:String -> Array[MenuItem]
+pub def parse_spec spec:String -> Array[MenuItem]
   mut out: Array[MenuItem] = []
   mut cur_menu: i64 = 0
   mut next_id: i64 = 1
@@ -176,7 +176,7 @@ def parse_spec spec:String -> Array[MenuItem]
   out
 
 ## D-Bus type codes: 's'=115, 'b'=98, 'i'=105, 'u'=117, 'v'=118, 'a'=97, 'e'=101, 'r'=114
-def append_prop_str s:DBusSyms dict_it:i64 key:String val:String -> ()
+pub def append_prop_str s:DBusSyms dict_it:i64 key:String val:String -> ()
   unsafe
     e_it = ffi.alloc 128
     v_it = ffi.alloc 128
@@ -201,7 +201,7 @@ def append_prop_str s:DBusSyms dict_it:i64 key:String val:String -> ()
     ffi.free v_it
     ffi.free e_it
 
-def append_prop_bool s:DBusSyms dict_it:i64 key:String val:bool -> ()
+pub def append_prop_bool s:DBusSyms dict_it:i64 key:String val:bool -> ()
   unsafe
     e_it = ffi.alloc 128
     v_it = ffi.alloc 128
@@ -227,7 +227,7 @@ def append_prop_bool s:DBusSyms dict_it:i64 key:String val:bool -> ()
     ffi.free v_it
     ffi.free e_it
 
-def append_prop_i32 s:DBusSyms dict_it:i64 key:String val:i64 -> ()
+pub def append_prop_i32 s:DBusSyms dict_it:i64 key:String val:i64 -> ()
   unsafe
     e_it = ffi.alloc 128
     v_it = ffi.alloc 128
@@ -250,7 +250,7 @@ def append_prop_i32 s:DBusSyms dict_it:i64 key:String val:i64 -> ()
     ffi.free v_it
     ffi.free e_it
 
-def append_node s:DBusSyms parent_it:i64 items:Array[MenuItem] node_id:i64 depth:i64 -> ()
+pub def append_node s:DBusSyms parent_it:i64 items:Array[MenuItem] node_id:i64 depth:i64 -> ()
   mut has_item = false
   mut cur = MenuItem
     id: 0
@@ -328,12 +328,12 @@ def append_node s:DBusSyms parent_it:i64 items:Array[MenuItem] node_id:i64 depth
 ## 16: `spec_cstr` (owned NUL-terminated spec string)
 ## 24: `spec_len` (byte length of `spec_cstr`)
 
-struct GlobalMenuHandle
-  bus_name: String
-  state_ptr: i64
-  active: bool
+pub struct GlobalMenuHandle
+  pub bus_name: String
+  pub state_ptr: i64
+  pub active: bool
 
-def start initial_spec:String -> GlobalMenuHandle
+pub def start initial_spec:String -> GlobalMenuHandle
   syms = load_dbus_syms
   if syms.lib == 0 or syms.bus_get == 0
     return GlobalMenuHandle
@@ -376,7 +376,7 @@ def start initial_spec:String -> GlobalMenuHandle
     active: st_ptr != 0
 
 impl GlobalMenuHandle
-  def update self spec:String -> ()
+  pub def update self spec:String -> ()
     if (not self.active) or self.state_ptr == 0
       return ()
     syms = load_dbus_syms
@@ -414,7 +414,7 @@ impl GlobalMenuHandle
           ffi.free ubox
           ffi.free oit
 
-  def poll_action self -> String
+  pub def poll_action self -> String
     if (not self.active) or self.state_ptr == 0
       return ""
     syms = load_dbus_syms
