@@ -1,653 +1,611 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, arr, str, bool, num
+from ui_values import to_num, lookup, add, assign, truthy, lt, get, get_idx
+from ui_values import seq, lnot, call_method, new_obj, object, undefined, invoke, set
+from ui_values import sne, neg, new_regexp, sub, bor, ge
 
 
-pub def split context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "out" (dataValue.arr [])
-  dataValue.obj_put locals "cur" (dataValue.str "")
-  dataValue.obj_put locals "quoted" (dataValue.bool false)
-  dataValue.obj_put locals "angle" (dataValue.bool false)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t0 = true
+pub def split context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "t" (arg arguments 0)
+  obj_put locals "out" (arr [])
+  obj_put locals "cur" (str "")
+  obj_put locals "quoted" (bool false)
+  obj_put locals "angle" (bool false)
+  obj_put locals "i" (num 0.0)
+  mut value0 = true
   while true
-    if not _q_t0
-      _q_t1 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t2 = dataValue.add _q_t1 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t2
-      _ = _q_t1
-    _q_t0 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "t") "length")))
+    if not value0
+      value1 = num (to_num (lookup context scopeObject locals "i"))
+      value2 = add value1 (num 1.0)
+      assign context scopeObject locals "i" value2
+      value1
+    value0 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "t") "length")))
       break
-    dataValue.obj_put locals "ch" (dataValue.get_idx (dataValue.lookup context scopeObject locals "t") (dataValue.lookup context scopeObject locals "i"))
-    if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "ch") (dataValue.str "\""))
-      _ = (dataValue.assign context scopeObject locals "quoted" (dataValue.lnot (dataValue.lookup context scopeObject locals "quoted")))
+    obj_put locals "ch" (get_idx (lookup context scopeObject locals "t") (lookup context scopeObject locals "i"))
+    if truthy (seq (lookup context scopeObject locals "ch") (str "\""))
+      assign context scopeObject locals "quoted" (lnot (lookup context scopeObject locals "quoted"))
     else
-      if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "ch") (dataValue.str "<"))
-        _ = (dataValue.assign context scopeObject locals "angle" (dataValue.bool true))
+      if truthy (seq (lookup context scopeObject locals "ch") (str "<"))
+        assign context scopeObject locals "angle" (bool true)
       else
-        if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "ch") (dataValue.str ">"))
-          _ = (dataValue.assign context scopeObject locals "angle" (dataValue.bool false))
-    mut _q_t5 = (dataValue.seq (dataValue.lookup context scopeObject locals "ch") (dataValue.str ","))
-    if not (dataValue.truthy _q_t5)
-      _q_t5 = (dataValue.seq (dataValue.lookup context scopeObject locals "ch") (dataValue.str ";"))
-    mut _q_t4 = _q_t5
-    if dataValue.truthy _q_t4
-      _q_t4 = (dataValue.lnot (dataValue.lookup context scopeObject locals "quoted"))
-    mut _q_t3 = _q_t4
-    if dataValue.truthy _q_t3
-      _q_t3 = (dataValue.lnot (dataValue.lookup context scopeObject locals "angle"))
-    if dataValue.truthy _q_t3
-      if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "cur") "trim" [])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "out") "push" [(dataValue.call_method (dataValue.lookup context scopeObject locals "cur") "trim" [])])
-      _ = (dataValue.assign context scopeObject locals "cur" (dataValue.str ""))
+        if truthy (seq (lookup context scopeObject locals "ch") (str ">"))
+          assign context scopeObject locals "angle" (bool false)
+    mut value5 = (seq (lookup context scopeObject locals "ch") (str ","))
+    if not (truthy value5)
+      value5 = (seq (lookup context scopeObject locals "ch") (str ";"))
+    mut value4 = value5
+    if truthy value4
+      value4 = (lnot (lookup context scopeObject locals "quoted"))
+    mut value3 = value4
+    if truthy value3
+      value3 = (lnot (lookup context scopeObject locals "angle"))
+    if truthy value3
+      if truthy (call_method (lookup context scopeObject locals "cur") "trim" [])
+        call_method (lookup context scopeObject locals "out") "push" [(call_method (lookup context scopeObject locals "cur") "trim" [])]
+      assign context scopeObject locals "cur" (str "")
       continue
-    mut _q_t6 = dataValue.lookup context scopeObject locals "cur"
-    _q_t6 = dataValue.assign context scopeObject locals "cur" (dataValue.add _q_t6 (dataValue.lookup context scopeObject locals "ch"))
-    _ = _q_t6
-  _q_t7 = dataValue.new_obj
-  dataValue.obj_put _q_t7 "done" (dataValue.lookup context scopeObject locals "out")
-  dataValue.obj_put _q_t7 "rest" (dataValue.lookup context scopeObject locals "cur")
-  return (dataValue.object _q_t7)
-  dataValue.undefined
+    mut value6 = lookup context scopeObject locals "cur"
+    value6 = assign context scopeObject locals "cur" (add value6 (lookup context scopeObject locals "ch"))
+    value6
+  value7 = new_obj
+  obj_put value7 "done" (lookup context scopeObject locals "out")
+  obj_put value7 "rest" (lookup context scopeObject locals "cur")
+  return (object value7)
+  undefined
 
-pub def commit context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "s" (dataValue.invoke context scopeObject locals "split" [(dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "input") "text") (dataValue.str ","))])
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "done") "length"))
-    return (dataValue.bool false)
-  _ = (dataValue.assign context scopeObject locals "chips" (dataValue.call_method (dataValue.lookup context scopeObject locals "chips") "concat" [(dataValue.get (dataValue.lookup context scopeObject locals "s") "done")]))
-  _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool true))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "input") "text" (dataValue.str ""))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "input") "cursorPosition" (dataValue.num 0.0))
-  _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool false))
-  _ = (dataValue.invoke context scopeObject locals "publish" [])
-  return (dataValue.bool true)
-  dataValue.undefined
+pub def commit context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "s" (invoke context scopeObject locals "split" [(add (get (lookup context scopeObject locals "input") "text") (str ","))])
+  if truthy (lnot (get (get (lookup context scopeObject locals "s") "done") "length"))
+    return (bool false)
+  assign context scopeObject locals "chips" (call_method (lookup context scopeObject locals "chips") "concat" [(get (lookup context scopeObject locals "s") "done")])
+  assign context scopeObject locals "syncing" (bool true)
+  set (lookup context scopeObject locals "input") "text" (str "")
+  set (lookup context scopeObject locals "input") "cursorPosition" (num 0.0)
+  assign context scopeObject locals "syncing" (bool false)
+  invoke context scopeObject locals "publish" []
+  return (bool true)
+  undefined
 
-pub def finishEdit context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "t" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "keepTyping" (dataValue.arg arguments 2)
-  if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "editing") (dataValue.lookup context scopeObject locals "i"))
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "editing" (dataValue.neg (dataValue.num 1.0)))
-  dataValue.obj_put locals "s" (dataValue.invoke context scopeObject locals "split" [(dataValue.add (dataValue.lookup context scopeObject locals "t") (dataValue.str ","))])
-  dataValue.obj_put locals "c" (dataValue.call_method (dataValue.lookup context scopeObject locals "chips") "slice" [])
-  _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "c") "splice") "apply" [(dataValue.lookup context scopeObject locals "c"), (dataValue.call_method (dataValue.arr [(dataValue.lookup context scopeObject locals "i"), (dataValue.num 1.0)]) "concat" [(dataValue.get (dataValue.lookup context scopeObject locals "s") "done")])])
-  _ = (dataValue.assign context scopeObject locals "chips" (dataValue.lookup context scopeObject locals "c"))
-  _ = (dataValue.invoke context scopeObject locals "publish" [])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "keepTyping")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-  dataValue.undefined
+pub def finishEdit context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "i" (arg arguments 0)
+  obj_put locals "t" (arg arguments 1)
+  obj_put locals "keepTyping" (arg arguments 2)
+  if truthy (sne (lookup context scopeObject locals "editing") (lookup context scopeObject locals "i"))
+    return undefined
+  assign context scopeObject locals "editing" (neg (num 1.0))
+  obj_put locals "s" (invoke context scopeObject locals "split" [(add (lookup context scopeObject locals "t") (str ","))])
+  obj_put locals "c" (call_method (lookup context scopeObject locals "chips") "slice" [])
+  call_method (get (lookup context scopeObject locals "c") "splice") "apply" [(lookup context scopeObject locals "c"), (call_method (arr [(lookup context scopeObject locals "i"), (num 1.0)]) "concat" [(get (lookup context scopeObject locals "s") "done")])]
+  assign context scopeObject locals "chips" (lookup context scopeObject locals "c")
+  invoke context scopeObject locals "publish" []
+  if truthy (lookup context scopeObject locals "keepTyping")
+    call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+  undefined
 
-pub def nameOf context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "m" (dataValue.call_method (dataValue.new_regexp "^\\s*\"?([^\"<]*?)\"?\\s*<([^>]+)>\\s*\$" "") "exec" [(dataValue.lookup context scopeObject locals "a")])
-  mut _q_t10 = (dataValue.lookup context scopeObject locals "m")
-  if dataValue.truthy _q_t10
-    _q_t10 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0))
-  mut _q_t11 = dataValue.undefined
-  if dataValue.truthy _q_t10
-    _q_t11 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0))
+pub def nameOf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "a" (arg arguments 0)
+  obj_put locals "m" (call_method (new_regexp "^\\s*\"?([^\"<]*?)\"?\\s*<([^>]+)>\\s*\$" "") "exec" [(lookup context scopeObject locals "a")])
+  mut value10 = (lookup context scopeObject locals "m")
+  if truthy value10
+    value10 = (get_idx (lookup context scopeObject locals "m") (num 1.0))
+  mut value11 = undefined
+  if truthy value10
+    value11 = (get_idx (lookup context scopeObject locals "m") (num 1.0))
   else
-    mut _q_t12 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-      _q_t12 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 2.0))
-    else
-      _q_t12 = (dataValue.lookup context scopeObject locals "a")
-    _q_t11 = _q_t12
-  return _q_t11
-  dataValue.undefined
+    value12 = if truthy (lookup context scopeObject locals "m") then (get_idx (lookup context scopeObject locals "m") (num 2.0)) else (lookup context scopeObject locals "a")
+    value11 = value12
+  return value11
+  undefined
 
-pub def emailOf context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "m" (dataValue.call_method (dataValue.new_regexp "<([^>]+)>" "") "exec" [(dataValue.lookup context scopeObject locals "a")])
-  mut _q_t13 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-    _q_t13 = (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "m") (dataValue.num 1.0)) "trim" [])
+pub def emailOf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "a" (arg arguments 0)
+  obj_put locals "m" (call_method (new_regexp "<([^>]+)>" "") "exec" [(lookup context scopeObject locals "a")])
+  value13 = if truthy (lookup context scopeObject locals "m") then (call_method (get_idx (lookup context scopeObject locals "m") (num 1.0)) "trim" []) else (call_method (lookup context scopeObject locals "a") "trim" [])
+  return value13
+  undefined
+
+pub def chip_border_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  mut value18 = undefined
+  if truthy (lookup context scopeObject locals "editing")
+    value18 = (get (lookup context scopeObject locals "Theme") "accent")
   else
-    _q_t13 = (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "trim" [])
-  return _q_t13
-  dataValue.undefined
+    value19 = if truthy (lookup context scopeObject locals "valid") then (str "transparent") else (get (lookup context scopeObject locals "Theme") "red")
+    value18 = value19
+  value18
 
-pub def chip_border_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t18 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "editing")
-    _q_t18 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accent")
-  else
-    mut _q_t19 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "valid")
-      _q_t19 = (dataValue.str "transparent")
-    else
-      _q_t19 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "red")
-    _q_t18 = _q_t19
-  _q_t18
+pub def chipCloseArea_value_enabled context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (lnot (get (lookup context scopeObject locals "chip") "editing"))
 
-pub def chipCloseArea_value_enabled context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "chip") "editing"))
+pub def chipCloseArea_anchors_fill context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (lookup context scopeObject locals "parent")
 
-pub def chipCloseArea_anchors_fill context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.lookup context scopeObject locals "parent")
+pub def Icon_value_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "chip") "on")
+    return (get (lookup context scopeObject locals "Theme") "accentInk")
+  if truthy (get (lookup context scopeObject locals "chipCloseArea") "containsMouse")
+    return (get (lookup context scopeObject locals "Theme") "text")
+  (get (lookup context scopeObject locals "Theme") "tertiary")
 
-pub def Icon_value_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "chip") "on")
-    return (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accentInk")
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "chipCloseArea") "containsMouse")
-    return (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "text")
-  (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "tertiary")
-
-pub def Icon_value_opacity context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "chip") "on")
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "chipCloseArea") "containsMouse")
-      return (dataValue.num 1.0)
-    return (dataValue.num 0.78)
-  (dataValue.num 1.0)
+pub def Icon_value_opacity context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "chip") "on")
+    if truthy (get (lookup context scopeObject locals "chipCloseArea") "containsMouse")
+      return (num 1.0)
+    return (num 0.78)
+  (num 1.0)
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "chip"
-    ui.property "modelData" "string" (dataValue.str "")
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.readonly "on" "bool" (dataValue.bool false)
-    ui.readonly "editing" "bool" (dataValue.bool false)
-    ui.readonly "valid" "bool" (dataValue.bool false)
-    ui.live "on" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.get (ui.lookup s "box") "selected") (ui.lookup s "index"))
-    ui.live "editing" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.get (ui.lookup s "box") "editing") (ui.lookup s "index"))
-    ui.live "valid" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (dataValue.new_regexp "^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+\$" "") "test" [(dataValue.call_method (ui.lookup s "box") "emailOf" [(ui.lookup s "modelData")])])
-    ui.explicit "height"
-    ui.num "height" 24.0
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t14 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "editing")
-        _q_t14 = (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.get (ui.lookup s "flow") "width"), (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 160.0), (dataValue.add (dataValue.get (ui.lookup s "editor") "contentWidth") (dataValue.num 24.0))])])
+  Rectangle
+    @id chip
+    @property modelData: string = (str "")
+    @property index: int = (num 0.0)
+    @readonly on: bool = (bool false)
+    @readonly editing: bool = (bool false)
+    @readonly valid: bool = (bool false)
+    on:
+      (seq (get (ui.lookup s "box") "selected") (ui.lookup s "index"))
+    editing:
+      (seq (get (ui.lookup s "box") "editing") (ui.lookup s "index"))
+    valid:
+      (call_method (new_regexp "^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+\$" "") "test" [(call_method (ui.lookup s "box") "emailOf" [(ui.lookup s "modelData")])])
+    height: 24.0
+    width:
+      value14 = if truthy (ui.lookup s "editing") then (call_method (ui.lookup s "Math") "min" [(get (ui.lookup s "flow") "width"), (call_method (ui.lookup s "Math") "max" [(num 160.0), (add (get (ui.lookup s "editor") "contentWidth") (num 24.0))])]) else (call_method (ui.lookup s "Math") "min" [(add (get (ui.lookup s "chipText") "implicitWidth") (num 32.0)), (get (ui.lookup s "flow") "width")])
+      value14
+    radius: 12.0
+    color:
+      mut value15 = undefined
+      if truthy (ui.lookup s "editing")
+        value15 = (get (ui.lookup s "Theme") "field")
       else
-        _q_t14 = (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.add (dataValue.get (ui.lookup s "chipText") "implicitWidth") (dataValue.num 32.0)), (dataValue.get (ui.lookup s "flow") "width")])
-      _q_t14
-    ui.num "radius" 12.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t15 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "editing")
-        _q_t15 = (dataValue.get (ui.lookup s "Theme") "field")
-      else
-        mut _q_t16 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "on")
-          _q_t16 = (dataValue.get (ui.lookup s "Theme") "accentFill")
+        mut value16 = undefined
+        if truthy (ui.lookup s "on")
+          value16 = (get (ui.lookup s "Theme") "accentFill")
         else
-          mut _q_t17 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "chipHover") "hovered")
-            _q_t17 = (dataValue.get (ui.lookup s "Theme") "hover")
-          else
-            _q_t17 = (dataValue.get (ui.lookup s "Theme") "segment")
-          _q_t16 = _q_t17
-        _q_t15 = _q_t16
-      _q_t15
+          value17 = if truthy (get (ui.lookup s "chipHover") "hovered") then (get (ui.lookup s "Theme") "hover") else (get (ui.lookup s "Theme") "segment")
+          value16 = value17
+        value15 = value16
+      value15
     ui.bind "color" chip_border_color "border"
-    ui.Attached "ToolTip"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "chipHover") "hovered")
-    ui.Attached "ToolTip"
-      ui.num "delay" 600.0
-    ui.Attached "ToolTip"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t23 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "chip") "valid")
-          _q_t23 = (dataValue.call_method (ui.lookup s "box") "emailOf" [(dataValue.get (ui.lookup s "chip") "modelData")])
-        else
-          _q_t23 = (dataValue.add (dataValue.call_method (ui.lookup s "box") "emailOf" [(dataValue.get (ui.lookup s "chip") "modelData")]) (dataValue.str " doesn't look like an email address"))
-        _q_t23
-    ui.Widget "TextInput"
-      ui.id "editor"
-      ui.property "cancelled" "bool" (dataValue.bool false)
-      ui.flag "cancelled" false
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "chip") "editing")
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.num "leftPadding" 10.0
-      ui.num "rightPadding" 10.0
-      ui.live "verticalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "AlignVCenter")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-      ui.flag "selectByMouse" true
-      ui.live "selectionColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accentFill")
-      ui.live "selectedTextColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accentInk")
-      ui.flag "clip" true
+    @attached ToolTip
+      visible: get (ui.lookup s "chipHover") "hovered"
+    @attached ToolTip
+      delay: 600.0
+    @attached ToolTip
+      text:
+        value23 = if truthy (get (ui.lookup s "chip") "valid") then (call_method (ui.lookup s "box") "emailOf" [(get (ui.lookup s "chip") "modelData")]) else (add (call_method (ui.lookup s "box") "emailOf" [(get (ui.lookup s "chip") "modelData")]) (str " doesn't look like an email address"))
+        value23
+    TextInput
+      @id editor
+      @property cancelled: bool = (bool false)
+      cancelled: false
+      visible: get (ui.lookup s "chip") "editing"
+      anchors.fill: ui.lookup s "parent"
+      leftPadding: 10.0
+      rightPadding: 10.0
+      verticalAlignment: get (ui.lookup s "TextInput") "AlignVCenter"
+      color: get (ui.lookup s "Theme") "text"
+      font.pixelSize: get (ui.lookup s "Theme") "base"
+      selectByMouse: true
+      selectionColor: get (ui.lookup s "Theme") "accentFill"
+      selectedTextColor: get (ui.lookup s "Theme") "accentInk"
+      clip: true
       ui.on "visibleChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.lookup context scopeObject locals "visible")
-          _ = (dataValue.assign context scopeObject locals "cancelled" (dataValue.bool false))
-          _ = (dataValue.assign context scopeObject locals "text" (dataValue.get (dataValue.lookup context scopeObject locals "chip") "modelData"))
-          _ = (dataValue.invoke context scopeObject locals "forceActiveFocus" [])
-          _ = (dataValue.invoke context scopeObject locals "selectAll" [])
-        dataValue.undefined
-      ui.Attached "Keys"
+        locals = rootScope
+        if truthy (lookup context scopeObject locals "visible")
+          assign context scopeObject locals "cancelled" (bool false)
+          assign context scopeObject locals "text" (get (lookup context scopeObject locals "chip") "modelData")
+          invoke context scopeObject locals "forceActiveFocus" []
+          invoke context scopeObject locals "selectAll" []
+        undefined
+      @attached Keys
         ui.on "returnPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "ev")
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "finishEdit" [(dataValue.get (dataValue.lookup context scopeObject locals "chip") "index"), (dataValue.lookup context scopeObject locals "text"), (dataValue.bool true)])
-          dataValue.undefined
-      ui.Attached "Keys"
+          locals = rootScope
+          obj_put locals "ev" (arg arguments 0)
+          if truthy (lookup context scopeObject locals "ev")
+            set (lookup context scopeObject locals "ev") "accepted" (bool true)
+          call_method (lookup context scopeObject locals "box") "finishEdit" [(get (lookup context scopeObject locals "chip") "index"), (lookup context scopeObject locals "text"), (bool true)]
+          undefined
+      @attached Keys
         ui.on "enterPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "ev")
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "finishEdit" [(dataValue.get (dataValue.lookup context scopeObject locals "chip") "index"), (dataValue.lookup context scopeObject locals "text"), (dataValue.bool true)])
-          dataValue.undefined
-      ui.Attached "Keys"
+          locals = rootScope
+          obj_put locals "ev" (arg arguments 0)
+          if truthy (lookup context scopeObject locals "ev")
+            set (lookup context scopeObject locals "ev") "accepted" (bool true)
+          call_method (lookup context scopeObject locals "box") "finishEdit" [(get (lookup context scopeObject locals "chip") "index"), (lookup context scopeObject locals "text"), (bool true)]
+          undefined
+      @attached Keys
         ui.on "escapePressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "ev")
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
-          _ = (dataValue.assign context scopeObject locals "cancelled" (dataValue.bool true))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "cancelEdit" [])
-          dataValue.undefined
+          locals = rootScope
+          obj_put locals "ev" (arg arguments 0)
+          if truthy (lookup context scopeObject locals "ev")
+            set (lookup context scopeObject locals "ev") "accepted" (bool true)
+          assign context scopeObject locals "cancelled" (bool true)
+          call_method (lookup context scopeObject locals "box") "cancelEdit" []
+          undefined
       ui.on "activeFocusChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t28 = (dataValue.lnot (dataValue.lookup context scopeObject locals "activeFocus"))
-        if dataValue.truthy _q_t28
-          _q_t28 = (dataValue.get (dataValue.lookup context scopeObject locals "chip") "editing")
-        mut _q_t27 = _q_t28
-        if dataValue.truthy _q_t27
-          _q_t27 = (dataValue.lnot (dataValue.lookup context scopeObject locals "cancelled"))
-        if dataValue.truthy _q_t27
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "finishEdit" [(dataValue.get (dataValue.lookup context scopeObject locals "chip") "index"), (dataValue.lookup context scopeObject locals "text"), (dataValue.bool false)])
-        dataValue.undefined
-    ui.Widget "Text"
-      ui.id "chipText"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "chip") "editing"))
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.value "leftMargin" (dataValue.num 9.0) "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 0.0), (dataValue.sub (dataValue.get (ui.lookup s "flow") "width") (dataValue.num 32.0))])])
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "box") "nameOf" [(dataValue.get (ui.lookup s "chip") "modelData")])
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t29 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "chip") "on")
-          _q_t29 = (dataValue.get (ui.lookup s "Theme") "accentInk")
+        locals = rootScope
+        mut value28 = (lnot (lookup context scopeObject locals "activeFocus"))
+        if truthy value28
+          value28 = (get (lookup context scopeObject locals "chip") "editing")
+        mut value27 = value28
+        if truthy value27
+          value27 = (lnot (lookup context scopeObject locals "cancelled"))
+        if truthy value27
+          call_method (lookup context scopeObject locals "box") "finishEdit" [(get (lookup context scopeObject locals "chip") "index"), (lookup context scopeObject locals "text"), (bool false)]
+        undefined
+    Text
+      @id chipText
+      visible: lnot (get (ui.lookup s "chip") "editing")
+      anchors.left: get (ui.lookup s "parent") "left"
+      ui.value "leftMargin" (num 9.0) "anchors"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      width:
+        (call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (call_method (ui.lookup s "Math") "max" [(num 0.0), (sub (get (ui.lookup s "flow") "width") (num 32.0))])])
+      elide: get (ui.lookup s "Text") "ElideRight"
+      text:
+        (call_method (ui.lookup s "box") "nameOf" [(get (ui.lookup s "chip") "modelData")])
+      color:
+        mut value29 = undefined
+        if truthy (get (ui.lookup s "chip") "on")
+          value29 = (get (ui.lookup s "Theme") "accentInk")
         else
-          mut _q_t30 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "chip") "valid")
-            _q_t30 = (dataValue.get (ui.lookup s "Theme") "text")
-          else
-            _q_t30 = (dataValue.get (ui.lookup s "Theme") "red")
-          _q_t29 = _q_t30
-        _q_t29
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-    ui.Widget "HoverHandler"
-      ui.id "chipHover"
-    ui.Widget "MouseArea"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "chip") "editing"))
-      ui.live "acceptedButtons" fn (s:ui.Scope) -> ui.Value
-        (dataValue.bor (dataValue.get (ui.lookup s "Qt") "LeftButton") (dataValue.get (ui.lookup s "Qt") "RightButton"))
+          value30 = if truthy (get (ui.lookup s "chip") "valid") then (get (ui.lookup s "Theme") "text") else (get (ui.lookup s "Theme") "red")
+          value29 = value30
+        value29
+      font.pixelSize: get (ui.lookup s "Theme") "base"
+    HoverHandler
+      @id chipHover
+    MouseArea
+      anchors.fill: ui.lookup s "parent"
+      enabled: lnot (get (ui.lookup s "chip") "editing")
+      acceptedButtons:
+        (bor (get (ui.lookup s "Qt") "LeftButton") (get (ui.lookup s "Qt") "RightButton"))
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.get (dataValue.lookup context scopeObject locals "chip") "index"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "forceActiveFocus" [])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "keys") "forceActiveFocus" [])
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "button") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "RightButton"))
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "menu") "at" (dataValue.get (dataValue.lookup context scopeObject locals "chip") "index"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "menu") "popup" [])
-        dataValue.undefined
-      ui.action "doubleClicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "box") "editAt" [(dataValue.get (ui.lookup s "chip") "index")]))
-    ui.Widget "Item"
+        locals = rootScope
+        obj_put locals "ev" (arg arguments 0)
+        set (lookup context scopeObject locals "box") "selected" (get (lookup context scopeObject locals "chip") "index")
+        call_method (lookup context scopeObject locals "box") "forceActiveFocus" []
+        call_method (lookup context scopeObject locals "keys") "forceActiveFocus" []
+        if truthy (seq (get (lookup context scopeObject locals "ev") "button") (get (lookup context scopeObject locals "Qt") "RightButton"))
+          set (lookup context scopeObject locals "menu") "at" (get (lookup context scopeObject locals "chip") "index")
+          call_method (lookup context scopeObject locals "menu") "popup" []
+        undefined
+      ui.action "doubleClicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "box") "editAt" [(get (ui.lookup s "chip") "index")]))
+    Item
       ui.bind "visible" chipCloseArea_value_enabled
-      ui.num "z" 2.0
-      ui.explicit "width"
-      ui.num "width" 16.0
-      ui.explicit "height"
-      ui.num "height" 16.0
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 4.0) "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.Widget "Icon"
-        ui.text "name" "close"
-        ui.explicit "width"
-        ui.num "width" 10.0
-        ui.explicit "height"
-        ui.num "height" 10.0
+      z: 2.0
+      width: 16.0
+      height: 16.0
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 4.0) "anchors"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      Icon
+        name: "close"
+        width: 10.0
+        height: 10.0
         ui.bind "centerIn" chipCloseArea_anchors_fill "anchors"
         ui.bind "color" Icon_value_color
         ui.bind "opacity" Icon_value_opacity
-      ui.Widget "MouseArea"
-        ui.id "chipCloseArea"
+      MouseArea
+        @id chipCloseArea
         ui.bind "fill" chipCloseArea_anchors_fill "anchors"
-        ui.flag "hoverEnabled" true
+        hoverEnabled: true
         ui.bind "enabled" chipCloseArea_value_enabled
-        ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "box") "removeAt" [(dataValue.get (ui.lookup s "chip") "index")]))
+        cursorShape: get (ui.lookup s "Qt") "PointingHandCursor"
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "box") "removeAt" [(get (ui.lookup s "chip") "index")]))
 
-pub def box_textChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "syncing")
-    return dataValue.undefined
-  dataValue.obj_put locals "s" (dataValue.invoke context scopeObject locals "split" [(dataValue.lookup context scopeObject locals "text")])
-  if dataValue.truthy (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "s") "rest") "trim" [])
-    _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "s") "done") "push" [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "s") "rest") "trim" [])])
-  _ = (dataValue.assign context scopeObject locals "chips" (dataValue.get (dataValue.lookup context scopeObject locals "s") "done"))
-  _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool true))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "input") "text" (dataValue.str ""))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "input") "cursorPosition" (dataValue.num 0.0))
-  _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool false))
-  _ = (dataValue.assign context scopeObject locals "selected" (dataValue.neg (dataValue.num 1.0)))
-  dataValue.undefined
+pub def box_textChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lookup context scopeObject locals "syncing")
+    return undefined
+  obj_put locals "s" (invoke context scopeObject locals "split" [(lookup context scopeObject locals "text")])
+  if truthy (call_method (get (lookup context scopeObject locals "s") "rest") "trim" [])
+    call_method (get (lookup context scopeObject locals "s") "done") "push" [(call_method (get (lookup context scopeObject locals "s") "rest") "trim" [])]
+  assign context scopeObject locals "chips" (get (lookup context scopeObject locals "s") "done")
+  assign context scopeObject locals "syncing" (bool true)
+  set (lookup context scopeObject locals "input") "text" (str "")
+  set (lookup context scopeObject locals "input") "cursorPosition" (num 0.0)
+  assign context scopeObject locals "syncing" (bool false)
+  assign context scopeObject locals "selected" (neg (num 1.0))
+  undefined
 
-pub def input_pressed context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-  mut _q_t40 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Backspace"))
-  if dataValue.truthy _q_t40
-    _q_t40 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "input") "cursorPosition") (dataValue.num 0.0))
-  mut _q_t39 = _q_t40
-  if dataValue.truthy _q_t39
-    _q_t39 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "input") "selectedText") (dataValue.str ""))
-  mut _q_t38 = _q_t39
-  if dataValue.truthy _q_t38
-    _q_t38 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "box") "chips") "length")
-  if dataValue.truthy _q_t38
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.sub (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "box") "chips") "length") (dataValue.num 1.0)))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "keys") "forceActiveFocus" [])
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
+pub def input_pressed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ev" (arg arguments 0)
+  mut value40 = (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Backspace"))
+  if truthy value40
+    value40 = (seq (get (lookup context scopeObject locals "input") "cursorPosition") (num 0.0))
+  mut value39 = value40
+  if truthy value39
+    value39 = (seq (get (lookup context scopeObject locals "input") "selectedText") (str ""))
+  mut value38 = value39
+  if truthy value38
+    value38 = (get (get (lookup context scopeObject locals "box") "chips") "length")
+  if truthy value38
+    set (lookup context scopeObject locals "box") "selected" (sub (get (get (lookup context scopeObject locals "box") "chips") "length") (num 1.0))
+    call_method (lookup context scopeObject locals "keys") "forceActiveFocus" []
+    set (lookup context scopeObject locals "ev") "accepted" (bool true)
   else
-    mut _q_t42 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Left"))
-    if dataValue.truthy _q_t42
-      _q_t42 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "input") "cursorPosition") (dataValue.num 0.0))
-    mut _q_t41 = _q_t42
-    if dataValue.truthy _q_t41
-      _q_t41 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "box") "chips") "length")
-    if dataValue.truthy _q_t41
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.sub (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "box") "chips") "length") (dataValue.num 1.0)))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "keys") "forceActiveFocus" [])
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
-  dataValue.undefined
+    mut value42 = (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Left"))
+    if truthy value42
+      value42 = (seq (get (lookup context scopeObject locals "input") "cursorPosition") (num 0.0))
+    mut value41 = value42
+    if truthy value41
+      value41 = (get (get (lookup context scopeObject locals "box") "chips") "length")
+    if truthy value41
+      set (lookup context scopeObject locals "box") "selected" (sub (get (get (lookup context scopeObject locals "box") "chips") "length") (num 1.0))
+      call_method (lookup context scopeObject locals "keys") "forceActiveFocus" []
+      set (lookup context scopeObject locals "ev") "accepted" (bool true)
+  undefined
 
-pub def keys_pressed context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lt (dataValue.get (dataValue.lookup context scopeObject locals "box") "selected") (dataValue.num 0.0))
-    return dataValue.undefined
-  mut _q_t44 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Backspace"))
-  if not (dataValue.truthy _q_t44)
-    _q_t44 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Delete"))
-  if dataValue.truthy _q_t44
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "removeAt" [(dataValue.get (dataValue.lookup context scopeObject locals "box") "selected")])
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
+pub def keys_pressed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ev" (arg arguments 0)
+  if truthy (lt (get (lookup context scopeObject locals "box") "selected") (num 0.0))
+    return undefined
+  mut value44 = (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Backspace"))
+  if not (truthy value44)
+    value44 = (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Delete"))
+  if truthy value44
+    call_method (lookup context scopeObject locals "box") "removeAt" [(get (lookup context scopeObject locals "box") "selected")]
+    set (lookup context scopeObject locals "ev") "accepted" (bool true)
   else
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Left"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "box") "selected") (dataValue.num 1.0))]))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
+    if truthy (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Left"))
+      set (lookup context scopeObject locals "box") "selected" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (sub (get (lookup context scopeObject locals "box") "selected") (num 1.0))])
+      set (lookup context scopeObject locals "ev") "accepted" (bool true)
     else
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Right"))
-        if dataValue.truthy (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "box") "selected") (dataValue.sub (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "box") "chips") "length") (dataValue.num 1.0)))
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.neg (dataValue.num 1.0)))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
+      if truthy (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Right"))
+        if truthy (ge (get (lookup context scopeObject locals "box") "selected") (sub (get (get (lookup context scopeObject locals "box") "chips") "length") (num 1.0)))
+          set (lookup context scopeObject locals "box") "selected" (neg (num 1.0))
+          call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
         else
-          _q_t47 = (dataValue.lookup context scopeObject locals "box")
-          _q_t45 = dataValue.num (dataValue.to_num (dataValue.get _q_t47 "selected"))
-          _q_t46 = dataValue.add _q_t45 (dataValue.num 1.0)
-          _ = dataValue.set _q_t47 "selected" _q_t46
-          _ = _q_t45
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
+          value47 = (lookup context scopeObject locals "box")
+          value45 = num (to_num (get value47 "selected"))
+          value46 = add value45 (num 1.0)
+          set value47 "selected" value46
+          value45
+        set (lookup context scopeObject locals "ev") "accepted" (bool true)
       else
-        mut _q_t48 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Return"))
-        if not (dataValue.truthy _q_t48)
-          _q_t48 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Enter"))
-        if dataValue.truthy _q_t48
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "editAt" [(dataValue.get (dataValue.lookup context scopeObject locals "box") "selected")])
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
+        mut value48 = (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Return"))
+        if not (truthy value48)
+          value48 = (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Enter"))
+        if truthy value48
+          call_method (lookup context scopeObject locals "box") "editAt" [(get (lookup context scopeObject locals "box") "selected")]
+          set (lookup context scopeObject locals "ev") "accepted" (bool true)
         else
-          if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "key") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "Key_Escape"))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.neg (dataValue.num 1.0)))
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
+          if truthy (seq (get (lookup context scopeObject locals "ev") "key") (get (lookup context scopeObject locals "Qt") "Key_Escape"))
+            set (lookup context scopeObject locals "box") "selected" (neg (num 1.0))
+            call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+            set (lookup context scopeObject locals "ev") "accepted" (bool true)
           else
-            mut _q_t50 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "text")
-            if dataValue.truthy _q_t50
-              _q_t50 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ev") "text") "length")
-            mut _q_t49 = _q_t50
-            if dataValue.truthy _q_t49
-              mut _q_t51 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "modifiers") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "NoModifier"))
-              if not (dataValue.truthy _q_t51)
-                _q_t51 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "ev") "modifiers") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "ShiftModifier"))
-              _q_t49 = _q_t51
-            if dataValue.truthy _q_t49
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.neg (dataValue.num 1.0)))
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-              mut _q_t52 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "text")
-              if dataValue.truthy _q_t52
-                _q_t52 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ev") "text") "length")
-              if dataValue.truthy _q_t52
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "insert" [(dataValue.get (dataValue.lookup context scopeObject locals "input") "cursorPosition"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "text")])
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "publish" [])
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "textEdited" [])
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.bool true))
-  dataValue.undefined
+            mut value50 = (get (lookup context scopeObject locals "ev") "text")
+            if truthy value50
+              value50 = (get (get (lookup context scopeObject locals "ev") "text") "length")
+            mut value49 = value50
+            if truthy value49
+              mut value51 = (seq (get (lookup context scopeObject locals "ev") "modifiers") (get (lookup context scopeObject locals "Qt") "NoModifier"))
+              if not (truthy value51)
+                value51 = (seq (get (lookup context scopeObject locals "ev") "modifiers") (get (lookup context scopeObject locals "Qt") "ShiftModifier"))
+              value49 = value51
+            if truthy value49
+              set (lookup context scopeObject locals "box") "selected" (neg (num 1.0))
+              call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+              mut value52 = (get (lookup context scopeObject locals "ev") "text")
+              if truthy value52
+                value52 = (get (get (lookup context scopeObject locals "ev") "text") "length")
+              if truthy value52
+                call_method (lookup context scopeObject locals "input") "insert" [(get (lookup context scopeObject locals "input") "cursorPosition"), (get (lookup context scopeObject locals "ev") "text")]
+                call_method (lookup context scopeObject locals "box") "publish" []
+                call_method (lookup context scopeObject locals "box") "textEdited" []
+              set (lookup context scopeObject locals "ev") "accepted" (bool true)
+  undefined
 
 pub def build_AddressBox buildRequest:ui_core.BuildReq -> i64
   ui.mount "AddressBox" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "FocusScope"
-    ui.id "box"
-    ui.property "text" "string" (dataValue.str "")
-    ui.property "cursorPosition" "int" (dataValue.num 0.0)
-    ui.property "chips" "var" (dataValue.undefined)
-    ui.property "selected" "int" (dataValue.num 0.0)
-    ui.property "syncing" "bool" (dataValue.bool false)
-    ui.property "editing" "int" (dataValue.num 0.0)
+  FocusScope
+    @id box
+    @property text: string = (str "")
+    @property cursorPosition: int = (num 0.0)
+    @property chips: var = (undefined)
+    @property selected: int = (num 0.0)
+    @property syncing: bool = (bool false)
+    @property editing: int = (num 0.0)
     ui.signal "textEdited" []
     ui.method "split" split
     ui.method "publish" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool true))
-      dataValue.obj_put locals "all" (dataValue.call_method (dataValue.lookup context scopeObject locals "chips") "slice" [])
-      if dataValue.truthy (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "input") "text") "trim" [])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "all") "push" [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "input") "text") "trim" [])])
-      mut _q_t8 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "input") "text") (dataValue.str ""))
-      if dataValue.truthy _q_t8
-        _q_t8 = (dataValue.get (dataValue.lookup context scopeObject locals "chips") "length")
-      mut _q_t9 = dataValue.undefined
-      if dataValue.truthy _q_t8
-        _q_t9 = (dataValue.str ", ")
-      else
-        _q_t9 = (dataValue.str "")
-      _ = (dataValue.assign context scopeObject locals "text" (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "all") "join" [(dataValue.str ", ")]) _q_t9))
-      _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool false))
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "syncing" (bool true)
+      obj_put locals "all" (call_method (lookup context scopeObject locals "chips") "slice" [])
+      if truthy (call_method (get (lookup context scopeObject locals "input") "text") "trim" [])
+        call_method (lookup context scopeObject locals "all") "push" [(call_method (get (lookup context scopeObject locals "input") "text") "trim" [])]
+      mut value8 = (seq (get (lookup context scopeObject locals "input") "text") (str ""))
+      if truthy value8
+        value8 = (get (lookup context scopeObject locals "chips") "length")
+      value9 = if truthy value8 then (str ", ") else (str "")
+      assign context scopeObject locals "text" (add (call_method (lookup context scopeObject locals "all") "join" [(str ", ")]) value9)
+      assign context scopeObject locals "syncing" (bool false)
+      undefined
     ui.method "commit" commit
     ui.method "removeAt" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "c" (dataValue.call_method (dataValue.lookup context scopeObject locals "chips") "slice" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "splice" [(dataValue.lookup context scopeObject locals "i"), (dataValue.num 1.0)])
-      _ = (dataValue.assign context scopeObject locals "chips" (dataValue.lookup context scopeObject locals "c"))
-      _ = (dataValue.assign context scopeObject locals "selected" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.lookup context scopeObject locals "i"), (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "chips") "length") (dataValue.num 1.0))]))
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "chips") "length") (dataValue.num 0.0))
-        _ = (dataValue.assign context scopeObject locals "selected" (dataValue.neg (dataValue.num 1.0)))
-      _ = (dataValue.invoke context scopeObject locals "publish" [])
-      if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "selected") (dataValue.num 0.0))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "keys") "forceActiveFocus" [])
+      locals = rootScope
+      obj_put locals "i" (arg arguments 0)
+      obj_put locals "c" (call_method (lookup context scopeObject locals "chips") "slice" [])
+      call_method (lookup context scopeObject locals "c") "splice" [(lookup context scopeObject locals "i"), (num 1.0)]
+      assign context scopeObject locals "chips" (lookup context scopeObject locals "c")
+      assign context scopeObject locals "selected" (call_method (lookup context scopeObject locals "Math") "min" [(lookup context scopeObject locals "i"), (sub (get (lookup context scopeObject locals "chips") "length") (num 1.0))])
+      if truthy (seq (get (lookup context scopeObject locals "chips") "length") (num 0.0))
+        assign context scopeObject locals "selected" (neg (num 1.0))
+      invoke context scopeObject locals "publish" []
+      if truthy (ge (lookup context scopeObject locals "selected") (num 0.0))
+        call_method (lookup context scopeObject locals "keys") "forceActiveFocus" []
       else
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-      dataValue.undefined
+        call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+      undefined
     ui.method "editAt" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "selected" (dataValue.neg (dataValue.num 1.0)))
-      _ = (dataValue.assign context scopeObject locals "editing" (dataValue.lookup context scopeObject locals "i"))
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "i" (arg arguments 0)
+      assign context scopeObject locals "selected" (neg (num 1.0))
+      assign context scopeObject locals "editing" (lookup context scopeObject locals "i")
+      undefined
     ui.method "finishEdit" finishEdit
     ui.method "cancelEdit" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "editing" (dataValue.neg (dataValue.num 1.0)))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "editing" (neg (num 1.0))
+      call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+      undefined
     ui.method "nameOf" nameOf
     ui.method "emailOf" emailOf
     ui.method "addChip" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "addr" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "c" (dataValue.call_method (dataValue.lookup context scopeObject locals "chips") "slice" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "push" [(dataValue.lookup context scopeObject locals "addr")])
-      _ = (dataValue.assign context scopeObject locals "chips" (dataValue.lookup context scopeObject locals "c"))
-      _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool true))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "input") "text" (dataValue.str ""))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "input") "cursorPosition" (dataValue.num 0.0))
-      _ = (dataValue.assign context scopeObject locals "syncing" (dataValue.bool false))
-      _ = (dataValue.assign context scopeObject locals "selected" (dataValue.neg (dataValue.num 1.0)))
-      _ = (dataValue.invoke context scopeObject locals "publish" [])
-      _ = (dataValue.assign context scopeObject locals "cursorPosition" (dataValue.get (dataValue.lookup context scopeObject locals "text") "length"))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "addr" (arg arguments 0)
+      obj_put locals "c" (call_method (lookup context scopeObject locals "chips") "slice" [])
+      call_method (lookup context scopeObject locals "c") "push" [(lookup context scopeObject locals "addr")]
+      assign context scopeObject locals "chips" (lookup context scopeObject locals "c")
+      assign context scopeObject locals "syncing" (bool true)
+      set (lookup context scopeObject locals "input") "text" (str "")
+      set (lookup context scopeObject locals "input") "cursorPosition" (num 0.0)
+      assign context scopeObject locals "syncing" (bool false)
+      assign context scopeObject locals "selected" (neg (num 1.0))
+      invoke context scopeObject locals "publish" []
+      assign context scopeObject locals "cursorPosition" (get (lookup context scopeObject locals "text") "length")
+      call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+      undefined
     ui.factoryId "chip" "Rectangle" buildRectangle_delegate
     ui.alias "pending" "input" "text"
-    ui.text "text" ""
-    ui.num "cursorPosition" 0.0
-    ui.live "chips" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "selected" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.flag "syncing" false
-    ui.live "editing" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.live "implicitHeight" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 34.0), (dataValue.add (dataValue.get (ui.lookup s "flow") "implicitHeight") (dataValue.num 8.0))])
+    text: ""
+    cursorPosition: 0.0
+    chips: arr []
+    selected: neg (num 1.0)
+    syncing: false
+    editing: neg (num 1.0)
+    implicitHeight:
+      (call_method (ui.lookup s "Math") "max" [(num 34.0), (add (get (ui.lookup s "flow") "implicitHeight") (num 8.0))])
     ui.on "textChanged" box_textChanged
     ui.on "activeFocusChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "activeFocus"))
-        _ = (dataValue.assign context scopeObject locals "selected" (dataValue.neg (dataValue.num 1.0)))
-      dataValue.undefined
+      locals = rootScope
+      if truthy (lnot (lookup context scopeObject locals "activeFocus"))
+        assign context scopeObject locals "selected" (neg (num 1.0))
+      undefined
     ui.on "focusChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t32 = (dataValue.lookup context scopeObject locals "focus")
-      if dataValue.truthy _q_t32
-        _q_t32 = (dataValue.lt (dataValue.lookup context scopeObject locals "selected") (dataValue.num 0.0))
-      if dataValue.truthy _q_t32
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-      dataValue.undefined
-    ui.Widget "TextEdit"
-      ui.id "clip"
-      ui.flag "visible" false
-    ui.Widget "MouseArea"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "IBeamCursor")
+      locals = rootScope
+      mut value32 = (lookup context scopeObject locals "focus")
+      if truthy value32
+        value32 = (lt (lookup context scopeObject locals "selected") (num 0.0))
+      if truthy value32
+        call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+      undefined
+    TextEdit
+      @id clip
+      visible: false
+    MouseArea
+      anchors.fill: ui.lookup s "parent"
+      cursorShape: get (ui.lookup s "Qt") "IBeamCursor"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.neg (dataValue.num 1.0)))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "input") "forceActiveFocus" [])
-        dataValue.undefined
-    ui.Widget "Flow"
-      ui.id "flow"
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.num "spacing" 4.0
-      ui.Widget "Repeater"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "box") "chips")
+        locals = rootScope
+        set (lookup context scopeObject locals "box") "selected" (neg (num 1.0))
+        call_method (lookup context scopeObject locals "input") "forceActiveFocus" []
+        undefined
+    Flow
+      @id flow
+      anchors.left: get (ui.lookup s "parent") "left"
+      anchors.right: get (ui.lookup s "parent") "right"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      spacing: 4.0
+      Repeater
+        model: get (ui.lookup s "box") "chips"
         ui.delegate "delegate" "Rectangle" buildRectangle_delegate
-      ui.Widget "TextInput"
-        ui.id "input"
-        ui.flag "focus" true
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          mut _q_t33 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "box") "chips") "length")
-            _q_t33 = (dataValue.num 140.0)
-          else
-            _q_t33 = (dataValue.get (ui.lookup s "flow") "width")
-          (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.get (ui.lookup s "flow") "width"), (dataValue.call_method (ui.lookup s "Math") "max" [_q_t33, (dataValue.add (ui.lookup s "contentWidth") (dataValue.num 24.0))])])
-        ui.explicit "height"
-        ui.num "height" 24.0
-        ui.live "verticalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "AlignVCenter")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-        ui.flag "selectByMouse" true
-        ui.live "selectionColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accentFill")
-        ui.live "selectedTextColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accentInk")
-        ui.flag "clip" true
-        ui.Attached "Keys"
+      TextInput
+        @id input
+        focus: true
+        width:
+          value33 = if truthy (get (get (ui.lookup s "box") "chips") "length") then (num 140.0) else (get (ui.lookup s "flow") "width")
+          (call_method (ui.lookup s "Math") "min" [(get (ui.lookup s "flow") "width"), (call_method (ui.lookup s "Math") "max" [value33, (add (ui.lookup s "contentWidth") (num 24.0))])])
+        height: 24.0
+        verticalAlignment: get (ui.lookup s "TextInput") "AlignVCenter"
+        color: get (ui.lookup s "Theme") "text"
+        font.pixelSize: get (ui.lookup s "Theme") "base"
+        selectByMouse: true
+        selectionColor: get (ui.lookup s "Theme") "accentFill"
+        selectedTextColor: get (ui.lookup s "Theme") "accentInk"
+        clip: true
+        @attached Keys
           ui.on "returnPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "commit" []))
-            dataValue.undefined
-        ui.Attached "Keys"
+            locals = rootScope
+            obj_put locals "ev" (arg arguments 0)
+            set (lookup context scopeObject locals "ev") "accepted" (call_method (lookup context scopeObject locals "box") "commit" [])
+            undefined
+        @attached Keys
           ui.on "enterPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "ev") "accepted" (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "commit" []))
-            dataValue.undefined
+            locals = rootScope
+            obj_put locals "ev" (arg arguments 0)
+            set (lookup context scopeObject locals "ev") "accepted" (call_method (lookup context scopeObject locals "box") "commit" [])
+            undefined
         ui.on "textEdited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "selected" (dataValue.neg (dataValue.num 1.0)))
-          if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "[,;]" "") "test" [(dataValue.lookup context scopeObject locals "text")])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "commit" [])
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "publish" [])
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "box") "cursorPosition" (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "box") "text") "length"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "textEdited" [])
-          dataValue.undefined
+          locals = rootScope
+          set (lookup context scopeObject locals "box") "selected" (neg (num 1.0))
+          if truthy (call_method (new_regexp "[,;]" "") "test" [(lookup context scopeObject locals "text")])
+            call_method (lookup context scopeObject locals "box") "commit" []
+          call_method (lookup context scopeObject locals "box") "publish" []
+          set (lookup context scopeObject locals "box") "cursorPosition" (get (get (lookup context scopeObject locals "box") "text") "length")
+          call_method (lookup context scopeObject locals "box") "textEdited" []
+          undefined
         ui.on "activeFocusChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          mut _q_t37 = (dataValue.lnot (dataValue.lookup context scopeObject locals "activeFocus"))
-          if dataValue.truthy _q_t37
-            _q_t37 = (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])
-          mut _q_t36 = _q_t37
-          if dataValue.truthy _q_t36
-            _q_t36 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "menu") "visible"))
-          if dataValue.truthy _q_t36
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "commit" [])
-          dataValue.undefined
-        ui.Attached "Keys"
+          locals = rootScope
+          mut value37 = (lnot (lookup context scopeObject locals "activeFocus"))
+          if truthy value37
+            value37 = (call_method (lookup context scopeObject locals "text") "trim" [])
+          mut value36 = value37
+          if truthy value36
+            value36 = (lnot (get (lookup context scopeObject locals "menu") "visible"))
+          if truthy value36
+            call_method (lookup context scopeObject locals "box") "commit" []
+          undefined
+        @attached Keys
           ui.on "pressed" input_pressed
-    ui.Widget "Item"
-      ui.id "keys"
-      ui.flag "focus" false
-      ui.Attached "Keys"
+    Item
+      @id keys
+      focus: false
+      @attached Keys
         ui.on "pressed" keys_pressed
-    ui.Widget "AMenu"
-      ui.id "menu"
-      ui.property "at" "int" (dataValue.num 0.0)
-      ui.live "at" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-      ui.Widget "MacMenuItem"
-        ui.value "name" (dataValue.str "edit-copy") "icon"
-        ui.text "text" "Copy Address"
+    AMenu
+      @id menu
+      @property at: int = (num 0.0)
+      at: neg (num 1.0)
+      MacMenuItem
+        ui.value "name" (str "edit-copy") "icon"
+        text: "Copy Address"
         ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "clip") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "box") "emailOf" [(dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "box") "chips") (dataValue.get (dataValue.lookup context scopeObject locals "menu") "at"))]))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "clip") "selectAll" [])
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "clip") "copy" [])
-          dataValue.undefined
-      ui.Widget "MacMenuItem"
-        ui.value "name" (dataValue.str "document-edit") "icon"
-        ui.text "text" "Edit Address"
-        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "box") "editAt" [(dataValue.get (ui.lookup s "menu") "at")]))
-      ui.Widget "MacMenuItem"
-        ui.value "name" (dataValue.str "list-remove") "icon"
-        ui.text "text" "Remove Address"
-        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "box") "removeAt" [(dataValue.get (ui.lookup s "menu") "at")]))
+          locals = rootScope
+          set (lookup context scopeObject locals "clip") "text" (call_method (lookup context scopeObject locals "box") "emailOf" [(get_idx (get (lookup context scopeObject locals "box") "chips") (get (lookup context scopeObject locals "menu") "at"))])
+          call_method (lookup context scopeObject locals "clip") "selectAll" []
+          call_method (lookup context scopeObject locals "clip") "copy" []
+          undefined
+      MacMenuItem
+        ui.value "name" (str "document-edit") "icon"
+        text: "Edit Address"
+        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "box") "editAt" [(get (ui.lookup s "menu") "at")]))
+      MacMenuItem
+        ui.value "name" (str "list-remove") "icon"
+        text: "Remove Address"
+        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "box") "removeAt" [(get (ui.lookup s "menu") "at")]))
 
 pub def register -> ()
   ui_items.init

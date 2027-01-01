@@ -1,95 +1,92 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, obj_put, arg, get, lookup, undefined
+from ui_values import arr, rootScope, assign, call_method, set, num, truthy, get_idx
+from ui_values import str, fun, Call
 
 
-pub def pick_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "s" (dataValue.arg arguments 0)
-  return (dataValue.get (dataValue.lookup context scopeObject locals "s") "label")
-  dataValue.undefined
+pub def pick_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "s" (arg arguments 0)
+  return (get (lookup context scopeObject locals "s") "label")
+  undefined
 
 pub def build_SignaturesDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "SignaturesDialog" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "senders" "var" (dataValue.undefined)
-    ui.live "senders" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "closePolicy" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "CloseOnEscape")
-    ui.flag "modal" true
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-    ui.explicit "width"
-    ui.num "width" 560.0
-    ui.num "padding" 20.0
+  Popup
+    @id dlg
+    @property store: var = (undefined)
+    @property senders: var = (undefined)
+    senders: arr []
+    closePolicy: get (ui.lookup s "Popup") "CloseOnEscape"
+    modal: true
+    anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+    width: 560.0
+    padding: 20.0
     ui.reference "background" 1
     ui.reference "contentItem" 2
     ui.on "opened" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "senders" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "senders" [])]))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "pick") "currentIndex" (dataValue.num 0.0))
-      mut _q_t4 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "senders") "length")
-        _q_t4 = (dataValue.get (dataValue.get_idx (dataValue.lookup context scopeObject locals "senders") (dataValue.num 0.0)) "id")
-      else
-        _q_t4 = (dataValue.str "")
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "sig") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "signature" [_q_t4]))
-      dataValue.undefined
-    ui.Widget "Rectangle"
-      ui.num "radius" 14.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 12.0
-      ui.Widget "Text"
-        ui.text "text" "Signatures"
-        ui.value "pixelSize" (dataValue.num 18.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-      ui.Widget "ComboX"
-        ui.id "pick"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
+      locals = rootScope
+      assign context scopeObject locals "senders" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "senders" [])])
+      set (lookup context scopeObject locals "pick") "currentIndex" (num 0.0)
+      value4 = if truthy (get (lookup context scopeObject locals "senders") "length") then (get (get_idx (lookup context scopeObject locals "senders") (num 0.0)) "id") else (str "")
+      set (lookup context scopeObject locals "sig") "text" (call_method (lookup context scopeObject locals "store") "signature" [value4])
+      undefined
+    Rectangle
+      radius: 14.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 12.0
+      Text
+        text: "Signatures"
+        ui.value "pixelSize" (num 18.0) "font"
+        font.weight: get (ui.lookup s "Font") "Bold"
+        color: get (ui.lookup s "Theme") "text"
+      ComboX
+        @id pick
+        @attached Layout
+          fillWidth: true
         ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "senders") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = pick_modelCallback context scopeObject locals invocation.args))])
+          locals = rootScope
+          (call_method (get (lookup context scopeObject locals "dlg") "senders") "map" [(fun "" (fn (invocation:Call) -> Value = pick_modelCallback context scopeObject locals invocation.args))])
         ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "sig") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "signature" [(dataValue.get (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "senders") (dataValue.lookup context scopeObject locals "currentIndex")) "id")]))
-          dataValue.undefined
-      ui.Widget "TextArea"
-        ui.id "sig"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Attached "Layout"
-          ui.num "preferredHeight" 140.0
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextEdit") "Wrap")
-        ui.text "placeholderText" "e.g.\nBest wishes,\nAlex"
-        ui.flag "selectByMouse" true
+          locals = rootScope
+          set (lookup context scopeObject locals "sig") "text" (call_method (lookup context scopeObject locals "store") "signature" [(get (get_idx (get (lookup context scopeObject locals "dlg") "senders") (lookup context scopeObject locals "currentIndex")) "id")])
+          undefined
+      TextArea
+        @id sig
+        @attached Layout
+          fillWidth: true
+        @attached Layout
+          preferredHeight: 140.0
+        wrapMode: get (ui.lookup s "TextEdit") "Wrap"
+        placeholderText: "e.g.\nBest wishes,\nAlex"
+        selectByMouse: true
         ui.reference "background" 6
-        ui.Widget "Rectangle"
-          ui.num "radius" 6.0
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
-      ui.Widget "RowLayout"
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Close"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Save"
-          ui.flag "primary" true
+        Rectangle
+          radius: 6.0
+          border.color: get (ui.lookup s "Theme") "border"
+          color: get (ui.lookup s "Theme") "field"
+      RowLayout
+        Item
+          @attached Layout
+            fillWidth: true
+        ToolButtonX
+          text: "Close"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+        ToolButtonX
+          text: "Save"
+          primary: true
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "senders") "length")
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "setSignature" [(dataValue.get (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "senders") (dataValue.get (dataValue.lookup context scopeObject locals "pick") "currentIndex")) "id"), (dataValue.get (dataValue.lookup context scopeObject locals "sig") "text")])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-            dataValue.undefined
+            locals = rootScope
+            if truthy (get (get (lookup context scopeObject locals "dlg") "senders") "length")
+              call_method (lookup context scopeObject locals "store") "setSignature" [(get (get_idx (get (lookup context scopeObject locals "dlg") "senders") (get (lookup context scopeObject locals "pick") "currentIndex")) "id"), (get (lookup context scopeObject locals "sig") "text")]
+            call_method (lookup context scopeObject locals "dlg") "close" []
+            undefined
 
 pub def register -> ()
   ui_items.init

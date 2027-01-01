@@ -1,864 +1,785 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, truthy, get, lookup, num, undefined, bool
+from ui_values import call_method, str, set, to_num, sub, Object, childScope, obj_put
+from ui_values import arg, add, mul, fun, Call, gt, div, neg
+from ui_values import invoke, assign, seq, construct, le, lnot, lt, color
+from ui_values import sne, new_obj, object, arr, get_idx, ge, set_idx, to_i64
+from ui_values import nullValue, mod
 
 
-pub def Text_font_weight context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "parent") "parent") "parent") "isToday")
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "Font") "Bold")
-  else
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "Font") "Normal")
-  _q_t1
+pub def Text_font_weight context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value1 = if truthy (get (get (get (lookup context scopeObject locals "parent") "parent") "parent") "isToday") then (get (lookup context scopeObject locals "Font") "Bold") else (get (lookup context scopeObject locals "Font") "Normal")
+  value1
 
 pub def buildItem_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.property "day" "var" (dataValue.undefined)
-    ui.property "isToday" "bool" (dataValue.bool false)
-    ui.live "day" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "addDays" [(dataValue.get (ui.lookup s "tg") "start"), (ui.lookup s "index")])
-    ui.live "isToday" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "sameDay" [(ui.lookup s "day"), (dataValue.get (ui.lookup s "cal") "today")])
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "colW")
-    ui.explicit "height"
-    ui.num "height" 30.0
-    ui.Widget "Row"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.num "spacing" 5.0
-      ui.Widget "Text"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Theme") "dayName" [(dataValue.call_method (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "day") "getDay" [])])
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.Widget "Rectangle"
-        ui.explicit "width"
-        ui.num "width" 26.0
-        ui.explicit "height"
-        ui.num "height" 26.0
-        ui.num "radius" 13.0
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t0 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "isToday")
-            _q_t0 = (dataValue.get (ui.lookup s "Theme") "red")
-          else
-            _q_t0 = (dataValue.str "transparent")
-          _q_t0
-        ui.Widget "Text"
-          ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            (dataValue.call_method (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "parent") "day") "getDate" [])
-          ui.value "pixelSize" (dataValue.num 15.0) "font"
+  Item
+    @property index: int = (num 0.0)
+    @property day: var = (undefined)
+    @property isToday: bool = (bool false)
+    day:
+      (call_method (ui.lookup s "Theme") "addDays" [(get (ui.lookup s "tg") "start"), (ui.lookup s "index")])
+    isToday:
+      (call_method (ui.lookup s "Theme") "sameDay" [(ui.lookup s "day"), (get (ui.lookup s "cal") "today")])
+    width: get (ui.lookup s "tg") "colW"
+    height: 30.0
+    Row
+      anchors.centerIn: ui.lookup s "parent"
+      spacing: 5.0
+      Text
+        text:
+          (call_method (ui.lookup s "Theme") "dayName" [(call_method (get (get (ui.lookup s "parent") "parent") "day") "getDay" [])])
+        color: get (ui.lookup s "Theme") "secondary"
+        font.pixelSize: get (ui.lookup s "Theme") "base"
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      Rectangle
+        width: 26.0
+        height: 26.0
+        radius: 13.0
+        color:
+          value0 = if truthy (get (get (ui.lookup s "parent") "parent") "isToday") then (get (ui.lookup s "Theme") "red") else (str "transparent")
+          value0
+        Text
+          anchors.centerIn: ui.lookup s "parent"
+          text:
+            (call_method (get (get (get (ui.lookup s "parent") "parent") "parent") "day") "getDate" [])
+          ui.value "pixelSize" (num 15.0) "font"
           ui.bind "weight" Text_font_weight "font"
-          ui.live "color" fn (s:ui.Scope) -> ui.Value
-            mut _q_t2 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "parent") "isToday")
-              _q_t2 = (dataValue.str "white")
-            else
-              _q_t2 = (dataValue.get (ui.lookup s "Theme") "text")
-            _q_t2
-    ui.Widget "MouseArea"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
+          color:
+            value2 = if truthy (get (get (get (ui.lookup s "parent") "parent") "parent") "isToday") then (str "white") else (get (ui.lookup s "Theme") "text")
+            value2
+    MouseArea
+      anchors.fill: ui.lookup s "parent"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "cursor" (dataValue.get (dataValue.lookup context scopeObject locals "parent") "day"))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "view" (dataValue.str "day"))
-        dataValue.undefined
+        locals = rootScope
+        set (lookup context scopeObject locals "cal") "cursor" (get (lookup context scopeObject locals "parent") "day")
+        set (lookup context scopeObject locals "cal") "view" (str "day")
+        undefined
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      _q_th = dataValue.to_num (dataValue.get (ui.lookup s "adTitle") "implicitHeight")
-      _q_h = if (_q_th + 4.0) > 20.0 then (_q_th + 4.0) else 20.0
-      dataValue.num _q_h
-    ui.num "radius" 4.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "eventFill" [(dataValue.call_method (ui.lookup s "Qt") "color" [(dataValue.get (ui.lookup s "modelData") "color")]), (dataValue.num 0.22)])
-    ui.Attached "ToolTip"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "allDayArea") "containsMouse")
-    ui.Attached "ToolTip"
-      ui.num "delay" 500.0
-    ui.Attached "ToolTip"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "eventTip" [(ui.lookup s "modelData")])
-    ui.Widget "Rectangle"
-      ui.explicit "width"
-      ui.num "width" 3.0
-      ui.explicit "height"
-      ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "height")
-      ui.num "radius" 1.5
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "color")
-    ui.Widget "Text"
-      ui.id "adTitle"
-      ui.num "x" 7.0
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 10.0))
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "title")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.num "lineHeight" 1.08
-      ui.value "pixelSize" (dataValue.num 12.0) "font"
-      ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "eventText" [(dataValue.call_method (ui.lookup s "Qt") "color" [(dataValue.get (ui.lookup s "modelData") "color")])])
-    ui.Widget "MouseArea"
-      ui.id "allDayArea"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.flag "hoverEnabled" true
-      ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "cal") "edit" [(ui.lookup s "modelData")]))
+  Rectangle
+    @property modelData: var = (undefined)
+    width: get (ui.lookup s "parent") "width"
+    height:
+      local_th = to_num (get (ui.lookup s "adTitle") "implicitHeight")
+      local_h = if (local_th + 4.0) > 20.0 then (local_th + 4.0) else 20.0
+      num local_h
+    radius: 4.0
+    color:
+      (call_method (ui.lookup s "Theme") "eventFill" [(call_method (ui.lookup s "Qt") "color" [(get (ui.lookup s "modelData") "color")]), (num 0.22)])
+    @attached ToolTip
+      visible: get (ui.lookup s "allDayArea") "containsMouse"
+    @attached ToolTip
+      delay: 500.0
+    @attached ToolTip
+      text:
+        (call_method (ui.lookup s "Theme") "eventTip" [(ui.lookup s "modelData")])
+    Rectangle
+      width: 3.0
+      height: get (ui.lookup s "parent") "height"
+      radius: 1.5
+      color: get (ui.lookup s "modelData") "color"
+    Text
+      @id adTitle
+      x: 7.0
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      width:
+        (sub (get (ui.lookup s "parent") "width") (num 10.0))
+      text: get (ui.lookup s "modelData") "title"
+      elide: get (ui.lookup s "Text") "ElideNone"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      lineHeight: 1.08
+      ui.value "pixelSize" (num 12.0) "font"
+      font.weight: get (ui.lookup s "Font") "DemiBold"
+      color:
+        (call_method (ui.lookup s "Theme") "eventText" [(call_method (ui.lookup s "Qt") "color" [(get (ui.lookup s "modelData") "color")])])
+    MouseArea
+      @id allDayArea
+      anchors.fill: ui.lookup s "parent"
+      hoverEnabled: true
+      cursorShape: get (ui.lookup s "Qt") "PointingHandCursor"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "cal") "edit" [(ui.lookup s "modelData")]))
 
-pub def Repeater_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-  return (dataValue.get (dataValue.lookup context scopeObject locals "e") "allDay")
-  dataValue.undefined
+pub def Repeater_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "e" (arg arguments 0)
+  return (get (lookup context scopeObject locals "e") "allDay")
+  undefined
 
 pub def buildColumn_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "Column"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.live "x" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "tg") "gutter") (dataValue.mul (ui.lookup s "index") (dataValue.get (ui.lookup s "tg") "colW"))) (dataValue.num 2.0))
-    ui.num "y" 4.0
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "tg") "colW") (dataValue.num 4.0))
-    ui.num "spacing" 2.0
-    ui.Widget "Repeater"
+  Column
+    @property index: int = (num 0.0)
+    x:
+      (add (add (get (ui.lookup s "tg") "gutter") (mul (ui.lookup s "index") (get (ui.lookup s "tg") "colW"))) (num 2.0))
+    y: 4.0
+    width: sub (get (ui.lookup s "tg") "colW") (num 4.0)
+    spacing: 2.0
+    Repeater
       ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "dayEvents" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.get (dataValue.lookup context scopeObject locals "tg") "start"), (dataValue.lookup context scopeObject locals "index")])]) "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Repeater_modelCallback context scopeObject locals invocation.args))]) "slice" [(dataValue.num 0.0), (dataValue.num 4.0)])
+        locals = rootScope
+        (call_method (call_method (call_method (lookup context scopeObject locals "cal") "dayEvents" [(call_method (lookup context scopeObject locals "Theme") "addDays" [(get (lookup context scopeObject locals "tg") "start"), (lookup context scopeObject locals "index")])]) "filter" [(fun "" (fn (invocation:Call) -> Value = Repeater_modelCallback context scopeObject locals invocation.args))]) "slice" [(num 0.0), (num 4.0)])
       ui.delegate "delegate" "Rectangle" buildRectangle_delegate
 
 pub def buildItem_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view4
 
 def view4 -> ui.Entry
-  ui.Widget "Item"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (ui.lookup s "index") (dataValue.get (ui.lookup s "tg") "hourH"))
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "grid") "width")
-    ui.Widget "Text"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t6 = (dataValue.gt (ui.lookup s "index") (dataValue.num 0.0))
-        if dataValue.truthy _q_t6
-          _q_t6 = (dataValue.gt (dataValue.call_method (ui.lookup s "Math") "abs" [(dataValue.sub (dataValue.add (dataValue.call_method (dataValue.get (ui.lookup s "cal") "today") "getHours" []) (dataValue.div (dataValue.call_method (dataValue.get (ui.lookup s "cal") "today") "getMinutes" []) (dataValue.num 60.0))) (ui.lookup s "index"))]) (dataValue.num 0.3))
-        _q_t6
-      ui.live "x" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.sub (dataValue.get (ui.lookup s "tg") "gutter") (ui.lookup s "width")) (dataValue.num 8.0))
-      ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 7.0))
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.call_method (ui.lookup s "Theme") "fmtHour" [(ui.lookup s "index")])
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "tertiary")
-      ui.value "pixelSize" (dataValue.num 11.0) "font"
-    ui.Widget "Rectangle"
-      ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "gutter")
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.get (ui.lookup s "grid") "width") (dataValue.get (ui.lookup s "tg") "gutter"))
-      ui.explicit "height"
-      ui.num "height" 1.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft")
+  Item
+    @property index: int = (num 0.0)
+    y: mul (ui.lookup s "index") (get (ui.lookup s "tg") "hourH")
+    width: get (ui.lookup s "grid") "width"
+    Text
+      visible:
+        mut value6 = (gt (ui.lookup s "index") (num 0.0))
+        if truthy value6
+          value6 = (gt (call_method (ui.lookup s "Math") "abs" [(sub (add (call_method (get (ui.lookup s "cal") "today") "getHours" []) (div (call_method (get (ui.lookup s "cal") "today") "getMinutes" []) (num 60.0))) (ui.lookup s "index"))]) (num 0.3))
+        value6
+      x:
+        (sub (sub (get (ui.lookup s "tg") "gutter") (ui.lookup s "width")) (num 8.0))
+      y: neg (num 7.0)
+      text: call_method (ui.lookup s "Theme") "fmtHour" [(ui.lookup s "index")]
+      color: get (ui.lookup s "Theme") "tertiary"
+      ui.value "pixelSize" (num 11.0) "font"
+    Rectangle
+      x: get (ui.lookup s "tg") "gutter"
+      width:
+        (sub (get (ui.lookup s "grid") "width") (get (ui.lookup s "tg") "gutter"))
+      height: 1.0
+      color: get (ui.lookup s "Theme") "borderSoft"
 
 pub def buildRectangle_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view5
 
 def view5 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.live "x" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "tg") "gutter") (dataValue.mul (ui.lookup s "index") (dataValue.get (ui.lookup s "tg") "colW")))
-    ui.explicit "width"
-    ui.num "width" 1.0
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "grid") "height")
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft")
+  Rectangle
+    @property index: int = (num 0.0)
+    x:
+      (add (get (ui.lookup s "tg") "gutter") (mul (ui.lookup s "index") (get (ui.lookup s "tg") "colW")))
+    width: 1.0
+    height: get (ui.lookup s "grid") "height"
+    color: get (ui.lookup s "Theme") "borderSoft"
 
-pub def snapMinutes context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "px" (dataValue.arg arguments 0)
-  return (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.mul (dataValue.div (dataValue.lookup context scopeObject locals "px") (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH")) (dataValue.num 4.0))]) (dataValue.num 15.0))
-  dataValue.undefined
+pub def snapMinutes context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "px" (arg arguments 0)
+  return (mul (call_method (lookup context scopeObject locals "Math") "round" [(mul (div (lookup context scopeObject locals "px") (get (lookup context scopeObject locals "tg") "hourH")) (num 4.0))]) (num 15.0))
+  undefined
 
-pub def finish context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "days" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.lookup context scopeObject locals "dx") (dataValue.get (dataValue.lookup context scopeObject locals "tg") "colW"))])
-  dataValue.obj_put locals "mins" (dataValue.invoke context scopeObject locals "snapMinutes" [(dataValue.lookup context scopeObject locals "dy")])
-  dataValue.obj_put locals "grow" (dataValue.invoke context scopeObject locals "snapMinutes" [(dataValue.lookup context scopeObject locals "dh")])
-  _ = (dataValue.assign context scopeObject locals "dx" (dataValue.num 0.0))
-  _ = (dataValue.assign context scopeObject locals "dy" (dataValue.num 0.0))
-  _ = (dataValue.assign context scopeObject locals "dh" (dataValue.num 0.0))
-  mut _q_t8 = (dataValue.seq (dataValue.lookup context scopeObject locals "days") (dataValue.num 0.0))
-  if dataValue.truthy _q_t8
-    _q_t8 = (dataValue.seq (dataValue.lookup context scopeObject locals "mins") (dataValue.num 0.0))
-  mut _q_t7 = _q_t8
-  if dataValue.truthy _q_t7
-    _q_t7 = (dataValue.seq (dataValue.lookup context scopeObject locals "grow") (dataValue.num 0.0))
-  if dataValue.truthy _q_t7
-    return dataValue.undefined
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "ev") "start")])
-  dataValue.obj_put locals "e" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "ev") "end")])
-  dataValue.obj_put locals "shift" (dataValue.add (dataValue.mul (dataValue.lookup context scopeObject locals "days") (dataValue.num 86400000.0)) (dataValue.mul (dataValue.lookup context scopeObject locals "mins") (dataValue.num 60000.0)))
-  dataValue.obj_put locals "ns" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "getTime" []) (dataValue.lookup context scopeObject locals "shift"))])
-  dataValue.obj_put locals "ne" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "e") "getTime" []) (dataValue.lookup context scopeObject locals "shift")) (dataValue.mul (dataValue.lookup context scopeObject locals "grow") (dataValue.num 60000.0)))])
-  if dataValue.truthy (dataValue.le (dataValue.lookup context scopeObject locals "ne") (dataValue.lookup context scopeObject locals "ns"))
-    _ = (dataValue.assign context scopeObject locals "ne" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "ns") "getTime" []) (dataValue.mul (dataValue.num 15.0) (dataValue.num 60000.0)))]))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "moveEvent" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "ev"), (dataValue.lookup context scopeObject locals "ns"), (dataValue.lookup context scopeObject locals "ne")])
-  dataValue.undefined
+pub def finish context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "days" (call_method (lookup context scopeObject locals "Math") "round" [(div (lookup context scopeObject locals "dx") (get (lookup context scopeObject locals "tg") "colW"))])
+  obj_put locals "mins" (invoke context scopeObject locals "snapMinutes" [(lookup context scopeObject locals "dy")])
+  obj_put locals "grow" (invoke context scopeObject locals "snapMinutes" [(lookup context scopeObject locals "dh")])
+  assign context scopeObject locals "dx" (num 0.0)
+  assign context scopeObject locals "dy" (num 0.0)
+  assign context scopeObject locals "dh" (num 0.0)
+  mut value8 = (seq (lookup context scopeObject locals "days") (num 0.0))
+  if truthy value8
+    value8 = (seq (lookup context scopeObject locals "mins") (num 0.0))
+  mut value7 = value8
+  if truthy value7
+    value7 = (seq (lookup context scopeObject locals "grow") (num 0.0))
+  if truthy value7
+    return undefined
+  obj_put locals "s" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (get (lookup context scopeObject locals "modelData") "ev") "start")])
+  obj_put locals "e" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (get (lookup context scopeObject locals "modelData") "ev") "end")])
+  obj_put locals "shift" (add (mul (lookup context scopeObject locals "days") (num 86400000.0)) (mul (lookup context scopeObject locals "mins") (num 60000.0)))
+  obj_put locals "ns" (construct (lookup context scopeObject locals "Date") [(add (call_method (lookup context scopeObject locals "s") "getTime" []) (lookup context scopeObject locals "shift"))])
+  obj_put locals "ne" (construct (lookup context scopeObject locals "Date") [(add (add (call_method (lookup context scopeObject locals "e") "getTime" []) (lookup context scopeObject locals "shift")) (mul (lookup context scopeObject locals "grow") (num 60000.0)))])
+  if truthy (le (lookup context scopeObject locals "ne") (lookup context scopeObject locals "ns"))
+    assign context scopeObject locals "ne" (construct (lookup context scopeObject locals "Date") [(add (call_method (lookup context scopeObject locals "ns") "getTime" []) (mul (num 15.0) (num 60000.0)))])
+  call_method (lookup context scopeObject locals "cal") "moveEvent" [(get (lookup context scopeObject locals "modelData") "ev"), (lookup context scopeObject locals "ns"), (lookup context scopeObject locals "ne")]
+  undefined
 
-pub def block_border_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "eventFill" [(dataValue.lookup context scopeObject locals "c"), (dataValue.num 0.35)])
+pub def block_border_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (call_method (lookup context scopeObject locals "Theme") "eventFill" [(lookup context scopeObject locals "c"), (num 0.35)])
 
-pub def evTitle_value_width context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "block") "compact")
-    _q_tw = dataValue.get (dataValue.lookup context scopeObject locals "evCompactTime") "implicitWidth"
-    return (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.sub (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "parent") "width") _q_tw) (dataValue.num 3.0))])
-  (dataValue.get (dataValue.lookup context scopeObject locals "parent") "width")
+pub def evTitle_value_width context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "block") "compact")
+    local_tw = get (lookup context scopeObject locals "evCompactTime") "implicitWidth"
+    return (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (sub (sub (get (lookup context scopeObject locals "parent") "width") local_tw) (num 3.0))])
+  (get (lookup context scopeObject locals "parent") "width")
 
-pub def evTitle_value_textFormat context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.get (dataValue.lookup context scopeObject locals "Text") "PlainText")
+pub def evTitle_value_textFormat context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (get (lookup context scopeObject locals "Text") "PlainText")
 
-pub def evTitle_value_wrapMode context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "block") "compact")
-    return (dataValue.get (dataValue.lookup context scopeObject locals "Text") "NoWrap")
-  (dataValue.get (dataValue.lookup context scopeObject locals "Text") "Wrap")
+pub def evTitle_value_wrapMode context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "block") "compact")
+    return (get (lookup context scopeObject locals "Text") "NoWrap")
+  (get (lookup context scopeObject locals "Text") "Wrap")
 
-pub def evTitle_font_pixelSize context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _blk = dataValue.lookup context scopeObject locals "block"
-  if dataValue.truthy (dataValue.get _blk "compact") or (dataValue.to_num (dataValue.get _blk "width")) < 110.0
-    return (dataValue.num 11.0)
-  (dataValue.num 12.0)
+pub def evTitle_font_pixelSize context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  _blk = lookup context scopeObject locals "block"
+  if truthy (get _blk "compact") or (to_num (get _blk "width")) < 110.0
+    return (num 11.0)
+  (num 12.0)
 
-pub def blockArea_positionChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "pressed"))
-    return dataValue.undefined
-  mut _q_t25 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "ev") "virtual")
-  if not (dataValue.truthy _q_t25)
-    _q_t25 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "ev") "readOnly")
-  if dataValue.truthy _q_t25
-    return dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.invoke context scopeObject locals "mapToItem" [(dataValue.lookup context scopeObject locals "grid"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")])
-  mut _q_t26 = (dataValue.lnot (dataValue.lookup context scopeObject locals "moved"))
-  if dataValue.truthy _q_t26
-    _q_t26 = (dataValue.lt (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "abs" [(dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "x") (dataValue.get (dataValue.lookup context scopeObject locals "start") "x"))]) (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "abs" [(dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "y") (dataValue.get (dataValue.lookup context scopeObject locals "start") "y"))])) (dataValue.num 5.0))
-  if dataValue.truthy _q_t26
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "moved" (dataValue.bool true))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "block") "dx" (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "x") (dataValue.get (dataValue.lookup context scopeObject locals "start") "x")) (dataValue.get (dataValue.lookup context scopeObject locals "tg") "colW"))]) (dataValue.get (dataValue.lookup context scopeObject locals "tg") "colW")))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "block") "dy" (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "y") (dataValue.get (dataValue.lookup context scopeObject locals "start") "y")) (dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH") (dataValue.num 4.0)))]) (dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH") (dataValue.num 4.0))))
-  dataValue.undefined
+pub def blockArea_positionChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ev" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "pressed"))
+    return undefined
+  mut value25 = (get (get (lookup context scopeObject locals "modelData") "ev") "virtual")
+  if not (truthy value25)
+    value25 = (get (get (lookup context scopeObject locals "modelData") "ev") "readOnly")
+  if truthy value25
+    return undefined
+  obj_put locals "p" (invoke context scopeObject locals "mapToItem" [(lookup context scopeObject locals "grid"), (get (lookup context scopeObject locals "ev") "x"), (get (lookup context scopeObject locals "ev") "y")])
+  mut value26 = (lnot (lookup context scopeObject locals "moved"))
+  if truthy value26
+    value26 = (lt (add (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "p") "x") (get (lookup context scopeObject locals "start") "x"))]) (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "p") "y") (get (lookup context scopeObject locals "start") "y"))])) (num 5.0))
+  if truthy value26
+    return undefined
+  assign context scopeObject locals "moved" (bool true)
+  set (lookup context scopeObject locals "block") "dx" (mul (call_method (lookup context scopeObject locals "Math") "round" [(div (sub (get (lookup context scopeObject locals "p") "x") (get (lookup context scopeObject locals "start") "x")) (get (lookup context scopeObject locals "tg") "colW"))]) (get (lookup context scopeObject locals "tg") "colW"))
+  set (lookup context scopeObject locals "block") "dy" (mul (call_method (lookup context scopeObject locals "Math") "round" [(div (sub (get (lookup context scopeObject locals "p") "y") (get (lookup context scopeObject locals "start") "y")) (div (get (lookup context scopeObject locals "tg") "hourH") (num 4.0)))]) (div (get (lookup context scopeObject locals "tg") "hourH") (num 4.0)))
+  undefined
 
-pub def MouseArea_anchors_right context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.get (dataValue.lookup context scopeObject locals "parent") "right")
+pub def MouseArea_anchors_right context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (get (lookup context scopeObject locals "parent") "right")
 
-pub def MouseArea_positionChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "pressed"))
-    return dataValue.undefined
-  dataValue.obj_put locals "y" (dataValue.get (dataValue.invoke context scopeObject locals "mapToItem" [(dataValue.lookup context scopeObject locals "grid"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")]) "y")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "block") "dh" (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.sub (dataValue.lookup context scopeObject locals "y") (dataValue.lookup context scopeObject locals "startY")) (dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH") (dataValue.num 4.0)))]) (dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH") (dataValue.num 4.0))))
-  dataValue.undefined
+pub def MouseArea_positionChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ev" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "pressed"))
+    return undefined
+  obj_put locals "y" (get (invoke context scopeObject locals "mapToItem" [(lookup context scopeObject locals "grid"), (get (lookup context scopeObject locals "ev") "x"), (get (lookup context scopeObject locals "ev") "y")]) "y")
+  set (lookup context scopeObject locals "block") "dh" (mul (call_method (lookup context scopeObject locals "Math") "round" [(div (sub (lookup context scopeObject locals "y") (lookup context scopeObject locals "startY")) (div (get (lookup context scopeObject locals "tg") "hourH") (num 4.0)))]) (div (get (lookup context scopeObject locals "tg") "hourH") (num 4.0)))
+  undefined
 
 pub def buildRectangle_delegate3 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view6
 
 def view6 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "block"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.property "c" "color" (dataValue.color 0)
-    ui.property "dx" "real" (dataValue.num 0.0)
-    ui.property "dy" "real" (dataValue.num 0.0)
-    ui.property "dh" "real" (dataValue.num 0.0)
-    ui.readonly "compact" "bool" (dataValue.bool false)
+  Rectangle
+    @id block
+    @property modelData: var = (undefined)
+    @property c: color = (color 0)
+    @property dx: real = (num 0.0)
+    @property dy: real = (num 0.0)
+    @property dh: real = (num 0.0)
+    @readonly compact: bool = (bool false)
     ui.method "snapMinutes" snapMinutes
     ui.method "finish" finish
-    ui.live "c" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Qt") "color" [(dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "color")])
-    ui.num "dx" 0.0
-    ui.num "dy" 0.0
-    ui.num "dh" 0.0
-    ui.live "compact" (fn (s:ui.Scope) -> ui.Value = dataValue.lt (ui.lookup s "height") (dataValue.num 34.0))
-    ui.live "x" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.add (dataValue.num 2.0) (dataValue.div (dataValue.mul (dataValue.get (ui.lookup s "modelData") "col") (dataValue.sub (dataValue.get (ui.lookup s "dayCol") "width") (dataValue.num 4.0))) (dataValue.get (ui.lookup s "modelData") "cols"))) (ui.lookup s "dx"))
-    ui.live "y" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "modelData") "top") (dataValue.num 1.0)) (ui.lookup s "dy"))
-    ui.live "z" fn (s:ui.Scope) -> ui.Value
-      mut _q_t10 = (dataValue.sne (ui.lookup s "dx") (dataValue.num 0.0))
-      if not (dataValue.truthy _q_t10)
-        _q_t10 = (dataValue.sne (ui.lookup s "dy") (dataValue.num 0.0))
-      mut _q_t9 = _q_t10
-      if not (dataValue.truthy _q_t9)
-        _q_t9 = (dataValue.sne (ui.lookup s "dh") (dataValue.num 0.0))
-      mut _q_t11 = dataValue.undefined
-      if dataValue.truthy _q_t9
-        _q_t11 = (dataValue.num 10.0)
-      else
-        _q_t11 = (dataValue.num 1.0)
-      _q_t11
-    ui.live "opacity" fn (s:ui.Scope) -> ui.Value
-      mut _q_t12 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (ui.lookup s "z") (dataValue.num 10.0))
-        _q_t12 = (dataValue.num 0.85)
-      else
-        _q_t12 = (dataValue.num 1.0)
-      _q_t12
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      (dataValue.sub (dataValue.div (dataValue.sub (dataValue.get (ui.lookup s "dayCol") "width") (dataValue.num 4.0)) (dataValue.get (ui.lookup s "modelData") "cols")) (dataValue.num 2.0))
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.add (dataValue.sub (dataValue.get (ui.lookup s "modelData") "h") (dataValue.num 2.0)) (ui.lookup s "dh")), (dataValue.num 18.0)])
-    ui.num "radius" 5.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "eventFill" [(ui.lookup s "c"), (dataValue.num 0.18)])
+    c:
+      (call_method (ui.lookup s "Qt") "color" [(get (get (ui.lookup s "modelData") "ev") "color")])
+    dx: 0.0
+    dy: 0.0
+    dh: 0.0
+    compact: lt (ui.lookup s "height") (num 34.0)
+    x:
+      (add (add (num 2.0) (div (mul (get (ui.lookup s "modelData") "col") (sub (get (ui.lookup s "dayCol") "width") (num 4.0))) (get (ui.lookup s "modelData") "cols"))) (ui.lookup s "dx"))
+    y:
+      (add (add (get (ui.lookup s "modelData") "top") (num 1.0)) (ui.lookup s "dy"))
+    z:
+      mut value10 = (sne (ui.lookup s "dx") (num 0.0))
+      if not (truthy value10)
+        value10 = (sne (ui.lookup s "dy") (num 0.0))
+      mut value9 = value10
+      if not (truthy value9)
+        value9 = (sne (ui.lookup s "dh") (num 0.0))
+      value11 = if truthy value9 then (num 10.0) else (num 1.0)
+      value11
+    opacity:
+      value12 = if truthy (seq (ui.lookup s "z") (num 10.0)) then (num 0.85) else (num 1.0)
+      value12
+    width:
+      (sub (div (sub (get (ui.lookup s "dayCol") "width") (num 4.0)) (get (ui.lookup s "modelData") "cols")) (num 2.0))
+    height:
+      (call_method (ui.lookup s "Math") "max" [(add (sub (get (ui.lookup s "modelData") "h") (num 2.0)) (ui.lookup s "dh")), (num 18.0)])
+    radius: 5.0
+    color:
+      (call_method (ui.lookup s "Theme") "eventFill" [(ui.lookup s "c"), (num 0.18)])
     ui.bind "color" block_border_color "border"
-    ui.flag "clip" true
-    ui.Attached "ToolTip"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t15 = (dataValue.get (ui.lookup s "blockArea") "containsMouse")
-        if dataValue.truthy _q_t15
-          _q_t15 = (dataValue.lnot (dataValue.get (ui.lookup s "blockArea") "moved"))
-        mut _q_t14 = _q_t15
-        if dataValue.truthy _q_t14
-          _q_t14 = (dataValue.lnot (dataValue.get (ui.lookup s "blockArea") "pressed"))
-        _q_t14
-    ui.Attached "ToolTip"
-      ui.num "delay" 500.0
-    ui.Attached "ToolTip"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "eventTip" [(dataValue.get (ui.lookup s "modelData") "ev")])
-    ui.Widget "Rectangle"
-      ui.explicit "width"
-      ui.num "width" 3.0
-      ui.explicit "height"
-      ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "height")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "c")
-      ui.num "radius" 1.5
-    ui.Widget "Text"
-      ui.id "evCompactTime"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "block") "compact")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "fmtTime" [(dataValue.call_method (ui.lookup s "Theme") "parseDT" [(dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "start")])])
+    clip: true
+    @attached ToolTip
+      visible:
+        mut value15 = (get (ui.lookup s "blockArea") "containsMouse")
+        if truthy value15
+          value15 = (lnot (get (ui.lookup s "blockArea") "moved"))
+        mut value14 = value15
+        if truthy value14
+          value14 = (lnot (get (ui.lookup s "blockArea") "pressed"))
+        value14
+    @attached ToolTip
+      delay: 500.0
+    @attached ToolTip
+      text:
+        (call_method (ui.lookup s "Theme") "eventTip" [(get (ui.lookup s "modelData") "ev")])
+    Rectangle
+      width: 3.0
+      height: get (ui.lookup s "parent") "height"
+      color: get (ui.lookup s "parent") "c"
+      radius: 1.5
+    Text
+      @id evCompactTime
+      visible: get (ui.lookup s "block") "compact"
+      text:
+        (call_method (ui.lookup s "Theme") "fmtTime" [(call_method (ui.lookup s "Theme") "parseDT" [(get (get (ui.lookup s "modelData") "ev") "start")])])
       ui.bind "textFormat" evTitle_value_textFormat
-      ui.value "pixelSize" (dataValue.num 10.0) "font"
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "eventText" [(dataValue.get (ui.lookup s "block") "c")])
-      ui.num "opacity" 0.85
+      ui.value "pixelSize" (num 10.0) "font"
+      color:
+        (call_method (ui.lookup s "Theme") "eventText" [(get (ui.lookup s "block") "c")])
+      opacity: 0.85
       ui.bind "right" MouseArea_anchors_right "anchors"
-      ui.value "rightMargin" (dataValue.num 2.0) "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-    ui.Widget "Column"
-      ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.num 5.0)
-      ui.live "y" fn (s:ui.Scope) -> ui.Value
-        mut _q_t18 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "block") "compact")
-          _q_t18 = (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 0.0), (dataValue.div (dataValue.sub (dataValue.get (ui.lookup s "block") "height") (ui.lookup s "implicitHeight")) (dataValue.num 2.0))])
-        else
-          _q_t18 = (dataValue.num 1.0)
-        _q_t18
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 0.0), (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 7.0))])
-      ui.Widget "Text"
-        ui.id "evTitle"
-        ui.explicit "width"
+      ui.value "rightMargin" (num 2.0) "anchors"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+    Column
+      x: num 5.0
+      y:
+        value18 = if truthy (get (ui.lookup s "block") "compact") then (call_method (ui.lookup s "Math") "max" [(num 0.0), (div (sub (get (ui.lookup s "block") "height") (ui.lookup s "implicitHeight")) (num 2.0))]) else (num 1.0)
+        value18
+      width:
+        (call_method (ui.lookup s "Math") "max" [(num 0.0), (sub (get (ui.lookup s "parent") "width") (num 7.0))])
+      Text
+        @id evTitle
         ui.bind "width" evTitle_value_width
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "title")
+        text: get (get (ui.lookup s "modelData") "ev") "title"
         ui.bind "textFormat" evTitle_value_textFormat
         ui.bind "pixelSize" evTitle_font_pixelSize "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Theme") "eventText" [(dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "c")])
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+        color:
+          (call_method (ui.lookup s "Theme") "eventText" [(get (get (ui.lookup s "parent") "parent") "c")])
+        elide: get (ui.lookup s "Text") "ElideRight"
         ui.bind "wrapMode" evTitle_value_wrapMode
-        ui.num "lineHeight" 1.04
-        ui.live "maximumLineCount" fn (s:ui.Scope) -> ui.Value
-          mut _q_t22 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "block") "compact")
-            _q_t22 = (dataValue.num 1.0)
-          else
-            _q_t22 = (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 1.0), (dataValue.call_method (ui.lookup s "Math") "floor" [(dataValue.div (dataValue.sub (dataValue.get (ui.lookup s "block") "height") (dataValue.num 17.0)) (dataValue.num 13.5))])])
-          _q_t22
-      ui.Widget "Text"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "block") "compact"))
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t23 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "location")
-            _q_t23 = (dataValue.add (dataValue.str " · ") (dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "location"))
-          else
-            _q_t23 = (dataValue.str "")
-          (dataValue.add (dataValue.call_method (ui.lookup s "Theme") "fmtTime" [(dataValue.call_method (ui.lookup s "Theme") "parseDT" [(dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "start")])]) _q_t23)
-        ui.value "pixelSize" (dataValue.num 11.0) "font"
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Theme") "eventText" [(dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "c")])
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-        ui.num "lineHeight" 1.04
-        ui.live "maximumLineCount" fn (s:ui.Scope) -> ui.Value
-          _q_bh = dataValue.to_num (dataValue.get (ui.lookup s "block") "height")
-          _q_th = dataValue.to_num (dataValue.get (ui.lookup s "evTitle") "implicitHeight")
-          _q_avail = (_q_bh - _q_th - 6.0) / 13.0
-          (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 1.0), (dataValue.call_method (ui.lookup s "Math") "floor" [(dataValue.num _q_avail)])])
-    ui.Widget "MouseArea"
-      ui.id "blockArea"
-      ui.property "start" "var" (dataValue.undefined)
-      ui.property "moved" "bool" (dataValue.bool false)
-      ui.flag "moved" false
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.value "bottomMargin" (dataValue.num 6.0) "anchors"
-      ui.flag "hoverEnabled" true
-      ui.flag "preventStealing" true
-      ui.live "cursorShape" fn (s:ui.Scope) -> ui.Value
-        mut _q_t24 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "moved")
-          _q_t24 = (dataValue.get (ui.lookup s "Qt") "ClosedHandCursor")
-        else
-          _q_t24 = (dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
-        _q_t24
+        lineHeight: 1.04
+        maximumLineCount:
+          value22 = if truthy (get (ui.lookup s "block") "compact") then (num 1.0) else (call_method (ui.lookup s "Math") "max" [(num 1.0), (call_method (ui.lookup s "Math") "floor" [(div (sub (get (ui.lookup s "block") "height") (num 17.0)) (num 13.5))])])
+          value22
+      Text
+        visible: lnot (get (ui.lookup s "block") "compact")
+        width: get (ui.lookup s "parent") "width"
+        text:
+          value23 = if truthy (get (get (ui.lookup s "modelData") "ev") "location") then (add (str " · ") (get (get (ui.lookup s "modelData") "ev") "location")) else (str "")
+          (add (call_method (ui.lookup s "Theme") "fmtTime" [(call_method (ui.lookup s "Theme") "parseDT" [(get (get (ui.lookup s "modelData") "ev") "start")])]) value23)
+        ui.value "pixelSize" (num 11.0) "font"
+        color:
+          (call_method (ui.lookup s "Theme") "eventText" [(get (get (ui.lookup s "parent") "parent") "c")])
+        elide: get (ui.lookup s "Text") "ElideRight"
+        wrapMode: get (ui.lookup s "Text") "Wrap"
+        lineHeight: 1.04
+        maximumLineCount:
+          local_bh = to_num (get (ui.lookup s "block") "height")
+          local_th = to_num (get (ui.lookup s "evTitle") "implicitHeight")
+          local_avail = (local_bh - local_th - 6.0) / 13.0
+          (call_method (ui.lookup s "Math") "max" [(num 1.0), (call_method (ui.lookup s "Math") "floor" [(num local_avail)])])
+    MouseArea
+      @id blockArea
+      @property start: var = (undefined)
+      @property moved: bool = (bool false)
+      moved: false
+      anchors.fill: ui.lookup s "parent"
+      ui.value "bottomMargin" (num 6.0) "anchors"
+      hoverEnabled: true
+      preventStealing: true
+      cursorShape:
+        value24 = if truthy (ui.lookup s "moved") then (get (ui.lookup s "Qt") "ClosedHandCursor") else (get (ui.lookup s "Qt") "PointingHandCursor")
+        value24
       ui.on "pressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-        _ = (dataValue.assign context scopeObject locals "start" (dataValue.invoke context scopeObject locals "mapToItem" [(dataValue.lookup context scopeObject locals "grid"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")]))
-        _ = (dataValue.assign context scopeObject locals "moved" (dataValue.bool false))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "block") "dx" (dataValue.num 0.0))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "block") "dy" (dataValue.num 0.0))
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "ev" (arg arguments 0)
+        assign context scopeObject locals "start" (invoke context scopeObject locals "mapToItem" [(lookup context scopeObject locals "grid"), (get (lookup context scopeObject locals "ev") "x"), (get (lookup context scopeObject locals "ev") "y")])
+        assign context scopeObject locals "moved" (bool false)
+        set (lookup context scopeObject locals "block") "dx" (num 0.0)
+        set (lookup context scopeObject locals "block") "dy" (num 0.0)
+        undefined
       ui.on "positionChanged" blockArea_positionChanged
       ui.on "released" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.lookup context scopeObject locals "moved")
-          _ = (dataValue.assign context scopeObject locals "moved" (dataValue.bool false))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "block") "finish" [])
-        dataValue.undefined
+        locals = rootScope
+        if truthy (lookup context scopeObject locals "moved")
+          assign context scopeObject locals "moved" (bool false)
+          call_method (lookup context scopeObject locals "block") "finish" []
+        undefined
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "moved"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "edit" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "ev")])
-        dataValue.undefined
-    ui.Widget "MouseArea"
-      ui.property "startY" "real" (dataValue.num 0.0)
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t27 = (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "virtual"))
-        if dataValue.truthy _q_t27
-          _q_t27 = (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "modelData") "ev") "readOnly"))
-        _q_t27
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
+        locals = rootScope
+        if truthy (lnot (lookup context scopeObject locals "moved"))
+          call_method (lookup context scopeObject locals "cal") "edit" [(get (lookup context scopeObject locals "modelData") "ev")]
+        undefined
+    MouseArea
+      @property startY: real = (num 0.0)
+      visible:
+        mut value27 = (lnot (get (get (ui.lookup s "modelData") "ev") "virtual"))
+        if truthy value27
+          value27 = (lnot (get (get (ui.lookup s "modelData") "ev") "readOnly"))
+        value27
+      anchors.left: get (ui.lookup s "parent") "left"
       ui.bind "right" MouseArea_anchors_right "anchors"
-      ui.live "bottom" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "bottom") "anchors"
-      ui.explicit "height"
-      ui.num "height" 6.0
-      ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "SizeVerCursor")
-      ui.flag "preventStealing" true
+      anchors.bottom: get (ui.lookup s "parent") "bottom"
+      height: 6.0
+      cursorShape: get (ui.lookup s "Qt") "SizeVerCursor"
+      preventStealing: true
       ui.on "pressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-        _ = (dataValue.assign context scopeObject locals "startY" (dataValue.get (dataValue.invoke context scopeObject locals "mapToItem" [(dataValue.lookup context scopeObject locals "grid"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")]) "y"))
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "ev" (arg arguments 0)
+        assign context scopeObject locals "startY" (get (invoke context scopeObject locals "mapToItem" [(lookup context scopeObject locals "grid"), (get (lookup context scopeObject locals "ev") "x"), (get (lookup context scopeObject locals "ev") "y")]) "y")
+        undefined
       ui.on "positionChanged" MouseArea_positionChanged
-      ui.action "released" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "block") "finish" []))
+      ui.action "released" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "block") "finish" []))
 
-pub def dayCol_placedCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "e" (dataValue.arg inputs1.args 0)
-    return (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "e") "allDay"))
-    dataValue.undefined
-  dataValue.obj_put locals "list" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "dayEvents" [(dataValue.lookup context scopeObject locals "day")]) "filter" [(dataValue.fun "" onResult1)])
-  dataValue.obj_put locals "dayStart" (dataValue.call_method (dataValue.lookup context scopeObject locals "day") "getTime" [])
-  dataValue.obj_put locals "dayEnd" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.lookup context scopeObject locals "day"), (dataValue.num 1.0)]) "getTime" [])
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "e" (dataValue.arg inputs2.args 0)
-    dataValue.obj_put callbackScope2 "s" (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "Math") "max" [(dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject callbackScope2 "e") "start")]) "getTime" []), (dataValue.lookup context scopeObject callbackScope2 "dayStart")])
-    dataValue.obj_put callbackScope2 "en" (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "Math") "min" [(dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "Math") "max" [(dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject callbackScope2 "e") "end")]) "getTime" []), (dataValue.add (dataValue.lookup context scopeObject callbackScope2 "s") (dataValue.mul (dataValue.num 15.0) (dataValue.num 60000.0)))]), (dataValue.lookup context scopeObject callbackScope2 "dayEnd")])
-    _q_t28 = dataValue.new_obj
-    dataValue.obj_put _q_t28 "ev" (dataValue.lookup context scopeObject callbackScope2 "e")
-    dataValue.obj_put _q_t28 "s" (dataValue.lookup context scopeObject callbackScope2 "s")
-    dataValue.obj_put _q_t28 "e" (dataValue.lookup context scopeObject callbackScope2 "en")
-    dataValue.obj_put _q_t28 "col" (dataValue.num 0.0)
-    dataValue.obj_put _q_t28 "cols" (dataValue.num 1.0)
-    return (dataValue.object _q_t28)
-    dataValue.undefined
-  dataValue.obj_put locals "items" (dataValue.call_method (dataValue.lookup context scopeObject locals "list") "map" [(dataValue.fun "" onResult2)])
-  onResult3 = fn (inputs3:dataValue.Call) -> dataValue.Value
-    callbackScope3 = dataValue.childScope locals
-    dataValue.obj_put callbackScope3 "a" (dataValue.arg inputs3.args 0)
-    dataValue.obj_put callbackScope3 "b" (dataValue.arg inputs3.args 1)
-    mut _q_t29 = (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "a") "s") (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "b") "s"))
-    if not (dataValue.truthy _q_t29)
-      _q_t29 = (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "b") "e") (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "a") "e"))
-    return _q_t29
-    dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "items") "sort" [(dataValue.fun "" onResult3)])
-  dataValue.obj_put locals "cluster" (dataValue.arr [])
-  dataValue.obj_put locals "colsEnd" (dataValue.arr [])
-  dataValue.obj_put locals "clusterEnd" (dataValue.num 0.0)
-  onResult4 = fn (inputs4:dataValue.Call) -> dataValue.Value
-    callbackScope4 = dataValue.childScope locals
-    dataValue.obj_put callbackScope4 "k" (dataValue.num 0.0)
-    mut _q_t30 = true
+pub def dayCol_placedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "e" (arg inputs1.args 0)
+    return (lnot (get (lookup context scopeObject callbackScope1 "e") "allDay"))
+    undefined
+  obj_put locals "list" (call_method (call_method (lookup context scopeObject locals "cal") "dayEvents" [(lookup context scopeObject locals "day")]) "filter" [(fun "" onResult1)])
+  obj_put locals "dayStart" (call_method (lookup context scopeObject locals "day") "getTime" [])
+  obj_put locals "dayEnd" (call_method (call_method (lookup context scopeObject locals "Theme") "addDays" [(lookup context scopeObject locals "day"), (num 1.0)]) "getTime" [])
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "e" (arg inputs2.args 0)
+    obj_put callbackScope2 "s" (call_method (lookup context scopeObject callbackScope2 "Math") "max" [(call_method (call_method (lookup context scopeObject callbackScope2 "Theme") "parseDT" [(get (lookup context scopeObject callbackScope2 "e") "start")]) "getTime" []), (lookup context scopeObject callbackScope2 "dayStart")])
+    obj_put callbackScope2 "en" (call_method (lookup context scopeObject callbackScope2 "Math") "min" [(call_method (lookup context scopeObject callbackScope2 "Math") "max" [(call_method (call_method (lookup context scopeObject callbackScope2 "Theme") "parseDT" [(get (lookup context scopeObject callbackScope2 "e") "end")]) "getTime" []), (add (lookup context scopeObject callbackScope2 "s") (mul (num 15.0) (num 60000.0)))]), (lookup context scopeObject callbackScope2 "dayEnd")])
+    value28 = new_obj
+    obj_put value28 "ev" (lookup context scopeObject callbackScope2 "e")
+    obj_put value28 "s" (lookup context scopeObject callbackScope2 "s")
+    obj_put value28 "e" (lookup context scopeObject callbackScope2 "en")
+    obj_put value28 "col" (num 0.0)
+    obj_put value28 "cols" (num 1.0)
+    return (object value28)
+    undefined
+  obj_put locals "items" (call_method (lookup context scopeObject locals "list") "map" [(fun "" onResult2)])
+  onResult3 = fn (inputs3:Call) -> Value
+    callbackScope3 = childScope locals
+    obj_put callbackScope3 "a" (arg inputs3.args 0)
+    obj_put callbackScope3 "b" (arg inputs3.args 1)
+    mut value29 = (sub (get (lookup context scopeObject callbackScope3 "a") "s") (get (lookup context scopeObject callbackScope3 "b") "s"))
+    if not (truthy value29)
+      value29 = (sub (get (lookup context scopeObject callbackScope3 "b") "e") (get (lookup context scopeObject callbackScope3 "a") "e"))
+    return value29
+    undefined
+  call_method (lookup context scopeObject locals "items") "sort" [(fun "" onResult3)]
+  obj_put locals "cluster" (arr [])
+  obj_put locals "colsEnd" (arr [])
+  obj_put locals "clusterEnd" (num 0.0)
+  onResult4 = fn (inputs4:Call) -> Value
+    callbackScope4 = childScope locals
+    obj_put callbackScope4 "k" (num 0.0)
+    mut value30 = true
     while true
-      if not _q_t30
-        _q_t31 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject callbackScope4 "k"))
-        _q_t32 = dataValue.add _q_t31 (dataValue.num 1.0)
-        _ = dataValue.assign context scopeObject callbackScope4 "k" _q_t32
-        _ = _q_t31
-      _q_t30 = false
-      if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject callbackScope4 "k") (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "cluster") "length")))
+      if not value30
+        value31 = num (to_num (lookup context scopeObject callbackScope4 "k"))
+        value32 = add value31 (num 1.0)
+        assign context scopeObject callbackScope4 "k" value32
+        value31
+      value30 = false
+      if not (truthy (lt (lookup context scopeObject callbackScope4 "k") (get (lookup context scopeObject callbackScope4 "cluster") "length")))
         break
-      _ = (dataValue.set (dataValue.get_idx (dataValue.lookup context scopeObject callbackScope4 "cluster") (dataValue.lookup context scopeObject callbackScope4 "k")) "cols" (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "colsEnd") "length"))
-    _ = (dataValue.assign context scopeObject callbackScope4 "cluster" (dataValue.arr []))
-    _ = (dataValue.assign context scopeObject callbackScope4 "colsEnd" (dataValue.arr []))
-    dataValue.undefined
-  dataValue.obj_put locals "finish" (dataValue.fun "finish" onResult4)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t33 = true
+      set (get_idx (lookup context scopeObject callbackScope4 "cluster") (lookup context scopeObject callbackScope4 "k")) "cols" (get (lookup context scopeObject callbackScope4 "colsEnd") "length")
+    assign context scopeObject callbackScope4 "cluster" (arr [])
+    assign context scopeObject callbackScope4 "colsEnd" (arr [])
+    undefined
+  obj_put locals "finish" (fun "finish" onResult4)
+  obj_put locals "i" (num 0.0)
+  mut value33 = true
   while true
-    if not _q_t33
-      _q_t34 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t35 = dataValue.add _q_t34 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t35
-      _ = _q_t34
-    _q_t33 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "items") "length")))
+    if not value33
+      value34 = num (to_num (lookup context scopeObject locals "i"))
+      value35 = add value34 (num 1.0)
+      assign context scopeObject locals "i" value35
+      value34
+    value33 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "items") "length")))
       break
-    dataValue.obj_put locals "it" (dataValue.get_idx (dataValue.lookup context scopeObject locals "items") (dataValue.lookup context scopeObject locals "i"))
-    mut _q_t36 = (dataValue.get (dataValue.lookup context scopeObject locals "cluster") "length")
-    if dataValue.truthy _q_t36
-      _q_t36 = (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "it") "s") (dataValue.lookup context scopeObject locals "clusterEnd"))
-    if dataValue.truthy _q_t36
-      _ = (dataValue.invoke context scopeObject locals "finish" [])
-    dataValue.obj_put locals "c" (dataValue.num 0.0)
+    obj_put locals "it" (get_idx (lookup context scopeObject locals "items") (lookup context scopeObject locals "i"))
+    mut value36 = (get (lookup context scopeObject locals "cluster") "length")
+    if truthy value36
+      value36 = (ge (get (lookup context scopeObject locals "it") "s") (lookup context scopeObject locals "clusterEnd"))
+    if truthy value36
+      invoke context scopeObject locals "finish" []
+    obj_put locals "c" (num 0.0)
     while true
-      mut _q_t37 = (dataValue.lt (dataValue.lookup context scopeObject locals "c") (dataValue.get (dataValue.lookup context scopeObject locals "colsEnd") "length"))
-      if dataValue.truthy _q_t37
-        _q_t37 = (dataValue.gt (dataValue.get_idx (dataValue.lookup context scopeObject locals "colsEnd") (dataValue.lookup context scopeObject locals "c")) (dataValue.get (dataValue.lookup context scopeObject locals "it") "s"))
-      if not (dataValue.truthy _q_t37)
+      mut value37 = (lt (lookup context scopeObject locals "c") (get (lookup context scopeObject locals "colsEnd") "length"))
+      if truthy value37
+        value37 = (gt (get_idx (lookup context scopeObject locals "colsEnd") (lookup context scopeObject locals "c")) (get (lookup context scopeObject locals "it") "s"))
+      if not (truthy value37)
         break
-      _q_t38 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "c"))
-      _q_t39 = dataValue.add _q_t38 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "c" _q_t39
-      _ = _q_t38
-    _ = (dataValue.set_idx (dataValue.lookup context scopeObject locals "colsEnd") (dataValue.lookup context scopeObject locals "c") (dataValue.get (dataValue.lookup context scopeObject locals "it") "e"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "it") "col" (dataValue.lookup context scopeObject locals "c"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cluster") "push" [(dataValue.lookup context scopeObject locals "it")])
-    _ = (dataValue.assign context scopeObject locals "clusterEnd" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.lookup context scopeObject locals "clusterEnd"), (dataValue.get (dataValue.lookup context scopeObject locals "it") "e")]))
-  _ = (dataValue.invoke context scopeObject locals "finish" [])
-  onResult5 = fn (inputs5:dataValue.Call) -> dataValue.Value
-    callbackScope5 = dataValue.childScope locals
-    dataValue.obj_put callbackScope5 "it" (dataValue.arg inputs5.args 0)
-    _q_t40 = dataValue.new_obj
-    dataValue.obj_put _q_t40 "ev" (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "it") "ev")
-    dataValue.obj_put _q_t40 "top" (dataValue.mul (dataValue.div (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "it") "s") (dataValue.lookup context scopeObject callbackScope5 "dayStart")) (dataValue.num 3600000.0)) (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "tg") "hourH"))
-    dataValue.obj_put _q_t40 "h" (dataValue.mul (dataValue.div (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "it") "e") (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "it") "s")) (dataValue.num 3600000.0)) (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "tg") "hourH"))
-    dataValue.obj_put _q_t40 "col" (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "it") "col")
-    dataValue.obj_put _q_t40 "cols" (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "it") "cols")
-    return (dataValue.object _q_t40)
-    dataValue.undefined
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "items") "map" [(dataValue.fun "" onResult5)])
-  dataValue.undefined
+      value38 = num (to_num (lookup context scopeObject locals "c"))
+      value39 = add value38 (num 1.0)
+      assign context scopeObject locals "c" value39
+      value38
+    set_idx (lookup context scopeObject locals "colsEnd") (lookup context scopeObject locals "c") (get (lookup context scopeObject locals "it") "e")
+    set (lookup context scopeObject locals "it") "col" (lookup context scopeObject locals "c")
+    call_method (lookup context scopeObject locals "cluster") "push" [(lookup context scopeObject locals "it")]
+    assign context scopeObject locals "clusterEnd" (call_method (lookup context scopeObject locals "Math") "max" [(lookup context scopeObject locals "clusterEnd"), (get (lookup context scopeObject locals "it") "e")])
+  invoke context scopeObject locals "finish" []
+  onResult5 = fn (inputs5:Call) -> Value
+    callbackScope5 = childScope locals
+    obj_put callbackScope5 "it" (arg inputs5.args 0)
+    value40 = new_obj
+    obj_put value40 "ev" (get (lookup context scopeObject callbackScope5 "it") "ev")
+    obj_put value40 "top" (mul (div (sub (get (lookup context scopeObject callbackScope5 "it") "s") (lookup context scopeObject callbackScope5 "dayStart")) (num 3600000.0)) (get (lookup context scopeObject callbackScope5 "tg") "hourH"))
+    obj_put value40 "h" (mul (div (sub (get (lookup context scopeObject callbackScope5 "it") "e") (get (lookup context scopeObject callbackScope5 "it") "s")) (num 3600000.0)) (get (lookup context scopeObject callbackScope5 "tg") "hourH"))
+    obj_put value40 "col" (get (lookup context scopeObject callbackScope5 "it") "col")
+    obj_put value40 "cols" (get (lookup context scopeObject callbackScope5 "it") "cols")
+    return (object value40)
+    undefined
+  return (call_method (lookup context scopeObject locals "items") "map" [(fun "" onResult5)])
+  undefined
 
 pub def buildItem_delegate3 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view7
 
 def view7 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "dayCol"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.property "day" "var" (dataValue.undefined)
-    ui.property "placed" "var" (dataValue.undefined)
+  Item
+    @id dayCol
+    @property index: int = (num 0.0)
+    @property day: var = (undefined)
+    @property placed: var = (undefined)
     ui.factoryId "block" "Rectangle" buildRectangle_delegate3
-    ui.live "day" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "addDays" [(dataValue.get (ui.lookup s "tg") "start"), (ui.lookup s "index")])
+    day:
+      (call_method (ui.lookup s "Theme") "addDays" [(get (ui.lookup s "tg") "start"), (ui.lookup s "index")])
     ui.bind "placed" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (dayCol_placedCallback context scopeObject locals [])
-    ui.live "x" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "tg") "gutter") (dataValue.mul (ui.lookup s "index") (dataValue.get (ui.lookup s "tg") "colW")))
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "colW")
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "grid") "height")
-    ui.Widget "Repeater"
-      ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dayCol") "placed")
+    x:
+      (add (get (ui.lookup s "tg") "gutter") (mul (ui.lookup s "index") (get (ui.lookup s "tg") "colW")))
+    width: get (ui.lookup s "tg") "colW"
+    height: get (ui.lookup s "grid") "height"
+    Repeater
+      model: get (ui.lookup s "dayCol") "placed"
       ui.delegate "delegate" "Rectangle" buildRectangle_delegate3
 
-pub def allDayRow_maxCountCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "m" (dataValue.num 0.0)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t42 = true
+pub def allDayRow_maxCountCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "m" (num 0.0)
+  obj_put locals "i" (num 0.0)
+  mut value42 = true
   while true
-    if not _q_t42
-      _q_t43 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t44 = dataValue.add _q_t43 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t44
-      _ = _q_t43
-    _q_t42 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "tg") "days")))
+    if not value42
+      value43 = num (to_num (lookup context scopeObject locals "i"))
+      value44 = add value43 (num 1.0)
+      assign context scopeObject locals "i" value44
+      value43
+    value42 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "tg") "days")))
       break
-    onResult6 = fn (inputs6:dataValue.Call) -> dataValue.Value
-      callbackScope6 = dataValue.childScope locals
-      dataValue.obj_put callbackScope6 "e" (dataValue.arg inputs6.args 0)
-      return (dataValue.get (dataValue.lookup context scopeObject callbackScope6 "e") "allDay")
-      dataValue.undefined
-    dataValue.obj_put locals "n" (dataValue.get (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "dayEvents" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.get (dataValue.lookup context scopeObject locals "tg") "start"), (dataValue.lookup context scopeObject locals "i")])]) "filter" [(dataValue.fun "" onResult6)]) "length")
-    if dataValue.truthy (dataValue.gt (dataValue.lookup context scopeObject locals "n") (dataValue.lookup context scopeObject locals "m"))
-      _ = (dataValue.assign context scopeObject locals "m" (dataValue.lookup context scopeObject locals "n"))
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.lookup context scopeObject locals "m"), (dataValue.num 4.0)])
-  dataValue.undefined
+    onResult6 = fn (inputs6:Call) -> Value
+      callbackScope6 = childScope locals
+      obj_put callbackScope6 "e" (arg inputs6.args 0)
+      return (get (lookup context scopeObject callbackScope6 "e") "allDay")
+      undefined
+    obj_put locals "n" (get (call_method (call_method (lookup context scopeObject locals "cal") "dayEvents" [(call_method (lookup context scopeObject locals "Theme") "addDays" [(get (lookup context scopeObject locals "tg") "start"), (lookup context scopeObject locals "i")])]) "filter" [(fun "" onResult6)]) "length")
+    if truthy (gt (lookup context scopeObject locals "n") (lookup context scopeObject locals "m"))
+      assign context scopeObject locals "m" (lookup context scopeObject locals "n")
+  return (call_method (lookup context scopeObject locals "Math") "min" [(lookup context scopeObject locals "m"), (num 4.0)])
+  undefined
 
 pub def build_CalTimeGrid buildRequest:ui_core.BuildReq -> i64
   ui.mount "CalTimeGrid" buildRequest view8
 
 def view8 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "tg"
-    ui.property "cal" "var" (dataValue.undefined)
-    ui.property "days" "int" (dataValue.num 0.0)
-    ui.property "hourH" "real" (dataValue.num 0.0)
-    ui.readonly "gutter" "real" (dataValue.num 0.0)
-    ui.readonly "start" "var" (dataValue.undefined)
-    ui.readonly "colW" "real" (dataValue.num 0.0)
+  Item
+    @id tg
+    @property cal: var = (undefined)
+    @property days: int = (num 0.0)
+    @property hourH: real = (num 0.0)
+    @readonly gutter: real = (num 0.0)
+    @readonly start: var = (undefined)
+    @readonly colW: real = (num 0.0)
     ui.factoryId "dayCol" "Item" buildItem_delegate3
-    ui.num "days" 7.0
-    ui.num "hourH" 48.0
-    ui.num "gutter" 58.0
-    ui.live "start" fn (s:ui.Scope) -> ui.Value
-      mut _q_t41 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (ui.lookup s "days") (dataValue.num 1.0))
-        _q_t41 = (dataValue.call_method (ui.lookup s "Theme") "startOfDay" [(dataValue.get (ui.lookup s "cal") "cursor")])
-      else
-        _q_t41 = (dataValue.call_method (ui.lookup s "Theme") "startOfWeek" [(dataValue.get (ui.lookup s "cal") "cursor")])
-      _q_t41
-    ui.live "colW" fn (s:ui.Scope) -> ui.Value
-      (dataValue.div (dataValue.sub (dataValue.sub (ui.lookup s "width") (ui.lookup s "gutter")) (dataValue.num 12.0)) (ui.lookup s "days"))
-    ui.flag "clip" true
-    ui.Widget "Row"
-      ui.id "heads"
-      ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "gutter")
-      ui.explicit "height"
-      ui.num "height" 30.0
-      ui.Widget "Repeater"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "days")
+    days: 7.0
+    hourH: 48.0
+    gutter: 58.0
+    start:
+      value41 = if truthy (seq (ui.lookup s "days") (num 1.0)) then (call_method (ui.lookup s "Theme") "startOfDay" [(get (ui.lookup s "cal") "cursor")]) else (call_method (ui.lookup s "Theme") "startOfWeek" [(get (ui.lookup s "cal") "cursor")])
+      value41
+    colW:
+      (div (sub (sub (ui.lookup s "width") (ui.lookup s "gutter")) (num 12.0)) (ui.lookup s "days"))
+    clip: true
+    Row
+      @id heads
+      x: get (ui.lookup s "tg") "gutter"
+      height: 30.0
+      Repeater
+        model: get (ui.lookup s "tg") "days"
         ui.delegate "delegate" "Item" buildItem_delegate
-    ui.Widget "Item"
-      ui.id "allDayRow"
-      ui.property "maxCount" "int" (dataValue.num 0.0)
+    Item
+      @id allDayRow
+      @property maxCount: int = (num 0.0)
       ui.bind "maxCount" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
+        locals = rootScope
         (allDayRow_maxCountCallback context scopeObject locals [])
-      ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "heads") "height")
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.explicit "height"
-      ui.live "height" fn (s:ui.Scope) -> ui.Value
-        _q_mc = dataValue.to_num (ui.lookup s "maxCount")
-        _q_tg = ui.lookup s "tg"
-        _ = dataValue.get _q_tg "colW"
-        _ = dataValue.get _q_tg "days"
-        _q_rep = ui.lookup s "allDayRep"
-        _q_cnt = dataValue.to_i64 (dataValue.get _q_rep "count")
-        mut _q_max_h = 0.0
-        mut _q_i: i64 = 0
-        while _q_i < _q_cnt
-          _q_col = dataValue.call_method _q_rep "itemAt" [(dataValue.num (_q_i as f64))]
-          if dataValue.truthy _q_col
-            _q_ch = dataValue.to_num (dataValue.get _q_col "implicitHeight")
-            if _q_ch > _q_max_h
-              _q_max_h = _q_ch
-          _q_i += 1
-        if _q_max_h <= 0.0 and _q_mc > 0.0
-          _q_max_h = _q_mc * 22.0
-        _q_h = if (_q_max_h + 8.0) > 30.0 then (_q_max_h + 8.0) else 30.0
-        dataValue.num _q_h
-      ui.Widget "Text"
-        ui.num "x" 6.0
-        ui.num "y" 6.0
-        ui.text "text" "all-day"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "tertiary")
-        ui.value "pixelSize" (dataValue.num 11.0) "font"
-      ui.Widget "Repeater"
-        ui.id "allDayRep"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "days")
+      y: get (ui.lookup s "heads") "height"
+      width: get (ui.lookup s "parent") "width"
+      height:
+        local_mc = to_num (ui.lookup s "maxCount")
+        local_tg = ui.lookup s "tg"
+        get local_tg "colW"
+        get local_tg "days"
+        local_rep = ui.lookup s "allDayRep"
+        local_cnt = to_i64 (get local_rep "count")
+        mut local_max_h = 0.0
+        mut local_i: i64 = 0
+        while local_i < local_cnt
+          local_col = call_method local_rep "itemAt" [(num (local_i as f64))]
+          if truthy local_col
+            local_ch = to_num (get local_col "implicitHeight")
+            if local_ch > local_max_h
+              local_max_h = local_ch
+          local_i += 1
+        if local_max_h <= 0.0 and local_mc > 0.0
+          local_max_h = local_mc * 22.0
+        local_h = if (local_max_h + 8.0) > 30.0 then (local_max_h + 8.0) else 30.0
+        num local_h
+      Text
+        x: 6.0
+        y: 6.0
+        text: "all-day"
+        color: get (ui.lookup s "Theme") "tertiary"
+        ui.value "pixelSize" (num 11.0) "font"
+      Repeater
+        @id allDayRep
+        model: get (ui.lookup s "tg") "days"
         ui.delegate "delegate" "Column" buildColumn_delegate
-      ui.Widget "MouseArea"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "leftMargin" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "gutter") "anchors"
-        ui.live "z" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
+      MouseArea
+        anchors.fill: ui.lookup s "parent"
+        anchors.leftMargin: get (ui.lookup s "tg") "gutter"
+        z: neg (num 1.0)
         ui.on "doubleClicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "newEvent" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.get (dataValue.lookup context scopeObject locals "tg") "start"), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x") (dataValue.get (dataValue.lookup context scopeObject locals "tg") "colW"))])]), (dataValue.bool true)])
-          dataValue.undefined
-      ui.Widget "Rectangle"
-        ui.live "bottom" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "bottom") "anchors"
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.explicit "height"
-        ui.num "height" 1.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border")
-    ui.Widget "Flickable"
-      ui.id "flick"
+          locals = rootScope
+          obj_put locals "ev" (arg arguments 0)
+          call_method (lookup context scopeObject locals "cal") "newEvent" [(call_method (lookup context scopeObject locals "Theme") "addDays" [(get (lookup context scopeObject locals "tg") "start"), (call_method (lookup context scopeObject locals "Math") "floor" [(div (get (lookup context scopeObject locals "ev") "x") (get (lookup context scopeObject locals "tg") "colW"))])]), (bool true)]
+          undefined
+      Rectangle
+        anchors.bottom: get (ui.lookup s "parent") "bottom"
+        width: get (ui.lookup s "parent") "width"
+        height: 1.0
+        color: get (ui.lookup s "Theme") "border"
+    Flickable
+      @id flick
       ui.method "zoomTo" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "h" (dataValue.arg arguments 0)
-        dataValue.obj_put locals "focusY" (dataValue.arg arguments 1)
-        _ = (dataValue.assign context scopeObject locals "h" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 24.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 160.0), (dataValue.lookup context scopeObject locals "h")])]))
-        dataValue.obj_put locals "at" (dataValue.div (dataValue.add (dataValue.lookup context scopeObject locals "contentY") (dataValue.lookup context scopeObject locals "focusY")) (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH"))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "tg") "hourH" (dataValue.lookup context scopeObject locals "h"))
-        _ = (dataValue.assign context scopeObject locals "contentY" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.sub (dataValue.lookup context scopeObject locals "contentHeight") (dataValue.lookup context scopeObject locals "height")), (dataValue.sub (dataValue.mul (dataValue.lookup context scopeObject locals "at") (dataValue.lookup context scopeObject locals "h")) (dataValue.lookup context scopeObject locals "focusY"))])]))
-        dataValue.undefined
-      ui.live "top" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "allDayRow") "bottom") "anchors"
-      ui.live "bottom" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "bottom") "anchors"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.live "contentHeight" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.mul (dataValue.get (ui.lookup s "tg") "hourH") (dataValue.num 24.0)) (dataValue.num 16.0))
-      ui.flag "clip" true
-      ui.live "boundsBehavior" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Flickable") "StopAtBounds")
-      ui.Attached "ScrollBar"
+        locals = rootScope
+        obj_put locals "h" (arg arguments 0)
+        obj_put locals "focusY" (arg arguments 1)
+        assign context scopeObject locals "h" (call_method (lookup context scopeObject locals "Math") "max" [(num 24.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 160.0), (lookup context scopeObject locals "h")])])
+        obj_put locals "at" (div (add (lookup context scopeObject locals "contentY") (lookup context scopeObject locals "focusY")) (get (lookup context scopeObject locals "tg") "hourH"))
+        set (lookup context scopeObject locals "tg") "hourH" (lookup context scopeObject locals "h")
+        assign context scopeObject locals "contentY" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "min" [(sub (lookup context scopeObject locals "contentHeight") (lookup context scopeObject locals "height")), (sub (mul (lookup context scopeObject locals "at") (lookup context scopeObject locals "h")) (lookup context scopeObject locals "focusY"))])])
+        undefined
+      anchors.top: get (ui.lookup s "allDayRow") "bottom"
+      anchors.bottom: get (ui.lookup s "parent") "bottom"
+      width: get (ui.lookup s "parent") "width"
+      contentHeight:
+        (add (mul (get (ui.lookup s "tg") "hourH") (num 24.0)) (num 16.0))
+      clip: true
+      boundsBehavior: get (ui.lookup s "Flickable") "StopAtBounds"
+      @attached ScrollBar
         ui.reference "vertical" 9
       ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.assign context scopeObject locals "contentY" (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH") (dataValue.num 7.5)))
-        dataValue.undefined
+        locals = rootScope
+        assign context scopeObject locals "contentY" (mul (get (lookup context scopeObject locals "tg") "hourH") (num 7.5))
+        undefined
       ui.leaf "ScrollBar"
-      ui.Widget "Momentum"
-        ui.live "flick" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "flick")
-      ui.Widget "PinchHandler"
-        ui.property "startH" "real" (dataValue.num 0.0)
-        ui.num "startH" 48.0
-        ui.value "target" (dataValue.nullValue)
+      Momentum
+        flick: ui.lookup s "flick"
+      PinchHandler
+        @property startH: real = (num 0.0)
+        startH: 48.0
+        ui.value "target" (nullValue)
         ui.on "activeChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "active")
-            _ = (dataValue.assign context scopeObject locals "startH" (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH"))
-          dataValue.undefined
+          locals = rootScope
+          if truthy (lookup context scopeObject locals "active")
+            assign context scopeObject locals "startH" (get (lookup context scopeObject locals "tg") "hourH")
+          undefined
         ui.on "activeScaleChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "active")
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "flick") "zoomTo" [(dataValue.mul (dataValue.lookup context scopeObject locals "startH") (dataValue.lookup context scopeObject locals "activeScale")), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "centroid") "position") "y")])
-          dataValue.undefined
-      ui.Widget "WheelHandler"
-        ui.value "target" (dataValue.nullValue)
-        ui.live "acceptedModifiers" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "ControlModifier")
+          locals = rootScope
+          if truthy (lookup context scopeObject locals "active")
+            call_method (lookup context scopeObject locals "flick") "zoomTo" [(mul (lookup context scopeObject locals "startH") (lookup context scopeObject locals "activeScale")), (get (get (lookup context scopeObject locals "centroid") "position") "y")]
+          undefined
+      WheelHandler
+        ui.value "target" (nullValue)
+        acceptedModifiers: get (ui.lookup s "Qt") "ControlModifier"
         ui.on "wheel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-          mut _q_t46 = dataValue.undefined
-          if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ev") "angleDelta") "y") (dataValue.num 0.0))
-            _q_t46 = (dataValue.num 1.1)
-          else
-            _q_t46 = (dataValue.div (dataValue.num 1.0) (dataValue.num 1.1))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "flick") "zoomTo" [(dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH") _q_t46), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")])
-          dataValue.undefined
-      ui.Widget "Item"
-        ui.id "grid"
-        ui.num "y" 8.0
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "flick") "width")
-        ui.explicit "height"
-        ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (dataValue.get (ui.lookup s "tg") "hourH") (dataValue.num 24.0))
-        ui.Widget "Repeater"
-          ui.num "model" 24.0
+          locals = rootScope
+          obj_put locals "ev" (arg arguments 0)
+          value46 = if truthy (gt (get (get (lookup context scopeObject locals "ev") "angleDelta") "y") (num 0.0)) then (num 1.1) else (div (num 1.0) (num 1.1))
+          call_method (lookup context scopeObject locals "flick") "zoomTo" [(mul (get (lookup context scopeObject locals "tg") "hourH") value46), (get (lookup context scopeObject locals "ev") "y")]
+          undefined
+      Item
+        @id grid
+        y: 8.0
+        width: get (ui.lookup s "flick") "width"
+        height: mul (get (ui.lookup s "tg") "hourH") (num 24.0)
+        Repeater
+          model: 24.0
           ui.delegate "delegate" "Item" buildItem_delegate2
-        ui.Widget "Repeater"
-          ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "days")
+        Repeater
+          model: get (ui.lookup s "tg") "days"
           ui.delegate "delegate" "Rectangle" buildRectangle_delegate2
-        ui.Widget "MouseArea"
-          ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "gutter")
-          ui.explicit "width"
-          ui.live "width" fn (s:ui.Scope) -> ui.Value
-            (dataValue.sub (dataValue.get (ui.lookup s "grid") "width") (dataValue.get (ui.lookup s "tg") "gutter"))
-          ui.explicit "height"
-          ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "grid") "height")
+        MouseArea
+          x: get (ui.lookup s "tg") "gutter"
+          width:
+            (sub (get (ui.lookup s "grid") "width") (get (ui.lookup s "tg") "gutter"))
+          height: get (ui.lookup s "grid") "height"
           ui.on "doubleClicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-            dataValue.obj_put locals "d" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.get (dataValue.lookup context scopeObject locals "tg") "start"), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x") (dataValue.get (dataValue.lookup context scopeObject locals "tg") "colW"))])])
-            dataValue.obj_put locals "mins" (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.mul (dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y") (dataValue.get (dataValue.lookup context scopeObject locals "tg") "hourH")) (dataValue.num 2.0))]) (dataValue.num 30.0))
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "setHours" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.lookup context scopeObject locals "mins") (dataValue.num 60.0))]), (dataValue.mod (dataValue.lookup context scopeObject locals "mins") (dataValue.num 60.0)), (dataValue.num 0.0), (dataValue.num 0.0)])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "newEvent" [(dataValue.lookup context scopeObject locals "d"), (dataValue.bool false)])
-            dataValue.undefined
-        ui.Widget "Repeater"
-          ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "days")
+            locals = rootScope
+            obj_put locals "ev" (arg arguments 0)
+            obj_put locals "d" (call_method (lookup context scopeObject locals "Theme") "addDays" [(get (lookup context scopeObject locals "tg") "start"), (call_method (lookup context scopeObject locals "Math") "floor" [(div (get (lookup context scopeObject locals "ev") "x") (get (lookup context scopeObject locals "tg") "colW"))])])
+            obj_put locals "mins" (mul (call_method (lookup context scopeObject locals "Math") "floor" [(mul (div (get (lookup context scopeObject locals "ev") "y") (get (lookup context scopeObject locals "tg") "hourH")) (num 2.0))]) (num 30.0))
+            call_method (lookup context scopeObject locals "d") "setHours" [(call_method (lookup context scopeObject locals "Math") "floor" [(div (lookup context scopeObject locals "mins") (num 60.0))]), (mod (lookup context scopeObject locals "mins") (num 60.0)), (num 0.0), (num 0.0)]
+            call_method (lookup context scopeObject locals "cal") "newEvent" [(lookup context scopeObject locals "d"), (bool false)]
+            undefined
+        Repeater
+          model: get (ui.lookup s "tg") "days"
           ui.delegate "delegate" "Item" buildItem_delegate3
-        ui.Widget "Item"
-          ui.id "nowLine"
-          ui.property "todayIndex" "int" (dataValue.num 0.0)
-          ui.live "todayIndex" fn (s:ui.Scope) -> ui.Value
-            (dataValue.call_method (ui.lookup s "Math") "floor" [(dataValue.add (dataValue.div (dataValue.sub (dataValue.call_method (ui.lookup s "Theme") "startOfDay" [(dataValue.get (ui.lookup s "cal") "today")]) (dataValue.get (ui.lookup s "tg") "start")) (dataValue.num 86400000.0)) (dataValue.num 0.01))])
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t47 = (dataValue.ge (ui.lookup s "todayIndex") (dataValue.num 0.0))
-            if dataValue.truthy _q_t47
-              _q_t47 = (dataValue.lt (ui.lookup s "todayIndex") (dataValue.get (ui.lookup s "tg") "days"))
-            _q_t47
-          ui.live "y" fn (s:ui.Scope) -> ui.Value
-            (dataValue.mul (dataValue.add (dataValue.call_method (dataValue.get (ui.lookup s "cal") "today") "getHours" []) (dataValue.div (dataValue.call_method (dataValue.get (ui.lookup s "cal") "today") "getMinutes" []) (dataValue.num 60.0))) (dataValue.get (ui.lookup s "tg") "hourH"))
-          ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "gutter")
-          ui.explicit "width"
-          ui.live "width" fn (s:ui.Scope) -> ui.Value
-            (dataValue.sub (dataValue.get (ui.lookup s "grid") "width") (dataValue.get (ui.lookup s "tg") "gutter"))
-          ui.Widget "Rectangle"
-            ui.live "x" fn (s:ui.Scope) -> ui.Value
-              (dataValue.sub (dataValue.mul (dataValue.get (ui.lookup s "nowLine") "todayIndex") (dataValue.get (ui.lookup s "tg") "colW")) (dataValue.num 4.0))
-            ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 4.0))
-            ui.explicit "width"
-            ui.num "width" 9.0
-            ui.explicit "height"
-            ui.num "height" 9.0
-            ui.num "radius" 4.5
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "red")
-          ui.Widget "Rectangle"
-            ui.live "x" fn (s:ui.Scope) -> ui.Value
-              (dataValue.mul (dataValue.get (ui.lookup s "nowLine") "todayIndex") (dataValue.get (ui.lookup s "tg") "colW"))
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tg") "colW")
-            ui.explicit "height"
-            ui.num "height" 2.0
-            ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "red")
-          ui.Widget "Text"
-            ui.live "x" fn (s:ui.Scope) -> ui.Value
-              (dataValue.sub (dataValue.sub (dataValue.neg (ui.lookup s "width")) (dataValue.num 4.0)) (dataValue.num 4.0))
-            ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 7.0))
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              (dataValue.call_method (ui.lookup s "Theme") "fmtTime" [(dataValue.get (ui.lookup s "cal") "today")])
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "red")
-            ui.value "pixelSize" (dataValue.num 11.0) "font"
-            ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
+        Item
+          @id nowLine
+          @property todayIndex: int = (num 0.0)
+          todayIndex:
+            (call_method (ui.lookup s "Math") "floor" [(add (div (sub (call_method (ui.lookup s "Theme") "startOfDay" [(get (ui.lookup s "cal") "today")]) (get (ui.lookup s "tg") "start")) (num 86400000.0)) (num 0.01))])
+          visible:
+            mut value47 = (ge (ui.lookup s "todayIndex") (num 0.0))
+            if truthy value47
+              value47 = (lt (ui.lookup s "todayIndex") (get (ui.lookup s "tg") "days"))
+            value47
+          y:
+            (mul (add (call_method (get (ui.lookup s "cal") "today") "getHours" []) (div (call_method (get (ui.lookup s "cal") "today") "getMinutes" []) (num 60.0))) (get (ui.lookup s "tg") "hourH"))
+          x: get (ui.lookup s "tg") "gutter"
+          width:
+            (sub (get (ui.lookup s "grid") "width") (get (ui.lookup s "tg") "gutter"))
+          Rectangle
+            x:
+              (sub (mul (get (ui.lookup s "nowLine") "todayIndex") (get (ui.lookup s "tg") "colW")) (num 4.0))
+            y: neg (num 4.0)
+            width: 9.0
+            height: 9.0
+            radius: 4.5
+            color: get (ui.lookup s "Theme") "red"
+          Rectangle
+            x:
+              (mul (get (ui.lookup s "nowLine") "todayIndex") (get (ui.lookup s "tg") "colW"))
+            width: get (ui.lookup s "tg") "colW"
+            height: 2.0
+            y: neg (num 1.0)
+            color: get (ui.lookup s "Theme") "red"
+          Text
+            x:
+              (sub (sub (neg (ui.lookup s "width")) (num 4.0)) (num 4.0))
+            y: neg (num 7.0)
+            text:
+              (call_method (ui.lookup s "Theme") "fmtTime" [(get (ui.lookup s "cal") "today")])
+            color: get (ui.lookup s "Theme") "red"
+            ui.value "pixelSize" (num 11.0) "font"
+            font.weight: get (ui.lookup s "Font") "DemiBold"
 
 pub def register -> ()
   ui_items.init

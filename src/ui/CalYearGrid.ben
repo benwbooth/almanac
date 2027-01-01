@@ -1,52 +1,52 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import num, construct, call_method, get, rootScope, obj_put, arg, set
+from ui_values import lookup, str, undefined, add, sub, div
 
 
 pub def buildMiniMonth_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "MiniMonth"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.flag "compact" true
-    ui.live "month" fn (s:ui.Scope) -> ui.Value
-      (dataValue.construct (ui.lookup s "Date") [(dataValue.call_method (dataValue.get (ui.lookup s "cal") "cursor") "getFullYear" []), (ui.lookup s "index"), (dataValue.num 1.0)])
-    ui.live "selected" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "cal") "cursor")
+  MiniMonth
+    @property index: int = (num 0.0)
+    compact: true
+    month:
+      (construct (ui.lookup s "Date") [(call_method (get (ui.lookup s "cal") "cursor") "getFullYear" []), (ui.lookup s "index"), (num 1.0)])
+    selected: get (ui.lookup s "cal") "cursor"
     ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "cursor" (dataValue.lookup context scopeObject locals "d"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "view" (dataValue.str "day"))
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "d" (arg arguments 0)
+      set (lookup context scopeObject locals "cal") "cursor" (lookup context scopeObject locals "d")
+      set (lookup context scopeObject locals "cal") "view" (str "day")
+      undefined
     ui.on "titleClicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "cursor" (dataValue.lookup context scopeObject locals "month"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "view" (dataValue.str "month"))
-      dataValue.undefined
+      locals = rootScope
+      set (lookup context scopeObject locals "cal") "cursor" (lookup context scopeObject locals "month")
+      set (lookup context scopeObject locals "cal") "view" (str "month")
+      undefined
 
 pub def build_CalYearGrid buildRequest:ui_core.BuildReq -> i64
   ui.mount "CalYearGrid" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Flickable"
-    ui.property "cal" "var" (dataValue.undefined)
-    ui.live "contentHeight" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "yg") "implicitHeight") (dataValue.num 20.0))
-    ui.flag "clip" true
-    ui.Widget "GridLayout"
-      ui.id "yg"
-      ui.num "x" 20.0
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 40.0))
-      ui.live "columns" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 2.0), (dataValue.call_method (ui.lookup s "Math") "floor" [(dataValue.div (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 40.0)) (dataValue.num 200.0))])])
-      ui.num "rowSpacing" 18.0
-      ui.num "columnSpacing" 20.0
-      ui.Widget "Repeater"
-        ui.num "model" 12.0
+  Flickable
+    @property cal: var = (undefined)
+    contentHeight:
+      (add (get (ui.lookup s "yg") "implicitHeight") (num 20.0))
+    clip: true
+    GridLayout
+      @id yg
+      x: 20.0
+      width:
+        (sub (get (ui.lookup s "parent") "width") (num 40.0))
+      columns:
+        (call_method (ui.lookup s "Math") "max" [(num 2.0), (call_method (ui.lookup s "Math") "floor" [(div (sub (get (ui.lookup s "parent") "width") (num 40.0)) (num 200.0))])])
+      rowSpacing: 18.0
+      columnSpacing: 20.0
+      Repeater
+        model: 12.0
         ui.delegate "delegate" "MiniMonth" buildMiniMonth_delegate
 
 pub def register -> ()

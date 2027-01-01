@@ -1,398 +1,347 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import get, Value, rootScope, obj_put, arg, num, to_num, lookup
+from ui_values import add, assign, truthy, lt, seq, get_idx, undefined, arr
+from ui_values import gt, nullValue, set, invoke, Call, childScope, call_method, fun
+from ui_values import str, sne, bool, new_regexp, new_obj, object, lnot, ge
+from ui_values import neg, construct, sub, le, Object
 
 
-pub def buildEventEditor__Label2_Label2 buildRequest:ui_core.BuildReq -> i64
+pub def buildEventEditorLabel2_Label2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Text"
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-    ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-    ui.Attached "Layout"
-      ui.num "preferredWidth" 92.0
-    ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignRight")
-    ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
+  Text
+    color: get (ui.lookup s "Theme") "secondary"
+    font.pixelSize: get (ui.lookup s "Theme") "base"
+    @attached Layout
+      preferredWidth: 92.0
+    horizontalAlignment: get (ui.lookup s "Text") "AlignRight"
+    elide: get (ui.lookup s "Text") "ElideRight"
 
-pub def alertIndex context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t1 = true
+pub def alertIndex context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "m" (arg arguments 0)
+  obj_put locals "i" (num 0.0)
+  mut value1 = true
   while true
-    if not _q_t1
-      _q_t2 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t3 = dataValue.add _q_t2 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t3
-      _ = _q_t2
-    _q_t1 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "alertChoices") "length")))
+    if not value1
+      value2 = num (to_num (lookup context scopeObject locals "i"))
+      value3 = add value2 (num 1.0)
+      assign context scopeObject locals "i" value3
+      value2
+    value1 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "alertChoices") "length")))
       break
-    if dataValue.truthy (dataValue.seq (dataValue.get_idx (dataValue.get_idx (dataValue.lookup context scopeObject locals "alertChoices") (dataValue.lookup context scopeObject locals "i")) (dataValue.num 1.0)) (dataValue.lookup context scopeObject locals "m"))
-      return (dataValue.lookup context scopeObject locals "i")
-  return (dataValue.num 0.0)
-  dataValue.undefined
+    if truthy (seq (get_idx (get_idx (lookup context scopeObject locals "alertChoices") (lookup context scopeObject locals "i")) (num 1.0)) (lookup context scopeObject locals "m"))
+      return (lookup context scopeObject locals "i")
+  return (num 0.0)
+  undefined
 
-pub def openEvent context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "isNew" (dataValue.arg arguments 1)
-  _ = (dataValue.assign context scopeObject locals "ev" (dataValue.lookup context scopeObject locals "e"))
-  mut _q_t4 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "alarms")
-  if not (dataValue.truthy _q_t4)
-    _q_t4 = (dataValue.arr [])
-  dataValue.obj_put locals "al" _q_t4
-  mut _q_t5 = dataValue.undefined
-  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "al") "length") (dataValue.num 0.0))
-    _q_t5 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "al") (dataValue.num 0.0))
+pub def openEvent context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "e" (arg arguments 0)
+  obj_put locals "isNew" (arg arguments 1)
+  assign context scopeObject locals "ev" (lookup context scopeObject locals "e")
+  mut value4 = (get (lookup context scopeObject locals "e") "alarms")
+  if not (truthy value4)
+    value4 = (arr [])
+  obj_put locals "al" value4
+  value5 = if truthy (gt (get (lookup context scopeObject locals "al") "length") (num 0.0)) then (get_idx (lookup context scopeObject locals "al") (num 0.0)) else nullValue
+  set (lookup context scopeObject locals "alert1") "currentIndex" (invoke context scopeObject locals "alertIndex" [value5])
+  value6 = if truthy (gt (get (lookup context scopeObject locals "al") "length") (num 1.0)) then (get_idx (lookup context scopeObject locals "al") (num 1.0)) else nullValue
+  set (lookup context scopeObject locals "alert2") "currentIndex" (invoke context scopeObject locals "alertIndex" [value6])
+  mut value7 = (get (lookup context scopeObject locals "e") "attendees")
+  if not (truthy value7)
+    value7 = (arr [])
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "a" (arg inputs1.args 0)
+    return (get (lookup context scopeObject callbackScope1 "a") "email")
+    undefined
+  set (lookup context scopeObject locals "invitees") "text" (call_method (call_method value7 "map" [(fun "" onResult1)]) "join" [(str ", ")])
+  set (lookup context scopeObject locals "ed") "isNew" (lookup context scopeObject locals "isNew")
+  value8 = orDefault (get (lookup context scopeObject locals "e") "title") (str "")
+  set (lookup context scopeObject locals "title") "text" value8
+  value9 = orDefault (get (lookup context scopeObject locals "e") "location") (str "")
+  set (lookup context scopeObject locals "location") "text" value9
+  obj_put locals "prefs" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "settings" [])])
+  set (lookup context scopeObject locals "notes") "markdown" (sne (get (lookup context scopeObject locals "prefs") "markdown_compose") (bool false))
+  set (lookup context scopeObject locals "notes") "spellOn" (sne (get (lookup context scopeObject locals "prefs") "spell_check") (bool false))
+  set (lookup context scopeObject locals "notes") "grammarOn" (sne (get (lookup context scopeObject locals "prefs") "grammar_check") (bool false))
+  set (lookup context scopeObject locals "notes") "lints" (arr [])
+  set (lookup context scopeObject locals "notes") "ignored" (arr [])
+  set (lookup context scopeObject locals "notes") "converting" (bool true)
+  mut value11 = (get (lookup context scopeObject locals "e") "notesHtml")
+  if not (truthy value11)
+    value11 = (get (lookup context scopeObject locals "e") "notes")
+  value10 = orDefault value11 (str "")
+  obj_put locals "n" (call_method value10 "replace" [(new_regexp "&amp;#(x[0-9a-f]+|\\d+);" "gi"), (str "&#\$1;")])
+  if truthy (call_method (new_regexp "<\\s*(a|b|i|u|p|br|div|span|ul|ol|li|strong|em|table|h[1-6])\\b[^>]*>" "i") "test" [(lookup context scopeObject locals "n")])
+    call_method (lookup context scopeObject locals "notes") "setBodyHtml" [(lookup context scopeObject locals "n")]
   else
-    _q_t5 = dataValue.nullValue
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "alert1") "currentIndex" (dataValue.invoke context scopeObject locals "alertIndex" [_q_t5]))
-  mut _q_t6 = dataValue.undefined
-  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "al") "length") (dataValue.num 1.0))
-    _q_t6 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "al") (dataValue.num 1.0))
-  else
-    _q_t6 = dataValue.nullValue
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "alert2") "currentIndex" (dataValue.invoke context scopeObject locals "alertIndex" [_q_t6]))
-  mut _q_t7 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "attendees")
-  if not (dataValue.truthy _q_t7)
-    _q_t7 = (dataValue.arr [])
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "a" (dataValue.arg inputs1.args 0)
-    return (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "a") "email")
-    dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "invitees") "text" (dataValue.call_method (dataValue.call_method _q_t7 "map" [(dataValue.fun "" onResult1)]) "join" [(dataValue.str ", ")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ed") "isNew" (dataValue.lookup context scopeObject locals "isNew"))
-  mut _q_t8 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "title")
-  if not (dataValue.truthy _q_t8)
-    _q_t8 = (dataValue.str "")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "title") "text" _q_t8)
-  mut _q_t9 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "location")
-  if not (dataValue.truthy _q_t9)
-    _q_t9 = (dataValue.str "")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "location") "text" _q_t9)
-  dataValue.obj_put locals "prefs" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "settings" [])])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "markdown" (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "prefs") "markdown_compose") (dataValue.bool false)))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "spellOn" (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "prefs") "spell_check") (dataValue.bool false)))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "grammarOn" (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "prefs") "grammar_check") (dataValue.bool false)))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "lints" (dataValue.arr []))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "ignored" (dataValue.arr []))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "converting" (dataValue.bool true))
-  mut _q_t11 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "notesHtml")
-  if not (dataValue.truthy _q_t11)
-    _q_t11 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "notes")
-  mut _q_t10 = _q_t11
-  if not (dataValue.truthy _q_t10)
-    _q_t10 = (dataValue.str "")
-  dataValue.obj_put locals "n" (dataValue.call_method _q_t10 "replace" [(dataValue.new_regexp "&amp;#(x[0-9a-f]+|\\d+);" "gi"), (dataValue.str "&#\$1;")])
-  if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "<\\s*(a|b|i|u|p|br|div|span|ul|ol|li|strong|em|table|h[1-6])\\b[^>]*>" "i") "test" [(dataValue.lookup context scopeObject locals "n")])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "notes") "setBodyHtml" [(dataValue.lookup context scopeObject locals "n")])
-  else
-    _q_t12 = dataValue.new_obj
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "colourBack" (dataValue.object _q_t12))
-    _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "notes") "area") "text" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "notes") "esc" [(dataValue.lookup context scopeObject locals "n")]) "replace" [(dataValue.new_regexp "\\n" "g"), (dataValue.str "<br>")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "notes") "converting" (dataValue.bool false))
-  _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "notes") "area") "cursorPosition" (dataValue.num 0.0))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "allDay") "checked" (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "e") "allDay"))))
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "zoneInfo") "zones") "length") (dataValue.num 0.0))
-    _ = (dataValue.assign context scopeObject locals "zoneInfo" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "timeZones" [])]))
-  mut _q_t13 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "e") "tz") dataValue.undefined)
-    _q_t13 = (dataValue.get (dataValue.lookup context scopeObject locals "zoneInfo") "system")
-  else
-    _q_t13 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "tz")
-  dataValue.obj_put locals "z" _q_t13
-  mut _q_t14 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "z") (dataValue.str ""))
-    _q_t14 = (dataValue.num 0.0)
-  else
-    _q_t14 = (dataValue.call_method (dataValue.lookup context scopeObject locals "zoneChoices") "indexOf" [(dataValue.lookup context scopeObject locals "z")])
-  dataValue.obj_put locals "zi" _q_t14
-  mut _q_t15 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "zi") (dataValue.num 0.0))
-    _q_t15 = (dataValue.lookup context scopeObject locals "zi")
-  else
-    _q_t15 = (dataValue.num 0.0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "zone") "currentIndex" _q_t15)
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "e") "start")])
-  dataValue.obj_put locals "en" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "e") "end")])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "e") "allDay")
-    _ = (dataValue.assign context scopeObject locals "en" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.lookup context scopeObject locals "en"), (dataValue.neg (dataValue.num 1.0))]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "startDate") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDate" [(dataValue.lookup context scopeObject locals "s")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "startTime") "value" (dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "getHours" [])]) (dataValue.str ":")) (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "getMinutes" [])])))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "endDate") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDate" [(dataValue.lookup context scopeObject locals "en")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "endTime") "value" (dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "en") "getHours" [])]) (dataValue.str ":")) (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "en") "getMinutes" [])])))
-  _ = (dataValue.assign context scopeObject locals "lastStart" (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "startDate") "text") (dataValue.str "T")) (dataValue.get (dataValue.lookup context scopeObject locals "startTime") "value")))
-  dataValue.obj_put locals "ci" (dataValue.num 0.0)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t16 = true
+    value12 = new_obj
+    set (lookup context scopeObject locals "notes") "colourBack" (object value12)
+    set (get (lookup context scopeObject locals "notes") "area") "text" (call_method (call_method (lookup context scopeObject locals "notes") "esc" [(lookup context scopeObject locals "n")]) "replace" [(new_regexp "\\n" "g"), (str "<br>")])
+  set (lookup context scopeObject locals "notes") "converting" (bool false)
+  set (get (lookup context scopeObject locals "notes") "area") "cursorPosition" (num 0.0)
+  set (lookup context scopeObject locals "allDay") "checked" (lnot (lnot (get (lookup context scopeObject locals "e") "allDay")))
+  if truthy (seq (get (get (lookup context scopeObject locals "zoneInfo") "zones") "length") (num 0.0))
+    assign context scopeObject locals "zoneInfo" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "timeZones" [])])
+  value13 = if truthy (seq (get (lookup context scopeObject locals "e") "tz") undefined) then (get (lookup context scopeObject locals "zoneInfo") "system") else (get (lookup context scopeObject locals "e") "tz")
+  obj_put locals "z" value13
+  value14 = if truthy (seq (lookup context scopeObject locals "z") (str "")) then (num 0.0) else (call_method (lookup context scopeObject locals "zoneChoices") "indexOf" [(lookup context scopeObject locals "z")])
+  obj_put locals "zi" value14
+  value15 = if truthy (ge (lookup context scopeObject locals "zi") (num 0.0)) then (lookup context scopeObject locals "zi") else (num 0.0)
+  set (lookup context scopeObject locals "zone") "currentIndex" value15
+  obj_put locals "s" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "e") "start")])
+  obj_put locals "en" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "e") "end")])
+  if truthy (get (lookup context scopeObject locals "e") "allDay")
+    assign context scopeObject locals "en" (call_method (lookup context scopeObject locals "Theme") "addDays" [(lookup context scopeObject locals "en"), (neg (num 1.0))])
+  set (lookup context scopeObject locals "startDate") "text" (call_method (lookup context scopeObject locals "Theme") "isoDate" [(lookup context scopeObject locals "s")])
+  set (lookup context scopeObject locals "startTime") "value" (add (add (call_method (lookup context scopeObject locals "Theme") "pad2" [(call_method (lookup context scopeObject locals "s") "getHours" [])]) (str ":")) (call_method (lookup context scopeObject locals "Theme") "pad2" [(call_method (lookup context scopeObject locals "s") "getMinutes" [])]))
+  set (lookup context scopeObject locals "endDate") "text" (call_method (lookup context scopeObject locals "Theme") "isoDate" [(lookup context scopeObject locals "en")])
+  set (lookup context scopeObject locals "endTime") "value" (add (add (call_method (lookup context scopeObject locals "Theme") "pad2" [(call_method (lookup context scopeObject locals "en") "getHours" [])]) (str ":")) (call_method (lookup context scopeObject locals "Theme") "pad2" [(call_method (lookup context scopeObject locals "en") "getMinutes" [])]))
+  assign context scopeObject locals "lastStart" (add (add (get (lookup context scopeObject locals "startDate") "text") (str "T")) (get (lookup context scopeObject locals "startTime") "value"))
+  obj_put locals "ci" (num 0.0)
+  obj_put locals "i" (num 0.0)
+  mut value16 = true
   while true
-    if not _q_t16
-      _q_t17 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t18 = dataValue.add _q_t17 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t18
-      _ = _q_t17
-    _q_t16 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "calendars") "length")))
+    if not value16
+      value17 = num (to_num (lookup context scopeObject locals "i"))
+      value18 = add value17 (num 1.0)
+      assign context scopeObject locals "i" value18
+      value17
+    value16 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "calendars") "length")))
       break
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get_idx (dataValue.lookup context scopeObject locals "calendars") (dataValue.lookup context scopeObject locals "i")) "id") (dataValue.get (dataValue.lookup context scopeObject locals "e") "calendar"))
-      _ = (dataValue.assign context scopeObject locals "ci" (dataValue.lookup context scopeObject locals "i"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "currentIndex" (dataValue.lookup context scopeObject locals "ci"))
-  dataValue.obj_put locals "ri" (dataValue.neg (dataValue.num 1.0))
-  dataValue.obj_put locals "j" (dataValue.num 0.0)
-  mut _q_t19 = true
+    if truthy (seq (get (get_idx (lookup context scopeObject locals "calendars") (lookup context scopeObject locals "i")) "id") (get (lookup context scopeObject locals "e") "calendar"))
+      assign context scopeObject locals "ci" (lookup context scopeObject locals "i")
+  set (lookup context scopeObject locals "cal") "currentIndex" (lookup context scopeObject locals "ci")
+  obj_put locals "ri" (neg (num 1.0))
+  obj_put locals "j" (num 0.0)
+  mut value19 = true
   while true
-    if not _q_t19
-      _q_t20 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "j"))
-      _q_t21 = dataValue.add _q_t20 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "j" _q_t21
-      _ = _q_t20
-    _q_t19 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "j") (dataValue.get (dataValue.lookup context scopeObject locals "repeats") "length")))
+    if not value19
+      value20 = num (to_num (lookup context scopeObject locals "j"))
+      value21 = add value20 (num 1.0)
+      assign context scopeObject locals "j" value21
+      value20
+    value19 = false
+    if not (truthy (lt (lookup context scopeObject locals "j") (get (lookup context scopeObject locals "repeats") "length")))
       break
-    mut _q_t22 = (dataValue.get (dataValue.lookup context scopeObject locals "e") "rrule")
-    if not (dataValue.truthy _q_t22)
-      _q_t22 = (dataValue.str "")
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get_idx (dataValue.lookup context scopeObject locals "repeats") (dataValue.lookup context scopeObject locals "j")) "rule") _q_t22)
-      _ = (dataValue.assign context scopeObject locals "ri" (dataValue.lookup context scopeObject locals "j"))
-  mut _q_t23 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "ri") (dataValue.num 0.0))
-    onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-      callbackScope2 = dataValue.childScope locals
-      dataValue.obj_put callbackScope2 "r" (dataValue.arg inputs2.args 0)
-      return (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "r") "label")
-      dataValue.undefined
-    _q_t23 = (dataValue.call_method (dataValue.lookup context scopeObject locals "repeats") "map" [(dataValue.fun "" onResult2)])
+    value22 = orDefault (get (lookup context scopeObject locals "e") "rrule") (str "")
+    if truthy (seq (get (get_idx (lookup context scopeObject locals "repeats") (lookup context scopeObject locals "j")) "rule") value22)
+      assign context scopeObject locals "ri" (lookup context scopeObject locals "j")
+  mut value23 = undefined
+  if truthy (ge (lookup context scopeObject locals "ri") (num 0.0))
+    onResult2 = fn (inputs2:Call) -> Value
+      callbackScope2 = childScope locals
+      obj_put callbackScope2 "r" (arg inputs2.args 0)
+      return (get (lookup context scopeObject callbackScope2 "r") "label")
+      undefined
+    value23 = (call_method (lookup context scopeObject locals "repeats") "map" [(fun "" onResult2)])
   else
-    onResult3 = fn (inputs3:dataValue.Call) -> dataValue.Value
-      callbackScope3 = dataValue.childScope locals
-      dataValue.obj_put callbackScope3 "r" (dataValue.arg inputs3.args 0)
-      return (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "r") "label")
-      dataValue.undefined
-    _q_t23 = (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "repeats") "map" [(dataValue.fun "" onResult3)]) "concat" [(dataValue.arr [(dataValue.str "Custom (kept)")])])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "repeat") "model" _q_t23)
-  mut _q_t24 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "ri") (dataValue.num 0.0))
-    _q_t24 = (dataValue.lookup context scopeObject locals "ri")
-  else
-    _q_t24 = (dataValue.get (dataValue.lookup context scopeObject locals "repeats") "length")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "repeat") "currentIndex" _q_t24)
-  _ = (dataValue.invoke context scopeObject locals "open" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "title") "forceActiveFocus" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "title") "selectAll" [])
-  dataValue.undefined
+    onResult3 = fn (inputs3:Call) -> Value
+      callbackScope3 = childScope locals
+      obj_put callbackScope3 "r" (arg inputs3.args 0)
+      return (get (lookup context scopeObject callbackScope3 "r") "label")
+      undefined
+    value23 = (call_method (call_method (lookup context scopeObject locals "repeats") "map" [(fun "" onResult3)]) "concat" [(arr [(str "Custom (kept)")])])
+  set (lookup context scopeObject locals "repeat") "model" value23
+  value24 = if truthy (ge (lookup context scopeObject locals "ri") (num 0.0)) then (lookup context scopeObject locals "ri") else (get (lookup context scopeObject locals "repeats") "length")
+  set (lookup context scopeObject locals "repeat") "currentIndex" value24
+  invoke context scopeObject locals "open" []
+  call_method (lookup context scopeObject locals "title") "forceActiveFocus" []
+  call_method (lookup context scopeObject locals "title") "selectAll" []
+  undefined
 
-pub def startMoved context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "was" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.lookup context scopeObject locals "lastStart")])
-  dataValue.obj_put locals "now" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "startDate") "text") (dataValue.str "T")) (dataValue.get (dataValue.lookup context scopeObject locals "startTime") "value"))])
-  dataValue.obj_put locals "end" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "endDate") "text") (dataValue.str "T")) (dataValue.get (dataValue.lookup context scopeObject locals "endTime") "value"))])
-  mut _q_t26 = (dataValue.lookup context scopeObject locals "was")
-  if dataValue.truthy _q_t26
-    _q_t26 = (dataValue.lookup context scopeObject locals "now")
-  mut _q_t25 = _q_t26
-  if dataValue.truthy _q_t25
-    _q_t25 = (dataValue.lookup context scopeObject locals "end")
-  if dataValue.truthy _q_t25
-    dataValue.obj_put locals "ne" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "end") "getTime" []) (dataValue.sub (dataValue.call_method (dataValue.lookup context scopeObject locals "now") "getTime" []) (dataValue.call_method (dataValue.lookup context scopeObject locals "was") "getTime" [])))])
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "endDate") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDate" [(dataValue.lookup context scopeObject locals "ne")]))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "endTime") "value" (dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "ne") "getHours" [])]) (dataValue.str ":")) (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "ne") "getMinutes" [])])))
-  _ = (dataValue.assign context scopeObject locals "lastStart" (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "startDate") "text") (dataValue.str "T")) (dataValue.get (dataValue.lookup context scopeObject locals "startTime") "value")))
-  dataValue.undefined
+pub def startMoved context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "was" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(lookup context scopeObject locals "lastStart")])
+  obj_put locals "now" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(add (add (get (lookup context scopeObject locals "startDate") "text") (str "T")) (get (lookup context scopeObject locals "startTime") "value"))])
+  obj_put locals "end" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(add (add (get (lookup context scopeObject locals "endDate") "text") (str "T")) (get (lookup context scopeObject locals "endTime") "value"))])
+  mut value26 = (lookup context scopeObject locals "was")
+  if truthy value26
+    value26 = (lookup context scopeObject locals "now")
+  mut value25 = value26
+  if truthy value25
+    value25 = (lookup context scopeObject locals "end")
+  if truthy value25
+    obj_put locals "ne" (construct (lookup context scopeObject locals "Date") [(add (call_method (lookup context scopeObject locals "end") "getTime" []) (sub (call_method (lookup context scopeObject locals "now") "getTime" []) (call_method (lookup context scopeObject locals "was") "getTime" [])))])
+    set (lookup context scopeObject locals "endDate") "text" (call_method (lookup context scopeObject locals "Theme") "isoDate" [(lookup context scopeObject locals "ne")])
+    set (lookup context scopeObject locals "endTime") "value" (add (add (call_method (lookup context scopeObject locals "Theme") "pad2" [(call_method (lookup context scopeObject locals "ne") "getHours" [])]) (str ":")) (call_method (lookup context scopeObject locals "Theme") "pad2" [(call_method (lookup context scopeObject locals "ne") "getMinutes" [])]))
+  assign context scopeObject locals "lastStart" (add (add (get (lookup context scopeObject locals "startDate") "text") (str "T")) (get (lookup context scopeObject locals "startTime") "value"))
+  undefined
 
-pub def payload context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t27 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "allDay") "checked")
-    _q_t27 = (dataValue.str "00:00")
+pub def payload context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value27 = if truthy (get (lookup context scopeObject locals "allDay") "checked") then (str "00:00") else (get (lookup context scopeObject locals "startTime") "value")
+  obj_put locals "s" (add (add (get (lookup context scopeObject locals "startDate") "text") (str "T")) value27)
+  obj_put locals "e" undefined
+  if truthy (get (lookup context scopeObject locals "allDay") "checked")
+    assign context scopeObject locals "e" (add (call_method (lookup context scopeObject locals "Theme") "isoDate" [(call_method (lookup context scopeObject locals "Theme") "addDays" [(call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "endDate") "text")]), (num 1.0)])]) (str "T00:00"))
   else
-    _q_t27 = (dataValue.get (dataValue.lookup context scopeObject locals "startTime") "value")
-  dataValue.obj_put locals "s" (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "startDate") "text") (dataValue.str "T")) _q_t27)
-  dataValue.obj_put locals "e" dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "allDay") "checked")
-    _ = (dataValue.assign context scopeObject locals "e" (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDate" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "endDate") "text")]), (dataValue.num 1.0)])]) (dataValue.str "T00:00")))
+    assign context scopeObject locals "e" (add (add (get (lookup context scopeObject locals "endDate") "text") (str "T")) (get (lookup context scopeObject locals "endTime") "value"))
+  mut value28 = undefined
+  if truthy (lt (get (lookup context scopeObject locals "repeat") "currentIndex") (get (lookup context scopeObject locals "repeats") "length"))
+    value28 = (get (get_idx (lookup context scopeObject locals "repeats") (get (lookup context scopeObject locals "repeat") "currentIndex")) "rule")
   else
-    _ = (dataValue.assign context scopeObject locals "e" (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "endDate") "text") (dataValue.str "T")) (dataValue.get (dataValue.lookup context scopeObject locals "endTime") "value")))
-  mut _q_t28 = dataValue.undefined
-  if dataValue.truthy (dataValue.lt (dataValue.get (dataValue.lookup context scopeObject locals "repeat") "currentIndex") (dataValue.get (dataValue.lookup context scopeObject locals "repeats") "length"))
-    _q_t28 = (dataValue.get (dataValue.get_idx (dataValue.lookup context scopeObject locals "repeats") (dataValue.get (dataValue.lookup context scopeObject locals "repeat") "currentIndex")) "rule")
-  else
-    mut _q_t29 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "rrule")
-    if not (dataValue.truthy _q_t29)
-      _q_t29 = (dataValue.str "")
-    _q_t28 = _q_t29
-  dataValue.obj_put locals "rule" _q_t28
-  dataValue.obj_put locals "alarms" (dataValue.arr [])
-  dataValue.obj_put locals "a1" (dataValue.get_idx (dataValue.get_idx (dataValue.lookup context scopeObject locals "alertChoices") (dataValue.get (dataValue.lookup context scopeObject locals "alert1") "currentIndex")) (dataValue.num 1.0))
-  dataValue.obj_put locals "a2" (dataValue.get_idx (dataValue.get_idx (dataValue.lookup context scopeObject locals "alertChoices") (dataValue.get (dataValue.lookup context scopeObject locals "alert2") "currentIndex")) (dataValue.num 1.0))
-  if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "a1") dataValue.nullValue)
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "alarms") "push" [(dataValue.lookup context scopeObject locals "a1")])
-  mut _q_t30 = (dataValue.sne (dataValue.lookup context scopeObject locals "a2") dataValue.nullValue)
-  if dataValue.truthy _q_t30
-    _q_t30 = (dataValue.sne (dataValue.lookup context scopeObject locals "a2") (dataValue.lookup context scopeObject locals "a1"))
-  if dataValue.truthy _q_t30
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "alarms") "push" [(dataValue.lookup context scopeObject locals "a2")])
-  _q_t31 = dataValue.new_obj
-  mut _q_t32 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "id")
-  if not (dataValue.truthy _q_t32)
-    _q_t32 = (dataValue.num 0.0)
-  dataValue.obj_put _q_t31 "id" _q_t32
-  dataValue.obj_put _q_t31 "title" (dataValue.get (dataValue.lookup context scopeObject locals "title") "text")
-  dataValue.obj_put _q_t31 "location" (dataValue.get (dataValue.lookup context scopeObject locals "location") "text")
-  dataValue.obj_put _q_t31 "notes" (dataValue.call_method (dataValue.lookup context scopeObject locals "notes") "plainText" [])
-  dataValue.obj_put _q_t31 "notesHtml" (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "restoreColours" [(dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "notes") "area") "text") "replace" [(dataValue.new_regexp "\\u200b|&#8203;" "g"), (dataValue.str "")]), (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "notes") "colourBack")])])
-  dataValue.obj_put _q_t31 "allDay" (dataValue.get (dataValue.lookup context scopeObject locals "allDay") "checked")
-  dataValue.obj_put _q_t31 "start" (dataValue.lookup context scopeObject locals "s")
-  dataValue.obj_put _q_t31 "end" (dataValue.lookup context scopeObject locals "e")
-  mut _q_t33 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "calendars") "length")
-    _q_t33 = (dataValue.get (dataValue.get_idx (dataValue.lookup context scopeObject locals "calendars") (dataValue.get (dataValue.lookup context scopeObject locals "cal") "currentIndex")) "id")
-  else
-    _q_t33 = (dataValue.str "")
-  dataValue.obj_put _q_t31 "calendar" _q_t33
-  dataValue.obj_put _q_t31 "rrule" (dataValue.lookup context scopeObject locals "rule")
-  dataValue.obj_put _q_t31 "alarms" (dataValue.lookup context scopeObject locals "alarms")
-  onResult4 = fn (inputs4:dataValue.Call) -> dataValue.Value
-    callbackScope4 = dataValue.childScope locals
-    dataValue.obj_put callbackScope4 "x" (dataValue.arg inputs4.args 0)
-    return (dataValue.call_method (dataValue.lookup context scopeObject callbackScope4 "x") "trim" [])
-    dataValue.undefined
-  onResult5 = fn (inputs5:dataValue.Call) -> dataValue.Value
-    callbackScope5 = dataValue.childScope locals
-    dataValue.obj_put callbackScope5 "x" (dataValue.arg inputs5.args 0)
-    return (dataValue.gt (dataValue.call_method (dataValue.lookup context scopeObject callbackScope5 "x") "indexOf" [(dataValue.str "@")]) (dataValue.num 0.0))
-    dataValue.undefined
-  dataValue.obj_put _q_t31 "attendees" (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "invitees") "text") "split" [(dataValue.new_regexp "[,;]" "")]) "map" [(dataValue.fun "" onResult4)]) "filter" [(dataValue.fun "" onResult5)])
-  mut _q_t34 = dataValue.undefined
-  if dataValue.truthy (dataValue.le (dataValue.get (dataValue.lookup context scopeObject locals "zone") "currentIndex") (dataValue.num 0.0))
-    _q_t34 = (dataValue.str "")
-  else
-    _q_t34 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "zoneChoices") (dataValue.get (dataValue.lookup context scopeObject locals "zone") "currentIndex"))
-  dataValue.obj_put _q_t31 "tz" _q_t34
-  return (dataValue.object _q_t31)
-  dataValue.undefined
+    value29 = orDefault (get (lookup context scopeObject locals "ev") "rrule") (str "")
+    value28 = value29
+  obj_put locals "rule" value28
+  obj_put locals "alarms" (arr [])
+  obj_put locals "a1" (get_idx (get_idx (lookup context scopeObject locals "alertChoices") (get (lookup context scopeObject locals "alert1") "currentIndex")) (num 1.0))
+  obj_put locals "a2" (get_idx (get_idx (lookup context scopeObject locals "alertChoices") (get (lookup context scopeObject locals "alert2") "currentIndex")) (num 1.0))
+  if truthy (sne (lookup context scopeObject locals "a1") nullValue)
+    call_method (lookup context scopeObject locals "alarms") "push" [(lookup context scopeObject locals "a1")]
+  mut value30 = (sne (lookup context scopeObject locals "a2") nullValue)
+  if truthy value30
+    value30 = (sne (lookup context scopeObject locals "a2") (lookup context scopeObject locals "a1"))
+  if truthy value30
+    call_method (lookup context scopeObject locals "alarms") "push" [(lookup context scopeObject locals "a2")]
+  value31 = new_obj
+  value32 = orDefault (get (lookup context scopeObject locals "ev") "id") (num 0.0)
+  obj_put value31 "id" value32
+  obj_put value31 "title" (get (lookup context scopeObject locals "title") "text")
+  obj_put value31 "location" (get (lookup context scopeObject locals "location") "text")
+  obj_put value31 "notes" (call_method (lookup context scopeObject locals "notes") "plainText" [])
+  obj_put value31 "notesHtml" (call_method (lookup context scopeObject locals "store") "restoreColours" [(call_method (get (get (lookup context scopeObject locals "notes") "area") "text") "replace" [(new_regexp "\\u200b|&#8203;" "g"), (str "")]), (call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "notes") "colourBack")])])
+  obj_put value31 "allDay" (get (lookup context scopeObject locals "allDay") "checked")
+  obj_put value31 "start" (lookup context scopeObject locals "s")
+  obj_put value31 "end" (lookup context scopeObject locals "e")
+  value33 = if truthy (get (lookup context scopeObject locals "calendars") "length") then (get (get_idx (lookup context scopeObject locals "calendars") (get (lookup context scopeObject locals "cal") "currentIndex")) "id") else (str "")
+  obj_put value31 "calendar" value33
+  obj_put value31 "rrule" (lookup context scopeObject locals "rule")
+  obj_put value31 "alarms" (lookup context scopeObject locals "alarms")
+  onResult4 = fn (inputs4:Call) -> Value
+    callbackScope4 = childScope locals
+    obj_put callbackScope4 "x" (arg inputs4.args 0)
+    return (call_method (lookup context scopeObject callbackScope4 "x") "trim" [])
+    undefined
+  onResult5 = fn (inputs5:Call) -> Value
+    callbackScope5 = childScope locals
+    obj_put callbackScope5 "x" (arg inputs5.args 0)
+    return (gt (call_method (lookup context scopeObject callbackScope5 "x") "indexOf" [(str "@")]) (num 0.0))
+    undefined
+  obj_put value31 "attendees" (call_method (call_method (call_method (get (lookup context scopeObject locals "invitees") "text") "split" [(new_regexp "[,;]" "")]) "map" [(fun "" onResult4)]) "filter" [(fun "" onResult5)])
+  value34 = if truthy (le (get (lookup context scopeObject locals "zone") "currentIndex") (num 0.0)) then (str "") else (get_idx (lookup context scopeObject locals "zoneChoices") (get (lookup context scopeObject locals "zone") "currentIndex"))
+  obj_put value31 "tz" value34
+  return (object value31)
+  undefined
 
-pub def save context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t37 = (dataValue.lnot (dataValue.lookup context scopeObject locals "isNew"))
-  if dataValue.truthy _q_t37
-    _q_t37 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "repeats")
-  mut _q_t36 = _q_t37
-  if dataValue.truthy _q_t36
-    _q_t36 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "ev") "override"))
-  mut _q_t35 = _q_t36
-  if dataValue.truthy _q_t35
-    _q_t35 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "occurrence")
-  if dataValue.truthy _q_t35
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "scopeMenu") "popup" [(dataValue.lookup context scopeObject locals "saveBtn"), (dataValue.num 0.0), (dataValue.get (dataValue.lookup context scopeObject locals "saveBtn") "height")])
-    return dataValue.undefined
-  _ = (dataValue.invoke context scopeObject locals "doSave" [(dataValue.str "all")])
-  dataValue.undefined
+pub def save context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value37 = (lnot (lookup context scopeObject locals "isNew"))
+  if truthy value37
+    value37 = (get (lookup context scopeObject locals "ev") "repeats")
+  mut value36 = value37
+  if truthy value36
+    value36 = (lnot (get (lookup context scopeObject locals "ev") "override"))
+  mut value35 = value36
+  if truthy value35
+    value35 = (get (lookup context scopeObject locals "ev") "occurrence")
+  if truthy value35
+    call_method (lookup context scopeObject locals "scopeMenu") "popup" [(lookup context scopeObject locals "saveBtn"), (num 0.0), (get (lookup context scopeObject locals "saveBtn") "height")]
+    return undefined
+  invoke context scopeObject locals "doSave" [(str "all")]
+  undefined
 
-pub def doSave context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "scope" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "p" (dataValue.invoke context scopeObject locals "payload" [])
-  mut _q_t39 = (dataValue.lnot (dataValue.lookup context scopeObject locals "isNew"))
-  if dataValue.truthy _q_t39
-    _q_t39 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "repeats")
-  mut _q_t38 = _q_t39
-  if dataValue.truthy _q_t38
-    _q_t38 = (dataValue.get (dataValue.lookup context scopeObject locals "ev") "occurrence")
-  if dataValue.truthy _q_t38
-    if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "scope") (dataValue.str "all"))
-      dataValue.obj_put locals "occ" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "ev") "occurrence")])
-      dataValue.obj_put locals "ns" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "p") "start")])
-      dataValue.obj_put locals "ne" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "p") "end")])
-      dataValue.obj_put locals "ss" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.add (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "ev") "seriesStart")]) "getTime" []) (dataValue.sub (dataValue.lookup context scopeObject locals "ns") (dataValue.lookup context scopeObject locals "occ")))])
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "p") "start" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDT" [(dataValue.lookup context scopeObject locals "ss")]))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "p") "end" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDT" [(dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "ss") "getTime" []) (dataValue.sub (dataValue.lookup context scopeObject locals "ne") (dataValue.lookup context scopeObject locals "ns")))])]))
+pub def doSave context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "scope" (arg arguments 0)
+  obj_put locals "p" (invoke context scopeObject locals "payload" [])
+  mut value39 = (lnot (lookup context scopeObject locals "isNew"))
+  if truthy value39
+    value39 = (get (lookup context scopeObject locals "ev") "repeats")
+  mut value38 = value39
+  if truthy value38
+    value38 = (get (lookup context scopeObject locals "ev") "occurrence")
+  if truthy value38
+    if truthy (seq (lookup context scopeObject locals "scope") (str "all"))
+      obj_put locals "occ" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "ev") "occurrence")])
+      obj_put locals "ns" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "p") "start")])
+      obj_put locals "ne" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "p") "end")])
+      obj_put locals "ss" (construct (lookup context scopeObject locals "Date") [(add (call_method (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "ev") "seriesStart")]) "getTime" []) (sub (lookup context scopeObject locals "ns") (lookup context scopeObject locals "occ")))])
+      set (lookup context scopeObject locals "p") "start" (call_method (lookup context scopeObject locals "Theme") "isoDT" [(lookup context scopeObject locals "ss")])
+      set (lookup context scopeObject locals "p") "end" (call_method (lookup context scopeObject locals "Theme") "isoDT" [(construct (lookup context scopeObject locals "Date") [(add (call_method (lookup context scopeObject locals "ss") "getTime" []) (sub (lookup context scopeObject locals "ne") (lookup context scopeObject locals "ns")))])])
     else
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "p") "scope" (dataValue.lookup context scopeObject locals "scope"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "p") "occurrence" (dataValue.get (dataValue.lookup context scopeObject locals "ev") "occurrence"))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "saveEvent" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "p")])])
-  _ = (dataValue.invoke context scopeObject locals "close" [])
-  dataValue.undefined
+      set (lookup context scopeObject locals "p") "scope" (lookup context scopeObject locals "scope")
+      set (lookup context scopeObject locals "p") "occurrence" (get (lookup context scopeObject locals "ev") "occurrence")
+  call_method (lookup context scopeObject locals "store") "saveEvent" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "p")])]
+  invoke context scopeObject locals "close" []
+  undefined
 
 pub def buildText_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Text"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.live "text" fn (s:ui.Scope) -> ui.Value
-      _q_t41 = dataValue.new_obj
-      dataValue.obj_put _q_t41 "ACCEPTED" (dataValue.str "✓ ")
-      dataValue.obj_put _q_t41 "DECLINED" (dataValue.str "✗ ")
-      dataValue.obj_put _q_t41 "TENTATIVE" (dataValue.str "? ")
-      mut _q_t40 = (dataValue.get_idx (dataValue.object _q_t41) (dataValue.get (ui.lookup s "modelData") "status"))
-      if not (dataValue.truthy _q_t40)
-        mut _q_t42 = (dataValue.get (ui.lookup s "modelData") "name")
-        if not (dataValue.truthy _q_t42)
-          _q_t42 = (dataValue.get (ui.lookup s "modelData") "email")
-        _q_t40 = (dataValue.add (dataValue.str "· ") _q_t42)
-      _q_t40
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t43 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "status") (dataValue.str "ACCEPTED"))
-        _q_t43 = (dataValue.str "#34a853")
+  Text
+    @property modelData: var = (undefined)
+    text:
+      value41 = new_obj
+      obj_put value41 "ACCEPTED" (str "✓ ")
+      obj_put value41 "DECLINED" (str "✗ ")
+      obj_put value41 "TENTATIVE" (str "? ")
+      mut value40 = (get_idx (object value41) (get (ui.lookup s "modelData") "status"))
+      if not (truthy value40)
+        mut value42 = (get (ui.lookup s "modelData") "name")
+        if not (truthy value42)
+          value42 = (get (ui.lookup s "modelData") "email")
+        value40 = (add (str "· ") value42)
+      value40
+    color:
+      mut value43 = undefined
+      if truthy (seq (get (ui.lookup s "modelData") "status") (str "ACCEPTED"))
+        value43 = (str "#34a853")
       else
-        mut _q_t44 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "status") (dataValue.str "DECLINED"))
-          _q_t44 = (dataValue.get (ui.lookup s "Theme") "red")
-        else
-          _q_t44 = (dataValue.get (ui.lookup s "Theme") "secondary")
-        _q_t43 = _q_t44
-      _q_t43
-    ui.value "pixelSize" (dataValue.num 11.0) "font"
+        value44 = if truthy (seq (get (ui.lookup s "modelData") "status") (str "DECLINED")) then (get (ui.lookup s "Theme") "red") else (get (ui.lookup s "Theme") "secondary")
+        value43 = value44
+      value43
+    ui.value "pixelSize" (num 11.0) "font"
 
-pub def alert1_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  return (dataValue.get_idx (dataValue.lookup context scopeObject locals "a") (dataValue.num 0.0))
-  dataValue.undefined
+pub def alert1_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "a" (arg arguments 0)
+  return (get_idx (lookup context scopeObject locals "a") (num 0.0))
+  undefined
 
-pub def alert2_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  return (dataValue.get_idx (dataValue.lookup context scopeObject locals "a") (dataValue.num 0.0))
-  dataValue.undefined
+pub def alert2_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "a" (arg arguments 0)
+  return (get_idx (lookup context scopeObject locals "a") (num 0.0))
+  undefined
 
-pub def cal_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  return (dataValue.get (dataValue.lookup context scopeObject locals "c") "name")
-  dataValue.undefined
+pub def cal_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "c" (arg arguments 0)
+  return (get (lookup context scopeObject locals "c") "name")
+  undefined
 
-pub def Rectangle_border_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t100 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "notes") "area") "activeFocus")
-    _q_t100 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accent")
-  else
-    _q_t100 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "border")
-  _q_t100
+pub def Rectangle_border_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value100 = if truthy (get (get (lookup context scopeObject locals "notes") "area") "activeFocus") then (get (lookup context scopeObject locals "Theme") "accent") else (get (lookup context scopeObject locals "Theme") "border")
+  value100
 
 pub def build_EventEditor buildRequest:ui_core.BuildReq -> i64
   ui.mount "EventEditor" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "ed"
-    ui.component "Label2" "EventEditor__Label2" buildEventEditor__Label2_Label2
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "calendars" "var" (dataValue.undefined)
-    ui.property "ev" "var" (dataValue.undefined)
-    ui.property "isNew" "bool" (dataValue.bool false)
-    ui.property "showZone" "bool" (dataValue.bool false)
-    ui.property "zoneInfo" "var" (dataValue.undefined)
-    ui.readonly "zoneChoices" "var" (dataValue.undefined)
-    ui.readonly "repeats" "var" (dataValue.undefined)
-    ui.readonly "alertChoices" "var" (dataValue.undefined)
-    ui.property "lastStart" "string" (dataValue.str "")
+  Popup
+    @id ed
+    ui.component "Label2" "EventEditor.Label2" buildEventEditorLabel2_Label2
+    @property store: var = (undefined)
+    @property calendars: var = (undefined)
+    @property ev: var = (undefined)
+    @property isNew: bool = (bool false)
+    @property showZone: bool = (bool false)
+    @property zoneInfo: var = (undefined)
+    @readonly zoneChoices: var = (undefined)
+    @readonly repeats: var = (undefined)
+    @readonly alertChoices: var = (undefined)
+    @property lastStart: string = (str "")
     ui.method "alertIndex" alertIndex
     ui.method "openEvent" openEvent
     ui.method "startMoved" startMoved
@@ -400,384 +349,362 @@ def view3 -> ui.Entry
     ui.method "save" save
     ui.method "doSave" doSave
     ui.alias "notesArea" "notes" "area"
-    ui.live "calendars" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "ev" fn (s:ui.Scope) -> ui.Value
-      _q_t46 = dataValue.new_obj
-      (dataValue.object _q_t46)
-    ui.flag "isNew" true
-    ui.flag "showZone" true
-    ui.live "zoneInfo" fn (s:ui.Scope) -> ui.Value
-      _q_t47 = dataValue.new_obj
-      dataValue.obj_put _q_t47 "system" (dataValue.str "UTC")
-      dataValue.obj_put _q_t47 "zones" (dataValue.arr [])
-      (dataValue.object _q_t47)
-    ui.live "zoneChoices" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (dataValue.arr [(dataValue.str "Floating (no time zone)")]) "concat" [(dataValue.get (ui.lookup s "zoneInfo") "zones")])
-    ui.live "repeats" fn (s:ui.Scope) -> ui.Value
-      _q_t48 = dataValue.new_obj
-      dataValue.obj_put _q_t48 "label" (dataValue.str "Never")
-      dataValue.obj_put _q_t48 "rule" (dataValue.str "")
-      _q_t49 = dataValue.new_obj
-      dataValue.obj_put _q_t49 "label" (dataValue.str "Every Day")
-      dataValue.obj_put _q_t49 "rule" (dataValue.str "FREQ=DAILY")
-      _q_t50 = dataValue.new_obj
-      dataValue.obj_put _q_t50 "label" (dataValue.str "Every Weekday")
-      dataValue.obj_put _q_t50 "rule" (dataValue.str "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
-      _q_t51 = dataValue.new_obj
-      dataValue.obj_put _q_t51 "label" (dataValue.str "Every Week")
-      dataValue.obj_put _q_t51 "rule" (dataValue.str "FREQ=WEEKLY")
-      _q_t52 = dataValue.new_obj
-      dataValue.obj_put _q_t52 "label" (dataValue.str "Every Month")
-      dataValue.obj_put _q_t52 "rule" (dataValue.str "FREQ=MONTHLY")
-      _q_t53 = dataValue.new_obj
-      dataValue.obj_put _q_t53 "label" (dataValue.str "Every Year")
-      dataValue.obj_put _q_t53 "rule" (dataValue.str "FREQ=YEARLY")
-      (dataValue.arr [(dataValue.object _q_t48), (dataValue.object _q_t49), (dataValue.object _q_t50), (dataValue.object _q_t51), (dataValue.object _q_t52), (dataValue.object _q_t53)])
-    ui.live "alertChoices" fn (s:ui.Scope) -> ui.Value
-      (dataValue.arr [(dataValue.arr [(dataValue.str "None"), dataValue.nullValue]), (dataValue.arr [(dataValue.str "At time of event"), (dataValue.num 0.0)]), (dataValue.arr [(dataValue.str "5 minutes before"), (dataValue.num 5.0)]), (dataValue.arr [(dataValue.str "10 minutes before"), (dataValue.num 10.0)]), (dataValue.arr [(dataValue.str "15 minutes before"), (dataValue.num 15.0)]), (dataValue.arr [(dataValue.str "30 minutes before"), (dataValue.num 30.0)]), (dataValue.arr [(dataValue.str "1 hour before"), (dataValue.num 60.0)]), (dataValue.arr [(dataValue.str "2 hours before"), (dataValue.num 120.0)]), (dataValue.arr [(dataValue.str "1 day before"), (dataValue.num 1440.0)]), (dataValue.arr [(dataValue.str "2 days before"), (dataValue.num 2880.0)]), (dataValue.arr [(dataValue.str "1 week before"), (dataValue.num 10080.0)]), (dataValue.arr [(dataValue.str "On the day (9:00 AM)"), (dataValue.neg (dataValue.num 540.0))])])
-    ui.text "lastStart" ""
-    ui.live "closePolicy" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "CloseOnEscape")
-    ui.flag "modal" true
-    ui.flag "focus" true
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t54 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "Overlay") "overlay")
-        _q_t54 = (dataValue.get (dataValue.get (ui.lookup s "Overlay") "overlay") "width")
-      else
-        _q_t54 = (dataValue.num 680.0)
-      (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 640.0), (dataValue.sub _q_t54 (dataValue.num 40.0))])
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      mut _q_t55 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "Overlay") "overlay")
-        _q_t55 = (dataValue.get (dataValue.get (ui.lookup s "Overlay") "overlay") "height")
-      else
-        _q_t55 = (dataValue.num 800.0)
-      (dataValue.call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitHeight"), (dataValue.sub _q_t55 (dataValue.num 40.0))])
-    ui.num "padding" 20.0
+    calendars: arr []
+    ev:
+      value46 = new_obj
+      (object value46)
+    isNew: true
+    showZone: true
+    zoneInfo:
+      value47 = new_obj
+      obj_put value47 "system" (str "UTC")
+      obj_put value47 "zones" (arr [])
+      (object value47)
+    zoneChoices:
+      (call_method (arr [(str "Floating (no time zone)")]) "concat" [(get (ui.lookup s "zoneInfo") "zones")])
+    repeats:
+      value48 = new_obj
+      obj_put value48 "label" (str "Never")
+      obj_put value48 "rule" (str "")
+      value49 = new_obj
+      obj_put value49 "label" (str "Every Day")
+      obj_put value49 "rule" (str "FREQ=DAILY")
+      value50 = new_obj
+      obj_put value50 "label" (str "Every Weekday")
+      obj_put value50 "rule" (str "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
+      value51 = new_obj
+      obj_put value51 "label" (str "Every Week")
+      obj_put value51 "rule" (str "FREQ=WEEKLY")
+      value52 = new_obj
+      obj_put value52 "label" (str "Every Month")
+      obj_put value52 "rule" (str "FREQ=MONTHLY")
+      value53 = new_obj
+      obj_put value53 "label" (str "Every Year")
+      obj_put value53 "rule" (str "FREQ=YEARLY")
+      (arr [(object value48), (object value49), (object value50), (object value51), (object value52), (object value53)])
+    alertChoices:
+      (arr [(arr [(str "None"), nullValue]), (arr [(str "At time of event"), (num 0.0)]), (arr [(str "5 minutes before"), (num 5.0)]), (arr [(str "10 minutes before"), (num 10.0)]), (arr [(str "15 minutes before"), (num 15.0)]), (arr [(str "30 minutes before"), (num 30.0)]), (arr [(str "1 hour before"), (num 60.0)]), (arr [(str "2 hours before"), (num 120.0)]), (arr [(str "1 day before"), (num 1440.0)]), (arr [(str "2 days before"), (num 2880.0)]), (arr [(str "1 week before"), (num 10080.0)]), (arr [(str "On the day (9:00 AM)"), (neg (num 540.0))])])
+    lastStart: ""
+    closePolicy: get (ui.lookup s "Popup") "CloseOnEscape"
+    modal: true
+    focus: true
+    anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+    width:
+      value54 = if truthy (get (ui.lookup s "Overlay") "overlay") then (get (get (ui.lookup s "Overlay") "overlay") "width") else (num 680.0)
+      (call_method (ui.lookup s "Math") "min" [(num 640.0), (sub value54 (num 40.0))])
+    height:
+      value55 = if truthy (get (ui.lookup s "Overlay") "overlay") then (get (get (ui.lookup s "Overlay") "overlay") "height") else (num 800.0)
+      (call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitHeight"), (sub value55 (num 40.0))])
+    padding: 20.0
     ui.reference "background" 1
     ui.reference "contentItem" 2
-    ui.Widget "Rectangle"
-      ui.num "radius" 12.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 10.0
-      ui.Widget "FieldX"
-        ui.id "title"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.text "placeholderText" "New Event"
-        ui.value "pixelSize" (dataValue.num 18.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.flag "selectByMouse" true
-        ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "save" []))
-      ui.Widget "FieldX"
-        ui.id "location"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.text "placeholderText" "Add Location"
-        ui.flag "selectByMouse" true
-      ui.Widget "GridLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.num "columns" 3.0
-        ui.num "columnSpacing" 8.0
-        ui.num "rowSpacing" 8.0
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "all-day:"
-        ui.Widget "CheckX"
-          ui.id "allDay"
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "starts:"
-        ui.Widget "DateField"
-          ui.id "startDate"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "maximumWidth" 180.0
-          ui.Attached "Layout"
-            ui.num "minimumWidth" 120.0
-          ui.action "edited" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "startMoved" []))
-        ui.Widget "TimeField"
-          ui.id "startTime"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "allDay") "checked"))
-          ui.action "edited" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "startMoved" []))
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "ends:"
-        ui.Widget "DateField"
-          ui.id "endDate"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "maximumWidth" 180.0
-          ui.Attached "Layout"
-            ui.num "minimumWidth" 120.0
-        ui.Widget "TimeField"
-          ui.id "endTime"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "allDay") "checked"))
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "time zone:"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t66 = (dataValue.lnot (dataValue.get (ui.lookup s "allDay") "checked"))
-            if dataValue.truthy _q_t66
-              _q_t66 = (dataValue.get (ui.lookup s "ed") "showZone")
-            _q_t66
-        ui.Widget "ComboX"
-          ui.id "zone"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t67 = (dataValue.lnot (dataValue.get (ui.lookup s "allDay") "checked"))
-            if dataValue.truthy _q_t67
-              _q_t67 = (dataValue.get (ui.lookup s "ed") "showZone")
-            _q_t67
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "minimumWidth" 120.0
-          ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ed") "zoneChoices")
-          ui.flag "editable" true
+    Rectangle
+      radius: 12.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 10.0
+      FieldX
+        @id title
+        @attached Layout
+          fillWidth: true
+        placeholderText: "New Event"
+        ui.value "pixelSize" (num 18.0) "font"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+        selectByMouse: true
+        ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "save" []))
+      FieldX
+        @id location
+        @attached Layout
+          fillWidth: true
+        placeholderText: "Add Location"
+        selectByMouse: true
+      GridLayout
+        @attached Layout
+          fillWidth: true
+        columns: 3.0
+        columnSpacing: 8.0
+        rowSpacing: 8.0
+        EventEditor.Label2
+          text: "all-day:"
+        CheckX
+          @id allDay
+          @attached Layout
+            columnSpan: 2.0
+        EventEditor.Label2
+          text: "starts:"
+        DateField
+          @id startDate
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            maximumWidth: 180.0
+          @attached Layout
+            minimumWidth: 120.0
+          ui.action "edited" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "startMoved" []))
+        TimeField
+          @id startTime
+          visible: lnot (get (ui.lookup s "allDay") "checked")
+          ui.action "edited" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "startMoved" []))
+        EventEditor.Label2
+          text: "ends:"
+        DateField
+          @id endDate
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            maximumWidth: 180.0
+          @attached Layout
+            minimumWidth: 120.0
+        TimeField
+          @id endTime
+          visible: lnot (get (ui.lookup s "allDay") "checked")
+        EventEditor.Label2
+          text: "time zone:"
+          visible:
+            mut value66 = (lnot (get (ui.lookup s "allDay") "checked"))
+            if truthy value66
+              value66 = (get (ui.lookup s "ed") "showZone")
+            value66
+        ComboX
+          @id zone
+          visible:
+            mut value67 = (lnot (get (ui.lookup s "allDay") "checked"))
+            if truthy value67
+              value67 = (get (ui.lookup s "ed") "showZone")
+            value67
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            minimumWidth: 120.0
+          model: get (ui.lookup s "ed") "zoneChoices"
+          editable: true
           ui.on "accepted" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "i" (dataValue.invoke context scopeObject locals "find" [(dataValue.lookup context scopeObject locals "editText")])
-            if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "i") (dataValue.num 0.0))
-              _ = (dataValue.assign context scopeObject locals "currentIndex" (dataValue.lookup context scopeObject locals "i"))
-            dataValue.undefined
-        ui.Widget "Item"
-          ui.explicit "width"
-          ui.num "width" 1.0
-          ui.explicit "height"
-          ui.num "height" 1.0
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t72 = (dataValue.lnot (dataValue.get (ui.lookup s "allDay") "checked"))
-            if dataValue.truthy _q_t72
-              _q_t72 = (dataValue.gt (dataValue.get (ui.lookup s "zone") "currentIndex") (dataValue.num 0.0))
-            mut _q_t71 = _q_t72
-            if dataValue.truthy _q_t71
-              _q_t71 = (dataValue.sne (dataValue.get_idx (dataValue.get (ui.lookup s "ed") "zoneChoices") (dataValue.get (ui.lookup s "zone") "currentIndex")) (dataValue.get (dataValue.get (ui.lookup s "ed") "zoneInfo") "system"))
-            _q_t71
-        ui.Widget "Text"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t74 = (dataValue.lnot (dataValue.get (ui.lookup s "allDay") "checked"))
-            if dataValue.truthy _q_t74
-              _q_t74 = (dataValue.gt (dataValue.get (ui.lookup s "zone") "currentIndex") (dataValue.num 0.0))
-            mut _q_t73 = _q_t74
-            if dataValue.truthy _q_t73
-              _q_t73 = (dataValue.sne (dataValue.get_idx (dataValue.get (ui.lookup s "ed") "zoneChoices") (dataValue.get (ui.lookup s "zone") "currentIndex")) (dataValue.get (dataValue.get (ui.lookup s "ed") "zoneInfo") "system"))
-            _q_t73
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            (dataValue.add (dataValue.add (dataValue.str "Shown in your calendar in ") (dataValue.get (dataValue.get (ui.lookup s "ed") "zoneInfo") "system")) (dataValue.str " time"))
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-          ui.value "pixelSize" (dataValue.num 11.0) "font"
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "alert:"
-        ui.Widget "ComboX"
-          ui.id "alert1"
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "maximumWidth" 240.0
+            locals = rootScope
+            obj_put locals "i" (invoke context scopeObject locals "find" [(lookup context scopeObject locals "editText")])
+            if truthy (ge (lookup context scopeObject locals "i") (num 0.0))
+              assign context scopeObject locals "currentIndex" (lookup context scopeObject locals "i")
+            undefined
+        Item
+          width: 1.0
+          height: 1.0
+          visible:
+            mut value72 = (lnot (get (ui.lookup s "allDay") "checked"))
+            if truthy value72
+              value72 = (gt (get (ui.lookup s "zone") "currentIndex") (num 0.0))
+            mut value71 = value72
+            if truthy value71
+              value71 = (sne (get_idx (get (ui.lookup s "ed") "zoneChoices") (get (ui.lookup s "zone") "currentIndex")) (get (get (ui.lookup s "ed") "zoneInfo") "system"))
+            value71
+        Text
+          visible:
+            mut value74 = (lnot (get (ui.lookup s "allDay") "checked"))
+            if truthy value74
+              value74 = (gt (get (ui.lookup s "zone") "currentIndex") (num 0.0))
+            mut value73 = value74
+            if truthy value73
+              value73 = (sne (get_idx (get (ui.lookup s "ed") "zoneChoices") (get (ui.lookup s "zone") "currentIndex")) (get (get (ui.lookup s "ed") "zoneInfo") "system"))
+            value73
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          wrapMode: get (ui.lookup s "Text") "WordWrap"
+          text:
+            (add (add (str "Shown in your calendar in ") (get (get (ui.lookup s "ed") "zoneInfo") "system")) (str " time"))
+          color: get (ui.lookup s "Theme") "secondary"
+          ui.value "pixelSize" (num 11.0) "font"
+        EventEditor.Label2
+          text: "alert:"
+        ComboX
+          @id alert1
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            maximumWidth: 240.0
           ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-            locals = dataValue.rootScope
-            (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ed") "alertChoices") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = alert1_modelCallback context scopeObject locals invocation.args))])
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "second alert:"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.gt (dataValue.get (ui.lookup s "alert1") "currentIndex") (dataValue.num 0.0))
-        ui.Widget "ComboX"
-          ui.id "alert2"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.gt (dataValue.get (ui.lookup s "alert1") "currentIndex") (dataValue.num 0.0))
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "maximumWidth" 240.0
+            locals = rootScope
+            (call_method (get (lookup context scopeObject locals "ed") "alertChoices") "map" [(fun "" (fn (invocation:Call) -> Value = alert1_modelCallback context scopeObject locals invocation.args))])
+        EventEditor.Label2
+          text: "second alert:"
+          visible:
+            (gt (get (ui.lookup s "alert1") "currentIndex") (num 0.0))
+        ComboX
+          @id alert2
+          visible:
+            (gt (get (ui.lookup s "alert1") "currentIndex") (num 0.0))
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            maximumWidth: 240.0
           ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-            locals = dataValue.rootScope
-            (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ed") "alertChoices") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = alert2_modelCallback context scopeObject locals invocation.args))])
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "invitees:"
-        ui.Widget "FieldX"
-          ui.id "invitees"
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.text "placeholderText" "Add Invitees (email, email…)"
-          ui.flag "selectByMouse" true
-        ui.Widget "Item"
-          ui.explicit "width"
-          ui.num "width" 1.0
-          ui.explicit "height"
-          ui.num "height" 1.0
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t85 = (dataValue.get (dataValue.get (ui.lookup s "ed") "ev") "attendees")
-            if not (dataValue.truthy _q_t85)
-              _q_t85 = (dataValue.arr [])
-            (dataValue.gt (dataValue.get _q_t85 "length") (dataValue.num 0.0))
-        ui.Widget "Flow"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t86 = (dataValue.get (dataValue.get (ui.lookup s "ed") "ev") "attendees")
-            if not (dataValue.truthy _q_t86)
-              _q_t86 = (dataValue.arr [])
-            (dataValue.gt (dataValue.get _q_t86 "length") (dataValue.num 0.0))
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "spacing" 6.0
-          ui.Widget "Repeater"
-            ui.live "model" fn (s:ui.Scope) -> ui.Value
-              mut _q_t89 = (dataValue.get (dataValue.get (ui.lookup s "ed") "ev") "attendees")
-              if not (dataValue.truthy _q_t89)
-                _q_t89 = (dataValue.arr [])
-              _q_t89
+            locals = rootScope
+            (call_method (get (lookup context scopeObject locals "ed") "alertChoices") "map" [(fun "" (fn (invocation:Call) -> Value = alert2_modelCallback context scopeObject locals invocation.args))])
+        EventEditor.Label2
+          text: "invitees:"
+        FieldX
+          @id invitees
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          placeholderText: "Add Invitees (email, email…)"
+          selectByMouse: true
+        Item
+          width: 1.0
+          height: 1.0
+          visible:
+            mut value85 = (get (get (ui.lookup s "ed") "ev") "attendees")
+            if not (truthy value85)
+              value85 = (arr [])
+            (gt (get value85 "length") (num 0.0))
+        Flow
+          visible:
+            mut value86 = (get (get (ui.lookup s "ed") "ev") "attendees")
+            if not (truthy value86)
+              value86 = (arr [])
+            (gt (get value86 "length") (num 0.0))
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          spacing: 6.0
+          Repeater
+            model:
+              mut value89 = (get (get (ui.lookup s "ed") "ev") "attendees")
+              if not (truthy value89)
+                value89 = (arr [])
+              value89
             ui.delegate "delegate" "Text" buildText_delegate
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "repeat:"
-        ui.Widget "ComboX"
-          ui.id "repeat"
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "maximumWidth" 240.0
-        ui.Widget "EventEditor__Label2"
-          ui.text "text" "calendar:"
-        ui.Widget "ComboX"
-          ui.id "cal"
-          ui.Attached "Layout"
-            ui.num "columnSpan" 2.0
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "maximumWidth" 240.0
+        EventEditor.Label2
+          text: "repeat:"
+        ComboX
+          @id repeat
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            maximumWidth: 240.0
+        EventEditor.Label2
+          text: "calendar:"
+        ComboX
+          @id cal
+          @attached Layout
+            columnSpan: 2.0
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            maximumWidth: 240.0
           ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-            locals = dataValue.rootScope
-            (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ed") "calendars") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = cal_modelCallback context scopeObject locals invocation.args))])
-      ui.Widget "Rectangle"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Attached "Layout"
-          ui.flag "fillHeight" true
-        ui.Attached "Layout"
-          ui.num "preferredHeight" 380.0
-        ui.Attached "Layout"
-          ui.num "minimumHeight" 150.0
-        ui.num "radius" 6.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
+            locals = rootScope
+            (call_method (get (lookup context scopeObject locals "ed") "calendars") "map" [(fun "" (fn (invocation:Call) -> Value = cal_modelCallback context scopeObject locals invocation.args))])
+      Rectangle
+        @attached Layout
+          fillWidth: true
+        @attached Layout
+          fillHeight: true
+        @attached Layout
+          preferredHeight: 380.0
+        @attached Layout
+          minimumHeight: 150.0
+        radius: 6.0
+        color: get (ui.lookup s "Theme") "field"
         ui.bind "color" Rectangle_border_color "border"
-        ui.flag "clip" true
-        ui.Widget "RichEditor"
-          ui.id "notes"
-          ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.value "margins" (dataValue.num 1.0) "anchors"
-          ui.live "store" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ed") "store")
-          ui.live "active" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ed") "opened")
+        clip: true
+        RichEditor
+          @id notes
+          anchors.fill: ui.lookup s "parent"
+          ui.value "margins" (num 1.0) "anchors"
+          store: get (ui.lookup s "ed") "store"
+          active: get (ui.lookup s "ed") "opened"
           ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "area") "placeholderText" (dataValue.str "Add Notes"))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "area") "topPadding" (dataValue.num 8.0))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "area") "leftPadding" (dataValue.num 10.0))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "area") "rightPadding" (dataValue.num 10.0))
-            dataValue.undefined
-      ui.Widget "RowLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.id "delBtn"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "ed") "isNew"))
-          ui.text "text" "Delete"
-          ui.text "icon" "trash"
+            locals = rootScope
+            set (lookup context scopeObject locals "area") "placeholderText" (str "Add Notes")
+            set (lookup context scopeObject locals "area") "topPadding" (num 8.0)
+            set (lookup context scopeObject locals "area") "leftPadding" (num 10.0)
+            set (lookup context scopeObject locals "area") "rightPadding" (num 10.0)
+            undefined
+      RowLayout
+        @attached Layout
+          fillWidth: true
+        ToolButtonX
+          @id delBtn
+          visible: lnot (get (ui.lookup s "ed") "isNew")
+          text: "Delete"
+          icon: "trash"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ed") "ev") "repeats")
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "delMenu") "popup" [(dataValue.lookup context scopeObject locals "delBtn"), (dataValue.num 0.0), (dataValue.get (dataValue.lookup context scopeObject locals "delBtn") "height")])
+            locals = rootScope
+            if truthy (get (get (lookup context scopeObject locals "ed") "ev") "repeats")
+              call_method (lookup context scopeObject locals "delMenu") "popup" [(lookup context scopeObject locals "delBtn"), (num 0.0), (get (lookup context scopeObject locals "delBtn") "height")]
             else
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteEvent" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ed") "ev") "id")])
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ed") "close" [])
-            dataValue.undefined
-          ui.Widget "AMenu"
-            ui.id "delMenu"
-            ui.Widget "MacMenuItem"
-              ui.value "name" (dataValue.str "edit-delete") "icon"
-              ui.text "text" "Delete Only This Event"
+              call_method (lookup context scopeObject locals "store") "deleteEvent" [(get (get (lookup context scopeObject locals "ed") "ev") "id")]
+              call_method (lookup context scopeObject locals "ed") "close" []
+            undefined
+          AMenu
+            @id delMenu
+            MacMenuItem
+              ui.value "name" (str "edit-delete") "icon"
+              text: "Delete Only This Event"
               ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                mut _q_t102 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ed") "ev") "occurrence")
-                if not (dataValue.truthy _q_t102)
-                  _q_t102 = (dataValue.str "")
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteEventOccurrence" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ed") "ev") "id"), _q_t102, (dataValue.str "this")])
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ed") "close" [])
-                dataValue.undefined
-            ui.Widget "MacMenuItem"
-              ui.value "name" (dataValue.str "edit-delete") "icon"
-              ui.text "text" "Delete All Future Events"
+                locals = rootScope
+                value102 = orDefault (get (get (lookup context scopeObject locals "ed") "ev") "occurrence") (str "")
+                call_method (lookup context scopeObject locals "store") "deleteEventOccurrence" [(get (get (lookup context scopeObject locals "ed") "ev") "id"), value102, (str "this")]
+                call_method (lookup context scopeObject locals "ed") "close" []
+                undefined
+            MacMenuItem
+              ui.value "name" (str "edit-delete") "icon"
+              text: "Delete All Future Events"
               ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                mut _q_t103 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ed") "ev") "occurrence")
-                if not (dataValue.truthy _q_t103)
-                  _q_t103 = (dataValue.str "")
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteEventOccurrence" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ed") "ev") "id"), _q_t103, (dataValue.str "future")])
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ed") "close" [])
-                dataValue.undefined
-            ui.Widget "MacMenuItem"
-              ui.value "name" (dataValue.str "edit-delete") "icon"
-              ui.text "text" "Delete the Whole Series"
+                locals = rootScope
+                value103 = orDefault (get (get (lookup context scopeObject locals "ed") "ev") "occurrence") (str "")
+                call_method (lookup context scopeObject locals "store") "deleteEventOccurrence" [(get (get (lookup context scopeObject locals "ed") "ev") "id"), value103, (str "future")]
+                call_method (lookup context scopeObject locals "ed") "close" []
+                undefined
+            MacMenuItem
+              ui.value "name" (str "edit-delete") "icon"
+              text: "Delete the Whole Series"
               ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteEvent" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ed") "ev") "id")])
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ed") "close" [])
-                dataValue.undefined
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Cancel"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "close" []))
-        ui.Widget "ToolButtonX"
-          ui.id "saveBtn"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t105 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "ed") "isNew")
-              _q_t105 = (dataValue.str "Add")
-            else
-              _q_t105 = (dataValue.str "Save")
-            _q_t105
-          ui.flag "primary" true
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "save" []))
-          ui.Widget "AMenu"
-            ui.id "scopeMenu"
-            ui.Widget "MacMenuItem"
-              ui.value "name" (dataValue.str "document-save") "icon"
-              ui.text "text" "Save for This Event Only"
-              ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "doSave" [(dataValue.str "this")]))
-            ui.Widget "MacMenuItem"
-              ui.value "name" (dataValue.str "document-save") "icon"
-              ui.text "text" "Save for Future Events"
-              ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "doSave" [(dataValue.str "future")]))
-            ui.Widget "MacMenuItem"
-              ui.value "name" (dataValue.str "document-save") "icon"
-              ui.text "text" "Save for All Events"
-              ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ed") "doSave" [(dataValue.str "all")]))
+                locals = rootScope
+                call_method (lookup context scopeObject locals "store") "deleteEvent" [(get (get (lookup context scopeObject locals "ed") "ev") "id")]
+                call_method (lookup context scopeObject locals "ed") "close" []
+                undefined
+        Item
+          @attached Layout
+            fillWidth: true
+        ToolButtonX
+          text: "Cancel"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "close" []))
+        ToolButtonX
+          @id saveBtn
+          text:
+            value105 = if truthy (get (ui.lookup s "ed") "isNew") then (str "Add") else (str "Save")
+            value105
+          primary: true
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "save" []))
+          AMenu
+            @id scopeMenu
+            MacMenuItem
+              ui.value "name" (str "document-save") "icon"
+              text: "Save for This Event Only"
+              ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "doSave" [(str "this")]))
+            MacMenuItem
+              ui.value "name" (str "document-save") "icon"
+              text: "Save for Future Events"
+              ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "doSave" [(str "future")]))
+            MacMenuItem
+              ui.value "name" (str "document-save") "icon"
+              text: "Save for All Events"
+              ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ed") "doSave" [(str "all")]))
 
 pub def register -> ()
   ui_items.init
   ui_core.register_namespace "P" "Qt.labs.platform"
-  ui_core.register_component "EventEditor__Label2" "Text" buildEventEditor__Label2_Label2
+  ui_core.register_component "EventEditor.Label2" "Text" buildEventEditorLabel2_Label2
   ui_core.register_component "EventEditor" "Popup" build_EventEditor

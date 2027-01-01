@@ -1,86 +1,82 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, invoke, str, call_method, lookup, truthy
+from ui_values import sne, get, undefined, div, num, mul, sub, seq
+from ui_values import add
 
 
-pub def round_paint context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "c" (dataValue.invoke context scopeObject locals "getContext" [(dataValue.str "2d")])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "reset" [])
-  if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "pic") "status") (dataValue.get (dataValue.lookup context scopeObject locals "Image") "Ready"))
-    return dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "beginPath" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "arc" [(dataValue.div (dataValue.lookup context scopeObject locals "width") (dataValue.num 2.0)), (dataValue.div (dataValue.lookup context scopeObject locals "height") (dataValue.num 2.0)), (dataValue.div (dataValue.lookup context scopeObject locals "width") (dataValue.num 2.0)), (dataValue.num 0.0), (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "Math") "PI") (dataValue.num 2.0))])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "closePath" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "clip" [])
-  dataValue.obj_put locals "iw" (dataValue.get (dataValue.lookup context scopeObject locals "pic") "implicitWidth")
-  dataValue.obj_put locals "ih" (dataValue.get (dataValue.lookup context scopeObject locals "pic") "implicitHeight")
-  dataValue.obj_put locals "scale" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.div (dataValue.lookup context scopeObject locals "width") (dataValue.lookup context scopeObject locals "iw")), (dataValue.div (dataValue.lookup context scopeObject locals "height") (dataValue.lookup context scopeObject locals "ih"))])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "drawImage" [(dataValue.lookup context scopeObject locals "pic"), (dataValue.div (dataValue.sub (dataValue.lookup context scopeObject locals "width") (dataValue.mul (dataValue.lookup context scopeObject locals "iw") (dataValue.lookup context scopeObject locals "scale"))) (dataValue.num 2.0)), (dataValue.div (dataValue.sub (dataValue.lookup context scopeObject locals "height") (dataValue.mul (dataValue.lookup context scopeObject locals "ih") (dataValue.lookup context scopeObject locals "scale"))) (dataValue.num 2.0)), (dataValue.mul (dataValue.lookup context scopeObject locals "iw") (dataValue.lookup context scopeObject locals "scale")), (dataValue.mul (dataValue.lookup context scopeObject locals "ih") (dataValue.lookup context scopeObject locals "scale"))])
-  dataValue.undefined
+pub def round_paint context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "c" (invoke context scopeObject locals "getContext" [(str "2d")])
+  call_method (lookup context scopeObject locals "c") "reset" []
+  if truthy (sne (get (lookup context scopeObject locals "pic") "status") (get (lookup context scopeObject locals "Image") "Ready"))
+    return undefined
+  call_method (lookup context scopeObject locals "c") "beginPath" []
+  call_method (lookup context scopeObject locals "c") "arc" [(div (lookup context scopeObject locals "width") (num 2.0)), (div (lookup context scopeObject locals "height") (num 2.0)), (div (lookup context scopeObject locals "width") (num 2.0)), (num 0.0), (mul (get (lookup context scopeObject locals "Math") "PI") (num 2.0))]
+  call_method (lookup context scopeObject locals "c") "closePath" []
+  call_method (lookup context scopeObject locals "c") "clip" []
+  obj_put locals "iw" (get (lookup context scopeObject locals "pic") "implicitWidth")
+  obj_put locals "ih" (get (lookup context scopeObject locals "pic") "implicitHeight")
+  obj_put locals "scale" (call_method (lookup context scopeObject locals "Math") "max" [(div (lookup context scopeObject locals "width") (lookup context scopeObject locals "iw")), (div (lookup context scopeObject locals "height") (lookup context scopeObject locals "ih"))])
+  call_method (lookup context scopeObject locals "c") "drawImage" [(lookup context scopeObject locals "pic"), (div (sub (lookup context scopeObject locals "width") (mul (lookup context scopeObject locals "iw") (lookup context scopeObject locals "scale"))) (num 2.0)), (div (sub (lookup context scopeObject locals "height") (mul (lookup context scopeObject locals "ih") (lookup context scopeObject locals "scale"))) (num 2.0)), (mul (lookup context scopeObject locals "iw") (lookup context scopeObject locals "scale")), (mul (lookup context scopeObject locals "ih") (lookup context scopeObject locals "scale"))]
+  undefined
 
 pub def build_Avatar buildRequest:ui_core.BuildReq -> i64
   ui.mount "Avatar" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "av"
-    ui.property "name" "string" (dataValue.str "")
-    ui.property "photo" "string" (dataValue.str "")
-    ui.property "size" "int" (dataValue.num 0.0)
-    ui.text "name" ""
-    ui.text "photo" ""
-    ui.num "size" 36.0
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "size")
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "size")
-    ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "size") (dataValue.num 2.0))
-    ui.flag "clip" true
+  Rectangle
+    @id av
+    @property name: string = (str "")
+    @property photo: string = (str "")
+    @property size: int = (num 0.0)
+    name: ""
+    photo: ""
+    size: 36.0
+    width: ui.lookup s "size"
+    height: ui.lookup s "size"
+    radius: div (ui.lookup s "size") (num 2.0)
+    clip: true
     ui.reference "gradient" 1
-    ui.Widget "Gradient"
-      ui.Widget "GradientStop"
-        ui.num "position" 0.0
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Qt") "lighter" [(dataValue.call_method (ui.lookup s "Theme") "avatarColor" [(dataValue.get (ui.lookup s "av") "name")]), (dataValue.num 1.25)])
-      ui.Widget "GradientStop"
-        ui.num "position" 1.0
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Theme") "avatarColor" [(dataValue.get (ui.lookup s "av") "name")])
-    ui.Widget "Text"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sne (dataValue.get (ui.lookup s "pic") "status") (dataValue.get (ui.lookup s "Image") "Ready"))
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "initials" [(dataValue.get (ui.lookup s "av") "name")])
-      ui.text "color" "white"
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (dataValue.get (ui.lookup s "av") "size") (dataValue.num 0.4)) "font"
-      ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-    ui.Widget "Image"
-      ui.id "pic"
-      ui.flag "visible" false
-      ui.live "source" fn (s:ui.Scope) -> ui.Value
-        mut _q_t0 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "av") "photo")
-          mut _q_t1 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.call_method (dataValue.get (ui.lookup s "av") "photo") "indexOf" [(dataValue.str "file:")]) (dataValue.num 0.0))
-            _q_t1 = (dataValue.get (ui.lookup s "av") "photo")
-          else
-            _q_t1 = (dataValue.add (dataValue.str "file://") (dataValue.get (ui.lookup s "av") "photo"))
-          _q_t0 = _q_t1
+    Gradient
+      GradientStop
+        position: 0.0
+        color:
+          (call_method (ui.lookup s "Qt") "lighter" [(call_method (ui.lookup s "Theme") "avatarColor" [(get (ui.lookup s "av") "name")]), (num 1.25)])
+      GradientStop
+        position: 1.0
+        color:
+          (call_method (ui.lookup s "Theme") "avatarColor" [(get (ui.lookup s "av") "name")])
+    Text
+      anchors.centerIn: ui.lookup s "parent"
+      visible:
+        (sne (get (ui.lookup s "pic") "status") (get (ui.lookup s "Image") "Ready"))
+      text:
+        (call_method (ui.lookup s "Theme") "initials" [(get (ui.lookup s "av") "name")])
+      color: "white"
+      font.pixelSize: mul (get (ui.lookup s "av") "size") (num 0.4)
+      font.weight: get (ui.lookup s "Font") "DemiBold"
+    Image
+      @id pic
+      visible: false
+      source:
+        mut value0 = undefined
+        if truthy (get (ui.lookup s "av") "photo")
+          value1 = if truthy (seq (call_method (get (ui.lookup s "av") "photo") "indexOf" [(str "file:")]) (num 0.0)) then (get (ui.lookup s "av") "photo") else (add (str "file://") (get (ui.lookup s "av") "photo"))
+          value0 = value1
         else
-          _q_t0 = (dataValue.str "")
-        _q_t0
-      ui.flag "asynchronous" true
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (dataValue.get (ui.lookup s "av") "size") (dataValue.num 2.0)) "sourceSize"
-      ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (dataValue.get (ui.lookup s "av") "size") (dataValue.num 2.0)) "sourceSize"
-      ui.action "statusChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "round") "requestPaint" []))
-    ui.Widget "Canvas"
-      ui.id "round"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        (dataValue.seq (dataValue.get (ui.lookup s "pic") "status") (dataValue.get (ui.lookup s "Image") "Ready"))
+          value0 = (str "")
+        value0
+      asynchronous: true
+      sourceSize.width: mul (get (ui.lookup s "av") "size") (num 2.0)
+      sourceSize.height: mul (get (ui.lookup s "av") "size") (num 2.0)
+      ui.action "statusChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "round") "requestPaint" []))
+    Canvas
+      @id round
+      anchors.fill: ui.lookup s "parent"
+      visible:
+        (seq (get (ui.lookup s "pic") "status") (get (ui.lookup s "Image") "Ready"))
       ui.on "paint" round_paint
 
 pub def register -> ()

@@ -1,347 +1,297 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, lookup, call_method, num
+from ui_values import undefined, mul, get, lt, str, add, invoke, lnot
+from ui_values import construct, sub, ge, seq, mod, neg, assign, div
+from ui_values import gt, new_regexp, get_idx, arr, to_num, bool, color, nullValue
 
 
-pub def eventText context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "dark")
-    _q_t0 = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "lighter" [(dataValue.lookup context scopeObject locals "c"), (dataValue.num 1.75)])
+pub def eventText context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "c" (arg arguments 0)
+  value0 = if truthy (lookup context scopeObject locals "dark") then (call_method (lookup context scopeObject locals "Qt") "lighter" [(lookup context scopeObject locals "c"), (num 1.75)]) else (call_method (lookup context scopeObject locals "Qt") "darker" [(lookup context scopeObject locals "c"), (num 1.6)])
+  return value0
+  undefined
+
+pub def eventFill context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "c" (arg arguments 0)
+  obj_put locals "a" (arg arguments 1)
+  value1 = if truthy (lookup context scopeObject locals "dark") then (mul (lookup context scopeObject locals "a") (num 1.5)) else (lookup context scopeObject locals "a")
+  return (call_method (lookup context scopeObject locals "Qt") "rgba" [(get (lookup context scopeObject locals "c") "r"), (get (lookup context scopeObject locals "c") "g"), (get (lookup context scopeObject locals "c") "b"), value1])
+  undefined
+
+pub def pad2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "n" (arg arguments 0)
+  value2 = if truthy (lt (lookup context scopeObject locals "n") (num 10.0)) then (str "0") else (str "")
+  return (add value2 (lookup context scopeObject locals "n"))
+  undefined
+
+pub def isoDate context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  return (add (add (add (add (call_method (lookup context scopeObject locals "d") "getFullYear" []) (str "-")) (invoke context scopeObject locals "pad2" [(add (call_method (lookup context scopeObject locals "d") "getMonth" []) (num 1.0))])) (str "-")) (invoke context scopeObject locals "pad2" [(call_method (lookup context scopeObject locals "d") "getDate" [])]))
+  undefined
+
+pub def isoDT context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  return (add (add (add (add (invoke context scopeObject locals "isoDate" [(lookup context scopeObject locals "d")]) (str "T")) (invoke context scopeObject locals "pad2" [(call_method (lookup context scopeObject locals "d") "getHours" [])])) (str ":")) (invoke context scopeObject locals "pad2" [(call_method (lookup context scopeObject locals "d") "getMinutes" [])]))
+  undefined
+
+pub def parseDT context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "s" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "s"))
+    return (construct (lookup context scopeObject locals "Date") [])
+  obj_put locals "y" (invoke context scopeObject locals "parseInt" [(call_method (lookup context scopeObject locals "s") "substr" [(num 0.0), (num 4.0)])])
+  obj_put locals "m" (sub (invoke context scopeObject locals "parseInt" [(call_method (lookup context scopeObject locals "s") "substr" [(num 5.0), (num 2.0)])]) (num 1.0))
+  obj_put locals "d" (invoke context scopeObject locals "parseInt" [(call_method (lookup context scopeObject locals "s") "substr" [(num 8.0), (num 2.0)])])
+  value3 = if truthy (ge (get (lookup context scopeObject locals "s") "length") (num 16.0)) then (invoke context scopeObject locals "parseInt" [(call_method (lookup context scopeObject locals "s") "substr" [(num 11.0), (num 2.0)])]) else (num 0.0)
+  obj_put locals "h" value3
+  value4 = if truthy (ge (get (lookup context scopeObject locals "s") "length") (num 16.0)) then (invoke context scopeObject locals "parseInt" [(call_method (lookup context scopeObject locals "s") "substr" [(num 14.0), (num 2.0)])]) else (num 0.0)
+  obj_put locals "mi" value4
+  return (construct (lookup context scopeObject locals "Date") [(lookup context scopeObject locals "y"), (lookup context scopeObject locals "m"), (lookup context scopeObject locals "d"), (lookup context scopeObject locals "h"), (lookup context scopeObject locals "mi")])
+  undefined
+
+pub def addDays context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  obj_put locals "n" (arg arguments 1)
+  obj_put locals "r" (construct (lookup context scopeObject locals "Date") [(call_method (lookup context scopeObject locals "d") "getFullYear" []), (call_method (lookup context scopeObject locals "d") "getMonth" []), (add (call_method (lookup context scopeObject locals "d") "getDate" []) (lookup context scopeObject locals "n")), (call_method (lookup context scopeObject locals "d") "getHours" []), (call_method (lookup context scopeObject locals "d") "getMinutes" [])])
+  return (lookup context scopeObject locals "r")
+  undefined
+
+pub def startOfDay context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  return (construct (lookup context scopeObject locals "Date") [(call_method (lookup context scopeObject locals "d") "getFullYear" []), (call_method (lookup context scopeObject locals "d") "getMonth" []), (call_method (lookup context scopeObject locals "d") "getDate" [])])
+  undefined
+
+pub def sameDay context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "a" (arg arguments 0)
+  obj_put locals "b" (arg arguments 1)
+  mut value6 = (seq (call_method (lookup context scopeObject locals "a") "getFullYear" []) (call_method (lookup context scopeObject locals "b") "getFullYear" []))
+  if truthy value6
+    value6 = (seq (call_method (lookup context scopeObject locals "a") "getMonth" []) (call_method (lookup context scopeObject locals "b") "getMonth" []))
+  mut value5 = value6
+  if truthy value5
+    value5 = (seq (call_method (lookup context scopeObject locals "a") "getDate" []) (call_method (lookup context scopeObject locals "b") "getDate" []))
+  return value5
+  undefined
+
+pub def firstDay context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value7 = if truthy (ge (lookup context scopeObject locals "weekStart") (num 0.0)) then (lookup context scopeObject locals "weekStart") else (mod (get (call_method (lookup context scopeObject locals "Qt") "locale" []) "firstDayOfWeek") (num 7.0))
+  return value7
+  undefined
+
+pub def startOfWeek context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  obj_put locals "s" (invoke context scopeObject locals "startOfDay" [(lookup context scopeObject locals "d")])
+  obj_put locals "diff" (mod (add (sub (call_method (lookup context scopeObject locals "s") "getDay" []) (invoke context scopeObject locals "firstDay" [])) (num 7.0)) (num 7.0))
+  return (invoke context scopeObject locals "addDays" [(lookup context scopeObject locals "s"), (neg (lookup context scopeObject locals "diff"))])
+  undefined
+
+pub def monthName context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "m" (arg arguments 0)
+  return (call_method (call_method (lookup context scopeObject locals "Qt") "locale" []) "standaloneMonthName" [(lookup context scopeObject locals "m"), (get (lookup context scopeObject locals "Locale") "LongFormat")])
+  undefined
+
+pub def dayName context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "wd" (arg arguments 0)
+  obj_put locals "fmt" (arg arguments 1)
+  value8 = if truthy (seq (lookup context scopeObject locals "fmt") undefined) then (get (lookup context scopeObject locals "Locale") "ShortFormat") else (lookup context scopeObject locals "fmt")
+  return (call_method (call_method (lookup context scopeObject locals "Qt") "locale" []) "dayName" [(lookup context scopeObject locals "wd"), value8])
+  undefined
+
+pub def fmtTime context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  obj_put locals "h" (call_method (lookup context scopeObject locals "d") "getHours" [])
+  obj_put locals "m" (call_method (lookup context scopeObject locals "d") "getMinutes" [])
+  if truthy (lnot (lookup context scopeObject locals "twelveHour"))
+    return (add (add (invoke context scopeObject locals "pad2" [(lookup context scopeObject locals "h")]) (str ":")) (invoke context scopeObject locals "pad2" [(lookup context scopeObject locals "m")]))
+  value9 = if truthy (lt (lookup context scopeObject locals "h") (num 12.0)) then (str "AM") else (str "PM")
+  obj_put locals "ap" value9
+  obj_put locals "hh" (mod (lookup context scopeObject locals "h") (num 12.0))
+  if truthy (seq (lookup context scopeObject locals "hh") (num 0.0))
+    assign context scopeObject locals "hh" (num 12.0)
+  value10 = if truthy (lookup context scopeObject locals "m") then (add (str ":") (invoke context scopeObject locals "pad2" [(lookup context scopeObject locals "m")])) else (str "")
+  return (add (add (add (lookup context scopeObject locals "hh") value10) (str " ")) (lookup context scopeObject locals "ap"))
+  undefined
+
+pub def fmtHour context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "h" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "twelveHour"))
+    return (add (invoke context scopeObject locals "pad2" [(lookup context scopeObject locals "h")]) (str ":00"))
+  if truthy (seq (lookup context scopeObject locals "h") (num 0.0))
+    return (str "12 AM")
+  if truthy (seq (lookup context scopeObject locals "h") (num 12.0))
+    return (str "Noon")
+  value11 = if truthy (lt (lookup context scopeObject locals "h") (num 12.0)) then (str " AM") else (str " PM")
+  return (add (mod (lookup context scopeObject locals "h") (num 12.0)) value11)
+  undefined
+
+pub def eventTip context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "e" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "e"))
+    return (str "")
+  obj_put locals "s" (invoke context scopeObject locals "parseDT" [(get (lookup context scopeObject locals "e") "start")])
+  obj_put locals "en" (invoke context scopeObject locals "parseDT" [(get (lookup context scopeObject locals "e") "end")])
+  mut value12 = undefined
+  if truthy (get (lookup context scopeObject locals "e") "allDay")
+    value12 = (str "All day")
   else
-    _q_t0 = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "darker" [(dataValue.lookup context scopeObject locals "c"), (dataValue.num 1.6)])
-  return _q_t0
-  dataValue.undefined
+    value13 = if truthy (lookup context scopeObject locals "s") then (invoke context scopeObject locals "fmtTime" [(lookup context scopeObject locals "s")]) else (str "")
+    value14 = if truthy (lookup context scopeObject locals "en") then (add (str " – ") (invoke context scopeObject locals "fmtTime" [(lookup context scopeObject locals "en")])) else (str "")
+    value12 = (add value13 value14)
+  obj_put locals "when" value12
+  value15 = if truthy (get (lookup context scopeObject locals "e") "location") then (add (str "\n") (get (lookup context scopeObject locals "e") "location")) else (str "")
+  return (add (add (add (get (lookup context scopeObject locals "e") "title") (str "\n")) (lookup context scopeObject locals "when")) value15)
+  undefined
 
-pub def eventFill context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "a" (dataValue.arg arguments 1)
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "dark")
-    _q_t1 = (dataValue.mul (dataValue.lookup context scopeObject locals "a") (dataValue.num 1.5))
-  else
-    _q_t1 = (dataValue.lookup context scopeObject locals "a")
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "rgba" [(dataValue.get (dataValue.lookup context scopeObject locals "c") "r"), (dataValue.get (dataValue.lookup context scopeObject locals "c") "g"), (dataValue.get (dataValue.lookup context scopeObject locals "c") "b"), _q_t1])
-  dataValue.undefined
+pub def fmtListDate context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ms" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "ms"))
+    return (str "")
+  obj_put locals "d" (construct (lookup context scopeObject locals "Date") [(lookup context scopeObject locals "ms")])
+  obj_put locals "now" (construct (lookup context scopeObject locals "Date") [])
+  if truthy (invoke context scopeObject locals "sameDay" [(lookup context scopeObject locals "d"), (lookup context scopeObject locals "now")])
+    return (invoke context scopeObject locals "fmtTime" [(lookup context scopeObject locals "d")])
+  if truthy (invoke context scopeObject locals "sameDay" [(lookup context scopeObject locals "d"), (invoke context scopeObject locals "addDays" [(lookup context scopeObject locals "now"), (neg (num 1.0))])])
+    return (str "Yesterday")
+  obj_put locals "diff" (div (sub (invoke context scopeObject locals "startOfDay" [(lookup context scopeObject locals "now")]) (invoke context scopeObject locals "startOfDay" [(lookup context scopeObject locals "d")])) (num 86400000.0))
+  mut value16 = (gt (lookup context scopeObject locals "diff") (num 0.0))
+  if truthy value16
+    value16 = (lt (lookup context scopeObject locals "diff") (num 7.0))
+  if truthy value16
+    return (invoke context scopeObject locals "dayName" [(call_method (lookup context scopeObject locals "d") "getDay" []), (get (lookup context scopeObject locals "Locale") "LongFormat")])
+  return (call_method (lookup context scopeObject locals "d") "toLocaleDateString" [(call_method (lookup context scopeObject locals "Qt") "locale" []), (get (lookup context scopeObject locals "Locale") "ShortFormat")])
+  undefined
 
-pub def pad2 context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "n" (dataValue.arg arguments 0)
-  mut _q_t2 = dataValue.undefined
-  if dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "n") (dataValue.num 10.0))
-    _q_t2 = (dataValue.str "0")
-  else
-    _q_t2 = (dataValue.str "")
-  return (dataValue.add _q_t2 (dataValue.lookup context scopeObject locals "n"))
-  dataValue.undefined
+pub def fmtLongDate context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ms" (arg arguments 0)
+  obj_put locals "d" (construct (lookup context scopeObject locals "Date") [(lookup context scopeObject locals "ms")])
+  return (add (add (call_method (lookup context scopeObject locals "d") "toLocaleDateString" [(call_method (lookup context scopeObject locals "Qt") "locale" []), (get (lookup context scopeObject locals "Locale") "LongFormat")]) (str " at ")) (invoke context scopeObject locals "fmtTime" [(lookup context scopeObject locals "d")]))
+  undefined
 
-pub def isoDate context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  return (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getFullYear" []) (dataValue.str "-")) (dataValue.invoke context scopeObject locals "pad2" [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getMonth" []) (dataValue.num 1.0))])) (dataValue.str "-")) (dataValue.invoke context scopeObject locals "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getDate" [])]))
-  dataValue.undefined
+pub def initials context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "name" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "name"))
+    return (str "?")
+  mut value17 = (gt (call_method (lookup context scopeObject locals "name") "indexOf" [(str "@")]) (num 0.0))
+  if truthy value17
+    value17 = (lt (call_method (lookup context scopeObject locals "name") "indexOf" [(str " ")]) (num 0.0))
+  if truthy value17
+    return (call_method (call_method (lookup context scopeObject locals "name") "charAt" [(num 0.0)]) "toUpperCase" [])
+  obj_put locals "parts" (call_method (call_method (call_method (lookup context scopeObject locals "name") "replace" [(new_regexp "[\"'<>()\\[\\]@.,_-]" "g"), (str " ")]) "trim" []) "split" [(new_regexp "\\s+" "")])
+  mut value18 = (seq (get (lookup context scopeObject locals "parts") "length") (num 0.0))
+  if not (truthy value18)
+    value18 = (seq (get_idx (lookup context scopeObject locals "parts") (num 0.0)) (str ""))
+  if truthy value18
+    return (call_method (call_method (lookup context scopeObject locals "name") "charAt" [(num 0.0)]) "toUpperCase" [])
+  obj_put locals "s" (call_method (get_idx (lookup context scopeObject locals "parts") (num 0.0)) "charAt" [(num 0.0)])
+  if truthy (gt (get (lookup context scopeObject locals "parts") "length") (num 1.0))
+    mut value19 = lookup context scopeObject locals "s"
+    value19 = assign context scopeObject locals "s" (add value19 (call_method (get_idx (lookup context scopeObject locals "parts") (sub (get (lookup context scopeObject locals "parts") "length") (num 1.0))) "charAt" [(num 0.0)]))
+    value19
+  return (call_method (lookup context scopeObject locals "s") "toUpperCase" [])
+  undefined
 
-pub def isoDT context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  return (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.invoke context scopeObject locals "isoDate" [(dataValue.lookup context scopeObject locals "d")]) (dataValue.str "T")) (dataValue.invoke context scopeObject locals "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getHours" [])])) (dataValue.str ":")) (dataValue.invoke context scopeObject locals "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getMinutes" [])]))
-  dataValue.undefined
-
-pub def parseDT context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "s" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "s"))
-    return (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [])
-  dataValue.obj_put locals "y" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "substr" [(dataValue.num 0.0), (dataValue.num 4.0)])])
-  dataValue.obj_put locals "m" (dataValue.sub (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "substr" [(dataValue.num 5.0), (dataValue.num 2.0)])]) (dataValue.num 1.0))
-  dataValue.obj_put locals "d" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "substr" [(dataValue.num 8.0), (dataValue.num 2.0)])])
-  mut _q_t3 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "s") "length") (dataValue.num 16.0))
-    _q_t3 = (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "substr" [(dataValue.num 11.0), (dataValue.num 2.0)])])
-  else
-    _q_t3 = (dataValue.num 0.0)
-  dataValue.obj_put locals "h" _q_t3
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "s") "length") (dataValue.num 16.0))
-    _q_t4 = (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "substr" [(dataValue.num 14.0), (dataValue.num 2.0)])])
-  else
-    _q_t4 = (dataValue.num 0.0)
-  dataValue.obj_put locals "mi" _q_t4
-  return (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.lookup context scopeObject locals "y"), (dataValue.lookup context scopeObject locals "m"), (dataValue.lookup context scopeObject locals "d"), (dataValue.lookup context scopeObject locals "h"), (dataValue.lookup context scopeObject locals "mi")])
-  dataValue.undefined
-
-pub def addDays context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "n" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "r" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getFullYear" []), (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getMonth" []), (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getDate" []) (dataValue.lookup context scopeObject locals "n")), (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getHours" []), (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getMinutes" [])])
-  return (dataValue.lookup context scopeObject locals "r")
-  dataValue.undefined
-
-pub def startOfDay context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  return (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getFullYear" []), (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getMonth" []), (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getDate" [])])
-  dataValue.undefined
-
-pub def sameDay context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "b" (dataValue.arg arguments 1)
-  mut _q_t6 = (dataValue.seq (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "getFullYear" []) (dataValue.call_method (dataValue.lookup context scopeObject locals "b") "getFullYear" []))
-  if dataValue.truthy _q_t6
-    _q_t6 = (dataValue.seq (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "getMonth" []) (dataValue.call_method (dataValue.lookup context scopeObject locals "b") "getMonth" []))
-  mut _q_t5 = _q_t6
-  if dataValue.truthy _q_t5
-    _q_t5 = (dataValue.seq (dataValue.call_method (dataValue.lookup context scopeObject locals "a") "getDate" []) (dataValue.call_method (dataValue.lookup context scopeObject locals "b") "getDate" []))
-  return _q_t5
-  dataValue.undefined
-
-pub def firstDay context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t7 = dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "weekStart") (dataValue.num 0.0))
-    _q_t7 = (dataValue.lookup context scopeObject locals "weekStart")
-  else
-    _q_t7 = (dataValue.mod (dataValue.get (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "locale" []) "firstDayOfWeek") (dataValue.num 7.0))
-  return _q_t7
-  dataValue.undefined
-
-pub def startOfWeek context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "s" (dataValue.invoke context scopeObject locals "startOfDay" [(dataValue.lookup context scopeObject locals "d")])
-  dataValue.obj_put locals "diff" (dataValue.mod (dataValue.add (dataValue.sub (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "getDay" []) (dataValue.invoke context scopeObject locals "firstDay" [])) (dataValue.num 7.0)) (dataValue.num 7.0))
-  return (dataValue.invoke context scopeObject locals "addDays" [(dataValue.lookup context scopeObject locals "s"), (dataValue.neg (dataValue.lookup context scopeObject locals "diff"))])
-  dataValue.undefined
-
-pub def monthName context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-  return (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "locale" []) "standaloneMonthName" [(dataValue.lookup context scopeObject locals "m"), (dataValue.get (dataValue.lookup context scopeObject locals "Locale") "LongFormat")])
-  dataValue.undefined
-
-pub def dayName context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "wd" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "fmt" (dataValue.arg arguments 1)
-  mut _q_t8 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "fmt") dataValue.undefined)
-    _q_t8 = (dataValue.get (dataValue.lookup context scopeObject locals "Locale") "ShortFormat")
-  else
-    _q_t8 = (dataValue.lookup context scopeObject locals "fmt")
-  return (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "locale" []) "dayName" [(dataValue.lookup context scopeObject locals "wd"), _q_t8])
-  dataValue.undefined
-
-pub def fmtTime context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "h" (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getHours" [])
-  dataValue.obj_put locals "m" (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getMinutes" [])
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "twelveHour"))
-    return (dataValue.add (dataValue.add (dataValue.invoke context scopeObject locals "pad2" [(dataValue.lookup context scopeObject locals "h")]) (dataValue.str ":")) (dataValue.invoke context scopeObject locals "pad2" [(dataValue.lookup context scopeObject locals "m")]))
-  mut _q_t9 = dataValue.undefined
-  if dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "h") (dataValue.num 12.0))
-    _q_t9 = (dataValue.str "AM")
-  else
-    _q_t9 = (dataValue.str "PM")
-  dataValue.obj_put locals "ap" _q_t9
-  dataValue.obj_put locals "hh" (dataValue.mod (dataValue.lookup context scopeObject locals "h") (dataValue.num 12.0))
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "hh") (dataValue.num 0.0))
-    _ = (dataValue.assign context scopeObject locals "hh" (dataValue.num 12.0))
-  mut _q_t10 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "m")
-    _q_t10 = (dataValue.add (dataValue.str ":") (dataValue.invoke context scopeObject locals "pad2" [(dataValue.lookup context scopeObject locals "m")]))
-  else
-    _q_t10 = (dataValue.str "")
-  return (dataValue.add (dataValue.add (dataValue.add (dataValue.lookup context scopeObject locals "hh") _q_t10) (dataValue.str " ")) (dataValue.lookup context scopeObject locals "ap"))
-  dataValue.undefined
-
-pub def fmtHour context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "h" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "twelveHour"))
-    return (dataValue.add (dataValue.invoke context scopeObject locals "pad2" [(dataValue.lookup context scopeObject locals "h")]) (dataValue.str ":00"))
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "h") (dataValue.num 0.0))
-    return (dataValue.str "12 AM")
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "h") (dataValue.num 12.0))
-    return (dataValue.str "Noon")
-  mut _q_t11 = dataValue.undefined
-  if dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "h") (dataValue.num 12.0))
-    _q_t11 = (dataValue.str " AM")
-  else
-    _q_t11 = (dataValue.str " PM")
-  return (dataValue.add (dataValue.mod (dataValue.lookup context scopeObject locals "h") (dataValue.num 12.0)) _q_t11)
-  dataValue.undefined
-
-pub def eventTip context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "e"))
-    return (dataValue.str "")
-  dataValue.obj_put locals "s" (dataValue.invoke context scopeObject locals "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "e") "start")])
-  dataValue.obj_put locals "en" (dataValue.invoke context scopeObject locals "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "e") "end")])
-  mut _q_t12 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "e") "allDay")
-    _q_t12 = (dataValue.str "All day")
-  else
-    mut _q_t13 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "s")
-      _q_t13 = (dataValue.invoke context scopeObject locals "fmtTime" [(dataValue.lookup context scopeObject locals "s")])
-    else
-      _q_t13 = (dataValue.str "")
-    mut _q_t14 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "en")
-      _q_t14 = (dataValue.add (dataValue.str " – ") (dataValue.invoke context scopeObject locals "fmtTime" [(dataValue.lookup context scopeObject locals "en")]))
-    else
-      _q_t14 = (dataValue.str "")
-    _q_t12 = (dataValue.add _q_t13 _q_t14)
-  dataValue.obj_put locals "when" _q_t12
-  mut _q_t15 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "e") "location")
-    _q_t15 = (dataValue.add (dataValue.str "\n") (dataValue.get (dataValue.lookup context scopeObject locals "e") "location"))
-  else
-    _q_t15 = (dataValue.str "")
-  return (dataValue.add (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "e") "title") (dataValue.str "\n")) (dataValue.lookup context scopeObject locals "when")) _q_t15)
-  dataValue.undefined
-
-pub def fmtListDate context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ms" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "ms"))
-    return (dataValue.str "")
-  dataValue.obj_put locals "d" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.lookup context scopeObject locals "ms")])
-  dataValue.obj_put locals "now" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [])
-  if dataValue.truthy (dataValue.invoke context scopeObject locals "sameDay" [(dataValue.lookup context scopeObject locals "d"), (dataValue.lookup context scopeObject locals "now")])
-    return (dataValue.invoke context scopeObject locals "fmtTime" [(dataValue.lookup context scopeObject locals "d")])
-  if dataValue.truthy (dataValue.invoke context scopeObject locals "sameDay" [(dataValue.lookup context scopeObject locals "d"), (dataValue.invoke context scopeObject locals "addDays" [(dataValue.lookup context scopeObject locals "now"), (dataValue.neg (dataValue.num 1.0))])])
-    return (dataValue.str "Yesterday")
-  dataValue.obj_put locals "diff" (dataValue.div (dataValue.sub (dataValue.invoke context scopeObject locals "startOfDay" [(dataValue.lookup context scopeObject locals "now")]) (dataValue.invoke context scopeObject locals "startOfDay" [(dataValue.lookup context scopeObject locals "d")])) (dataValue.num 86400000.0))
-  mut _q_t16 = (dataValue.gt (dataValue.lookup context scopeObject locals "diff") (dataValue.num 0.0))
-  if dataValue.truthy _q_t16
-    _q_t16 = (dataValue.lt (dataValue.lookup context scopeObject locals "diff") (dataValue.num 7.0))
-  if dataValue.truthy _q_t16
-    return (dataValue.invoke context scopeObject locals "dayName" [(dataValue.call_method (dataValue.lookup context scopeObject locals "d") "getDay" []), (dataValue.get (dataValue.lookup context scopeObject locals "Locale") "LongFormat")])
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "toLocaleDateString" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "locale" []), (dataValue.get (dataValue.lookup context scopeObject locals "Locale") "ShortFormat")])
-  dataValue.undefined
-
-pub def fmtLongDate context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ms" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "d" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.lookup context scopeObject locals "ms")])
-  return (dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "toLocaleDateString" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "locale" []), (dataValue.get (dataValue.lookup context scopeObject locals "Locale") "LongFormat")]) (dataValue.str " at ")) (dataValue.invoke context scopeObject locals "fmtTime" [(dataValue.lookup context scopeObject locals "d")]))
-  dataValue.undefined
-
-pub def initials context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "name" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "name"))
-    return (dataValue.str "?")
-  mut _q_t17 = (dataValue.gt (dataValue.call_method (dataValue.lookup context scopeObject locals "name") "indexOf" [(dataValue.str "@")]) (dataValue.num 0.0))
-  if dataValue.truthy _q_t17
-    _q_t17 = (dataValue.lt (dataValue.call_method (dataValue.lookup context scopeObject locals "name") "indexOf" [(dataValue.str " ")]) (dataValue.num 0.0))
-  if dataValue.truthy _q_t17
-    return (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "name") "charAt" [(dataValue.num 0.0)]) "toUpperCase" [])
-  dataValue.obj_put locals "parts" (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "name") "replace" [(dataValue.new_regexp "[\"'<>()\\[\\]@.,_-]" "g"), (dataValue.str " ")]) "trim" []) "split" [(dataValue.new_regexp "\\s+" "")])
-  mut _q_t18 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "parts") "length") (dataValue.num 0.0))
-  if not (dataValue.truthy _q_t18)
-    _q_t18 = (dataValue.seq (dataValue.get_idx (dataValue.lookup context scopeObject locals "parts") (dataValue.num 0.0)) (dataValue.str ""))
-  if dataValue.truthy _q_t18
-    return (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "name") "charAt" [(dataValue.num 0.0)]) "toUpperCase" [])
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "parts") (dataValue.num 0.0)) "charAt" [(dataValue.num 0.0)])
-  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "parts") "length") (dataValue.num 1.0))
-    mut _q_t19 = dataValue.lookup context scopeObject locals "s"
-    _q_t19 = dataValue.assign context scopeObject locals "s" (dataValue.add _q_t19 (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "parts") (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "parts") "length") (dataValue.num 1.0))) "charAt" [(dataValue.num 0.0)]))
-    _ = _q_t19
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "toUpperCase" [])
-  dataValue.undefined
-
-pub def avatarColor context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "name" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "colors" (dataValue.arr [(dataValue.str "#8e8e93"), (dataValue.str "#5e9cf0"), (dataValue.str "#56b366"), (dataValue.str "#e9a23b"), (dataValue.str "#c56cd6"), (dataValue.str "#e9655a"), (dataValue.str "#47b5b0"), (dataValue.str "#7f7fdc")])
-  dataValue.obj_put locals "h" (dataValue.num 0.0)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t20 = true
+pub def avatarColor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "name" (arg arguments 0)
+  obj_put locals "colors" (arr [(str "#8e8e93"), (str "#5e9cf0"), (str "#56b366"), (str "#e9a23b"), (str "#c56cd6"), (str "#e9655a"), (str "#47b5b0"), (str "#7f7fdc")])
+  obj_put locals "h" (num 0.0)
+  obj_put locals "i" (num 0.0)
+  mut value20 = true
   while true
-    if not _q_t20
-      _q_t21 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t22 = dataValue.add _q_t21 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t22
-      _ = _q_t21
-    _q_t20 = false
-    mut _q_t23 = (dataValue.lookup context scopeObject locals "name")
-    if not (dataValue.truthy _q_t23)
-      _q_t23 = (dataValue.str "")
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get _q_t23 "length")))
+    if not value20
+      value21 = num (to_num (lookup context scopeObject locals "i"))
+      value22 = add value21 (num 1.0)
+      assign context scopeObject locals "i" value22
+      value21
+    value20 = false
+    value23 = orDefault (lookup context scopeObject locals "name") (str "")
+    if not (truthy (lt (lookup context scopeObject locals "i") (get value23 "length")))
       break
-    _ = (dataValue.assign context scopeObject locals "h" (dataValue.mod (dataValue.add (dataValue.mul (dataValue.lookup context scopeObject locals "h") (dataValue.num 31.0)) (dataValue.call_method (dataValue.lookup context scopeObject locals "name") "charCodeAt" [(dataValue.lookup context scopeObject locals "i")])) (dataValue.num 9973.0)))
-  return (dataValue.get_idx (dataValue.lookup context scopeObject locals "colors") (dataValue.mod (dataValue.lookup context scopeObject locals "h") (dataValue.get (dataValue.lookup context scopeObject locals "colors") "length")))
-  dataValue.undefined
+    assign context scopeObject locals "h" (mod (add (mul (lookup context scopeObject locals "h") (num 31.0)) (call_method (lookup context scopeObject locals "name") "charCodeAt" [(lookup context scopeObject locals "i")])) (num 9973.0))
+  return (get_idx (lookup context scopeObject locals "colors") (mod (lookup context scopeObject locals "h") (get (lookup context scopeObject locals "colors") "length")))
+  undefined
 
-pub def alpha context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "c" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "a" (dataValue.arg arguments 1)
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "rgba" [(dataValue.get (dataValue.lookup context scopeObject locals "c") "r"), (dataValue.get (dataValue.lookup context scopeObject locals "c") "g"), (dataValue.get (dataValue.lookup context scopeObject locals "c") "b"), (dataValue.lookup context scopeObject locals "a")])
-  dataValue.undefined
+pub def alpha context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "c" (arg arguments 0)
+  obj_put locals "a" (arg arguments 1)
+  return (call_method (lookup context scopeObject locals "Qt") "rgba" [(get (lookup context scopeObject locals "c") "r"), (get (lookup context scopeObject locals "c") "g"), (get (lookup context scopeObject locals "c") "b"), (lookup context scopeObject locals "a")])
+  undefined
 
 pub def build_Theme buildRequest:ui_core.BuildReq -> i64
   ui.mount "Theme" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "QtObject"
-    ui.property "handledDownload" "int" (dataValue.num 0.0)
-    ui.readonly "flagColors" "var" (dataValue.undefined)
-    ui.property "tabDrag" "var" (dataValue.undefined)
-    ui.readonly "flagNames" "var" (dataValue.undefined)
-    ui.property "pointerPage" "var" (dataValue.undefined)
-    ui.property "printAskedAt" "double" (dataValue.num 0.0)
-    ui.property "mode" "string" (dataValue.str "")
-    ui.readonly "dark" "bool" (dataValue.bool false)
-    ui.readonly "accent" "color" (dataValue.color 0)
-    ui.readonly "accentFill" "color" (dataValue.color 0)
-    ui.readonly "accentSoft" "color" (dataValue.color 0)
-    ui.readonly "accentInk" "color" (dataValue.color 0)
-    ui.readonly "red" "color" (dataValue.color 0)
-    ui.readonly "orange" "color" (dataValue.color 0)
-    ui.readonly "sidebar" "color" (dataValue.color 0)
-    ui.readonly "sidebarSelected" "color" (dataValue.color 0)
-    ui.readonly "window" "color" (dataValue.color 0)
-    ui.readonly "dim" "color" (dataValue.color 0)
-    ui.readonly "toolbar" "color" (dataValue.color 0)
-    ui.readonly "toolbarTop" "color" (dataValue.color 0)
-    ui.readonly "toolbarBottom" "color" (dataValue.color 0)
-    ui.readonly "sidebarTop" "color" (dataValue.color 0)
-    ui.readonly "sidebarBottom" "color" (dataValue.color 0)
-    ui.readonly "shade" "color" (dataValue.color 0)
-    ui.readonly "segmentShade" "color" (dataValue.color 0)
-    ui.readonly "sheen" "color" (dataValue.color 0)
-    ui.readonly "toolbarGradient" "var" (dataValue.undefined)
-    ui.readonly "sidebarGradient" "var" (dataValue.undefined)
-    ui.readonly "border" "color" (dataValue.color 0)
-    ui.readonly "borderSoft" "color" (dataValue.color 0)
-    ui.readonly "text" "color" (dataValue.color 0)
-    ui.readonly "secondary" "color" (dataValue.color 0)
-    ui.readonly "tertiary" "color" (dataValue.color 0)
-    ui.readonly "hover" "color" (dataValue.color 0)
-    ui.readonly "pressed" "color" (dataValue.color 0)
-    ui.readonly "field" "color" (dataValue.color 0)
-    ui.readonly "fieldIdle" "color" (dataValue.color 0)
-    ui.readonly "segment" "color" (dataValue.color 0)
-    ui.readonly "segmentOn" "color" (dataValue.color 0)
-    ui.readonly "card" "color" (dataValue.color 0)
-    ui.readonly "popup" "color" (dataValue.color 0)
-    ui.readonly "toast" "color" (dataValue.color 0)
-    ui.readonly "toastText" "color" (dataValue.color 0)
-    ui.readonly "toolbarHeight" "int" (dataValue.num 0.0)
-    ui.property "windowButtons" "string" (dataValue.str "")
-    ui.readonly "base" "int" (dataValue.num 0.0)
-    ui.property "weekStart" "int" (dataValue.num 0.0)
-    ui.readonly "twelveHour" "bool" (dataValue.bool false)
+  QtObject
+    @property handledDownload: int = (num 0.0)
+    @readonly flagColors: var = (undefined)
+    @property tabDrag: var = (undefined)
+    @readonly flagNames: var = (undefined)
+    @property pointerPage: var = (undefined)
+    @property printAskedAt: double = (num 0.0)
+    @property mode: string = (str "")
+    @readonly dark: bool = (bool false)
+    @readonly accent: color = (color 0)
+    @readonly accentFill: color = (color 0)
+    @readonly accentSoft: color = (color 0)
+    @readonly accentInk: color = (color 0)
+    @readonly red: color = (color 0)
+    @readonly orange: color = (color 0)
+    @readonly sidebar: color = (color 0)
+    @readonly sidebarSelected: color = (color 0)
+    @readonly window: color = (color 0)
+    @readonly dim: color = (color 0)
+    @readonly toolbar: color = (color 0)
+    @readonly toolbarTop: color = (color 0)
+    @readonly toolbarBottom: color = (color 0)
+    @readonly sidebarTop: color = (color 0)
+    @readonly sidebarBottom: color = (color 0)
+    @readonly shade: color = (color 0)
+    @readonly segmentShade: color = (color 0)
+    @readonly sheen: color = (color 0)
+    @readonly toolbarGradient: var = (undefined)
+    @readonly sidebarGradient: var = (undefined)
+    @readonly border: color = (color 0)
+    @readonly borderSoft: color = (color 0)
+    @readonly text: color = (color 0)
+    @readonly secondary: color = (color 0)
+    @readonly tertiary: color = (color 0)
+    @readonly hover: color = (color 0)
+    @readonly pressed: color = (color 0)
+    @readonly field: color = (color 0)
+    @readonly fieldIdle: color = (color 0)
+    @readonly segment: color = (color 0)
+    @readonly segmentOn: color = (color 0)
+    @readonly card: color = (color 0)
+    @readonly popup: color = (color 0)
+    @readonly toast: color = (color 0)
+    @readonly toastText: color = (color 0)
+    @readonly toolbarHeight: int = (num 0.0)
+    @property windowButtons: string = (str "")
+    @readonly base: int = (num 0.0)
+    @property weekStart: int = (num 0.0)
+    @readonly twelveHour: bool = (bool false)
     ui.method "eventText" eventText
     ui.method "eventFill" eventFill
     ui.method "pad2" pad2
@@ -363,285 +313,153 @@ def view1 -> ui.Entry
     ui.method "initials" initials
     ui.method "avatarColor" avatarColor
     ui.method "alpha" alpha
-    ui.live "handledDownload" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.live "flagColors" fn (s:ui.Scope) -> ui.Value
-      (dataValue.arr [(dataValue.str "#ff3b30"), (dataValue.str "#ff9500"), (dataValue.str "#f5c000"), (dataValue.str "#34c759"), (dataValue.str "#007aff"), (dataValue.str "#af52de"), (dataValue.str "#8e8e93")])
-    ui.value "tabDrag" (dataValue.nullValue)
-    ui.live "flagNames" fn (s:ui.Scope) -> ui.Value
-      (dataValue.arr [(dataValue.str "Red"), (dataValue.str "Orange"), (dataValue.str "Yellow"), (dataValue.str "Green"), (dataValue.str "Blue"), (dataValue.str "Purple"), (dataValue.str "Gray")])
-    ui.value "pointerPage" (dataValue.nullValue)
-    ui.num "printAskedAt" 0.0
-    ui.text "mode" "system"
-    ui.live "dark" fn (s:ui.Scope) -> ui.Value
-      mut _q_t24 = (dataValue.seq (ui.lookup s "mode") (dataValue.str "dark"))
-      if not (dataValue.truthy _q_t24)
-        mut _q_t25 = (dataValue.seq (ui.lookup s "mode") (dataValue.str "system"))
-        if dataValue.truthy _q_t25
-          _q_t25 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "Qt") "styleHints") "colorScheme") (dataValue.get (dataValue.get (ui.lookup s "Qt") "ColorScheme") "Dark"))
-        _q_t24 = _q_t25
-      _q_t24
-    ui.live "accent" fn (s:ui.Scope) -> ui.Value
-      mut _q_t26 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t26 = (dataValue.str "#4ea3ff")
-      else
-        _q_t26 = (dataValue.str "#0062cc")
-      _q_t26
-    ui.live "accentFill" fn (s:ui.Scope) -> ui.Value
-      mut _q_t27 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t27 = (dataValue.str "#1f6fd1")
-      else
-        _q_t27 = (dataValue.str "#0062cc")
-      _q_t27
-    ui.live "accentSoft" fn (s:ui.Scope) -> ui.Value
-      mut _q_t28 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t28 = (dataValue.str "#132c4d")
-      else
-        _q_t28 = (dataValue.str "#dde9fd")
-      _q_t28
-    ui.text "accentInk" "#ffffff"
-    ui.live "red" fn (s:ui.Scope) -> ui.Value
-      mut _q_t29 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t29 = (dataValue.str "#ff453a")
-      else
-        _q_t29 = (dataValue.str "#d70015")
-      _q_t29
-    ui.live "orange" fn (s:ui.Scope) -> ui.Value
-      mut _q_t30 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t30 = (dataValue.str "#ff9f0a")
-      else
-        _q_t30 = (dataValue.str "#c25e00")
-      _q_t30
-    ui.live "sidebar" fn (s:ui.Scope) -> ui.Value
-      mut _q_t31 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t31 = (dataValue.str "#202024")
-      else
-        _q_t31 = (dataValue.str "#eef0f3")
-      _q_t31
-    ui.live "sidebarSelected" fn (s:ui.Scope) -> ui.Value
-      mut _q_t32 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t32 = (dataValue.str "#45454d")
-      else
-        _q_t32 = (dataValue.str "#dadde4")
-      _q_t32
-    ui.live "window" fn (s:ui.Scope) -> ui.Value
-      mut _q_t33 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t33 = (dataValue.str "#141416")
-      else
-        _q_t33 = (dataValue.str "#ffffff")
-      _q_t33
-    ui.live "dim" fn (s:ui.Scope) -> ui.Value
-      mut _q_t34 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t34 = (dataValue.str "#0f0f11")
-      else
-        _q_t34 = (dataValue.str "#fafafb")
-      _q_t34
-    ui.live "toolbar" fn (s:ui.Scope) -> ui.Value
-      mut _q_t35 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t35 = (dataValue.str "#232327")
-      else
-        _q_t35 = (dataValue.str "#f7f7f9")
-      _q_t35
-    ui.live "toolbarTop" fn (s:ui.Scope) -> ui.Value
-      mut _q_t36 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t36 = (dataValue.str "#303036")
-      else
-        _q_t36 = (dataValue.str "#fdfdfe")
-      _q_t36
-    ui.live "toolbarBottom" fn (s:ui.Scope) -> ui.Value
-      mut _q_t37 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t37 = (dataValue.str "#222226")
-      else
-        _q_t37 = (dataValue.str "#eeeef2")
-      _q_t37
-    ui.live "sidebarTop" fn (s:ui.Scope) -> ui.Value
-      mut _q_t38 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t38 = (dataValue.str "#25252a")
-      else
-        _q_t38 = (dataValue.str "#f0f1f4")
-      _q_t38
-    ui.live "sidebarBottom" fn (s:ui.Scope) -> ui.Value
-      mut _q_t39 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t39 = (dataValue.str "#1c1c20")
-      else
-        _q_t39 = (dataValue.str "#ebedf1")
-      _q_t39
-    ui.live "shade" fn (s:ui.Scope) -> ui.Value
-      mut _q_t40 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t40 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.5)])
-      else
-        _q_t40 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.09)])
-      _q_t40
-    ui.live "segmentShade" fn (s:ui.Scope) -> ui.Value
-      mut _q_t41 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t41 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.55)])
-      else
-        _q_t41 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.16)])
-      _q_t41
-    ui.live "sheen" fn (s:ui.Scope) -> ui.Value
-      mut _q_t42 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t42 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 0.07)])
-      else
-        _q_t42 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 0.9)])
-      _q_t42
+    handledDownload: neg (num 1.0)
+    flagColors:
+      (arr [(str "#ff3b30"), (str "#ff9500"), (str "#f5c000"), (str "#34c759"), (str "#007aff"), (str "#af52de"), (str "#8e8e93")])
+    ui.value "tabDrag" (nullValue)
+    flagNames:
+      (arr [(str "Red"), (str "Orange"), (str "Yellow"), (str "Green"), (str "Blue"), (str "Purple"), (str "Gray")])
+    ui.value "pointerPage" (nullValue)
+    printAskedAt: 0.0
+    mode: "system"
+    dark:
+      mut value24 = (seq (ui.lookup s "mode") (str "dark"))
+      if not (truthy value24)
+        mut value25 = (seq (ui.lookup s "mode") (str "system"))
+        if truthy value25
+          value25 = (seq (get (get (ui.lookup s "Qt") "styleHints") "colorScheme") (get (get (ui.lookup s "Qt") "ColorScheme") "Dark"))
+        value24 = value25
+      value24
+    accent:
+      value26 = if truthy (ui.lookup s "dark") then (str "#4ea3ff") else (str "#0062cc")
+      value26
+    accentFill:
+      value27 = if truthy (ui.lookup s "dark") then (str "#1f6fd1") else (str "#0062cc")
+      value27
+    accentSoft:
+      value28 = if truthy (ui.lookup s "dark") then (str "#132c4d") else (str "#dde9fd")
+      value28
+    accentInk: "#ffffff"
+    red:
+      value29 = if truthy (ui.lookup s "dark") then (str "#ff453a") else (str "#d70015")
+      value29
+    orange:
+      value30 = if truthy (ui.lookup s "dark") then (str "#ff9f0a") else (str "#c25e00")
+      value30
+    sidebar:
+      value31 = if truthy (ui.lookup s "dark") then (str "#202024") else (str "#eef0f3")
+      value31
+    sidebarSelected:
+      value32 = if truthy (ui.lookup s "dark") then (str "#45454d") else (str "#dadde4")
+      value32
+    window:
+      value33 = if truthy (ui.lookup s "dark") then (str "#141416") else (str "#ffffff")
+      value33
+    dim:
+      value34 = if truthy (ui.lookup s "dark") then (str "#0f0f11") else (str "#fafafb")
+      value34
+    toolbar:
+      value35 = if truthy (ui.lookup s "dark") then (str "#232327") else (str "#f7f7f9")
+      value35
+    toolbarTop:
+      value36 = if truthy (ui.lookup s "dark") then (str "#303036") else (str "#fdfdfe")
+      value36
+    toolbarBottom:
+      value37 = if truthy (ui.lookup s "dark") then (str "#222226") else (str "#eeeef2")
+      value37
+    sidebarTop:
+      value38 = if truthy (ui.lookup s "dark") then (str "#25252a") else (str "#f0f1f4")
+      value38
+    sidebarBottom:
+      value39 = if truthy (ui.lookup s "dark") then (str "#1c1c20") else (str "#ebedf1")
+      value39
+    shade:
+      value40 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.5)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.09)])
+      value40
+    segmentShade:
+      value41 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.55)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.16)])
+      value41
+    sheen:
+      value42 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.07)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.9)])
+      value42
     ui.reference "toolbarGradient" 1
     ui.reference "sidebarGradient" 4
-    ui.live "border" fn (s:ui.Scope) -> ui.Value
-      mut _q_t43 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t43 = (dataValue.str "#55555c")
+    border:
+      value43 = if truthy (ui.lookup s "dark") then (str "#55555c") else (str "#dcdde2")
+      value43
+    borderSoft:
+      value44 = if truthy (ui.lookup s "dark") then (str "#3a3a40") else (str "#ececf0")
+      value44
+    text:
+      value45 = if truthy (ui.lookup s "dark") then (str "#ffffff") else (str "#1d1d1f")
+      value45
+    secondary:
+      value46 = if truthy (ui.lookup s "dark") then (str "#c8c8ce") else (str "#56565b")
+      value46
+    tertiary:
+      value47 = if truthy (ui.lookup s "dark") then (str "#9a9aa2") else (str "#6b6b70")
+      value47
+    hover:
+      value48 = if truthy (ui.lookup s "dark") then (str "#33333a") else (str "#e7e8ec")
+      value48
+    pressed:
+      value49 = if truthy (ui.lookup s "dark") then (str "#45454c") else (str "#d6d7dc")
+      value49
+    field:
+      value50 = if truthy (ui.lookup s "dark") then (str "#1c1c20") else (str "#ffffff")
+      value50
+    fieldIdle:
+      value51 = if truthy (ui.lookup s "dark") then (str "#2c2c32") else (str "#e9eaee")
+      value51
+    segment:
+      value52 = if truthy (ui.lookup s "dark") then (str "#33333a") else (str "#e6e7eb")
+      value52
+    segmentOn:
+      value53 = if truthy (ui.lookup s "dark") then (str "#4e4e56") else (str "#ffffff")
+      value53
+    card:
+      value54 = if truthy (ui.lookup s "dark") then (str "#222227") else (str "#f6f7f9")
+      value54
+    popup:
+      value55 = if truthy (ui.lookup s "dark") then (str "#26262b") else (str "#ffffff")
+      value55
+    toast:
+      value56 = if truthy (ui.lookup s "dark") then (str "#e8e8ea") else (str "#323236")
+      value56
+    toastText:
+      value57 = if truthy (ui.lookup s "dark") then (str "#1d1d1f") else (str "#ffffff")
+      value57
+    toolbarHeight: 52.0
+    windowButtons:
+      mut value58 = undefined
+      if truthy (seq (get (get (ui.lookup s "Qt") "platform") "os") (str "windows"))
+        value58 = (str "windows")
       else
-        _q_t43 = (dataValue.str "#dcdde2")
-      _q_t43
-    ui.live "borderSoft" fn (s:ui.Scope) -> ui.Value
-      mut _q_t44 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t44 = (dataValue.str "#3a3a40")
-      else
-        _q_t44 = (dataValue.str "#ececf0")
-      _q_t44
-    ui.live "text" fn (s:ui.Scope) -> ui.Value
-      mut _q_t45 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t45 = (dataValue.str "#ffffff")
-      else
-        _q_t45 = (dataValue.str "#1d1d1f")
-      _q_t45
-    ui.live "secondary" fn (s:ui.Scope) -> ui.Value
-      mut _q_t46 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t46 = (dataValue.str "#c8c8ce")
-      else
-        _q_t46 = (dataValue.str "#56565b")
-      _q_t46
-    ui.live "tertiary" fn (s:ui.Scope) -> ui.Value
-      mut _q_t47 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t47 = (dataValue.str "#9a9aa2")
-      else
-        _q_t47 = (dataValue.str "#6b6b70")
-      _q_t47
-    ui.live "hover" fn (s:ui.Scope) -> ui.Value
-      mut _q_t48 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t48 = (dataValue.str "#33333a")
-      else
-        _q_t48 = (dataValue.str "#e7e8ec")
-      _q_t48
-    ui.live "pressed" fn (s:ui.Scope) -> ui.Value
-      mut _q_t49 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t49 = (dataValue.str "#45454c")
-      else
-        _q_t49 = (dataValue.str "#d6d7dc")
-      _q_t49
-    ui.live "field" fn (s:ui.Scope) -> ui.Value
-      mut _q_t50 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t50 = (dataValue.str "#1c1c20")
-      else
-        _q_t50 = (dataValue.str "#ffffff")
-      _q_t50
-    ui.live "fieldIdle" fn (s:ui.Scope) -> ui.Value
-      mut _q_t51 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t51 = (dataValue.str "#2c2c32")
-      else
-        _q_t51 = (dataValue.str "#e9eaee")
-      _q_t51
-    ui.live "segment" fn (s:ui.Scope) -> ui.Value
-      mut _q_t52 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t52 = (dataValue.str "#33333a")
-      else
-        _q_t52 = (dataValue.str "#e6e7eb")
-      _q_t52
-    ui.live "segmentOn" fn (s:ui.Scope) -> ui.Value
-      mut _q_t53 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t53 = (dataValue.str "#4e4e56")
-      else
-        _q_t53 = (dataValue.str "#ffffff")
-      _q_t53
-    ui.live "card" fn (s:ui.Scope) -> ui.Value
-      mut _q_t54 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t54 = (dataValue.str "#222227")
-      else
-        _q_t54 = (dataValue.str "#f6f7f9")
-      _q_t54
-    ui.live "popup" fn (s:ui.Scope) -> ui.Value
-      mut _q_t55 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t55 = (dataValue.str "#26262b")
-      else
-        _q_t55 = (dataValue.str "#ffffff")
-      _q_t55
-    ui.live "toast" fn (s:ui.Scope) -> ui.Value
-      mut _q_t56 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t56 = (dataValue.str "#e8e8ea")
-      else
-        _q_t56 = (dataValue.str "#323236")
-      _q_t56
-    ui.live "toastText" fn (s:ui.Scope) -> ui.Value
-      mut _q_t57 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "dark")
-        _q_t57 = (dataValue.str "#1d1d1f")
-      else
-        _q_t57 = (dataValue.str "#ffffff")
-      _q_t57
-    ui.num "toolbarHeight" 52.0
-    ui.live "windowButtons" fn (s:ui.Scope) -> ui.Value
-      mut _q_t58 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "Qt") "platform") "os") (dataValue.str "windows"))
-        _q_t58 = (dataValue.str "windows")
-      else
-        mut _q_t59 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "Qt") "platform") "os") (dataValue.str "linux"))
-          _q_t59 = (dataValue.str "adwaita")
-        else
-          _q_t59 = (dataValue.str "windows")
-        _q_t58 = _q_t59
-      _q_t58
-    ui.num "base" 13.0
-    ui.live "weekStart" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.live "twelveHour" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (dataValue.new_regexp "a" "i") "test" [(dataValue.call_method (dataValue.call_method (dataValue.call_method (ui.lookup s "Qt") "locale" []) "timeFormat" [(dataValue.get (ui.lookup s "Locale") "ShortFormat")]) "replace" [(dataValue.new_regexp "'[^']*'" "g"), (dataValue.str "")])])
-    ui.Widget "Gradient"
-      ui.Widget "GradientStop"
-        ui.num "position" 0.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "toolbarTop")
-      ui.Widget "GradientStop"
-        ui.num "position" 1.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "toolbarBottom")
-    ui.Widget "Gradient"
-      ui.Widget "GradientStop"
-        ui.num "position" 0.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "sidebarTop")
-      ui.Widget "GradientStop"
-        ui.num "position" 1.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "sidebarBottom")
+        value59 = if truthy (seq (get (get (ui.lookup s "Qt") "platform") "os") (str "linux")) then (str "adwaita") else (str "windows")
+        value58 = value59
+      value58
+    base: 13.0
+    weekStart: neg (num 1.0)
+    twelveHour:
+      (call_method (new_regexp "a" "i") "test" [(call_method (call_method (call_method (ui.lookup s "Qt") "locale" []) "timeFormat" [(get (ui.lookup s "Locale") "ShortFormat")]) "replace" [(new_regexp "'[^']*'" "g"), (str "")])])
+    Gradient
+      GradientStop
+        position: 0.0
+        color: ui.lookup s "toolbarTop"
+      GradientStop
+        position: 1.0
+        color: ui.lookup s "toolbarBottom"
+    Gradient
+      GradientStop
+        position: 0.0
+        color: ui.lookup s "sidebarTop"
+      GradientStop
+        position: 1.0
+        color: ui.lookup s "sidebarBottom"
 
 pub def register -> ()
   ui_items.init
   ui_core.begin_create
-  _q_s = build_Theme (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
-  ui_core.register_singleton "Theme" _q_s
+  local_s = build_Theme (ui_core.BuildReq { ctx: ui_core.root_ctx, parent: -1, into: -1 })
+  ui_core.register_singleton "Theme" local_s
   ui_core.end_create

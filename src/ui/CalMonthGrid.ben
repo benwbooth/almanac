@@ -1,7 +1,10 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import num, get, call_method, mod, add, Value, rootScope, obj_put
+from ui_values import arg, truthy, lookup, sub, div, mul, undefined, to_num
+from ui_values import to_str, str, lnot, invoke, gt, assign, bool, set
+from ui_values import seq, Object, childScope, lt, get_idx, construct
 
 
 pub def _esc_html s:String -> String
@@ -13,441 +16,371 @@ pub def buildText_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Text"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "mg") "cw")
-    ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignRight")
-    ui.num "rightPadding" 10.0
-    ui.live "text" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "dayName" [(dataValue.mod (dataValue.add (dataValue.call_method (ui.lookup s "Theme") "firstDay" []) (ui.lookup s "index")) (dataValue.num 7.0))])
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-    ui.value "pixelSize" (dataValue.num 12.0) "font"
+  Text
+    @property index: int = (num 0.0)
+    width: get (ui.lookup s "mg") "cw"
+    horizontalAlignment: get (ui.lookup s "Text") "AlignRight"
+    rightPadding: 10.0
+    text:
+      (call_method (ui.lookup s "Theme") "dayName" [(mod (add (call_method (ui.lookup s "Theme") "firstDay" []) (ui.lookup s "index")) (num 7.0))])
+    color: get (ui.lookup s "Theme") "secondary"
+    ui.value "pixelSize" (num 12.0) "font"
 
-pub def linesOf context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "e") "allDay")
-    _q_t0 = (dataValue.num 0.0)
-  else
-    _q_t0 = (dataValue.num 11.0)
-  dataValue.obj_put locals "w" (dataValue.sub (dataValue.sub (dataValue.lookup context scopeObject locals "width") (dataValue.num 16.0)) _q_t0)
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "e") "allDay")
-    _q_t1 = (dataValue.num 0.0)
-  else
-    _q_t1 = (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "ceil" [(dataValue.call_method (dataValue.lookup context scopeObject locals "nameMetrics") "advanceWidth" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "fmtTime" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "e") "start")])])])]) (dataValue.num 4.0))
-  dataValue.obj_put locals "time" _q_t1
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 1.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "ceil" [(dataValue.div (dataValue.add (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "nameMetrics") "advanceWidth" [(dataValue.get (dataValue.lookup context scopeObject locals "e") "title")]) (dataValue.num 1.08)) (dataValue.lookup context scopeObject locals "time")) (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 20.0), (dataValue.lookup context scopeObject locals "w")]))])])
-  dataValue.undefined
+pub def linesOf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "e" (arg arguments 0)
+  value0 = if truthy (get (lookup context scopeObject locals "e") "allDay") then (num 0.0) else (num 11.0)
+  obj_put locals "w" (sub (sub (lookup context scopeObject locals "width") (num 16.0)) value0)
+  value1 = if truthy (get (lookup context scopeObject locals "e") "allDay") then (num 0.0) else (add (call_method (lookup context scopeObject locals "Math") "ceil" [(call_method (lookup context scopeObject locals "nameMetrics") "advanceWidth" [(call_method (lookup context scopeObject locals "Theme") "fmtTime" [(call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "e") "start")])])])]) (num 4.0))
+  obj_put locals "time" value1
+  return (call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (call_method (lookup context scopeObject locals "Math") "ceil" [(div (add (mul (call_method (lookup context scopeObject locals "nameMetrics") "advanceWidth" [(get (lookup context scopeObject locals "e") "title")]) (num 1.08)) (lookup context scopeObject locals "time")) (call_method (lookup context scopeObject locals "Math") "max" [(num 20.0), (lookup context scopeObject locals "w")]))])])
+  undefined
 
-pub def nameText_value_width context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_rw = dataValue.to_num (dataValue.get (dataValue.lookup context scopeObject locals "parent") "width")
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "allDay")
-    return dataValue.num _q_rw
-  _q_w = if (_q_rw - 11.0) > 12.0 then (_q_rw - 11.0) else 12.0
-  dataValue.num _q_w
+pub def nameText_value_width context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  local_rw = to_num (get (lookup context scopeObject locals "parent") "width")
+  if truthy (get (lookup context scopeObject locals "modelData") "allDay")
+    return num local_rw
+  local_w = if (local_rw - 11.0) > 12.0 then (local_rw - 11.0) else 12.0
+  num local_w
 
-pub def nameText_value_text context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_md = dataValue.lookup context scopeObject locals "modelData"
-  if dataValue.truthy (dataValue.get _q_md "allDay")
-    return dataValue.get _q_md "title"
-  _q_theme = dataValue.lookup context scopeObject locals "Theme"
-  _q_tc = dataValue.to_str (dataValue.get _q_theme "tertiary")
-  _q_tstr = dataValue.to_str (dataValue.call_method _q_theme "fmtTime" [(dataValue.call_method _q_theme "parseDT" [(dataValue.get _q_md "start")])])
-  _q_title = _esc_html (dataValue.to_str (dataValue.get _q_md "title"))
-  dataValue.str ("<font color='" + _q_tc + "'>" + _q_tstr + "</font> " + _q_title)
+pub def nameText_value_text context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  local_md = lookup context scopeObject locals "modelData"
+  if truthy (get local_md "allDay")
+    return get local_md "title"
+  local_theme = lookup context scopeObject locals "Theme"
+  local_tc = to_str (get local_theme "tertiary")
+  local_tstr = to_str (call_method local_theme "fmtTime" [(call_method local_theme "parseDT" [(get local_md "start")])])
+  local_title = _esc_html (to_str (get local_md "title"))
+  str ("<font color='" + local_tc + "'>" + local_tstr + "</font> " + local_title)
 
-pub def nameText_value_textFormat context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "allDay")
-    return dataValue.get (dataValue.lookup context scopeObject locals "Text") "PlainText"
-  dataValue.get (dataValue.lookup context scopeObject locals "Text") "StyledText"
+pub def nameText_value_textFormat context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "modelData") "allDay")
+    return get (lookup context scopeObject locals "Text") "PlainText"
+  get (lookup context scopeObject locals "Text") "StyledText"
 
-pub def nameText_font_weight context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t9 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "allDay")
-    _q_t9 = (dataValue.get (dataValue.lookup context scopeObject locals "Font") "DemiBold")
-  else
-    _q_t9 = (dataValue.get (dataValue.lookup context scopeObject locals "Font") "Normal")
-  _q_t9
+pub def nameText_font_weight context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value9 = if truthy (get (lookup context scopeObject locals "modelData") "allDay") then (get (lookup context scopeObject locals "Font") "DemiBold") else (get (lookup context scopeObject locals "Font") "Normal")
+  value9
 
-pub def monthArea_positionChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "pressed"))
-    return dataValue.undefined
-  mut _q_t13 = (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "virtual")
-  if not (dataValue.truthy _q_t13)
-    _q_t13 = (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "readOnly")
-  if dataValue.truthy _q_t13
-    return dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.invoke context scopeObject locals "mapToItem" [(dataValue.lookup context scopeObject locals "mg"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")])
-  if dataValue.truthy (dataValue.gt (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "abs" [(dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "x") (dataValue.get (dataValue.lookup context scopeObject locals "start") "x"))]) (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "abs" [(dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "y") (dataValue.get (dataValue.lookup context scopeObject locals "start") "y"))])) (dataValue.num 6.0))
-    _ = (dataValue.assign context scopeObject locals "moved" (dataValue.bool true))
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "moved")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "ghost") "text" (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "title"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "ghost") "color" (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "color"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "ghost") "x" (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "x") (dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "ghost") "width") (dataValue.num 2.0))))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "ghost") "y" (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "y") (dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "ghost") "height") (dataValue.num 2.0))))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "ghost") "visible" (dataValue.bool true))
-  dataValue.undefined
+pub def monthArea_positionChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ev" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "pressed"))
+    return undefined
+  mut value13 = (get (lookup context scopeObject locals "modelData") "virtual")
+  if not (truthy value13)
+    value13 = (get (lookup context scopeObject locals "modelData") "readOnly")
+  if truthy value13
+    return undefined
+  obj_put locals "p" (invoke context scopeObject locals "mapToItem" [(lookup context scopeObject locals "mg"), (get (lookup context scopeObject locals "ev") "x"), (get (lookup context scopeObject locals "ev") "y")])
+  if truthy (gt (add (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "p") "x") (get (lookup context scopeObject locals "start") "x"))]) (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "p") "y") (get (lookup context scopeObject locals "start") "y"))])) (num 6.0))
+    assign context scopeObject locals "moved" (bool true)
+  if truthy (lookup context scopeObject locals "moved")
+    set (lookup context scopeObject locals "ghost") "text" (get (lookup context scopeObject locals "modelData") "title")
+    set (lookup context scopeObject locals "ghost") "color" (get (lookup context scopeObject locals "modelData") "color")
+    set (lookup context scopeObject locals "ghost") "x" (sub (get (lookup context scopeObject locals "p") "x") (div (get (lookup context scopeObject locals "ghost") "width") (num 2.0)))
+    set (lookup context scopeObject locals "ghost") "y" (sub (get (lookup context scopeObject locals "p") "y") (div (get (lookup context scopeObject locals "ghost") "height") (num 2.0)))
+    set (lookup context scopeObject locals "ghost") "visible" (bool true)
+  undefined
 
-pub def monthArea_released context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "moved"))
-    return dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.invoke context scopeObject locals "mapToItem" [(dataValue.lookup context scopeObject locals "mg"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")])
-  dataValue.obj_put locals "a" (dataValue.lookup context scopeObject locals "start")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ghost") "visible" (dataValue.bool false))
-  _ = (dataValue.assign context scopeObject locals "moved" (dataValue.bool false))
-  dataValue.obj_put locals "dayFrom" (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "a") "x") (dataValue.get (dataValue.lookup context scopeObject locals "mg") "cw"))]) (dataValue.mul (dataValue.num 7.0) (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "a") "y") (dataValue.num 25.0)) (dataValue.get (dataValue.lookup context scopeObject locals "mg") "ch"))])))
-  dataValue.obj_put locals "dayTo" (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.get (dataValue.lookup context scopeObject locals "p") "x") (dataValue.get (dataValue.lookup context scopeObject locals "mg") "cw"))]) (dataValue.mul (dataValue.num 7.0) (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "p") "y") (dataValue.num 25.0)) (dataValue.get (dataValue.lookup context scopeObject locals "mg") "ch"))])))
-  dataValue.obj_put locals "d" (dataValue.sub (dataValue.lookup context scopeObject locals "dayTo") (dataValue.lookup context scopeObject locals "dayFrom"))
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "d") (dataValue.num 0.0))
-    return dataValue.undefined
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "start")])
-  dataValue.obj_put locals "e" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "parseDT" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "end")])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "moveEvent" [(dataValue.lookup context scopeObject locals "modelData"), (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.lookup context scopeObject locals "s"), (dataValue.lookup context scopeObject locals "d")]), (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "addDays" [(dataValue.lookup context scopeObject locals "e"), (dataValue.lookup context scopeObject locals "d")])])
-  dataValue.undefined
+pub def monthArea_released context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ev" (arg arguments 0)
+  if truthy (lnot (lookup context scopeObject locals "moved"))
+    return undefined
+  obj_put locals "p" (invoke context scopeObject locals "mapToItem" [(lookup context scopeObject locals "mg"), (get (lookup context scopeObject locals "ev") "x"), (get (lookup context scopeObject locals "ev") "y")])
+  obj_put locals "a" (lookup context scopeObject locals "start")
+  set (lookup context scopeObject locals "ghost") "visible" (bool false)
+  assign context scopeObject locals "moved" (bool false)
+  obj_put locals "dayFrom" (add (call_method (lookup context scopeObject locals "Math") "floor" [(div (get (lookup context scopeObject locals "a") "x") (get (lookup context scopeObject locals "mg") "cw"))]) (mul (num 7.0) (call_method (lookup context scopeObject locals "Math") "floor" [(div (sub (get (lookup context scopeObject locals "a") "y") (num 25.0)) (get (lookup context scopeObject locals "mg") "ch"))])))
+  obj_put locals "dayTo" (add (call_method (lookup context scopeObject locals "Math") "floor" [(div (get (lookup context scopeObject locals "p") "x") (get (lookup context scopeObject locals "mg") "cw"))]) (mul (num 7.0) (call_method (lookup context scopeObject locals "Math") "floor" [(div (sub (get (lookup context scopeObject locals "p") "y") (num 25.0)) (get (lookup context scopeObject locals "mg") "ch"))])))
+  obj_put locals "d" (sub (lookup context scopeObject locals "dayTo") (lookup context scopeObject locals "dayFrom"))
+  if truthy (seq (lookup context scopeObject locals "d") (num 0.0))
+    return undefined
+  obj_put locals "s" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "modelData") "start")])
+  obj_put locals "e" (call_method (lookup context scopeObject locals "Theme") "parseDT" [(get (lookup context scopeObject locals "modelData") "end")])
+  call_method (lookup context scopeObject locals "cal") "moveEvent" [(lookup context scopeObject locals "modelData"), (call_method (lookup context scopeObject locals "Theme") "addDays" [(lookup context scopeObject locals "s"), (lookup context scopeObject locals "d")]), (call_method (lookup context scopeObject locals "Theme") "addDays" [(lookup context scopeObject locals "e"), (lookup context scopeObject locals "d")])]
+  undefined
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 16.0), (dataValue.add (dataValue.get (ui.lookup s "nameText") "implicitHeight") (dataValue.num 2.0))])
-    ui.num "radius" 4.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "allDay")
-        _q_t2 = (dataValue.call_method (ui.lookup s "Theme") "eventFill" [(dataValue.call_method (ui.lookup s "Qt") "color" [(dataValue.get (ui.lookup s "modelData") "color")]), (dataValue.num 0.25)])
-      else
-        _q_t2 = (dataValue.str "transparent")
-      _q_t2
-    ui.Attached "ToolTip"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t4 = (dataValue.get (ui.lookup s "monthArea") "containsMouse")
-        if dataValue.truthy _q_t4
-          _q_t4 = (dataValue.lnot (dataValue.get (ui.lookup s "monthArea") "pressed"))
-        _q_t4
-    ui.Attached "ToolTip"
-      ui.num "delay" 500.0
-    ui.Attached "ToolTip"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "eventTip" [(ui.lookup s "modelData")])
-    ui.Widget "Row"
-      ui.num "x" 4.0
-      ui.num "y" 1.0
-      ui.num "spacing" 4.0
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 8.0))
-      ui.Widget "Rectangle"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "modelData") "allDay"))
-        ui.explicit "width"
-        ui.num "width" 7.0
-        ui.explicit "height"
-        ui.num "height" 7.0
-        ui.num "radius" 3.5
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "color")
-        ui.num "y" 4.0
-      ui.Widget "Text"
-        ui.id "nameText"
-        ui.explicit "width"
+  Rectangle
+    @property modelData: var = (undefined)
+    width: get (ui.lookup s "parent") "width"
+    height:
+      (call_method (ui.lookup s "Math") "max" [(num 16.0), (add (get (ui.lookup s "nameText") "implicitHeight") (num 2.0))])
+    radius: 4.0
+    color:
+      value2 = if truthy (get (ui.lookup s "modelData") "allDay") then (call_method (ui.lookup s "Theme") "eventFill" [(call_method (ui.lookup s "Qt") "color" [(get (ui.lookup s "modelData") "color")]), (num 0.25)]) else (str "transparent")
+      value2
+    @attached ToolTip
+      visible:
+        mut value4 = (get (ui.lookup s "monthArea") "containsMouse")
+        if truthy value4
+          value4 = (lnot (get (ui.lookup s "monthArea") "pressed"))
+        value4
+    @attached ToolTip
+      delay: 500.0
+    @attached ToolTip
+      text:
+        (call_method (ui.lookup s "Theme") "eventTip" [(ui.lookup s "modelData")])
+    Row
+      x: 4.0
+      y: 1.0
+      spacing: 4.0
+      width: sub (get (ui.lookup s "parent") "width") (num 8.0)
+      Rectangle
+        visible: lnot (get (ui.lookup s "modelData") "allDay")
+        width: 7.0
+        height: 7.0
+        radius: 3.5
+        color: get (ui.lookup s "modelData") "color"
+        y: 4.0
+      Text
+        @id nameText
         ui.bind "width" nameText_value_width
         ui.bind "text" nameText_value_text
         ui.bind "textFormat" nameText_value_textFormat
-        ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignLeft")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-        ui.num "lineHeight" 1.06
-        ui.live "maximumLineCount" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 1.0), (dataValue.call_method (ui.lookup s "Math") "floor" [(dataValue.div (dataValue.sub (dataValue.get (ui.lookup s "cell") "height") (dataValue.num 30.0)) (dataValue.num 14.0))])])
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-        ui.value "pixelSize" (dataValue.num 11.0) "font"
+        horizontalAlignment: get (ui.lookup s "Text") "AlignLeft"
+        wrapMode: get (ui.lookup s "Text") "Wrap"
+        lineHeight: 1.06
+        maximumLineCount:
+          (call_method (ui.lookup s "Math") "max" [(num 1.0), (call_method (ui.lookup s "Math") "floor" [(div (sub (get (ui.lookup s "cell") "height") (num 30.0)) (num 14.0))])])
+        elide: get (ui.lookup s "Text") "ElideRight"
+        ui.value "pixelSize" (num 11.0) "font"
         ui.bind "weight" nameText_font_weight "font"
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t10 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "allDay")
-            _q_t10 = (dataValue.call_method (ui.lookup s "Theme") "eventText" [(dataValue.call_method (ui.lookup s "Qt") "color" [(dataValue.get (ui.lookup s "modelData") "color")])])
-          else
-            _q_t10 = (dataValue.get (ui.lookup s "Theme") "text")
-          _q_t10
-    ui.Widget "Text"
-      ui.id "timeText"
-      ui.flag "visible" false
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 3.0) "anchors"
-      ui.num "y" 2.0
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Theme") "fmtTime" [(dataValue.call_method (ui.lookup s "Theme") "parseDT" [(dataValue.get (ui.lookup s "modelData") "start")])])
-      ui.value "pixelSize" (dataValue.num 10.0) "font"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "tertiary")
-    ui.Widget "MouseArea"
-      ui.id "monthArea"
-      ui.property "start" "var" (dataValue.undefined)
-      ui.property "moved" "bool" (dataValue.bool false)
-      ui.flag "moved" false
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.flag "hoverEnabled" true
-      ui.flag "preventStealing" true
-      ui.live "cursorShape" fn (s:ui.Scope) -> ui.Value
-        mut _q_t12 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "moved")
-          _q_t12 = (dataValue.get (ui.lookup s "Qt") "ClosedHandCursor")
-        else
-          _q_t12 = (dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
-        _q_t12
+        color:
+          value10 = if truthy (get (ui.lookup s "modelData") "allDay") then (call_method (ui.lookup s "Theme") "eventText" [(call_method (ui.lookup s "Qt") "color" [(get (ui.lookup s "modelData") "color")])]) else (get (ui.lookup s "Theme") "text")
+          value10
+    Text
+      @id timeText
+      visible: false
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 3.0) "anchors"
+      y: 2.0
+      text:
+        (call_method (ui.lookup s "Theme") "fmtTime" [(call_method (ui.lookup s "Theme") "parseDT" [(get (ui.lookup s "modelData") "start")])])
+      ui.value "pixelSize" (num 10.0) "font"
+      color: get (ui.lookup s "Theme") "tertiary"
+    MouseArea
+      @id monthArea
+      @property start: var = (undefined)
+      @property moved: bool = (bool false)
+      moved: false
+      anchors.fill: ui.lookup s "parent"
+      hoverEnabled: true
+      preventStealing: true
+      cursorShape:
+        value12 = if truthy (ui.lookup s "moved") then (get (ui.lookup s "Qt") "ClosedHandCursor") else (get (ui.lookup s "Qt") "PointingHandCursor")
+        value12
       ui.on "pressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-        _ = (dataValue.assign context scopeObject locals "start" (dataValue.invoke context scopeObject locals "mapToItem" [(dataValue.lookup context scopeObject locals "mg"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "x"), (dataValue.get (dataValue.lookup context scopeObject locals "ev") "y")]))
-        _ = (dataValue.assign context scopeObject locals "moved" (dataValue.bool false))
-        dataValue.undefined
+        locals = rootScope
+        obj_put locals "ev" (arg arguments 0)
+        assign context scopeObject locals "start" (invoke context scopeObject locals "mapToItem" [(lookup context scopeObject locals "mg"), (get (lookup context scopeObject locals "ev") "x"), (get (lookup context scopeObject locals "ev") "y")])
+        assign context scopeObject locals "moved" (bool false)
+        undefined
       ui.on "positionChanged" monthArea_positionChanged
       ui.on "released" monthArea_released
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "moved"))
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "edit" [(dataValue.lookup context scopeObject locals "modelData")])
-        dataValue.undefined
+        locals = rootScope
+        if truthy (lnot (lookup context scopeObject locals "moved"))
+          call_method (lookup context scopeObject locals "cal") "edit" [(lookup context scopeObject locals "modelData")]
+        undefined
 
-pub def cell_fitCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "room" (dataValue.sub (dataValue.lookup context scopeObject locals "height") (dataValue.num 30.0))
-  dataValue.obj_put locals "n" (dataValue.num 0.0)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t14 = true
+pub def cell_fitCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "room" (sub (lookup context scopeObject locals "height") (num 30.0))
+  obj_put locals "n" (num 0.0)
+  obj_put locals "i" (num 0.0)
+  mut value14 = true
   while true
-    if not _q_t14
-      _q_t15 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t16 = dataValue.add _q_t15 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t16
-      _ = _q_t15
-    _q_t14 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "evs") "length")))
+    if not value14
+      value15 = num (to_num (lookup context scopeObject locals "i"))
+      value16 = add value15 (num 1.0)
+      assign context scopeObject locals "i" value16
+      value15
+    value14 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "evs") "length")))
       break
-    dataValue.obj_put locals "h" (dataValue.add (dataValue.mul (dataValue.invoke context scopeObject locals "linesOf" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "evs") (dataValue.lookup context scopeObject locals "i"))]) (dataValue.num 14.0)) (dataValue.num 4.0))
-    mut _q_t18 = dataValue.undefined
-    if dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "evs") "length") (dataValue.num 1.0)))
-      _q_t18 = (dataValue.num 16.0)
-    else
-      _q_t18 = (dataValue.num 0.0)
-    mut _q_t17 = (dataValue.lt (dataValue.sub (dataValue.lookup context scopeObject locals "room") (dataValue.lookup context scopeObject locals "h")) _q_t18)
-    if dataValue.truthy _q_t17
-      _q_t17 = (dataValue.gt (dataValue.lookup context scopeObject locals "n") (dataValue.num 0.0))
-    if dataValue.truthy _q_t17
+    obj_put locals "h" (add (mul (invoke context scopeObject locals "linesOf" [(get_idx (lookup context scopeObject locals "evs") (lookup context scopeObject locals "i"))]) (num 14.0)) (num 4.0))
+    value18 = if truthy (lt (lookup context scopeObject locals "i") (sub (get (lookup context scopeObject locals "evs") "length") (num 1.0))) then (num 16.0) else (num 0.0)
+    mut value17 = (lt (sub (lookup context scopeObject locals "room") (lookup context scopeObject locals "h")) value18)
+    if truthy value17
+      value17 = (gt (lookup context scopeObject locals "n") (num 0.0))
+    if truthy value17
       break
-    mut _q_t19 = dataValue.lookup context scopeObject locals "room"
-    _q_t19 = dataValue.assign context scopeObject locals "room" (dataValue.sub _q_t19 (dataValue.lookup context scopeObject locals "h"))
-    _ = _q_t19
-    _q_t20 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "n"))
-    _q_t21 = dataValue.add _q_t20 (dataValue.num 1.0)
-    _ = dataValue.assign context scopeObject locals "n" _q_t21
-    _ = _q_t20
-  return (dataValue.lookup context scopeObject locals "n")
-  dataValue.undefined
+    mut value19 = lookup context scopeObject locals "room"
+    value19 = assign context scopeObject locals "room" (sub value19 (lookup context scopeObject locals "h"))
+    value20 = num (to_num (lookup context scopeObject locals "n"))
+    value21 = add value20 (num 1.0)
+    assign context scopeObject locals "n" value21
+    value20
+  return (lookup context scopeObject locals "n")
+  undefined
 
-pub def dayNum_font_weight context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t27 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "cell") "isToday")
-    _q_t27 = (dataValue.get (dataValue.lookup context scopeObject locals "Font") "Bold")
-  else
-    _q_t27 = (dataValue.get (dataValue.lookup context scopeObject locals "Font") "Normal")
-  _q_t27
+pub def dayNum_font_weight context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value27 = if truthy (get (lookup context scopeObject locals "cell") "isToday") then (get (lookup context scopeObject locals "Font") "Bold") else (get (lookup context scopeObject locals "Font") "Normal")
+  value27
 
 pub def buildRectangle_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "cell"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.property "day" "var" (dataValue.undefined)
-    ui.property "inMonth" "bool" (dataValue.bool false)
-    ui.property "isToday" "bool" (dataValue.bool false)
-    ui.property "evs" "var" (dataValue.undefined)
-    ui.property "fit" "int" (dataValue.num 0.0)
+  Rectangle
+    @id cell
+    @property index: int = (num 0.0)
+    @property day: var = (undefined)
+    @property inMonth: bool = (bool false)
+    @property isToday: bool = (bool false)
+    @property evs: var = (undefined)
+    @property fit: int = (num 0.0)
     ui.method "linesOf" linesOf
-    ui.live "day" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "addDays" [(dataValue.get (ui.lookup s "mg") "start"), (ui.lookup s "index")])
-    ui.live "inMonth" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.call_method (ui.lookup s "day") "getMonth" []) (dataValue.call_method (dataValue.get (ui.lookup s "cal") "cursor") "getMonth" []))
-    ui.live "isToday" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "sameDay" [(ui.lookup s "day"), (dataValue.get (ui.lookup s "cal") "today")])
-    ui.live "evs" (fn (s:ui.Scope) -> ui.Value = dataValue.call_method (ui.lookup s "cal") "dayEvents" [(ui.lookup s "day")])
+    day:
+      (call_method (ui.lookup s "Theme") "addDays" [(get (ui.lookup s "mg") "start"), (ui.lookup s "index")])
+    inMonth:
+      (seq (call_method (ui.lookup s "day") "getMonth" []) (call_method (get (ui.lookup s "cal") "cursor") "getMonth" []))
+    isToday:
+      (call_method (ui.lookup s "Theme") "sameDay" [(ui.lookup s "day"), (get (ui.lookup s "cal") "today")])
+    evs: call_method (ui.lookup s "cal") "dayEvents" [(ui.lookup s "day")]
     ui.bind "fit" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (cell_fitCallback context scopeObject locals [])
-    ui.live "x" fn (s:ui.Scope) -> ui.Value
-      (dataValue.mul (dataValue.mod (ui.lookup s "index") (dataValue.num 7.0)) (dataValue.get (ui.lookup s "mg") "cw"))
-    ui.live "y" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.num 25.0) (dataValue.mul (dataValue.call_method (ui.lookup s "Math") "floor" [(dataValue.div (ui.lookup s "index") (dataValue.num 7.0))]) (dataValue.get (ui.lookup s "mg") "ch")))
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "mg") "cw")
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "mg") "ch")
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t22 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "inMonth")
-        _q_t22 = (dataValue.get (ui.lookup s "Theme") "window")
-      else
-        _q_t22 = (dataValue.get (ui.lookup s "Theme") "dim")
-      _q_t22
-    ui.flag "clip" true
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft") "border"
-    ui.value "width" (dataValue.num 0.5) "border"
-    ui.Widget "Rectangle"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 5.0) "anchors"
-      ui.num "y" 4.0
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 24.0), (dataValue.add (dataValue.get (ui.lookup s "dayNum") "implicitWidth") (dataValue.num 10.0))])
-      ui.explicit "height"
-      ui.num "height" 22.0
-      ui.num "radius" 11.0
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t23 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "cell") "isToday")
-          _q_t23 = (dataValue.get (ui.lookup s "Theme") "red")
-        else
-          _q_t23 = (dataValue.str "transparent")
-        _q_t23
-      ui.Widget "Text"
-        ui.id "dayNum"
-        ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t24 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.call_method (dataValue.get (ui.lookup s "cell") "day") "getDate" []) (dataValue.num 1.0))
-            _q_t24 = (dataValue.add (dataValue.call_method (dataValue.call_method (ui.lookup s "Theme") "monthName" [(dataValue.call_method (dataValue.get (ui.lookup s "cell") "day") "getMonth" [])]) "substr" [(dataValue.num 0.0), (dataValue.num 3.0)]) (dataValue.str " "))
+    x:
+      (mul (mod (ui.lookup s "index") (num 7.0)) (get (ui.lookup s "mg") "cw"))
+    y:
+      (add (num 25.0) (mul (call_method (ui.lookup s "Math") "floor" [(div (ui.lookup s "index") (num 7.0))]) (get (ui.lookup s "mg") "ch")))
+    width: get (ui.lookup s "mg") "cw"
+    height: get (ui.lookup s "mg") "ch"
+    color:
+      value22 = if truthy (ui.lookup s "inMonth") then (get (ui.lookup s "Theme") "window") else (get (ui.lookup s "Theme") "dim")
+      value22
+    clip: true
+    border.color: get (ui.lookup s "Theme") "borderSoft"
+    ui.value "width" (num 0.5) "border"
+    Rectangle
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 5.0) "anchors"
+      y: 4.0
+      width:
+        (call_method (ui.lookup s "Math") "max" [(num 24.0), (add (get (ui.lookup s "dayNum") "implicitWidth") (num 10.0))])
+      height: 22.0
+      radius: 11.0
+      color:
+        value23 = if truthy (get (ui.lookup s "cell") "isToday") then (get (ui.lookup s "Theme") "red") else (str "transparent")
+        value23
+      Text
+        @id dayNum
+        anchors.centerIn: ui.lookup s "parent"
+        text:
+          value24 = if truthy (seq (call_method (get (ui.lookup s "cell") "day") "getDate" []) (num 1.0)) then (add (call_method (call_method (ui.lookup s "Theme") "monthName" [(call_method (get (ui.lookup s "cell") "day") "getMonth" [])]) "substr" [(num 0.0), (num 3.0)]) (str " ")) else (str "")
+          (add value24 (call_method (get (ui.lookup s "cell") "day") "getDate" []))
+        color:
+          mut value25 = undefined
+          if truthy (get (ui.lookup s "cell") "isToday")
+            value25 = (str "white")
           else
-            _q_t24 = (dataValue.str "")
-          (dataValue.add _q_t24 (dataValue.call_method (dataValue.get (ui.lookup s "cell") "day") "getDate" []))
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t25 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "cell") "isToday")
-            _q_t25 = (dataValue.str "white")
-          else
-            mut _q_t26 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "cell") "inMonth")
-              _q_t26 = (dataValue.get (ui.lookup s "Theme") "text")
-            else
-              _q_t26 = (dataValue.get (ui.lookup s "Theme") "tertiary")
-            _q_t25 = _q_t26
-          _q_t25
-        ui.value "pixelSize" (dataValue.num 13.0) "font"
+            value26 = if truthy (get (ui.lookup s "cell") "inMonth") then (get (ui.lookup s "Theme") "text") else (get (ui.lookup s "Theme") "tertiary")
+            value25 = value26
+          value25
+        ui.value "pixelSize" (num 13.0) "font"
         ui.bind "weight" dayNum_font_weight "font"
-    ui.Widget "MouseArea"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "cal") "cursor" (dataValue.get (ui.lookup s "cell") "day")))
+    MouseArea
+      anchors.fill: ui.lookup s "parent"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "cal") "cursor" (get (ui.lookup s "cell") "day")))
       ui.on "doubleClicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "d" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.get (dataValue.lookup context scopeObject locals "cell") "day")])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "d") "setHours" [(dataValue.num 9.0)])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "cal") "newEvent" [(dataValue.lookup context scopeObject locals "d"), (dataValue.bool false)])
-        dataValue.undefined
-    ui.Widget "Column"
-      ui.num "x" 4.0
-      ui.num "y" 28.0
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 8.0))
-      ui.num "spacing" 2.0
-      ui.Widget "Repeater"
-        ui.live "model" fn (s:ui.Scope) -> ui.Value
-          mut _q_t28 = dataValue.undefined
-          if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "cell") "evs") "length") (dataValue.get (ui.lookup s "cell") "fit"))
-            _q_t28 = (dataValue.call_method (dataValue.get (ui.lookup s "cell") "evs") "slice" [(dataValue.num 0.0), (dataValue.get (ui.lookup s "cell") "fit")])
-          else
-            _q_t28 = (dataValue.get (ui.lookup s "cell") "evs")
-          _q_t28
+        locals = rootScope
+        obj_put locals "d" (construct (lookup context scopeObject locals "Date") [(get (lookup context scopeObject locals "cell") "day")])
+        call_method (lookup context scopeObject locals "d") "setHours" [(num 9.0)]
+        call_method (lookup context scopeObject locals "cal") "newEvent" [(lookup context scopeObject locals "d"), (bool false)]
+        undefined
+    Column
+      x: 4.0
+      y: 28.0
+      width: sub (get (ui.lookup s "parent") "width") (num 8.0)
+      spacing: 2.0
+      Repeater
+        model:
+          value28 = if truthy (gt (get (get (ui.lookup s "cell") "evs") "length") (get (ui.lookup s "cell") "fit")) then (call_method (get (ui.lookup s "cell") "evs") "slice" [(num 0.0), (get (ui.lookup s "cell") "fit")]) else (get (ui.lookup s "cell") "evs")
+          value28
         ui.delegate "delegate" "Rectangle" buildRectangle_delegate
-      ui.Widget "Text"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "cell") "evs") "length") (dataValue.get (ui.lookup s "cell") "fit"))
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.sub (dataValue.get (dataValue.get (ui.lookup s "cell") "evs") "length") (dataValue.get (ui.lookup s "cell") "fit")) (dataValue.str " more…"))
-        ui.value "pixelSize" (dataValue.num 11.0) "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-        ui.num "leftPadding" 4.0
-        ui.Widget "MouseArea"
-          ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
+      Text
+        visible:
+          (gt (get (get (ui.lookup s "cell") "evs") "length") (get (ui.lookup s "cell") "fit"))
+        text:
+          (add (sub (get (get (ui.lookup s "cell") "evs") "length") (get (ui.lookup s "cell") "fit")) (str " more…"))
+        ui.value "pixelSize" (num 11.0) "font"
+        color: get (ui.lookup s "Theme") "secondary"
+        leftPadding: 4.0
+        MouseArea
+          anchors.fill: ui.lookup s "parent"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "cursor" (dataValue.get (dataValue.lookup context scopeObject locals "cell") "day"))
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "view" (dataValue.str "day"))
-            dataValue.undefined
+            locals = rootScope
+            set (lookup context scopeObject locals "cal") "cursor" (get (lookup context scopeObject locals "cell") "day")
+            set (lookup context scopeObject locals "cal") "view" (str "day")
+            undefined
 
 pub def build_CalMonthGrid buildRequest:ui_core.BuildReq -> i64
   ui.mount "CalMonthGrid" buildRequest view4
 
 def view4 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "mg"
-    ui.property "cal" "var" (dataValue.undefined)
-    ui.readonly "start" "var" (dataValue.undefined)
-    ui.readonly "cw" "real" (dataValue.num 0.0)
-    ui.readonly "ch" "real" (dataValue.num 0.0)
+  Item
+    @id mg
+    @property cal: var = (undefined)
+    @readonly start: var = (undefined)
+    @readonly cw: real = (num 0.0)
+    @readonly ch: real = (num 0.0)
     ui.factoryId "cell" "Rectangle" buildRectangle_delegate2
-    ui.live "start" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "startOfWeek" [(dataValue.construct (ui.lookup s "Date") [(dataValue.call_method (dataValue.get (ui.lookup s "cal") "cursor") "getFullYear" []), (dataValue.call_method (dataValue.get (ui.lookup s "cal") "cursor") "getMonth" []), (dataValue.num 1.0)])])
-    ui.live "cw" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "width") (dataValue.num 7.0))
-    ui.live "ch" fn (s:ui.Scope) -> ui.Value
-      (dataValue.div (dataValue.sub (ui.lookup s "height") (dataValue.num 24.0)) (dataValue.num 6.0))
-    ui.Widget "Rectangle"
-      ui.id "ghost"
-      ui.property "text" "string" (dataValue.str "")
-      ui.text "text" ""
-      ui.flag "visible" false
-      ui.num "z" 100.0
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.sub (dataValue.get (ui.lookup s "mg") "cw") (dataValue.num 8.0)), (dataValue.num 160.0)])
-      ui.explicit "height"
-      ui.num "height" 20.0
-      ui.num "radius" 4.0
-      ui.num "opacity" 0.9
-      ui.Widget "Text"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.value "leftMargin" (dataValue.num 6.0) "anchors"
-        ui.live "verticalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignVCenter")
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ghost") "text")
-        ui.text "color" "white"
-        ui.value "pixelSize" (dataValue.num 11.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-    ui.Widget "Row"
-      ui.id "wdays"
-      ui.explicit "height"
-      ui.num "height" 24.0
-      ui.Widget "Repeater"
-        ui.num "model" 7.0
+    start:
+      (call_method (ui.lookup s "Theme") "startOfWeek" [(construct (ui.lookup s "Date") [(call_method (get (ui.lookup s "cal") "cursor") "getFullYear" []), (call_method (get (ui.lookup s "cal") "cursor") "getMonth" []), (num 1.0)])])
+    cw: div (ui.lookup s "width") (num 7.0)
+    ch:
+      (div (sub (ui.lookup s "height") (num 24.0)) (num 6.0))
+    Rectangle
+      @id ghost
+      @property text: string = (str "")
+      text: ""
+      visible: false
+      z: 100.0
+      width:
+        (call_method (ui.lookup s "Math") "min" [(sub (get (ui.lookup s "mg") "cw") (num 8.0)), (num 160.0)])
+      height: 20.0
+      radius: 4.0
+      opacity: 0.9
+      Text
+        anchors.fill: ui.lookup s "parent"
+        ui.value "leftMargin" (num 6.0) "anchors"
+        verticalAlignment: get (ui.lookup s "Text") "AlignVCenter"
+        text: get (ui.lookup s "ghost") "text"
+        color: "white"
+        ui.value "pixelSize" (num 11.0) "font"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+        elide: get (ui.lookup s "Text") "ElideRight"
+    Row
+      @id wdays
+      height: 24.0
+      Repeater
+        model: 7.0
         ui.delegate "delegate" "Text" buildText_delegate
-    ui.Widget "Rectangle"
-      ui.num "y" 24.0
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.explicit "height"
-      ui.num "height" 1.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border")
-    ui.Widget "FontMetrics"
-      ui.id "nameMetrics"
-      ui.value "pixelSize" (dataValue.num 11.0) "font"
-    ui.Widget "FontMetrics"
-      ui.id "timeMetrics"
-      ui.value "pixelSize" (dataValue.num 10.0) "font"
-    ui.Widget "Repeater"
-      ui.num "model" 42.0
+    Rectangle
+      y: 24.0
+      width: get (ui.lookup s "parent") "width"
+      height: 1.0
+      color: get (ui.lookup s "Theme") "border"
+    FontMetrics
+      @id nameMetrics
+      ui.value "pixelSize" (num 11.0) "font"
+    FontMetrics
+      @id timeMetrics
+      ui.value "pixelSize" (num 10.0) "font"
+    Repeater
+      model: 42.0
       ui.delegate "delegate" "Rectangle" buildRectangle_delegate2
 
 pub def register -> ()

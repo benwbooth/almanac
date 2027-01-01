@@ -1,114 +1,111 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import str, bool, undefined, rootScope, obj_put, arg, assign, lookup
+from ui_values import truthy, nullValue, call_method, new_regexp, invoke, get, num, sne
 
 
 pub def build_Confirm buildRequest:ui_core.BuildReq -> i64
   ui.mount "Confirm" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.property "title" "string" (dataValue.str "")
-    ui.property "text" "string" (dataValue.str "")
-    ui.property "yesText" "string" (dataValue.str "")
-    ui.property "otherText" "string" (dataValue.str "")
-    ui.property "destructive" "bool" (dataValue.bool false)
-    ui.property "onYes" "var" (dataValue.undefined)
-    ui.property "onOther" "var" (dataValue.undefined)
+  Popup
+    @id dlg
+    @property title: string = (str "")
+    @property text: string = (str "")
+    @property yesText: string = (str "")
+    @property otherText: string = (str "")
+    @property destructive: bool = (bool false)
+    @property onYes: var = (undefined)
+    @property onOther: var = (undefined)
     ui.method "ask" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "body" (dataValue.arg arguments 1)
-      dataValue.obj_put locals "yes" (dataValue.arg arguments 2)
-      dataValue.obj_put locals "yesFn" (dataValue.arg arguments 3)
-      dataValue.obj_put locals "other" (dataValue.arg arguments 4)
-      dataValue.obj_put locals "otherFn" (dataValue.arg arguments 5)
-      _ = (dataValue.assign context scopeObject locals "title" (dataValue.lookup context scopeObject locals "t"))
-      _ = (dataValue.assign context scopeObject locals "text" (dataValue.lookup context scopeObject locals "body"))
-      _ = (dataValue.assign context scopeObject locals "yesText" (dataValue.lookup context scopeObject locals "yes"))
-      _ = (dataValue.assign context scopeObject locals "onYes" (dataValue.lookup context scopeObject locals "yesFn"))
-      mut _q_t0 = (dataValue.lookup context scopeObject locals "other")
-      if not (dataValue.truthy _q_t0)
-        _q_t0 = (dataValue.str "")
-      _ = (dataValue.assign context scopeObject locals "otherText" _q_t0)
-      mut _q_t1 = (dataValue.lookup context scopeObject locals "otherFn")
-      if not (dataValue.truthy _q_t1)
-        _q_t1 = dataValue.nullValue
-      _ = (dataValue.assign context scopeObject locals "onOther" _q_t1)
-      _ = (dataValue.assign context scopeObject locals "destructive" (dataValue.call_method (dataValue.new_regexp "delete|erase|discard|remove" "i") "test" [(dataValue.lookup context scopeObject locals "yes")]))
-      _ = (dataValue.invoke context scopeObject locals "open" [])
-      dataValue.undefined
-    ui.text "title" ""
-    ui.text "text" ""
-    ui.text "yesText" "Delete"
-    ui.text "otherText" ""
-    ui.flag "destructive" true
-    ui.value "onYes" (dataValue.nullValue)
-    ui.value "onOther" (dataValue.nullValue)
-    ui.live "parent" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay")
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-    ui.explicit "width"
-    ui.num "width" 380.0
-    ui.flag "modal" true
-    ui.num "padding" 20.0
-    ui.live "closePolicy" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "CloseOnEscape")
+      locals = rootScope
+      obj_put locals "t" (arg arguments 0)
+      obj_put locals "body" (arg arguments 1)
+      obj_put locals "yes" (arg arguments 2)
+      obj_put locals "yesFn" (arg arguments 3)
+      obj_put locals "other" (arg arguments 4)
+      obj_put locals "otherFn" (arg arguments 5)
+      assign context scopeObject locals "title" (lookup context scopeObject locals "t")
+      assign context scopeObject locals "text" (lookup context scopeObject locals "body")
+      assign context scopeObject locals "yesText" (lookup context scopeObject locals "yes")
+      assign context scopeObject locals "onYes" (lookup context scopeObject locals "yesFn")
+      value0 = orDefault (lookup context scopeObject locals "other") (str "")
+      assign context scopeObject locals "otherText" value0
+      value1 = orDefault (lookup context scopeObject locals "otherFn") nullValue
+      assign context scopeObject locals "onOther" value1
+      assign context scopeObject locals "destructive" (call_method (new_regexp "delete|erase|discard|remove" "i") "test" [(lookup context scopeObject locals "yes")])
+      invoke context scopeObject locals "open" []
+      undefined
+    title: ""
+    text: ""
+    yesText: "Delete"
+    otherText: ""
+    destructive: true
+    ui.value "onYes" (nullValue)
+    ui.value "onOther" (nullValue)
+    parent: get (ui.lookup s "Overlay") "overlay"
+    anchors.centerIn: ui.lookup s "parent"
+    width: 380.0
+    modal: true
+    padding: 20.0
+    closePolicy: get (ui.lookup s "Popup") "CloseOnEscape"
     ui.reference "background" 1
     ui.reference "contentItem" 2
-    ui.action "opened" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "yes") "forceActiveFocus" []))
-    ui.Widget "Rectangle"
-      ui.num "radius" 12.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 10.0
-      ui.Widget "Text"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "title")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.value "pixelSize" (dataValue.num 15.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-      ui.Widget "Text"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "dlg") "text") (dataValue.str ""))
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "text")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-      ui.Widget "RowLayout"
-        ui.Attached "Layout"
-          ui.num "topMargin" 6.0
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "dlg") "otherText") (dataValue.str ""))
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "otherText")
+    ui.action "opened" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "yes") "forceActiveFocus" []))
+    Rectangle
+      radius: 12.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 10.0
+      Text
+        @attached Layout
+          fillWidth: true
+        text: get (ui.lookup s "dlg") "title"
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        ui.value "pixelSize" (num 15.0) "font"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+        color: get (ui.lookup s "Theme") "text"
+      Text
+        @attached Layout
+          fillWidth: true
+        visible: sne (get (ui.lookup s "dlg") "text") (str "")
+        text: get (ui.lookup s "dlg") "text"
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        font.pixelSize: get (ui.lookup s "Theme") "base"
+        color: get (ui.lookup s "Theme") "secondary"
+      RowLayout
+        @attached Layout
+          topMargin: 6.0
+        @attached Layout
+          fillWidth: true
+        ToolButtonX
+          visible: sne (get (ui.lookup s "dlg") "otherText") (str "")
+          text: get (ui.lookup s "dlg") "otherText"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-            if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "onOther")
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "onOther" [])
-            dataValue.undefined
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Cancel"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-        ui.Widget "ToolButtonX"
-          ui.id "yes"
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "yesText")
-          ui.flag "primary" true
+            locals = rootScope
+            call_method (lookup context scopeObject locals "dlg") "close" []
+            if truthy (get (lookup context scopeObject locals "dlg") "onOther")
+              call_method (lookup context scopeObject locals "dlg") "onOther" []
+            undefined
+        Item
+          @attached Layout
+            fillWidth: true
+        ToolButtonX
+          text: "Cancel"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+        ToolButtonX
+          @id yes
+          text: get (ui.lookup s "dlg") "yesText"
+          primary: true
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-            if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "onYes")
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "onYes" [])
-            dataValue.undefined
+            locals = rootScope
+            call_method (lookup context scopeObject locals "dlg") "close" []
+            if truthy (get (lookup context scopeObject locals "dlg") "onYes")
+              call_method (lookup context scopeObject locals "dlg") "onYes" []
+            undefined
 
 pub def register -> ()
   ui_items.init

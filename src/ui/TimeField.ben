@@ -1,129 +1,123 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, call_method, lookup, str, invoke
+from ui_values import get_idx, num, truthy, construct, get, new_regexp, undefined, assign
+from ui_values import ge, le, sub, neg, gt, lt, add, seq
+from ui_values import mod, mul, div, lnot, sne
 
 
-pub def show context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "p" (dataValue.call_method (dataValue.lookup context scopeObject locals "v") "split" [(dataValue.str ":")])
-  mut _q_t0 = (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.num 0.0))])
-  if not (dataValue.truthy _q_t0)
-    _q_t0 = (dataValue.num 0.0)
-  mut _q_t1 = (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.num 1.0))])
-  if not (dataValue.truthy _q_t1)
-    _q_t1 = (dataValue.num 0.0)
-  dataValue.obj_put locals "d" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.num 2000.0), (dataValue.num 0.0), (dataValue.num 1.0), _q_t0, _q_t1])
-  mut _q_t2 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "twelveHour")
-    _q_t2 = (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "fmtTime" [(dataValue.lookup context scopeObject locals "d")]) "replace" [(dataValue.new_regexp "^(\\d+) " ""), (dataValue.str "\$1:00 ")])
+pub def show context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "v" (arg arguments 0)
+  obj_put locals "p" (call_method (lookup context scopeObject locals "v") "split" [(str ":")])
+  value0 = orDefault (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "p") (num 0.0))]) (num 0.0)
+  value1 = orDefault (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "p") (num 1.0))]) (num 0.0)
+  obj_put locals "d" (construct (lookup context scopeObject locals "Date") [(num 2000.0), (num 0.0), (num 1.0), value0, value1])
+  value2 = if truthy (get (lookup context scopeObject locals "Theme") "twelveHour") then (call_method (call_method (lookup context scopeObject locals "Theme") "fmtTime" [(lookup context scopeObject locals "d")]) "replace" [(new_regexp "^(\\d+) " ""), (str "\$1:00 ")]) else (call_method (lookup context scopeObject locals "Theme") "fmtTime" [(lookup context scopeObject locals "d")])
+  return value2
+  undefined
+
+pub def parse context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "t" (arg arguments 0)
+  obj_put locals "s" (call_method (call_method (call_method (lookup context scopeObject locals "t") "trim" []) "toLowerCase" []) "replace" [(new_regexp "\\s+" "g"), (str "")])
+  obj_put locals "pm" (call_method (new_regexp "p" "") "test" [(lookup context scopeObject locals "s")])
+  obj_put locals "am" (call_method (new_regexp "a" "") "test" [(lookup context scopeObject locals "s")])
+  assign context scopeObject locals "s" (call_method (lookup context scopeObject locals "s") "replace" [(new_regexp "[apm.]" "g"), (str "")])
+  obj_put locals "h" undefined
+  obj_put locals "m" undefined
+  if truthy (ge (call_method (lookup context scopeObject locals "s") "indexOf" [(str ":")]) (num 0.0))
+    obj_put locals "p" (call_method (lookup context scopeObject locals "s") "split" [(str ":")])
+    assign context scopeObject locals "h" (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "p") (num 0.0))])
+    value3 = orDefault (get_idx (lookup context scopeObject locals "p") (num 1.0)) (str "0")
+    assign context scopeObject locals "m" (invoke context scopeObject locals "parseInt" [value3])
   else
-    _q_t2 = (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "fmtTime" [(dataValue.lookup context scopeObject locals "d")])
-  return _q_t2
-  dataValue.undefined
-
-pub def parse context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "t") "trim" []) "toLowerCase" []) "replace" [(dataValue.new_regexp "\\s+" "g"), (dataValue.str "")])
-  dataValue.obj_put locals "pm" (dataValue.call_method (dataValue.new_regexp "p" "") "test" [(dataValue.lookup context scopeObject locals "s")])
-  dataValue.obj_put locals "am" (dataValue.call_method (dataValue.new_regexp "a" "") "test" [(dataValue.lookup context scopeObject locals "s")])
-  _ = (dataValue.assign context scopeObject locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "replace" [(dataValue.new_regexp "[apm.]" "g"), (dataValue.str "")]))
-  dataValue.obj_put locals "h" dataValue.undefined
-  dataValue.obj_put locals "m" dataValue.undefined
-  if dataValue.truthy (dataValue.ge (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "indexOf" [(dataValue.str ":")]) (dataValue.num 0.0))
-    dataValue.obj_put locals "p" (dataValue.call_method (dataValue.lookup context scopeObject locals "s") "split" [(dataValue.str ":")])
-    _ = (dataValue.assign context scopeObject locals "h" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.num 0.0))]))
-    mut _q_t3 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.num 1.0))
-    if not (dataValue.truthy _q_t3)
-      _q_t3 = (dataValue.str "0")
-    _ = (dataValue.assign context scopeObject locals "m" (dataValue.invoke context scopeObject locals "parseInt" [_q_t3]))
-  else
-    if dataValue.truthy (dataValue.le (dataValue.get (dataValue.lookup context scopeObject locals "s") "length") (dataValue.num 2.0))
-      _ = (dataValue.assign context scopeObject locals "h" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.lookup context scopeObject locals "s")]))
-      _ = (dataValue.assign context scopeObject locals "m" (dataValue.num 0.0))
+    if truthy (le (get (lookup context scopeObject locals "s") "length") (num 2.0))
+      assign context scopeObject locals "h" (invoke context scopeObject locals "parseInt" [(lookup context scopeObject locals "s")])
+      assign context scopeObject locals "m" (num 0.0)
     else
-      _ = (dataValue.assign context scopeObject locals "h" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "slice" [(dataValue.num 0.0), (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "s") "length") (dataValue.num 2.0))])]))
-      _ = (dataValue.assign context scopeObject locals "m" (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.call_method (dataValue.lookup context scopeObject locals "s") "slice" [(dataValue.neg (dataValue.num 2.0))])]))
-  mut _q_t6 = (dataValue.invoke context scopeObject locals "isNaN" [(dataValue.lookup context scopeObject locals "h")])
-  if not (dataValue.truthy _q_t6)
-    _q_t6 = (dataValue.invoke context scopeObject locals "isNaN" [(dataValue.lookup context scopeObject locals "m")])
-  mut _q_t5 = _q_t6
-  if not (dataValue.truthy _q_t5)
-    _q_t5 = (dataValue.gt (dataValue.lookup context scopeObject locals "m") (dataValue.num 59.0))
-  mut _q_t4 = _q_t5
-  if not (dataValue.truthy _q_t4)
-    _q_t4 = (dataValue.gt (dataValue.lookup context scopeObject locals "h") (dataValue.num 23.0))
-  if dataValue.truthy _q_t4
-    return (dataValue.str "")
-  mut _q_t7 = (dataValue.lookup context scopeObject locals "pm")
-  if dataValue.truthy _q_t7
-    _q_t7 = (dataValue.lt (dataValue.lookup context scopeObject locals "h") (dataValue.num 12.0))
-  if dataValue.truthy _q_t7
-    mut _q_t8 = dataValue.lookup context scopeObject locals "h"
-    _q_t8 = dataValue.assign context scopeObject locals "h" (dataValue.add _q_t8 (dataValue.num 12.0))
-    _ = _q_t8
-  mut _q_t9 = (dataValue.lookup context scopeObject locals "am")
-  if dataValue.truthy _q_t9
-    _q_t9 = (dataValue.seq (dataValue.lookup context scopeObject locals "h") (dataValue.num 12.0))
-  if dataValue.truthy _q_t9
-    _ = (dataValue.assign context scopeObject locals "h" (dataValue.num 0.0))
-  return (dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.lookup context scopeObject locals "h")]) (dataValue.str ":")) (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.lookup context scopeObject locals "m")]))
-  dataValue.undefined
+      assign context scopeObject locals "h" (invoke context scopeObject locals "parseInt" [(call_method (lookup context scopeObject locals "s") "slice" [(num 0.0), (sub (get (lookup context scopeObject locals "s") "length") (num 2.0))])])
+      assign context scopeObject locals "m" (invoke context scopeObject locals "parseInt" [(call_method (lookup context scopeObject locals "s") "slice" [(neg (num 2.0))])])
+  mut value6 = (invoke context scopeObject locals "isNaN" [(lookup context scopeObject locals "h")])
+  if not (truthy value6)
+    value6 = (invoke context scopeObject locals "isNaN" [(lookup context scopeObject locals "m")])
+  mut value5 = value6
+  if not (truthy value5)
+    value5 = (gt (lookup context scopeObject locals "m") (num 59.0))
+  mut value4 = value5
+  if not (truthy value4)
+    value4 = (gt (lookup context scopeObject locals "h") (num 23.0))
+  if truthy value4
+    return (str "")
+  mut value7 = (lookup context scopeObject locals "pm")
+  if truthy value7
+    value7 = (lt (lookup context scopeObject locals "h") (num 12.0))
+  if truthy value7
+    mut value8 = lookup context scopeObject locals "h"
+    value8 = assign context scopeObject locals "h" (add value8 (num 12.0))
+    value8
+  mut value9 = (lookup context scopeObject locals "am")
+  if truthy value9
+    value9 = (seq (lookup context scopeObject locals "h") (num 12.0))
+  if truthy value9
+    assign context scopeObject locals "h" (num 0.0)
+  return (add (add (call_method (lookup context scopeObject locals "Theme") "pad2" [(lookup context scopeObject locals "h")]) (str ":")) (call_method (lookup context scopeObject locals "Theme") "pad2" [(lookup context scopeObject locals "m")]))
+  undefined
 
-pub def step context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "mins" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "p" (dataValue.call_method (dataValue.lookup context scopeObject locals "value") "split" [(dataValue.str ":")])
-  dataValue.obj_put locals "t" (dataValue.mod (dataValue.add (dataValue.mod (dataValue.add (dataValue.add (dataValue.mul (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.num 0.0))]) (dataValue.num 60.0)) (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.num 1.0))])) (dataValue.lookup context scopeObject locals "mins")) (dataValue.num 1440.0)) (dataValue.num 1440.0)) (dataValue.num 1440.0))
-  _ = (dataValue.assign context scopeObject locals "t" (dataValue.mod (dataValue.mul (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.div (dataValue.lookup context scopeObject locals "t") (dataValue.num 15.0))]) (dataValue.num 15.0)) (dataValue.num 1440.0)))
-  _ = (dataValue.assign context scopeObject locals "value" (dataValue.add (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.lookup context scopeObject locals "t") (dataValue.num 60.0))])]) (dataValue.str ":")) (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "pad2" [(dataValue.mod (dataValue.lookup context scopeObject locals "t") (dataValue.num 60.0))])))
-  _ = (dataValue.invoke context scopeObject locals "edited" [])
-  dataValue.undefined
+pub def step context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "mins" (arg arguments 0)
+  obj_put locals "p" (call_method (lookup context scopeObject locals "value") "split" [(str ":")])
+  obj_put locals "t" (mod (add (mod (add (add (mul (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "p") (num 0.0))]) (num 60.0)) (invoke context scopeObject locals "parseInt" [(get_idx (lookup context scopeObject locals "p") (num 1.0))])) (lookup context scopeObject locals "mins")) (num 1440.0)) (num 1440.0)) (num 1440.0))
+  assign context scopeObject locals "t" (mod (mul (call_method (lookup context scopeObject locals "Math") "round" [(div (lookup context scopeObject locals "t") (num 15.0))]) (num 15.0)) (num 1440.0))
+  assign context scopeObject locals "value" (add (add (call_method (lookup context scopeObject locals "Theme") "pad2" [(call_method (lookup context scopeObject locals "Math") "floor" [(div (lookup context scopeObject locals "t") (num 60.0))])]) (str ":")) (call_method (lookup context scopeObject locals "Theme") "pad2" [(mod (lookup context scopeObject locals "t") (num 60.0))]))
+  invoke context scopeObject locals "edited" []
+  undefined
 
 pub def build_TimeField buildRequest:ui_core.BuildReq -> i64
   ui.mount "TimeField" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "FieldX"
-    ui.id "tf"
-    ui.property "value" "string" (dataValue.str "")
+  FieldX
+    @id tf
+    @property value: string = (str "")
     ui.signal "edited" []
     ui.method "show" show
     ui.method "parse" parse
     ui.method "step" step
     ui.alias "timeText" "tf" "value"
-    ui.text "value" "09:00"
-    ui.num "implicitWidth" 92.0
-    ui.flag "selectByMouse" true
-    ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignHCenter")
+    value: "09:00"
+    implicitWidth: 92.0
+    selectByMouse: true
+    horizontalAlignment: get (ui.lookup s "Text") "AlignHCenter"
     ui.bind "text" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.invoke context scopeObject locals "show" [(dataValue.lookup context scopeObject locals "value")])
+      locals = rootScope
+      (invoke context scopeObject locals "show" [(lookup context scopeObject locals "value")])
     ui.on "valueChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "activeFocus"))
-        _ = (dataValue.assign context scopeObject locals "text" (dataValue.invoke context scopeObject locals "show" [(dataValue.lookup context scopeObject locals "value")]))
-      dataValue.undefined
+      locals = rootScope
+      if truthy (lnot (lookup context scopeObject locals "activeFocus"))
+        assign context scopeObject locals "text" (invoke context scopeObject locals "show" [(lookup context scopeObject locals "value")])
+      undefined
     ui.on "editingFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "v" (dataValue.invoke context scopeObject locals "parse" [(dataValue.lookup context scopeObject locals "text")])
-      if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "v") (dataValue.str ""))
-        _ = (dataValue.assign context scopeObject locals "value" (dataValue.lookup context scopeObject locals "v"))
-        _ = (dataValue.invoke context scopeObject locals "edited" [])
-      _ = (dataValue.assign context scopeObject locals "text" (dataValue.invoke context scopeObject locals "show" [(dataValue.lookup context scopeObject locals "value")]))
-      dataValue.undefined
-    ui.Attached "Keys"
+      locals = rootScope
+      obj_put locals "v" (invoke context scopeObject locals "parse" [(lookup context scopeObject locals "text")])
+      if truthy (sne (lookup context scopeObject locals "v") (str ""))
+        assign context scopeObject locals "value" (lookup context scopeObject locals "v")
+        invoke context scopeObject locals "edited" []
+      assign context scopeObject locals "text" (invoke context scopeObject locals "show" [(lookup context scopeObject locals "value")])
+      undefined
+    @attached Keys
       ui.on "upPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.invoke context scopeObject locals "step" [(dataValue.num 15.0)])
-        dataValue.undefined
-    ui.Attached "Keys"
+        locals = rootScope
+        invoke context scopeObject locals "step" [(num 15.0)]
+        undefined
+    @attached Keys
       ui.on "downPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.invoke context scopeObject locals "step" [(dataValue.neg (dataValue.num 15.0))])
-        dataValue.undefined
+        locals = rootScope
+        invoke context scopeObject locals "step" [(neg (num 15.0))]
+        undefined
 
 pub def register -> ()
   ui_items.init

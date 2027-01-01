@@ -63,7 +63,7 @@ pub def test_cli_calendar_events bin:String inout passed:i64 inout failed:i64 ->
 
 pub def test_ui_no_regression_warnings bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   shot_path = "$out_dir/sample_check.png"
   err_log = "$out_dir/sample_err.log"
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 \"$1\" --sample --screenshot \"$2\" 2>\"$3\"", "_", bin, shot_path, err_log]
@@ -96,10 +96,10 @@ pub def test_ui_js_linear_string_perf inout passed:i64 inout failed:i64 -> ()
 
 pub def test_ui_message_select_copy bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   probe = "$out_dir/select_copy.probe"
   script = "wait 800\npaint\nwait 1200\npaint\nclick 750 280\nkey A ctrl\nkey C ctrl\nclip_dump sel_all\nshot sel_all_shot\ndblclick 640 240\nkey C ctrl\nclip_dump sel_word\npress 600 220\nmove 860 290\nrelease 860 290\nkey C ctrl\nclip_dump sel_drag\nshot sel_drag_shot\nquit\n"
-  _ = fs.write_text (Path probe) script
+  fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/sel.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Message pane select/copy probe exited 0" passed failed
   all_txt = (fs.read_text (Path "$out_dir/sel_all.txt")) ?? ""
@@ -109,14 +109,14 @@ pub def test_ui_message_select_copy bin:String inout passed:i64 inout failed:i64
 
 pub def test_ui_no_plaintext_flash_on_html_click bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   probe = "$out_dir/no_flash.probe"
   err_log = "$out_dir/no_flash.err"
   # Click HTML newsletter email (Garden Club, row ~5 in list) and Riley Park (row ~2),
   # sampling early frames immediately after click AND after CEF settles.
   # Plain-text fallback MUST NEVER paint while CEF is initializing or rendering HTML!
   script = "wait 300\npaint\nshot html_init_early\nclick 330 430\npaint\nshot html_click_0ms\nwait 60\npaint\nshot html_click_60ms\nwait 1800\npaint\nshot html_click_settled\nclick 760 280\nkey A ctrl\nkey C ctrl\nclip_dump html_clicked_text\nquit\n"
-  _ = fs.write_text (Path probe) script
+  fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TRACE_FALLBACK=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$4\"", "_", bin, probe, out_dir, err_log]
   assert_true r.is_ok "HTML click zero-intermediate-state probe exited 0" passed failed
   err = (fs.read_text (Path err_log)) ?? ""
@@ -128,10 +128,10 @@ pub def test_ui_no_plaintext_flash_on_html_click bin:String inout passed:i64 ino
 
 pub def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   probe = "$out_dir/rclick_menu.probe"
   script = "size 960 1593\nwait 2200\npaint\nrclick 650 360\nwait 200\nshot rc_menu_open\nkey Escape\nwait 150\nshot rc_menu_esc\nrclick 650 360\nwait 200\nclick 700 400\nwait 200\nshot rc_select_all\nrclick 650 360\nwait 200\nshot rc_menu_with_sel\nclick 700 375\nwait 200\nclip_dump rc_copy_msg\nclick 330 430\nwait 450\nrclick 645 670\nwait 200\nshot rc_link_menu\nclick 700 710\nwait 200\nclip_dump rc_copy_link\nquit\n"
-  _ = fs.write_text (Path probe) script
+  fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/rclick.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Right-click context menu probe exited 0" passed failed
   assert_true (fs.path_exists "$out_dir/rc_menu_open.png") "Right-click context menu screenshot captured" passed failed
@@ -144,11 +144,11 @@ pub def test_ui_rclick_context_menu_copy_and_link bin:String inout passed:i64 in
 
 pub def test_sample_bypasses_single_instance_lock bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   p1 = "$out_dir/lock_p1.probe"
   p2 = "$out_dir/lock_p2.probe"
-  _ = fs.write_text (Path p1) "wait 1600\nquit\n"
-  _ = fs.write_text (Path p2) "wait 1600\nquit\n"
+  fs.write_text (Path p1) "wait 1600\nquit\n"
+  fs.write_text (Path p2) "wait 1600\nquit\n"
   t0 = time.now_millis.value
   cmd = "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"\$2/lock_p1.probe\" UIPROBE_OUT=\"\$2\" \"\$1\" --sample >\"\$2/lock1.log\" 2>&1 & P1=\$!; sleep 0.3; BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"\$2/lock_p2.probe\" UIPROBE_OUT=\"\$2\" \"\$1\" --sample >\"\$2/lock2.log\" 2>&1 & P2=\$!; wait \$P1; E1=\$?; wait \$P2; E2=\$?; echo \"\$E1:\$E2\""
   r = process.run_cmd "sh" ["-c", cmd, "_", bin, out_dir]
@@ -163,12 +163,12 @@ pub def test_sample_bypasses_single_instance_lock bin:String inout passed:i64 in
 
 pub def test_ui_compose_loads_all_modes bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
-  _ = fs.remove_file (Path "$out_dir/cmp_detached.w1.png")
-  _ = fs.remove_file (Path "$out_dir/cmp_detached.json")
+  fs.mkdir_p out_dir
+  fs.remove_file (Path "$out_dir/cmp_detached.w1.png")
+  fs.remove_file (Path "$out_dir/cmp_detached.json")
   probe = "$out_dir/compose_modes.probe"
   script = "size 960 1593\nwait 2200\nclick 498 22\nwait 350\nshot cmp_sheet\nkey Escape\nwait 250\nshot cmp_closed\nclick 674 22\nwait 350\nshot cmp_reply\nclick 721 879\nwait 500\ndump cmp_detached\nshot cmp_detached\nquit\n"
-  _ = fs.write_text (Path probe) script
+  fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$3/compose.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Compose modes probe exited 0" passed failed
   assert_true (fs.path_exists "$out_dir/cmp_sheet.png") "Compose sheet screenshot captured" passed failed
@@ -189,12 +189,12 @@ pub def _serve_remote_img listener:net.TcpListener hit_file:String -> ()
   mut served: i64 = 0
   while served < 16
     if let Ok(mut stream) = listener.accept
-      _ = REMOTE_IMG_HITS.fetch_add 1
+      REMOTE_IMG_HITS.fetch_add 1
       mut rbuf: Array[u8] = [0; 1024]
-      _ = stream.read rbuf
-      _ = stream.write_all resp.as_bytes
+      stream.read rbuf
+      stream.write_all resp.as_bytes
       served += 1
-      _ = fs.write_text (Path hit_file) "$served"
+      fs.write_text (Path hit_file) "$served"
     else
       break
 
@@ -202,10 +202,10 @@ pub def test_ui_always_load_remote_content bin:String inout passed:i64 inout fai
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_remote_data"
   hit_file = "$out_dir/rem_hits.txt"
-  _ = fs.mkdir_p out_dir
-  _ = fs.remove_file (Path hit_file)
-  _ = process.run_cmd "rm" ["-rf", data_dir]
-  _ = fs.mkdir_p data_dir
+  fs.mkdir_p out_dir
+  fs.remove_file (Path hit_file)
+  process.run_cmd "rm" ["-rf", data_dir]
+  fs.mkdir_p data_dir
 
   REMOTE_IMG_HITS.store 0
   mut port: i64 = 0
@@ -221,12 +221,12 @@ pub def test_ui_always_load_remote_content bin:String inout passed:i64 inout fai
 
   img_url = "http://127.0.0.1:$port/remote.svg"
   seed_json = "{\"version\":1,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[{\"id\":1,\"folder\":\"local/inbox\",\"from_name\":\"Remote Tester\",\"from_email\":\"remote@example.org\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Remote Image Check\",\"body\":\"Hello remote content\",\"html\":\"<html><body><p>Remote test body</p><img data-remote-src=\\\"$img_url\\\" width=\\\"80\\\" height=\\\"24\\\" alt=\\\"RemotePic\\\"></body></html>\",\"date\":1798450000,\"read\":true,\"flagged\":false,\"flag_color\":0,\"source\":\"local\",\"attachments\":[],\"uid\":0,\"invite\":\"\",\"raw_ref\":\"\",\"remind_at\":0,\"message_id\":\"<rem1@example.org>\",\"partial\":false,\"in_reply_to\":\"\",\"references\":\"\",\"reply_to\":\"\",\"list_heads\":\"\"}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
-  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+  fs.write_text (Path "$data_dir/data.json") seed_json
 
   # Run 1: load_remote=false -> banner shown, 0 HTTP requests, then toggle ON in Settings -> Mail -> Viewing
   probe1 = "$out_dir/remote_run1.probe"
   script1 = "size 960 1593\nwait 2200\npaint\nwait 350\nshot rem_blocked\nrclick 650 220\nwait 150\nclick 700 260\nwait 150\nrclick 650 220\nwait 150\nclick 700 235\nwait 150\nclip_dump rem_txt_blocked\nclick 20 22\nwait 200\nclick 60 56\nwait 200\nclick 230 100\nwait 300\nclick 360 520\nwait 250\nshot rem_settings_before\nclick 420 683\nwait 250\nshot rem_settings_after\nkey Escape\nwait 900\npaint\nwait 350\nshot rem_live_unblocked\nquit\n"
-  _ = fs.write_text (Path probe1) script1
+  fs.write_text (Path probe1) script1
   r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" 2>\"\$3/rem1.err\"", "_", bin, probe1, out_dir, data_dir]
   assert_true r1.is_ok "Remote content run 1 exited 0" passed failed
   txt_blocked = (fs.read_text (Path "$out_dir/rem_txt_blocked.txt")) ?? ""
@@ -238,7 +238,7 @@ pub def test_ui_always_load_remote_content bin:String inout passed:i64 inout fai
   hits_before_r2 = REMOTE_IMG_HITS.load
   probe2 = "$out_dir/remote_run2.probe"
   script2 = "wait 2200\npaint\nwait 450\nshot rem_persisted_loaded\nrclick 650 220\nwait 150\nclick 700 260\nwait 150\nrclick 650 220\nwait 150\nclick 700 235\nwait 150\nclip_dump rem_txt_persisted\nquit\n"
-  _ = fs.write_text (Path probe2) script2
+  fs.write_text (Path probe2) script2
   r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" 2>\"\$3/rem2.err\"", "_", bin, probe2, out_dir, data_dir]
   assert_true r2.is_ok "Remote content run 2 (restart) exited 0" passed failed
   txt_persisted = (fs.read_text (Path "$out_dir/rem_txt_persisted.txt")) ?? ""
@@ -250,11 +250,11 @@ pub def test_ui_always_load_remote_content bin:String inout passed:i64 inout fai
 
 pub def test_ui_fast_message_switch_latency bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   probe = "$out_dir/fast_switch.probe"
   err_log = "$out_dir/fast_switch.err"
   script = "size 960 1593\nwait 2200\nclick 330 430\nwait 500\nclick 330 330\nwait 450\nclick 330 430\nwait 200\nshot fast_cached_garden\nquit\n"
-  _ = fs.write_text (Path probe) script
+  fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_CEF_TRACE=1 UIPROBE_SCRIPT=\"$2\" UIPROBE_OUT=\"$3\" \"$1\" --sample 2>\"$4\"", "_", bin, probe, out_dir, err_log]
   assert_true r.is_ok "Fast message switch probe exited 0" passed failed
   err = (fs.read_text (Path err_log)) ?? ""
@@ -265,16 +265,16 @@ pub def test_ui_fast_message_switch_latency bin:String inout passed:i64 inout fa
 pub def test_ui_quoted_reply_strips_css_and_outlook_xml bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_quote_data"
-  _ = fs.mkdir_p out_dir
-  _ = process.run_cmd "rm" ["-rf", data_dir]
-  _ = fs.mkdir_p data_dir
+  fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", data_dir]
+  fs.mkdir_p data_dir
   costco_html = "<!doctype html><html><head><!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]--><style type=\\\"text/css\\\">@font-face { font-family: 'Costco Sans Web'; src: remote-url('https://gdx-assets.costco.com/f.woff2'); } .ReadMsgBody { width: 100%; } .ExternalClass { width: 100%; }</style><title>Costco</title></head><body><div style=\\\"display:none\\\">Hidden Preheader</div><p>Hello World</p><p>Second &amp; clean line</p></body></html>"
   seed_json = "{\"version\":1,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[{\"id\":1,\"folder\":\"local/inbox\",\"from_name\":\"Costco Wholesale\",\"from_email\":\"costco@example.org\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Holiday Values\",\"body\":\"\",\"html\":\"$costco_html\",\"date\":1798450000,\"read\":true,\"flagged\":false,\"flag_color\":0,\"source\":\"local\",\"attachments\":[],\"uid\":0,\"invite\":\"\",\"raw_ref\":\"\",\"remind_at\":0,\"message_id\":\"<q1@example.org>\",\"partial\":false,\"in_reply_to\":\"\",\"references\":\"\",\"reply_to\":\"\",\"list_heads\":\"\"}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
-  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+  fs.write_text (Path "$data_dir/data.json") seed_json
   probe = "$out_dir/quote_clean.probe"
-  _ = fs.remove_file (Path "$out_dir/dump.json")
+  fs.remove_file (Path "$out_dir/dump.json")
   script = "wait 1800\nclick 674 22\nwait 600\ndump\nshot reg_quote_clean\nquit\n"
-  _ = fs.write_text (Path probe) script
+  fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" >\"\$3/quote_clean.out\" 2>\"\$3/quote_clean.err\"", "_", bin, probe, out_dir, data_dir]
   assert_true r.is_ok "Quoted reply clean HTML probe exited 0" passed failed
   dump_txt = (fs.read_text (Path "$out_dir/dump.json")) ?? ""
@@ -290,9 +290,9 @@ pub def test_ui_quoted_reply_strips_css_and_outlook_xml bin:String inout passed:
 pub def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_pag250"
-  _ = fs.mkdir_p out_dir
-  _ = process.run_cmd "rm" ["-rf", data_dir]
-  _ = fs.mkdir_p data_dir
+  fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", data_dir]
+  fs.mkdir_p data_dir
   mut mparts: Array[String] = []
   mut i: i64 = 1
   while i <= 250
@@ -301,7 +301,7 @@ pub def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout
     mparts.push "{\"id\":$i,\"folder\":\"local/inbox\",\"from_name\":\"Sender $i\",\"from_email\":\"s$i@example.org\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Msg $i Pagination\",\"body\":\"Body $i\",\"html\":\"\",\"date\":$dt,\"read\":$is_read,\"flagged\":false,\"flag_color\":0,\"source\":\"local\",\"attachments\":[],\"uid\":0,\"invite\":\"\",\"raw_ref\":\"\",\"remind_at\":0,\"message_id\":\"<p$i@example.org>\",\"partial\":false,\"in_reply_to\":\"\",\"references\":\"\",\"reply_to\":\"\",\"list_heads\":\"\"}"
     i += 1
   seed_json = "{\"version\":1,\"next_id\":300,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[${mparts.join ","}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
-  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+  fs.write_text (Path "$data_dir/data.json") seed_json
   mut lines: Array[String] = [
     "wait 1500",
     "shot reg_pag_top",
@@ -327,8 +327,8 @@ pub def test_ui_pagination_past100_inbox_badge_and_pull_refresh bin:String inout
   lines.push "shot reg_pag_past100"
   lines.push "quit"
   probe = "$out_dir/pag250.probe"
-  _ = fs.remove_file (Path "$out_dir/dump.json")
-  _ = fs.write_text (Path probe) (lines.join "\n")
+  fs.remove_file (Path "$out_dir/dump.json")
+  fs.write_text (Path probe) (lines.join "\n")
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" >\"\$3/pag250.out\" 2>\"\$3/pag250.err\"", "_", bin, probe, out_dir, data_dir]
   assert_true r.is_ok "250-message pagination + pull-to-refresh probe exited 0" passed failed
   dump_txt = (fs.read_text (Path "$out_dir/dump.json")) ?? ""
@@ -366,7 +366,7 @@ pub def _reg_fmt_hex16 val:i64 -> String
 
 pub def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   seed_json = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false}}"
 
   # 1) Five consecutive production-path cold starts (instance.claim + instance.serve +
@@ -375,11 +375,11 @@ pub def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passe
   mut iter: i64 = 1
   while iter <= 5
     ddir = "/tmp/almanac_reg_boot_$iter"
-    _ = process.run_cmd "rm" ["-rf", ddir]
-    _ = fs.mkdir_p ddir
-    _ = fs.write_text (Path "$ddir/data.json") seed_json
+    process.run_cmd "rm" ["-rf", ddir]
+    fs.mkdir_p ddir
+    fs.write_text (Path "$ddir/data.json") seed_json
     logp = "$out_dir/reg_boot_$iter.log"
-    _ = fs.remove_file (Path logp)
+    fs.remove_file (Path logp)
     boot_cmd = "BEN_NO_CRASH_UI=1 ALMANAC_TIMING=1 ALMANAC_DATA_DIR=\"\$2\" \"\$1\" >\"\$3\" 2>&1 & P=\$!; OK=0; for i in \$(seq 1 35); do if grep -q 'window set up' \"\$3\" 2>/dev/null; then OK=1; break; fi; sleep 0.1; done; if [ \"\$OK\" = 1 ] && [ \"\$4\" = 1 ]; then T0=\$(date +%s%3N); BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 4 \"\$1\" >\"\$3.show\" 2>&1; RC2=\$?; T1=\$(date +%s%3N); echo \"SHOW:\$RC2:\$((T1-T0))\"; T0=\$(date +%s%3N); BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 4 \"\$1\" --open mail >\"\$3.open\" 2>&1; RC3=\$?; T1=\$(date +%s%3N); echo \"OPEN:\$RC3:\$((T1-T0))\"; fi; kill -TERM \$P 2>/dev/null || true; for k in \$(seq 1 20); do kill -0 \$P 2>/dev/null || break; sleep 0.1; done; kill -9 \$P 2>/dev/null || true; wait \$P 2>/dev/null || true; echo \"BOOT:\$OK\""
     res = (process.run_cmd "sh" ["-c", boot_cmd, "_", bin, ddir, logp, "$iter"]) ?? ""
     if res.contains "BOOT:1"
@@ -391,7 +391,7 @@ pub def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passe
       assert_true show_ok "Second instance Show forwards and exits 0 cleanly ($res)" passed failed
       assert_true open_ok "Second instance --open mail forwards and exits 0 cleanly ($res)" passed failed
       assert_true (show_log.contains "already running") "Second instance reports forwarding to running Almanac" passed failed
-    _ = process.run_cmd "rm" ["-rf", ddir]
+    process.run_cmd "rm" ["-rf", ddir]
     iter += 1
   assert_true (ok_boots == 5) "5/5 consecutive production-path cold starts reached window set up with zero D-Bus deadlock (ok=$ok_boots/5)" passed failed
 
@@ -399,8 +399,8 @@ pub def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passe
   #    and verify both plain launch (_notify_existing) and --open mail (forward) exit
   #    promptly (< 4000ms) instead of hanging indefinitely.
   wdir = "/tmp/almanac_reg_wedged_bus"
-  _ = process.run_cmd "rm" ["-rf", wdir]
-  _ = fs.mkdir_p wdir
+  process.run_cmd "rm" ["-rf", wdir]
+  fs.mkdir_p wdir
   wname = "org.craft.Almanac.Instance.d${_reg_fmt_hex16 (_reg_fnv1a64 wdir)}"
   zc = dbus.ZbusConn { bus_type: dbus.BUS_SESSION }
   claimed = dbus.request_name_with_flags zc wname RequestNameFlags.DoNotQueue
@@ -413,22 +413,22 @@ pub def test_startup_no_dbus_deadlock_and_forward_timeout bin:String inout passe
     r_open = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_DATA_DIR=\"\$2\" timeout 6 \"\$1\" --open mail >\"\$3/wedged_open.log\" 2>&1", "_", bin, wdir, out_dir]
     dt_open = time.now_millis.value - t1
     assert_true (r_open.is_ok and dt_open < 3500) "instance.forward exits cleanly within bounded timeout when owner is unresponsive (dt=${dt_open}ms)" passed failed
-  _ = process.run_cmd "rm" ["-rf", wdir]
+  process.run_cmd "rm" ["-rf", wdir]
 
 pub def test_idle_memory_stability_and_cef_sigill_guard bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
-  _ = fs.mkdir_p out_dir
+  fs.mkdir_p out_dir
   ddir = "/tmp/almanac_reg_idle_mem"
-  _ = process.run_cmd "rm" ["-rf", ddir]
-  _ = fs.mkdir_p ddir
+  process.run_cmd "rm" ["-rf", ddir]
+  fs.mkdir_p ddir
   # Run Almanac --sample --hidden with CEF enabled and verify VmData stays flat
   # once settled (regression for 20Hz should_prewarm_cef/pump leak that drove glibc
   # arena+hblkhd past 2 GiB and triggered libcef mallinfo() int32 overflow SIGILL).
   idle_probe = "$out_dir/idle_mem.probe"
-  _ = fs.write_text (Path idle_probe) "wait 9000\nquit\n"
+  fs.write_text (Path idle_probe) "wait 9000\nquit\n"
   cmd = "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_DATA_DIR=\"\$2\" UIPROBE_SCRIPT=\"\$4\" UIPROBE_OUT=\"\$3\" \"\$1\" --sample >\"\$3/idle_mem.log\" 2>&1 & P=\$!; sleep 3; D1=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); sleep 4; ALIVE=0; if kill -0 \$P 2>/dev/null; then ALIVE=1; fi; D2=\$(awk '/^VmData:/{print \$2}' /proc/\$P/status 2>/dev/null || echo 0); kill -TERM \$P 2>/dev/null || true; for k in \$(seq 1 20); do kill -0 \$P 2>/dev/null || break; sleep 0.1; done; kill -9 \$P 2>/dev/null || true; wait \$P 2>/dev/null || true; echo \"ALIVE:\$ALIVE D1:\$D1 D2:\$D2\""
   res = ((process.run_cmd "sh" ["-c", cmd, "_", bin, ddir, out_dir, idle_probe]) ?? "").trim
-  _ = process.run_cmd "rm" ["-rf", ddir]
+  process.run_cmd "rm" ["-rf", ddir]
   alive = res.contains "ALIVE:1"
   mut d1: i64 = 0
   mut d2: i64 = 0
@@ -444,18 +444,18 @@ pub def test_idle_memory_stability_and_cef_sigill_guard bin:String inout passed:
 pub def test_ui_calendar_signed_out_banner bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test"
   data_dir = "/tmp/almanac_reg_cal_signout"
-  _ = fs.mkdir_p out_dir
-  _ = process.run_cmd "rm" ["-rf", data_dir]
-  _ = fs.mkdir_p data_dir
+  fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", data_dir]
+  fs.mkdir_p data_dir
   # Exact prefixed last_error written by live.sync when hearth-accounts is signed out.
   seed_json = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[],\"messages\":[],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_test_1\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"imap.gmail.com\",\"imap_port\":993,\"smtp_host\":\"smtp.gmail.com\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).; Calendars: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).; Contacts: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"h1\"}],\"settings\":{\"load_remote\":false,\"start_section\":\"calendar\",\"calendar_view\":\"week\"}}"
-  _ = fs.write_text (Path "$data_dir/data.json") seed_json
+  fs.write_text (Path "$data_dir/data.json") seed_json
   probe = "$out_dir/cal_signout.probe"
-  _ = fs.remove_file (Path "$out_dir/dump.json")
+  fs.remove_file (Path "$out_dir/dump.json")
   script = "wait 1200\ndump\nshot reg_cal_signed_out\nquit\n"
-  _ = fs.write_text (Path probe) script
+  fs.write_text (Path probe) script
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" \"\$1\" --open calendar >\"\$3/cal_signout.out\" 2>\"\$3/cal_signout.err\"", "_", bin, probe, out_dir, data_dir]
-  _ = process.run_cmd "rm" ["-rf", data_dir]
+  process.run_cmd "rm" ["-rf", data_dir]
   assert_true r.is_ok "Calendar signed-out banner probe exited 0" passed failed
   dump_txt = (fs.read_text (Path "$out_dir/dump.json")) ?? ""
   assert_true (dump_txt.contains "Google signed out tester@gmail.com.") "Calendar sidebar shows 'Google signed out' warning for prefixed last_error" passed failed
@@ -472,7 +472,7 @@ pub def _extract_pane_widths dump_txt:String -> (i64, i64, i64, i64, i64)
   mut grip2_x: i64 = -1
   if let Ok(root) = json.try_parse dump_txt
     ## Simple linear scan over dump.json text for exact id/type blocks.
-    _ = root
+    root
   mut pos: i64 = 0
   n = dump_txt.length
   while pos < n
@@ -506,13 +506,13 @@ pub def _extract_pane_widths dump_txt:String -> (i64, i64, i64, i64, i64)
       gpos = abs_k + 16
     else
       break
-  _ = grip1_x
+  grip1_x
   (side_w, list_x, list_w, web_w, grip2_x)
 
 pub def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/pane_drag"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p out_dir
   probe = "$out_dir/pane_drag.probe"
   mut sc = "wait 2200\npaint\nwait 400\npaint\nshot p00_init\ndump p00\n"
   ## With clean default WindowState (960px wide): sidebarPane=220 (grip @ 214..227), listPane=340 (grip @ 554..567).
@@ -542,7 +542,7 @@ pub def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout 
     sstep += 1
   sc += "release 820 400\nwait 200\npaint\nshot s06_settled\ndump s06\n"
   sc += "move 400 400\nwait 30\npaint\ndump s07_post\nquit\n"
-  _ = fs.write_text (Path probe) sc
+  fs.write_text (Path probe) sc
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TRACE_FALLBACK=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample >\"\$3/drag.out\" 2>\"\$3/drag.err\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Smooth pane resize 10-step drag probe exited 0" passed failed
   err_txt = (fs.read_text (Path "$out_dir/drag.err")) ?? ""
@@ -606,16 +606,16 @@ pub def test_ui_smooth_pane_resize_no_flicker bin:String inout passed:i64 inout 
 
 pub def test_ui_sign_in_again_and_oauth_client_validation bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/sign_in_again"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p out_dir
   ## Part A: Placeholder client_id ("cid") must be rejected BEFORE opening browser (prevents Google 401 invalid_client)
   bad_dir = "$out_dir/bad_data"
-  _ = fs.mkdir_p bad_dir
+  fs.mkdir_p bad_dir
   bad_log = "$out_dir/bad_opened.log"
   bad_seed = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_bad\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"imap.gmail.com\",\"imap_port\":993,\"smtp_host\":\"smtp.gmail.com\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"\"}],\"settings\":{\"load_remote\":false}}"
-  _ = fs.write_text (Path "$bad_dir/data.json") bad_seed
+  fs.write_text (Path "$bad_dir/data.json") bad_seed
   bad_probe = "$out_dir/bad.probe"
-  _ = fs.write_text (Path bad_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 600\ndump bad_after\nquit\n"
+  fs.write_text (Path bad_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 600\ndump bad_after\nquit\n"
   r_bad = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TEST_OPEN_URL_LOG=\"\$5\" ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/bad.out\" 2>\"\$3/bad.err\"", "_", bin, bad_probe, out_dir, bad_dir, bad_log]
   assert_true r_bad.is_ok "Placeholder client_id Sign In Again probe exited 0" passed failed
   bad_urls = (fs.read_text (Path bad_log)) ?? ""
@@ -625,13 +625,13 @@ pub def test_ui_sign_in_again_and_oauth_client_validation bin:String inout passe
 
   ## Part B: Valid Google client_id in MailView Sign In Again opens real Google OAuth URL cleanly
   good_dir = "$out_dir/good_data"
-  _ = fs.mkdir_p good_dir
+  fs.mkdir_p good_dir
   good_log = "$out_dir/good_opened.log"
   valid_cid = "258756238659-testvalidclientid12345.apps.googleusercontent.com"
   good_seed = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[],\"messages\":[],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_good\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"imap.gmail.com\",\"imap_port\":993,\"smtp_host\":\"smtp.gmail.com\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"$valid_cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"\"}],\"settings\":{\"load_remote\":false}}"
-  _ = fs.write_text (Path "$good_dir/data.json") good_seed
+  fs.write_text (Path "$good_dir/data.json") good_seed
   good_probe = "$out_dir/good_mail.probe"
-  _ = fs.write_text (Path good_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 800\ndump good_mail_after\nquit\n"
+  fs.write_text (Path good_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 800\ndump good_mail_after\nquit\n"
   r_good = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TEST_OPEN_URL_LOG=\"\$5\" ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/good_mail.out\" 2>\"\$3/good_mail.err\"", "_", bin, good_probe, out_dir, good_dir, good_log]
   assert_true r_good.is_ok "MailView Sign In Again probe exited 0" passed failed
   good_urls = (fs.read_text (Path good_log)) ?? ""
@@ -642,18 +642,18 @@ pub def test_ui_sign_in_again_and_oauth_client_validation bin:String inout passe
   ## Part C: CalendarView Sign In Again also fires cleanly and emits valid Google OAuth URL
   cal_log = "$out_dir/good_cal_opened.log"
   cal_probe = "$out_dir/good_cal.probe"
-  _ = fs.write_text (Path cal_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 800\ndump good_cal_after\nquit\n"
+  fs.write_text (Path cal_probe) "size 960 1593\nwait 700\nclick 61 1569\nwait 800\ndump good_cal_after\nquit\n"
   r_cal = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_TEST_OPEN_URL_LOG=\"\$5\" ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --open calendar >\"\$3/good_cal.out\" 2>\"\$3/good_cal.err\"", "_", bin, cal_probe, out_dir, good_dir, cal_log]
   assert_true r_cal.is_ok "CalendarView Sign In Again probe exited 0" passed failed
   cal_urls = (fs.read_text (Path cal_log)) ?? ""
   assert_true ((cal_urls.contains "https://accounts.google.com/o/oauth2/v2/auth?") and (cal_urls.contains "client_id=$valid_cid")) "CalendarView Sign In Again emits Google OAuth URL with valid non-placeholder client_id" passed failed
-  _ = process.run_cmd "rm" ["-rf", bad_dir, good_dir]
+  process.run_cmd "rm" ["-rf", bad_dir, good_dir]
 
 pub def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/tall_iframe"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p "$out_dir/data"
-  _ = fs.mkdir_p "$out_dir/cef_cold"
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p "$out_dir/data"
+  fs.mkdir_p "$out_dir/cef_cold"
   ## Build a realistic tall HTML newsletter (like Costco: white paper bg, View in browser header,
   ## then tall product cards extending well past CEF's initial 240px viewport height).
   mut cards = "<div style='text-align:center;padding:8px'><a href='https://example.invalid/web'>View in browser.</a></div>"
@@ -666,9 +666,9 @@ pub def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 in
   ## Escape for JSON string
   esc_html = (html_body.replace "\\" "\\\\").replace "\"" "\\\""
   seed = "{\"version\":1,\"html_version\":3,\"next_id\":100,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[{\"id\":\"acc1\",\"name\":\"Tester\",\"email\":\"tester@example.com\",\"source\":\"\"}],\"folders\":[{\"id\":\"inbox\",\"account\":\"acc1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[{\"id\":42,\"folder\":\"inbox\",\"source\":\"\",\"uid\":42,\"date\":1797176176,\"from_name\":\"Costco Wholesale\",\"from_email\":\"Costco@digital.costco.com\",\"to\":\"tester@example.com\",\"cc\":\"\",\"subject\":\"Shop Member Only Values on Holiday Gifts and Decor\",\"body\":\"\",\"html\":\"$esc_html\",\"read\":true,\"flagged\":false,\"attachments\":[],\"partial\":false}],\"calendars\":[],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":true,\"show_formatted\":true,\"dark_messages\":true,\"conversations\":true}}"
-  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+  fs.write_text (Path "$out_dir/data/data.json") seed
   probe = "$out_dir/tall.probe"
-  _ = fs.write_text (Path probe) "size 960 1593\nwait 1500\npaint\nwait 500\nshot tall_initial\nwait 1500\nshot tall_settled\nquit\n"
+  fs.write_text (Path probe) "size 960 1593\nwait 1500\npaint\nwait 500\nshot tall_initial\nwait 1500\nshot tall_settled\nquit\n"
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_CEF_TRACE=1 ALMANAC_CEF_CACHE_DIR=\"\$5\" ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" >\"\$3/tall.out\" 2>\"\$3/tall.err\"", "_", bin, probe, out_dir, "$out_dir/data", "$out_dir/cef_cold"]
   assert_true r.is_ok "Tall iframe newsletter probe exited 0" passed failed
   err_txt = (fs.read_text (Path "$out_dir/tall.err")) ?? ""
@@ -689,13 +689,13 @@ pub def test_ui_tall_iframe_message_no_240px_clip bin:String inout passed:i64 in
   sz_init = (fs.file_size "$out_dir/tall_initial.png") ?? 0
   sz_set = (fs.file_size "$out_dir/tall_settled.png") ?? 0
   assert_true (sz_init > 90000 and sz_set > 90000) "Tall iframe initial & settled screenshots both render full content below y=240px (init=$sz_init B settled=$sz_set B)" passed failed
-  _ = process.run_cmd "rm" ["-rf", "$out_dir/data", "$out_dir/cef_cold"]
+  process.run_cmd "rm" ["-rf", "$out_dir/data", "$out_dir/cef_cold"]
 
 pub static mut MOCK_ACC_READY: sync.AtomicBool = sync.AtomicBool.new false
 pub static mut MOCK_ACC_STOP: sync.AtomicBool = sync.AtomicBool.new false
 
 pub def _open_private_dbus_addr addr:String -> i64
-  _ = dbus.dbus_probe
+  dbus.dbus_probe
   mut conn: i64 = 0
   unsafe
     mut h = ffi.dlopen "libdbus-1.so.3"
@@ -712,20 +712,20 @@ pub def _open_private_dbus_addr addr:String -> i64
         ep = ffi.alloc 64
         ffi.memset ep 0 64
         if fn_ei != 0
-          _ = ffi.call1 fn_ei ep
+          ffi.call1 fn_ei ep
         cs = ffi.cstr addr
         conn = ffi.call2 fn_open cs ep
         ffi.free cs
         if conn != 0 and (fn_es == 0 or (libc.c_i32 (ffi.call1 fn_es ep)) == 0)
-          _ = ffi.call2 fn_reg conn ep
+          ffi.call2 fn_reg conn ep
           if fn_es != 0 and (libc.c_i32 (ffi.call1 fn_es ep)) != 0
             conn = 0
           elif fn_exit != 0
-            _ = ffi.call2 fn_exit conn 0
+            ffi.call2 fn_exit conn 0
         else
           conn = 0
         if fn_ef != 0
-          _ = ffi.call1 fn_ef ep
+          ffi.call1 fn_ef ep
         ffi.free ep
   conn
 
@@ -734,7 +734,7 @@ pub def _serve_mock_accounts_dbus bus_addr:String -> ()
   if conn == 0
     MOCK_ACC_READY.store true 0
     return ()
-  _ = dbus.raw_request_name conn "io.github.benwbooth.Accounts" 0
+  dbus.raw_request_name conn "io.github.benwbooth.Accounts" 0
   dbus.raw_flush conn
   MOCK_ACC_READY.store true 0
   mut signed_out = true
@@ -747,69 +747,69 @@ pub def _serve_mock_accounts_dbus bus_addr:String -> ()
           if rep != 0
             mut it = dbus.iter_append_ptr rep
             payload = if signed_out then "[{\"id\":\"h1\",\"kind\":\"google\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"app_ids\":{\"almanac\":\"acct_g1\"},\"signed_out\":true,\"error\":\"Token has been expired or revoked.\",\"uses\":[\"mail\"]}]" else "[{\"id\":\"h1\",\"kind\":\"google\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"app_ids\":{\"almanac\":\"acct_g1\"},\"signed_out\":false,\"error\":\"\",\"uses\":[\"mail\"]}]"
-            _ = it.append_string payload
+            it.append_string payload
             it.free
-            _ = dbus.raw_send_msg conn rep
+            dbus.raw_send_msg conn rep
             dbus.raw_msg_unref rep
         elif member == "SignIn"
           signed_out = false
           rep = dbus.raw_reply_new mp
           if rep != 0
             mut it = dbus.iter_append_ptr rep
-            _ = it.append_string "sess_mock_1"
+            it.append_string "sess_mock_1"
             it.free
-            _ = dbus.raw_send_msg conn rep
+            dbus.raw_send_msg conn rep
             dbus.raw_msg_unref rep
           sync.sleep_ms 60
           mut sig1 = dbus.new_signal "/io/github/benwbooth/Accounts" "io.github.benwbooth.Accounts1" "SignInDone"
           if sig1.ptr != 0
             mut it1 = dbus.iter_init_append sig1
-            _ = it1.append_string "sess_mock_1"
-            _ = it1.append_string "{\"ok\":true,\"id\":\"h1\",\"email\":\"tester@gmail.com\"}"
+            it1.append_string "sess_mock_1"
+            it1.append_string "{\"ok\":true,\"id\":\"h1\",\"email\":\"tester@gmail.com\"}"
             it1.free
-            _ = dbus.raw_send_new_msg conn sig1
+            dbus.raw_send_new_msg conn sig1
           mut sig2 = dbus.new_signal "/io/github/benwbooth/Accounts" "io.github.benwbooth.Accounts1" "Changed"
           if sig2.ptr != 0
-            _ = dbus.raw_send_new_msg conn sig2
+            dbus.raw_send_new_msg conn sig2
         elif member == "Registrations"
           rep = dbus.raw_reply_new mp
           if rep != 0
             mut it = dbus.iter_append_ptr rep
-            _ = it.append_string "{}"
+            it.append_string "{}"
             it.free
-            _ = dbus.raw_send_msg conn rep
+            dbus.raw_send_msg conn rep
             dbus.raw_msg_unref rep
         elif member == "Save"
           rep = dbus.raw_reply_new mp
           if rep != 0
             mut it = dbus.iter_append_ptr rep
-            _ = it.append_string "h1"
+            it.append_string "h1"
             it.free
-            _ = dbus.raw_send_msg conn rep
+            dbus.raw_send_msg conn rep
             dbus.raw_msg_unref rep
         elif member == "OpenSettings"
           rep = dbus.raw_reply_new mp
           if rep != 0
             mut it = dbus.iter_append_ptr rep
-            _ = it.append_string "true"
+            it.append_string "true"
             it.free
-            _ = dbus.raw_send_msg conn rep
+            dbus.raw_send_msg conn rep
             dbus.raw_msg_unref rep
       dbus.raw_msg_unref mp
   dbus.raw_close conn
 
 pub def test_ui_hearth_accounts_sign_in_recovery bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/hearth_recovery"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p "$out_dir/data"
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p "$out_dir/data"
   seed = "{\"version\":1,\"html_version\":3,\"next_id\":100,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[{\"id\":\"acct_g1\",\"name\":\"tester@gmail.com\",\"email\":\"tester@gmail.com\",\"full_name\":\"\",\"username\":\"tester@gmail.com\",\"imap_host\":\"\",\"imap_port\":993,\"smtp_host\":\"\",\"smtp_port\":465,\"caldav_url\":\"\",\"carddav_url\":\"\",\"last_sync\":\"2026-12-29 08:54\",\"last_error\":\"Mail: Signed out: Token has been expired or revoked. Sign in again (Settings > Accounts).\",\"provider\":\"google\",\"client_id\":\"cid\",\"client_secret\":\"csec\",\"tenant\":\"\",\"incoming\":\"\",\"hearth\":\"h1\"}],\"settings\":{\"load_remote\":false}}"
-  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+  fs.write_text (Path "$out_dir/data/data.json") seed
 
   ## Launch an isolated hermetic private D-Bus daemon (no <servicedir>, so real
   ## hearth-accounts can NEVER be auto-activated and real desktop accounts are untouched).
   dbus_cfg = "$out_dir/dbus.conf"
   cfg_xml = "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig>\n  <type>session</type>\n  <listen>unix:tmpdir=/tmp</listen>\n  <policy context=\"default\">\n    <allow send_destination=\"*\" eavesdrop=\"true\"/>\n    <allow eavesdrop=\"true\"/>\n    <allow own=\"*\"/>\n  </policy>\n</busconfig>\n"
-  _ = fs.write_text (Path dbus_cfg) cfg_xml
+  fs.write_text (Path dbus_cfg) cfg_xml
   addr_file = "$out_dir/dbus.addr"
   pid_file = "$out_dir/dbus.pid"
   r_dbus = process.run_cmd "sh" ["-c", "dbus-daemon --config-file=\"\$1\" --fork --print-address=3 --print-pid=4 3>\"\$2\" 4>\"\$3\"", "_", dbus_cfg, addr_file, pid_file]
@@ -829,13 +829,13 @@ pub def test_ui_hearth_accounts_sign_in_recovery bin:String inout passed:i64 ino
     w_ms += 20
 
   probe = "$out_dir/recovery.probe"
-  _ = fs.write_text (Path probe) "size 960 1593\nwait 900\ndump before\nshot hearth_before\nclick 61 1569\nwait 1800\ndump after\nshot hearth_after\nquit\n"
+  fs.write_text (Path probe) "size 960 1593\nwait 900\ndump before\nshot hearth_before\nclick 61 1569\nwait 1800\ndump after\nshot hearth_after\nquit\n"
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=1 DBUS_SESSION_BUS_ADDRESS=\"\$5\" ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" >\"\$3/rec.out\" 2>\"\$3/rec.err\"", "_", bin, probe, out_dir, "$out_dir/data", bus_addr]
 
   MOCK_ACC_STOP.store true 0
   sync.sleep_ms 100
   if not bus_pid.is_empty
-    _ = process.run_cmd "kill" ["-TERM", bus_pid]
+    process.run_cmd "kill" ["-TERM", bus_pid]
 
   assert_true r.is_ok "hearth-accounts sign-in recovery probe exited 0" passed failed
   before_dump = (fs.read_text (Path "$out_dir/before.json")) ?? ""
@@ -859,9 +859,9 @@ pub def test_ui_hearth_accounts_sign_in_recovery bin:String inout passed:i64 ino
 
 pub def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/backed_inbox"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p "$out_dir/data"
-  _ = fs.mkdir_p "$out_dir/cfg/benui"
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p "$out_dir/data"
+  fs.mkdir_p "$out_dir/cfg/benui"
 
   ## Seed 25 messages (7 unread: ids 1019..1025) and migrate into SQLite mail.db.
   mut msgs: Array[String] = []
@@ -873,21 +873,21 @@ pub def test_ui_backed_inbox_counts_and_no_window_clobber bin:String inout passe
     msgs.push "{\"id\":$id,\"folder\":\"acc1/inbox\",\"source\":\"\",\"uid\":$i,\"date\":$dt,\"from_name\":\"Backed Sender $i\",\"from_email\":\"sender$i@example.com\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Backed Subject $i\",\"body\":\"Body for backed message $i\",\"html\":\"\",\"read\":$is_read,\"flagged\":false,\"attachments\":[],\"partial\":false}"
     i += 1
   seed = "{\"version\":1,\"html_version\":3,\"next_id\":2000,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[{\"id\":\"acc1\",\"name\":\"Tester\",\"email\":\"me@example.com\",\"source\":\"\"}],\"folders\":[{\"id\":\"acc1/inbox\",\"account\":\"acc1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[${msgs.join ","}],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false,\"conversations\":true,\"mark_read_on_open\":false}}"
-  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+  fs.write_text (Path "$out_dir/data/data.json") seed
 
   ## Step 1: Migrate data.json messages -> SQLite mail.sqlite via one quick boot.
   mig_probe = "$out_dir/migrate.probe"
-  _ = fs.write_text (Path mig_probe) "wait 500\nquit\n"
+  fs.write_text (Path mig_probe) "wait 500\nquit\n"
   r_mig = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_TEST_DATA=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/mig.out\" 2>\"\$3/mig.err\"", "_", bin, mig_probe, out_dir, "$out_dir/data"]
   assert_true (r_mig.is_ok and (fs.path_exists "$out_dir/data/mail.sqlite")) "Seeded SQLite mail.sqlite created cleanly for backed Inbox test" passed failed
 
   ## Step 2: Restore selectedId=1005 in WindowState.json so startup winReset fires
   ## BOTH requestWindow(0, counted=true) AND requestPosition(1005) concurrently!
   ws = "{\n  \"ui\": \"{\\\"window\\\":{\\\"x\\\":0,\\\"y\\\":0,\\\"w\\\":960,\\\"h\\\":1593,\\\"onWayland\\\":true,\\\"mode\\\":\\\"normal\\\"},\\\"section\\\":0,\\\"mail\\\":{\\\"sidebar\\\":true,\\\"selection\\\":\\\"kind:inbox\\\",\\\"selectionName\\\":\\\"Inbox\\\",\\\"selectedId\\\":1005,\\\"threaded\\\":true,\\\"unreadOnly\\\":false,\\\"formatted\\\":true,\\\"zoom\\\":1,\\\"listY\\\":0,\\\"folded\\\":{},\\\"tabs\\\":[],\\\"tabIndex\\\":0},\\\"calendar\\\":{\\\"sidebar\\\":true,\\\"view\\\":\\\"week\\\",\\\"cursor\\\":1798528239827,\\\"sideW\\\":220},\\\"contacts\\\":{\\\"sidebar\\\":true,\\\"group\\\":\\\"\\\",\\\"selectedId\\\":-1}}\"\n}\n"
-  _ = fs.write_text (Path "$out_dir/cfg/benui/WindowState.json") ws
+  fs.write_text (Path "$out_dir/cfg/benui/WindowState.json") ws
 
   backed_probe = "$out_dir/backed.probe"
-  _ = fs.write_text (Path backed_probe) "size 960 1593\nwait 1500\npaint\ndump backed_after\nshot backed_inbox\nquit\n"
+  fs.write_text (Path backed_probe) "size 960 1593\nwait 1500\npaint\ndump backed_after\nshot backed_inbox\nquit\n"
   r_bk = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 XDG_CONFIG_HOME=\"\$5\" ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" >\"\$3/bk.out\" 2>\"\$3/bk.err\"", "_", bin, backed_probe, out_dir, "$out_dir/data", "$out_dir/cfg"]
   assert_true r_bk.is_ok "SQLite-backed Inbox with restored selectedId probe exited 0" passed failed
 
@@ -926,23 +926,23 @@ pub def test_ui_message_pane_zero_side_padding bin:String inout passed:i64 inout
   assert_true (mp_src.contains ".msg.col{padding:10px 18px;") "MessagePage collapsed card CSS has 18px horizontal padding" passed failed
   assert_true (mp_src.contains ";border-radius:0;padding:14px 0;") "MessagePage boxed card container keeps 0 side padding for full-bleed HTML bodies" passed failed
   assert_true (mp_src.contains ".paper{background:#fff;border-radius:0;width:fit-content;min-width:100%}") "MessagePage .paper container has 0 border-radius flush edges and expands to wide iframes" passed failed
-  assert_true (mp_src.contains "_q_t114 = (ui_js.str \"12px 0\")") "MessagePage emailDoc paper keeps 0 side padding" passed failed
+  assert_true (mp_src.contains "paper\") then (str \"12px 0\")") "MessagePage emailDoc paper keeps 0 side padding" passed failed
   assert_true (mp_src.contains "white-space:pre-wrap;padding:4px 18px") "MessagePage plain-text body has 18px horizontal padding" passed failed
-  assert_true (mv_src.contains "ui_core.set_value _q_t727 \"leftMargin\" (ui_js.num 18.0)") "MailView message pane top InviteCard banner aligns with 18px header padding" passed failed
+  assert_true (mv_src.contains "InviteCard\n              visible: ge (ui.lookup s \"messageId\") (num 0.0)\n              @attached Layout\n                fillWidth: true\n              @attached Layout\n                leftMargin: 18.0") "MailView message pane top InviteCard banner aligns with 18px header padding" passed failed
   out_dir = "/tmp/almanac_reg_test/zero_side_pad"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p out_dir
   probe = "$out_dir/p.probe"
-  _ = fs.write_text (Path probe) "size 960 1593\nwait 700\ndump mail\nshot mail\nquit\n"
+  fs.write_text (Path probe) "size 960 1593\nwait 700\ndump mail\nshot mail\nquit\n"
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
   assert_true (r.is_ok and (fs.path_exists "$out_dir/mail.png")) "MailView message pane header padding screenshot captured cleanly" passed failed
 
 pub def test_ui_contacts_sorted_sections_and_clean_empty_layout bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/contacts_layout"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p out_dir
   probe = "$out_dir/pop.probe"
-  _ = fs.write_text (Path probe) "size 1280 800\nwait 700\ndump pop\nshot pop\nquit\n"
+  fs.write_text (Path probe) "size 1280 800\nwait 700\ndump pop\nshot pop\nquit\n"
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open contacts >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "ContactsView populated probe exited 0" passed failed
   pop_dump = (fs.read_text (Path "$out_dir/pop.json")) ?? ""
@@ -954,11 +954,11 @@ pub def test_ui_contacts_sorted_sections_and_clean_empty_layout bin:String inout
   assert_true (idx_b.is_some and idx_k.is_some and idx_w.is_some and (idx_b.unwrap < idx_k.unwrap) and (idx_k.unwrap < idx_w.unwrap)) "ContactsView sorts contacts alphabetically by last name (Brooks < Kim < Wu)" passed failed
 
   ## Empty ContactsView at 960x1593: listPane must be hidden so SplitView divider never cuts through empty state text/buttons
-  _ = fs.mkdir_p "$out_dir/empty_data"
+  fs.mkdir_p "$out_dir/empty_data"
   seed = "{\"version\":1,\"html_version\":3,\"next_id\":10,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[],\"folders\":[{\"id\":\"local/inbox\",\"account\":\"\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"\"}],\"messages\":[],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"start_section\":\"contacts\"}}"
-  _ = fs.write_text (Path "$out_dir/empty_data/data.json") seed
+  fs.write_text (Path "$out_dir/empty_data/data.json") seed
   eprobe = "$out_dir/empty.probe"
-  _ = fs.write_text (Path eprobe) "size 960 1593\nwait 700\ndump empty\nshot empty\nquit\n"
+  fs.write_text (Path eprobe) "size 960 1593\nwait 700\ndump empty\nshot empty\nquit\n"
   re = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --open contacts >\"\$3/eo\" 2>\"\$3/ee\"", "_", bin, eprobe, out_dir, "$out_dir/empty_data"]
   assert_true re.is_ok "ContactsView empty probe exited 0" passed failed
   emp_dump = (fs.read_text (Path "$out_dir/empty.json")) ?? ""
@@ -974,12 +974,12 @@ pub def test_ui_mail_body_persistence_and_prefetch_guards bin:String inout passe
 
   ## End-to-end: open a SQLite-backed message with cached body and verify zero 'Downloading this message' flash
   out_dir = "/tmp/almanac_reg_test/mail_persist"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p "$out_dir/data"
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p "$out_dir/data"
   seed = "{\"version\":1,\"html_version\":3,\"next_id\":100,\"onboarded\":true,\"hearth_migrated\":true,\"accounts\":[{\"id\":\"acc1\",\"name\":\"Tester\",\"email\":\"me@example.com\",\"source\":\"\"}],\"folders\":[{\"id\":\"acc1/inbox\",\"account\":\"acc1\",\"name\":\"Inbox\",\"kind\":\"inbox\",\"path\":\"INBOX\"}],\"messages\":[{\"id\":501,\"folder\":\"acc1/inbox\",\"source\":\"\",\"uid\":1,\"date\":1798520000,\"from_name\":\"Persisted Sender\",\"from_email\":\"p@example.com\",\"to\":\"me@example.com\",\"cc\":\"\",\"subject\":\"Cached Body Check\",\"body\":\"This body is already persisted locally.\",\"html\":\"<p>This body is already persisted locally.</p>\",\"read\":true,\"flagged\":false,\"attachments\":[],\"partial\":false}],\"calendars\":[{\"id\":\"birthdays\",\"name\":\"Birthdays\",\"color\":\"#9b59d0\",\"visible\":true,\"source\":\"local\",\"url\":\"\",\"account\":\"\"}],\"events\":[],\"contacts\":[],\"groups\":[],\"sources\":[],\"live\":[],\"settings\":{\"load_remote\":false,\"conversations\":true}}"
-  _ = fs.write_text (Path "$out_dir/data/data.json") seed
+  fs.write_text (Path "$out_dir/data/data.json") seed
   probe = "$out_dir/p.probe"
-  _ = fs.write_text (Path probe) "size 960 1593\nwait 900\ndump d\nquit\n"
+  fs.write_text (Path probe) "size 960 1593\nwait 900\ndump d\nquit\n"
   r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 ALMANAC_OFFLINE=1 ALMANAC_ACCOUNTS_SERVICE=0 ALMANAC_DATA_DIR=\"\$4\" UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, probe, out_dir, "$out_dir/data"]
   assert_true (r1.is_ok and (fs.path_exists "$out_dir/data/mail.sqlite")) "SQLite mail store migrated and loaded cached message cleanly" passed failed
   ## Re-open from SQLite and verify cached body loads immediately without Downloading status
@@ -990,13 +990,13 @@ pub def test_ui_mail_body_persistence_and_prefetch_guards bin:String inout passe
 
 pub def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/compose_full"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p out_dir
 
   ## Part 1: Compose new email -> click To, Cc, Subject, and middle of body inside floating sub-window,
   ## then detach and verify fmtRow stays single-line in the detached window.
   p1 = "$out_dir/c1.probe"
-  _ = fs.write_text (Path p1) "size 960 1593\nwait 700\nkey n ctrl\nwait 300\nclick 450 917\nwait 60\ntype alice@example.com\nwait 60\nclick 450 952\nwait 60\ntype bob@example.com\nwait 60\nclick 450 985\nwait 60\ntype Hello Subject\nwait 60\nclick 500 1250\nwait 60\ntype Hello from body click!\nwait 150\ndump compose\nshot compose\nclick 721 879\nwait 500\ndump compose_det\nshot compose_det\nquit\n"
+  fs.write_text (Path p1) "size 960 1593\nwait 700\nkey n ctrl\nwait 300\nclick 450 917\nwait 60\ntype alice@example.com\nwait 60\nclick 450 952\nwait 60\ntype bob@example.com\nwait 60\nclick 450 985\nwait 60\ntype Hello Subject\nwait 60\nclick 500 1250\nwait 60\ntype Hello from body click!\nwait 150\ndump compose\nshot compose\nclick 721 879\nwait 500\ndump compose_det\nshot compose_det\nquit\n"
   r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, p1, out_dir]
   assert_true r1.is_ok "Compose clickability probe exited 0" passed failed
   c_dump = (fs.read_text (Path "$out_dir/compose.json")) ?? ""
@@ -1014,7 +1014,7 @@ pub def test_ui_compose_clickable_opening_para_and_blue_quote_bar bin:String ino
 
   ## Part 2: Reply -> blank opening paragraph at line 0, blue vertical quote bar, zero '>' carets
   p2 = "$out_dir/c2.probe"
-  _ = fs.write_text (Path p2) "size 960 1593\nwait 700\nkey r ctrl\nwait 400\ndump reply_open\nshot reply_open\ntype Sounds great!\nwait 200\ndump reply_typed\nshot reply_typed\nquit\n"
+  fs.write_text (Path p2) "size 960 1593\nwait 700\nkey r ctrl\nwait 400\ndump reply_open\nshot reply_open\ntype Sounds great!\nwait 200\ndump reply_typed\nshot reply_typed\nquit\n"
   r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 20 \"\$1\" --sample --open mail >\"\$3/o2\" 2>\"\$3/e2\"", "_", bin, p2, out_dir]
   assert_true r2.is_ok "Reply opening paragraph + quote bar probe exited 0" passed failed
   ro = (fs.read_text (Path "$out_dir/reply_open.json")) ?? ""
@@ -1067,8 +1067,8 @@ pub def _extract_suggest_popup dump_txt:String -> (bool, i64, i64, i64, i64, i64
 
 pub def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/compose_autocomplete"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p out_dir
 
   ## Part 1: New Compose (Ctrl+N) — To:, Cc:, Bcc:, keyboard nav, Return, Tab, Escape, mouse click, chip dedup
   p1 = "$out_dir/ac1.probe"
@@ -1136,7 +1136,7 @@ pub def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout f
     "shot s13_bcc_picked",
     "quit"
   ].join "\n"
-  _ = fs.write_text (Path p1) sc1
+  fs.write_text (Path p1) sc1
   r1 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample --open mail >\"\$3/o1\" 2>\"\$3/e1\"", "_", bin, p1, out_dir]
   assert_true r1.is_ok "Compose address autocomplete probe 1 exited 0" passed failed
 
@@ -1224,7 +1224,7 @@ pub def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout f
     "dump reply_to_picked",
     "quit"
   ].join "\n"
-  _ = fs.write_text (Path p2) sc2
+  fs.write_text (Path p2) sc2
   r2 = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 25 \"\$1\" --sample --open mail >\"\$3/o2\" 2>\"\$3/e2\"", "_", bin, p2, out_dir]
   assert_true r2.is_ok "Reply (Ctrl+R) address autocomplete probe exited 0" passed failed
   dr1 = (fs.read_text (Path "$out_dir/reply_to_le.json")) ?? ""
@@ -1238,8 +1238,8 @@ pub def test_ui_compose_address_autocomplete bin:String inout passed:i64 inout f
 
 pub def test_ui_compose_subwindow_and_detach bin:String inout passed:i64 inout failed:i64 -> ()
   out_dir = "/tmp/almanac_reg_test/compose_subwin"
-  _ = process.run_cmd "rm" ["-rf", out_dir]
-  _ = fs.mkdir_p out_dir
+  process.run_cmd "rm" ["-rf", out_dir]
+  fs.mkdir_p out_dir
 
   ## Full workflow: floating open, non-modal main-window click, body typing, titlebar drag,
   ## left + top-left edge resize, minimize/restore, detach -> w1 + fmtRow single-line -> re-attach,
@@ -1312,7 +1312,7 @@ pub def test_ui_compose_subwindow_and_detach bin:String inout passed:i64 inout f
     "shot s13_closed_clean",
     "quit"
   ].join "\n"
-  _ = fs.write_text (Path probe) sc
+  fs.write_text (Path probe) sc
   r = process.run_cmd "sh" ["-c", "BEN_NO_CRASH_UI=1 ALMANAC_NO_BROWSER=1 UIPROBE_SCRIPT=\"\$2\" UIPROBE_OUT=\"\$3\" timeout 30 \"\$1\" --sample --open mail >\"\$3/o\" 2>\"\$3/e\"", "_", bin, probe, out_dir]
   assert_true r.is_ok "Compose floating sub-window & detach probe exited 0" passed failed
 
@@ -1422,9 +1422,9 @@ pub def test_ui_compose_subwindow_and_detach bin:String inout passed:i64 inout f
 
 pub def _reset_reg_cfg -> ()
   reg_cfg = "/tmp/almanac_reg_test/cfg"
-  _ = fs.mkdir_p "$reg_cfg/benui"
+  fs.mkdir_p "$reg_cfg/benui"
   ws = "{\n  \"ui\": \"{\\\"window\\\":{\\\"x\\\":0,\\\"y\\\":0,\\\"w\\\":960,\\\"h\\\":1593,\\\"onWayland\\\":true,\\\"mode\\\":\\\"normal\\\"},\\\"section\\\":0,\\\"mail\\\":{\\\"sidebar\\\":true,\\\"selection\\\":\\\"kind:inbox\\\",\\\"selectionName\\\":\\\"Inbox\\\",\\\"selectedId\\\":-1,\\\"threaded\\\":true,\\\"unreadOnly\\\":false,\\\"formatted\\\":true,\\\"zoom\\\":1,\\\"listY\\\":0,\\\"folded\\\":{},\\\"tabs\\\":[],\\\"tabIndex\\\":0},\\\"calendar\\\":{\\\"sidebar\\\":true,\\\"view\\\":\\\"week\\\",\\\"cursor\\\":1798528239827,\\\"sideW\\\":220},\\\"contacts\\\":{\\\"sidebar\\\":true,\\\"group\\\":\\\"\\\",\\\"selectedId\\\":-1}}\"\n}\n"
-  _ = fs.write_text (Path "$reg_cfg/benui/WindowState.json") ws
+  fs.write_text (Path "$reg_cfg/benui/WindowState.json") ws
   env.set_env "XDG_CONFIG_HOME" reg_cfg
 
 pub def main -> ()

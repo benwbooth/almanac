@@ -1,141 +1,127 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, truthy, get, lookup, num, str, undefined
+from ui_values import call_method, construct, sub, add, set, obj_put, arg
 
 
-pub def df_border_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t2 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "picker") "opened")
-    _q_t2 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accent")
-  else
-    _q_t2 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "border")
-  _q_t2
+pub def df_border_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value2 = if truthy (get (lookup context scopeObject locals "picker") "opened") then (get (lookup context scopeObject locals "Theme") "accent") else (get (lookup context scopeObject locals "Theme") "border")
+  value2
 
-pub def df_border_width context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t3 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "picker") "opened")
-    _q_t3 = (dataValue.num 2.0)
-  else
-    _q_t3 = (dataValue.num 1.0)
-  _q_t3
+pub def df_border_width context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value3 = if truthy (get (lookup context scopeObject locals "picker") "opened") then (num 2.0) else (num 1.0)
+  value3
 
 pub def build_DateField buildRequest:ui_core.BuildReq -> i64
   ui.mount "DateField" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "df"
-    ui.property "text" "string" (dataValue.str "")
-    ui.readonly "value" "var" (dataValue.undefined)
+  Rectangle
+    @id df
+    @property text: string = (str "")
+    @readonly value: var = (undefined)
     ui.signal "edited" []
-    ui.live "text" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Theme") "isoDate" [(dataValue.construct (ui.lookup s "Date") [])])
-    ui.live "value" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = (dataValue.call_method (ui.lookup s "Theme") "parseDT" [(ui.lookup s "text")])
-      if not (dataValue.truthy _q_t0)
-        _q_t0 = (dataValue.construct (ui.lookup s "Date") [])
-      _q_t0
-    ui.num "implicitWidth" 150.0
-    ui.num "implicitHeight" 30.0
-    ui.num "radius" 7.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t1 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "area") "containsMouse")
-        _q_t1 = (dataValue.get (ui.lookup s "Theme") "hover")
-      else
-        _q_t1 = (dataValue.get (ui.lookup s "Theme") "field")
-      _q_t1
+    text:
+      (call_method (ui.lookup s "Theme") "isoDate" [(construct (ui.lookup s "Date") [])])
+    value:
+      mut value0 = (call_method (ui.lookup s "Theme") "parseDT" [(ui.lookup s "text")])
+      if not (truthy value0)
+        value0 = (construct (ui.lookup s "Date") [])
+      value0
+    implicitWidth: 150.0
+    implicitHeight: 30.0
+    radius: 7.0
+    color:
+      value1 = if truthy (get (ui.lookup s "area") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (get (ui.lookup s "Theme") "field")
+      value1
     ui.bind "color" df_border_color "border"
     ui.bind "width" df_border_width "border"
-    ui.Widget "Text"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.num "x" 10.0
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 34.0))
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.call_method (dataValue.get (ui.lookup s "df") "value") "toLocaleDateString" [(dataValue.call_method (ui.lookup s "Qt") "locale" []), (dataValue.str "ddd, ")]) (dataValue.call_method (dataValue.get (ui.lookup s "df") "value") "toLocaleDateString" [(dataValue.call_method (ui.lookup s "Qt") "locale" []), (dataValue.get (ui.lookup s "Locale") "ShortFormat")]))
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-    ui.Widget "Icon"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 9.0) "anchors"
-      ui.text "name" "calendar"
-      ui.explicit "width"
-      ui.num "width" 14.0
-      ui.explicit "height"
-      ui.num "height" 14.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-    ui.Widget "MouseArea"
-      ui.id "area"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.flag "hoverEnabled" true
-      ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
+    Text
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      x: 10.0
+      width:
+        (sub (get (ui.lookup s "parent") "width") (num 34.0))
+      text:
+        (add (call_method (get (ui.lookup s "df") "value") "toLocaleDateString" [(call_method (ui.lookup s "Qt") "locale" []), (str "ddd, ")]) (call_method (get (ui.lookup s "df") "value") "toLocaleDateString" [(call_method (ui.lookup s "Qt") "locale" []), (get (ui.lookup s "Locale") "ShortFormat")]))
+      color: get (ui.lookup s "Theme") "text"
+      font.pixelSize: get (ui.lookup s "Theme") "base"
+      elide: get (ui.lookup s "Text") "ElideRight"
+    Icon
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 9.0) "anchors"
+      name: "calendar"
+      width: 14.0
+      height: 14.0
+      color: get (ui.lookup s "Theme") "secondary"
+    MouseArea
+      @id area
+      anchors.fill: ui.lookup s "parent"
+      hoverEnabled: true
+      cursorShape: get (ui.lookup s "Qt") "PointingHandCursor"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "month" (dataValue.get (dataValue.lookup context scopeObject locals "df") "value"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "picker") "open" [])
-        dataValue.undefined
-    ui.Widget "Popup"
-      ui.id "picker"
-      ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.add (dataValue.get (ui.lookup s "df") "height") (dataValue.num 4.0))
-      ui.num "padding" 10.0
+        locals = rootScope
+        set (lookup context scopeObject locals "cal") "month" (get (lookup context scopeObject locals "df") "value")
+        call_method (lookup context scopeObject locals "picker") "open" []
+        undefined
+    Popup
+      @id picker
+      y: add (get (ui.lookup s "df") "height") (num 4.0)
+      padding: 10.0
       ui.reference "background" 5
-      ui.Widget "Rectangle"
-        ui.num "radius" 10.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-      ui.Widget "ColumnLayout"
-        ui.num "spacing" 6.0
-        ui.Widget "RowLayout"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Widget "Text"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              (dataValue.add (dataValue.add (dataValue.call_method (ui.lookup s "Theme") "monthName" [(dataValue.call_method (dataValue.get (ui.lookup s "cal") "month") "getMonth" [])]) (dataValue.str " ")) (dataValue.call_method (dataValue.get (ui.lookup s "cal") "month") "getFullYear" []))
-            ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-            ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "chevronLeft"
-            ui.text "tip" "Previous month"
+      Rectangle
+        radius: 10.0
+        color: get (ui.lookup s "Theme") "popup"
+        border.color: get (ui.lookup s "Theme") "border"
+      ColumnLayout
+        spacing: 6.0
+        RowLayout
+          @attached Layout
+            fillWidth: true
+          Text
+            @attached Layout
+              fillWidth: true
+            text:
+              (add (add (call_method (ui.lookup s "Theme") "monthName" [(call_method (get (ui.lookup s "cal") "month") "getMonth" [])]) (str " ")) (call_method (get (ui.lookup s "cal") "month") "getFullYear" []))
+            font.pixelSize: get (ui.lookup s "Theme") "base"
+            font.weight: get (ui.lookup s "Font") "DemiBold"
+            color: get (ui.lookup s "Theme") "text"
+          ToolButtonX
+            icon: "chevronLeft"
+            tip: "Previous month"
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "month" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "cal") "month") "getFullYear" []), (dataValue.sub (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "cal") "month") "getMonth" []) (dataValue.num 1.0)), (dataValue.num 1.0)]))
-              dataValue.undefined
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Today"
+              locals = rootScope
+              set (lookup context scopeObject locals "cal") "month" (construct (lookup context scopeObject locals "Date") [(call_method (get (lookup context scopeObject locals "cal") "month") "getFullYear" []), (sub (call_method (get (lookup context scopeObject locals "cal") "month") "getMonth" []) (num 1.0)), (num 1.0)])
+              undefined
+          ToolButtonX
+            text: "Today"
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "df") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDate" [(dataValue.construct (dataValue.lookup context scopeObject locals "Date") [])]))
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "df") "edited" [])
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "picker") "close" [])
-              dataValue.undefined
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "chevronRight"
-            ui.text "tip" "Next month"
+              locals = rootScope
+              set (lookup context scopeObject locals "df") "text" (call_method (lookup context scopeObject locals "Theme") "isoDate" [(construct (lookup context scopeObject locals "Date") [])])
+              call_method (lookup context scopeObject locals "df") "edited" []
+              call_method (lookup context scopeObject locals "picker") "close" []
+              undefined
+          ToolButtonX
+            icon: "chevronRight"
+            tip: "Next month"
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "cal") "month" (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "cal") "month") "getFullYear" []), (dataValue.add (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "cal") "month") "getMonth" []) (dataValue.num 1.0)), (dataValue.num 1.0)]))
-              dataValue.undefined
-        ui.Widget "MiniMonth"
-          ui.id "cal"
-          ui.flag "showTitle" false
-          ui.live "selected" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "df") "value")
+              locals = rootScope
+              set (lookup context scopeObject locals "cal") "month" (construct (lookup context scopeObject locals "Date") [(call_method (get (lookup context scopeObject locals "cal") "month") "getFullYear" []), (add (call_method (get (lookup context scopeObject locals "cal") "month") "getMonth" []) (num 1.0)), (num 1.0)])
+              undefined
+        MiniMonth
+          @id cal
+          showTitle: false
+          selected: get (ui.lookup s "df") "value"
           ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "day" (dataValue.arg arguments 0)
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "df") "text" (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "isoDate" [(dataValue.lookup context scopeObject locals "day")]))
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "df") "edited" [])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "picker") "close" [])
-            dataValue.undefined
+            locals = rootScope
+            obj_put locals "day" (arg arguments 0)
+            set (lookup context scopeObject locals "df") "text" (call_method (lookup context scopeObject locals "Theme") "isoDate" [(lookup context scopeObject locals "day")])
+            call_method (lookup context scopeObject locals "df") "edited" []
+            call_method (lookup context scopeObject locals "picker") "close" []
+            undefined
 
 pub def register -> ()
   ui_items.init

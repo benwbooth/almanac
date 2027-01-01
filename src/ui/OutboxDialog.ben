@@ -1,137 +1,128 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import undefined, get, num, truthy, str, add, call_method, Object
+from ui_values import Value, childScope, lookup, arr, rootScope, obj_put, arg, invoke
+from ui_values import nullValue, seq
 
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "ListView") "view") "width")
-    ui.explicit "height"
-    ui.num "height" 52.0
-    ui.num "radius" 8.0
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "card")
-    ui.Widget "RowLayout"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.value "margins" (dataValue.num 10.0) "anchors"
-      ui.Widget "Icon"
-        ui.text "name" "clock"
-        ui.explicit "width"
-        ui.num "width" 18.0
-        ui.explicit "height"
-        ui.num "height" 18.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-      ui.Widget "ColumnLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.num "spacing" 1.0
-        ui.Widget "Text"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t2 = (dataValue.get (ui.lookup s "modelData") "subject")
-            if not (dataValue.truthy _q_t2)
-              _q_t2 = (dataValue.str "(No Subject)")
-            _q_t2
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "Text"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            (dataValue.add (dataValue.add (dataValue.add (dataValue.str "To ") (dataValue.get (ui.lookup s "modelData") "to")) (dataValue.str " · ")) (dataValue.call_method (ui.lookup s "Theme") "fmtLongDate" [(dataValue.get (ui.lookup s "modelData") "sendAt")]))
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-          ui.value "pixelSize" (dataValue.num 12.0) "font"
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-      ui.Widget "ToolButtonX"
-        ui.text "text" "Edit"
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "edit" [(dataValue.get (ui.lookup s "modelData") "id")]))
-      ui.Widget "ToolButtonX"
-        ui.text "icon" "trash"
-        ui.text "tip" "Don't send"
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "store") "cancelOutbox" [(dataValue.get (ui.lookup s "modelData") "id")]))
+  Rectangle
+    @property modelData: var = (undefined)
+    width: get (get (ui.lookup s "ListView") "view") "width"
+    height: 52.0
+    radius: 8.0
+    color: get (ui.lookup s "Theme") "card"
+    RowLayout
+      anchors.fill: ui.lookup s "parent"
+      ui.value "margins" (num 10.0) "anchors"
+      Icon
+        name: "clock"
+        width: 18.0
+        height: 18.0
+        color: get (ui.lookup s "Theme") "secondary"
+      ColumnLayout
+        @attached Layout
+          fillWidth: true
+        spacing: 1.0
+        Text
+          text:
+            value2 = orDefault (get (ui.lookup s "modelData") "subject") (str "(No Subject)")
+            value2
+          color: get (ui.lookup s "Theme") "text"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+          elide: get (ui.lookup s "Text") "ElideRight"
+          @attached Layout
+            fillWidth: true
+        Text
+          text:
+            (add (add (add (str "To ") (get (ui.lookup s "modelData") "to")) (str " · ")) (call_method (ui.lookup s "Theme") "fmtLongDate" [(get (ui.lookup s "modelData") "sendAt")]))
+          color: get (ui.lookup s "Theme") "secondary"
+          ui.value "pixelSize" (num 12.0) "font"
+          elide: get (ui.lookup s "Text") "ElideRight"
+          @attached Layout
+            fillWidth: true
+      ToolButtonX
+        text: "Edit"
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "edit" [(get (ui.lookup s "modelData") "id")]))
+      ToolButtonX
+        icon: "trash"
+        tip: "Don't send"
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "store") "cancelOutbox" [(get (ui.lookup s "modelData") "id")]))
 
-pub def dlg_itemsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  if not (dataValue.truthy (dataValue.lookup context scopeObject locals "visible"))
-    return (dataValue.arr [])
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "revision")
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "outbox" [])])
-  dataValue.undefined
+pub def dlg_itemsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  if not (truthy (lookup context scopeObject locals "visible"))
+    return (arr [])
+  get (lookup context scopeObject locals "store") "revision"
+  return (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "outbox" [])])
+  undefined
 
 pub def build_OutboxDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "OutboxDialog" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "items" "var" (dataValue.undefined)
+  Popup
+    @id dlg
+    @property store: var = (undefined)
+    @property items: var = (undefined)
     ui.signal "editRequested" ["payload"]
     ui.method "edit" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "p" (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "cancelOutbox" [(dataValue.lookup context scopeObject locals "id")])
-      _ = (dataValue.invoke context scopeObject locals "close" [])
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "p")
-        _q_t0 = (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.lookup context scopeObject locals "p")])
-      else
-        _q_t0 = dataValue.nullValue
-      dataValue.obj_put locals "v" _q_t0
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "v")
-        _ = (dataValue.invoke context scopeObject locals "editRequested" [(dataValue.lookup context scopeObject locals "v")])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "id" (arg arguments 0)
+      obj_put locals "p" (call_method (lookup context scopeObject locals "store") "cancelOutbox" [(lookup context scopeObject locals "id")])
+      invoke context scopeObject locals "close" []
+      value0 = if truthy (lookup context scopeObject locals "p") then (call_method (lookup context scopeObject locals "JSON") "parse" [(lookup context scopeObject locals "p")]) else nullValue
+      obj_put locals "v" value0
+      if truthy (lookup context scopeObject locals "v")
+        invoke context scopeObject locals "editRequested" [(lookup context scopeObject locals "v")]
+      undefined
     ui.bind "items" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (dlg_itemsCallback context scopeObject locals [])
-    ui.flag "modal" true
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-    ui.explicit "width"
-    ui.num "width" 560.0
-    ui.explicit "height"
-    ui.num "height" 420.0
-    ui.num "padding" 20.0
+    modal: true
+    anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+    width: 560.0
+    height: 420.0
+    padding: 20.0
     ui.reference "background" 1
     ui.reference "contentItem" 2
-    ui.Widget "Rectangle"
-      ui.num "radius" 14.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 12.0
-      ui.Widget "RowLayout"
-        ui.Widget "Text"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.text "text" "Outbox"
-          ui.value "pixelSize" (dataValue.num 18.0) "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Done"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-      ui.Widget "ListView"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Attached "Layout"
-          ui.flag "fillHeight" true
-        ui.flag "clip" true
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "items")
-        ui.num "spacing" 4.0
+    Rectangle
+      radius: 14.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 12.0
+      RowLayout
+        Text
+          @attached Layout
+            fillWidth: true
+          text: "Outbox"
+          ui.value "pixelSize" (num 18.0) "font"
+          font.weight: get (ui.lookup s "Font") "Bold"
+          color: get (ui.lookup s "Theme") "text"
+        ToolButtonX
+          text: "Done"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+      ListView
+        @attached Layout
+          fillWidth: true
+        @attached Layout
+          fillHeight: true
+        clip: true
+        model: get (ui.lookup s "dlg") "items"
+        spacing: 4.0
         ui.delegate "delegate" "Rectangle" buildRectangle_delegate
-        ui.Widget "Text"
-          ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "dlg") "items") "length") (dataValue.num 0.0))
-          ui.text "text" "Nothing waiting to be sent"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "tertiary")
+        Text
+          anchors.centerIn: ui.lookup s "parent"
+          visible:
+            (seq (get (get (ui.lookup s "dlg") "items") "length") (num 0.0))
+          text: "Nothing waiting to be sent"
+          color: get (ui.lookup s "Theme") "tertiary"
 
 pub def register -> ()
   ui_items.init

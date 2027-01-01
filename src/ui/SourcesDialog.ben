@@ -1,1473 +1,1308 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import get, num, call_method, Value, rootScope, obj_put, arg, Call
+from ui_values import childScope, seq, lookup, undefined, fun, truthy, get_idx, nullValue
+from ui_values import lnot, invoke, str, assign, bool, set, for_in_keys, set_idx
+from ui_values import lt, add, sne, gt, Object, arr, new_obj, object
+from ui_values import new_regexp, sub
 
 
-pub def buildSourcesDialog__Field_Field buildRequest:ui_core.BuildReq -> i64
+pub def buildSourcesDialogField_Field buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "ColumnLayout"
+  ColumnLayout
     ui.signal "edited" ["text"]
     ui.signal "done" []
     ui.alias "label" "lbl" "text"
     ui.alias "text" "tf" "text"
     ui.alias "placeholder" "tf" "placeholderText"
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.num "spacing" 3.0
-    ui.Widget "Text"
-      ui.id "lbl"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-      ui.value "pixelSize" (dataValue.num 11.0) "font"
-    ui.Widget "FieldX"
-      ui.id "tf"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.flag "selectByMouse" true
-      ui.action "textEdited" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "parent") "edited" [(ui.lookup s "text")]))
-      ui.action "editingFinished" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "parent") "done" []))
+    @attached Layout
+      fillWidth: true
+    spacing: 3.0
+    Text
+      @id lbl
+      color: get (ui.lookup s "Theme") "secondary"
+      ui.value "pixelSize" (num 11.0) "font"
+    FieldX
+      @id tf
+      @attached Layout
+        fillWidth: true
+      selectByMouse: true
+      ui.action "textEdited" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "parent") "edited" [(ui.lookup s "text")]))
+      ui.action "editingFinished" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "parent") "done" []))
 
-pub def providerInfo context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "x" (dataValue.arg inputs1.args 0)
-    return (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "x") "id") (dataValue.lookup context scopeObject callbackScope1 "id"))
-    dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "signInProviders" [])]) "filter" [(dataValue.fun "" onResult1)])
-  mut _q_t5 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "p") "length")
-    _q_t5 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.num 0.0))
-  else
-    _q_t5 = dataValue.nullValue
-  return _q_t5
-  dataValue.undefined
+pub def providerInfo context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "id" (arg arguments 0)
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "x" (arg inputs1.args 0)
+    return (seq (get (lookup context scopeObject callbackScope1 "x") "id") (lookup context scopeObject callbackScope1 "id"))
+    undefined
+  obj_put locals "p" (call_method (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "signInProviders" [])]) "filter" [(fun "" onResult1)])
+  value5 = if truthy (get (lookup context scopeObject locals "p") "length") then (get_idx (lookup context scopeObject locals "p") (num 0.0)) else nullValue
+  return value5
+  undefined
 
-pub def pickProvider context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "x" (dataValue.arg inputs2.args 0)
-    return (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "x") "id") (dataValue.lookup context scopeObject callbackScope2 "id"))
-    dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.get_idx (dataValue.call_method (dataValue.lookup context scopeObject locals "mailProviders") "filter" [(dataValue.fun "" onResult2)]) (dataValue.num 0.0))
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "p"))
-    _ = (dataValue.invoke context scopeObject locals "newAccount" [])
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "how") (dataValue.str "none"))
-    _ = (dataValue.assign context scopeObject locals "noteFor" (dataValue.lookup context scopeObject locals "p"))
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "choosing" (dataValue.bool false))
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "how") (dataValue.str "oauth"))
-    _ = (dataValue.invoke context scopeObject locals "startOAuth" [(dataValue.get (dataValue.lookup context scopeObject locals "p") "oauth")])
-    return dataValue.undefined
-  _ = (dataValue.invoke context scopeObject locals "newAccount" [])
-  _ = (dataValue.assign context scopeObject locals "chosen" (dataValue.lookup context scopeObject locals "p"))
-  dataValue.obj_put locals "f" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "form")])])
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "how") (dataValue.str "ews"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "incoming" (dataValue.str "ews"))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "p") "servers")
-    for _q_t7 in dataValue.for_in_keys (dataValue.get (dataValue.lookup context scopeObject locals "p") "servers")
-      dataValue.obj_put locals "k" _q_t7
-      _ = (dataValue.set_idx (dataValue.lookup context scopeObject locals "f") (dataValue.lookup context scopeObject locals "k") (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "p") "servers") (dataValue.lookup context scopeObject locals "k")))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "locked" (dataValue.bool true))
-  _ = (dataValue.assign context scopeObject locals "form" (dataValue.lookup context scopeObject locals "f"))
-  dataValue.undefined
+pub def pickProvider context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "id" (arg arguments 0)
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "x" (arg inputs2.args 0)
+    return (seq (get (lookup context scopeObject callbackScope2 "x") "id") (lookup context scopeObject callbackScope2 "id"))
+    undefined
+  obj_put locals "p" (get_idx (call_method (lookup context scopeObject locals "mailProviders") "filter" [(fun "" onResult2)]) (num 0.0))
+  if truthy (lnot (lookup context scopeObject locals "p"))
+    invoke context scopeObject locals "newAccount" []
+    return undefined
+  if truthy (seq (get (lookup context scopeObject locals "p") "how") (str "none"))
+    assign context scopeObject locals "noteFor" (lookup context scopeObject locals "p")
+    return undefined
+  assign context scopeObject locals "choosing" (bool false)
+  if truthy (seq (get (lookup context scopeObject locals "p") "how") (str "oauth"))
+    invoke context scopeObject locals "startOAuth" [(get (lookup context scopeObject locals "p") "oauth")]
+    return undefined
+  invoke context scopeObject locals "newAccount" []
+  assign context scopeObject locals "chosen" (lookup context scopeObject locals "p")
+  obj_put locals "f" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "form")])])
+  if truthy (seq (get (lookup context scopeObject locals "p") "how") (str "ews"))
+    set (lookup context scopeObject locals "f") "incoming" (str "ews")
+  if truthy (get (lookup context scopeObject locals "p") "servers")
+    for value7 in for_in_keys (get (lookup context scopeObject locals "p") "servers")
+      obj_put locals "k" value7
+      set_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k") (get_idx (get (lookup context scopeObject locals "p") "servers") (lookup context scopeObject locals "k"))
+    set (lookup context scopeObject locals "f") "locked" (bool true)
+  assign context scopeObject locals "form" (lookup context scopeObject locals "f")
+  undefined
 
-pub def fillFromEmail context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t8 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "form") "email"))
-  if not (dataValue.truthy _q_t8)
-    _q_t8 = (dataValue.lt (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "form") "email") "indexOf" [(dataValue.str "@")]) (dataValue.num 0.0))
-  if dataValue.truthy _q_t8
-    return dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "accountPreset" [(dataValue.get (dataValue.lookup context scopeObject locals "form") "email")])])
-  dataValue.obj_put locals "f" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "form")])])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "f") "locked")
-    if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "name"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "name" (dataValue.get (dataValue.lookup context scopeObject locals "f") "email"))
-    if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "username"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "username" (dataValue.get (dataValue.lookup context scopeObject locals "f") "email"))
-    _ = (dataValue.assign context scopeObject locals "form" (dataValue.lookup context scopeObject locals "f"))
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "f") "incoming") (dataValue.str "ews"))
-    if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "name"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "name" (dataValue.get (dataValue.lookup context scopeObject locals "f") "email"))
-    if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "username"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "username" (dataValue.get (dataValue.lookup context scopeObject locals "f") "email"))
-    _ = (dataValue.assign context scopeObject locals "form" (dataValue.lookup context scopeObject locals "f"))
-    return dataValue.undefined
-  for _q_t9 in dataValue.for_in_keys (dataValue.lookup context scopeObject locals "p")
-    dataValue.obj_put locals "k" _q_t9
-    mut _q_t10 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "id"))
-    if not (dataValue.truthy _q_t10)
-      _q_t10 = (dataValue.lnot (dataValue.get_idx (dataValue.lookup context scopeObject locals "f") (dataValue.lookup context scopeObject locals "k")))
-    if dataValue.truthy _q_t10
-      _ = (dataValue.set_idx (dataValue.lookup context scopeObject locals "f") (dataValue.lookup context scopeObject locals "k") (dataValue.get_idx (dataValue.lookup context scopeObject locals "p") (dataValue.lookup context scopeObject locals "k")))
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "name"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "name" (dataValue.get (dataValue.lookup context scopeObject locals "f") "email"))
-  _ = (dataValue.assign context scopeObject locals "form" (dataValue.lookup context scopeObject locals "f"))
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "id"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "discoverAccount" [(dataValue.get (dataValue.lookup context scopeObject locals "f") "email")])
-  dataValue.undefined
+pub def fillFromEmail context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value8 = (lnot (get (lookup context scopeObject locals "form") "email"))
+  if not (truthy value8)
+    value8 = (lt (call_method (get (lookup context scopeObject locals "form") "email") "indexOf" [(str "@")]) (num 0.0))
+  if truthy value8
+    return undefined
+  obj_put locals "p" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "accountPreset" [(get (lookup context scopeObject locals "form") "email")])])
+  obj_put locals "f" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "form")])])
+  if truthy (get (lookup context scopeObject locals "f") "locked")
+    if truthy (lnot (get (lookup context scopeObject locals "f") "name"))
+      set (lookup context scopeObject locals "f") "name" (get (lookup context scopeObject locals "f") "email")
+    if truthy (lnot (get (lookup context scopeObject locals "f") "username"))
+      set (lookup context scopeObject locals "f") "username" (get (lookup context scopeObject locals "f") "email")
+    assign context scopeObject locals "form" (lookup context scopeObject locals "f")
+    return undefined
+  if truthy (seq (get (lookup context scopeObject locals "f") "incoming") (str "ews"))
+    if truthy (lnot (get (lookup context scopeObject locals "f") "name"))
+      set (lookup context scopeObject locals "f") "name" (get (lookup context scopeObject locals "f") "email")
+    if truthy (lnot (get (lookup context scopeObject locals "f") "username"))
+      set (lookup context scopeObject locals "f") "username" (get (lookup context scopeObject locals "f") "email")
+    assign context scopeObject locals "form" (lookup context scopeObject locals "f")
+    return undefined
+  for value9 in for_in_keys (lookup context scopeObject locals "p")
+    obj_put locals "k" value9
+    mut value10 = (lnot (get (lookup context scopeObject locals "f") "id"))
+    if not (truthy value10)
+      value10 = (lnot (get_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k")))
+    if truthy value10
+      set_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k") (get_idx (lookup context scopeObject locals "p") (lookup context scopeObject locals "k"))
+  if truthy (lnot (get (lookup context scopeObject locals "f") "name"))
+    set (lookup context scopeObject locals "f") "name" (get (lookup context scopeObject locals "f") "email")
+  assign context scopeObject locals "form" (lookup context scopeObject locals "f")
+  if truthy (lnot (get (lookup context scopeObject locals "f") "id"))
+    call_method (lookup context scopeObject locals "store") "discoverAccount" [(get (lookup context scopeObject locals "f") "email")]
+  undefined
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.Attached "Layout"
-      ui.live "preferredHeight" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "acol") "implicitHeight") (dataValue.num 24.0))
-    ui.num "radius" 10.0
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "card")
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft") "border"
-    ui.Widget "ColumnLayout"
-      ui.id "acol"
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.live "top" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "top") "anchors"
-      ui.value "margins" (dataValue.num 12.0) "anchors"
-      ui.num "spacing" 4.0
-      ui.Widget "RowLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Widget "Avatar"
-          ui.live "name" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "name")
-          ui.num "size" 34.0
-        ui.Widget "ColumnLayout"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "spacing" 1.0
-          ui.Widget "Text"
-            ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "name")
-            ui.value "pixelSize" (dataValue.num 15.0) "font"
-            ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-            ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-          ui.Widget "Text"
-            ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "email")
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-            ui.value "pixelSize" (dataValue.num 12.0) "font"
-        ui.Widget "ToolButtonX"
-          ui.text "icon" "refresh"
-          ui.text "tip" "Sync now"
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "store") "busy"))
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "store") "refreshAll" []))
-        ui.Widget "ToolButtonX"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t16 = (dataValue.seq (dataValue.get (ui.lookup s "modelData") "provider") (dataValue.str "google"))
-            if not (dataValue.truthy _q_t16)
-              _q_t16 = (dataValue.seq (dataValue.get (ui.lookup s "modelData") "provider") (dataValue.str "microsoft"))
-            _q_t16
-          ui.text "text" "Sign In Again"
-          ui.live "tip" fn (s:ui.Scope) -> ui.Value
-            mut _q_t17 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "provider") (dataValue.str "google"))
-              _q_t17 = (dataValue.str "Google")
-            else
-              _q_t17 = (dataValue.str "Microsoft")
-            (dataValue.add (dataValue.add (dataValue.str "Sign in with ") _q_t17) (dataValue.str " again (to allow new permissions, or after being signed out)"))
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "store") "busy"))
+  Rectangle
+    @property modelData: var = (undefined)
+    @attached Layout
+      fillWidth: true
+    @attached Layout
+      preferredHeight:
+        (add (get (ui.lookup s "acol") "implicitHeight") (num 24.0))
+    radius: 10.0
+    color: get (ui.lookup s "Theme") "card"
+    border.color: get (ui.lookup s "Theme") "borderSoft"
+    ColumnLayout
+      @id acol
+      anchors.left: get (ui.lookup s "parent") "left"
+      anchors.right: get (ui.lookup s "parent") "right"
+      anchors.top: get (ui.lookup s "parent") "top"
+      ui.value "margins" (num 12.0) "anchors"
+      spacing: 4.0
+      RowLayout
+        @attached Layout
+          fillWidth: true
+        Avatar
+          name: get (ui.lookup s "modelData") "name"
+          size: 34.0
+        ColumnLayout
+          @attached Layout
+            fillWidth: true
+          spacing: 1.0
+          Text
+            text: get (ui.lookup s "modelData") "name"
+            ui.value "pixelSize" (num 15.0) "font"
+            font.weight: get (ui.lookup s "Font") "DemiBold"
+            color: get (ui.lookup s "Theme") "text"
+            elide: get (ui.lookup s "Text") "ElideRight"
+            @attached Layout
+              fillWidth: true
+          Text
+            text: get (ui.lookup s "modelData") "email"
+            color: get (ui.lookup s "Theme") "secondary"
+            ui.value "pixelSize" (num 12.0) "font"
+        ToolButtonX
+          icon: "refresh"
+          tip: "Sync now"
+          enabled: lnot (get (ui.lookup s "store") "busy")
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "store") "refreshAll" []))
+        ToolButtonX
+          visible:
+            mut value16 = (seq (get (ui.lookup s "modelData") "provider") (str "google"))
+            if not (truthy value16)
+              value16 = (seq (get (ui.lookup s "modelData") "provider") (str "microsoft"))
+            value16
+          text: "Sign In Again"
+          tip:
+            value17 = if truthy (seq (get (ui.lookup s "modelData") "provider") (str "google")) then (str "Google") else (str "Microsoft")
+            (add (add (str "Sign in with ") value17) (str " again (to allow new permissions, or after being signed out)"))
+          enabled: lnot (get (ui.lookup s "store") "busy")
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            if dataValue.truthy (dataValue.lnot (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "signInAgain" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "id")]))
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "signInWith" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "provider"), (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "clientId"), (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "clientSecret"), (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "tenant")])
-            dataValue.undefined
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Settings"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "editAccount" [(ui.lookup s "modelData")]))
-      ui.Widget "Text"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.seq (dataValue.get (ui.lookup s "modelData") "driveAccess") (dataValue.str "no"))
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.text "text" "Google Drive access wasn't allowed, so big attachments can't be sent as links. Press Sign In Again and tick the Google Drive box on Google's page."
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "orange")
-        ui.value "pixelSize" (dataValue.num 12.0) "font"
-      ui.Widget "Text"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t19 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "lastSync")
-            _q_t19 = (dataValue.add (dataValue.add (dataValue.str "  (synced ") (dataValue.get (ui.lookup s "modelData") "lastSync")) (dataValue.str ")"))
-          else
-            _q_t19 = (dataValue.str "  (not synced yet)")
-          (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "modelData") "messages") (dataValue.str " messages · ")) (dataValue.get (ui.lookup s "modelData") "events")) (dataValue.str " events · ")) (dataValue.get (ui.lookup s "modelData") "contacts")) (dataValue.str " contacts")) _q_t19)
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-        ui.value "pixelSize" (dataValue.num 12.0) "font"
-      ui.Widget "Text"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sne (dataValue.get (ui.lookup s "modelData") "lastError") (dataValue.str ""))
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "lastError")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "red")
-        ui.value "pixelSize" (dataValue.num 12.0) "font"
+            locals = rootScope
+            if truthy (lnot (call_method (lookup context scopeObject locals "store") "signInAgain" [(get (lookup context scopeObject locals "modelData") "id")]))
+              call_method (lookup context scopeObject locals "store") "signInWith" [(get (lookup context scopeObject locals "modelData") "provider"), (get (lookup context scopeObject locals "modelData") "clientId"), (get (lookup context scopeObject locals "modelData") "clientSecret"), (get (lookup context scopeObject locals "modelData") "tenant")]
+            undefined
+        ToolButtonX
+          text: "Settings"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "editAccount" [(ui.lookup s "modelData")]))
+      Text
+        visible:
+          (seq (get (ui.lookup s "modelData") "driveAccess") (str "no"))
+        @attached Layout
+          fillWidth: true
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        text: "Google Drive access wasn't allowed, so big attachments can't be sent as links. Press Sign In Again and tick the Google Drive box on Google's page."
+        color: get (ui.lookup s "Theme") "orange"
+        ui.value "pixelSize" (num 12.0) "font"
+      Text
+        text:
+          value19 = if truthy (get (ui.lookup s "modelData") "lastSync") then (add (add (str "  (synced ") (get (ui.lookup s "modelData") "lastSync")) (str ")")) else (str "  (not synced yet)")
+          (add (add (add (add (add (add (get (ui.lookup s "modelData") "messages") (str " messages · ")) (get (ui.lookup s "modelData") "events")) (str " events · ")) (get (ui.lookup s "modelData") "contacts")) (str " contacts")) value19)
+        color: get (ui.lookup s "Theme") "secondary"
+        ui.value "pixelSize" (num 12.0) "font"
+      Text
+        visible:
+          (sne (get (ui.lookup s "modelData") "lastError") (str ""))
+        @attached Layout
+          fillWidth: true
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        text: get (ui.lookup s "modelData") "lastError"
+        color: get (ui.lookup s "Theme") "red"
+        ui.value "pixelSize" (num 12.0) "font"
 
-pub def Text_font_pixelSize context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t26 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "tile") "modelData") "glyph")
-  if not (dataValue.truthy _q_t26)
-    _q_t26 = (dataValue.str "")
-  mut _q_t27 = dataValue.undefined
-  if dataValue.truthy (dataValue.gt (dataValue.get _q_t26 "length") (dataValue.num 2.0))
-    _q_t27 = (dataValue.num 10.0)
-  else
-    _q_t27 = (dataValue.num 15.0)
-  _q_t27
+pub def Text_font_pixelSize context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value26 = orDefault (get (get (lookup context scopeObject locals "tile") "modelData") "glyph") (str "")
+  value27 = if truthy (gt (get value26 "length") (num 2.0)) then (num 10.0) else (num 15.0)
+  value27
 
 pub def buildRectangle_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "tile"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.Attached "Layout"
-      ui.num "preferredWidth" 1.0
-    ui.Attached "Layout"
-      ui.num "preferredHeight" 52.0
-    ui.num "radius" 10.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t24 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "tileArea") "containsMouse")
-        _q_t24 = (dataValue.get (ui.lookup s "Theme") "hover")
-      else
-        _q_t24 = (dataValue.get (ui.lookup s "Theme") "card")
-      _q_t24
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft") "border"
-    ui.Widget "RowLayout"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.value "leftMargin" (dataValue.num 10.0) "anchors"
-      ui.value "rightMargin" (dataValue.num 10.0) "anchors"
-      ui.num "spacing" 10.0
-      ui.Widget "Rectangle"
-        ui.explicit "width"
-        ui.num "width" 32.0
-        ui.explicit "height"
-        ui.num "height" 32.0
-        ui.num "radius" 8.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "tile") "modelData") "tint")
-        ui.Widget "Icon"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "tile") "modelData") "glyph"))
-          ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.text "name" "mail"
-          ui.text "color" "white"
-          ui.explicit "width"
-          ui.num "width" 18.0
-          ui.explicit "height"
-          ui.num "height" 18.0
-        ui.Widget "Text"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "tile") "modelData") "glyph")))
-          ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t25 = (dataValue.get (dataValue.get (ui.lookup s "tile") "modelData") "glyph")
-            if not (dataValue.truthy _q_t25)
-              _q_t25 = (dataValue.str "")
-            _q_t25
-          ui.text "color" "white"
+  Rectangle
+    @id tile
+    @property modelData: var = (undefined)
+    @attached Layout
+      fillWidth: true
+    @attached Layout
+      preferredWidth: 1.0
+    @attached Layout
+      preferredHeight: 52.0
+    radius: 10.0
+    color:
+      value24 = if truthy (get (ui.lookup s "tileArea") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (get (ui.lookup s "Theme") "card")
+      value24
+    border.color: get (ui.lookup s "Theme") "borderSoft"
+    RowLayout
+      anchors.fill: ui.lookup s "parent"
+      ui.value "leftMargin" (num 10.0) "anchors"
+      ui.value "rightMargin" (num 10.0) "anchors"
+      spacing: 10.0
+      Rectangle
+        width: 32.0
+        height: 32.0
+        radius: 8.0
+        color: get (get (ui.lookup s "tile") "modelData") "tint"
+        Icon
+          visible:
+            (lnot (get (get (ui.lookup s "tile") "modelData") "glyph"))
+          anchors.centerIn: ui.lookup s "parent"
+          name: "mail"
+          color: "white"
+          width: 18.0
+          height: 18.0
+        Text
+          visible:
+            (lnot (lnot (get (get (ui.lookup s "tile") "modelData") "glyph")))
+          anchors.centerIn: ui.lookup s "parent"
+          text:
+            value25 = orDefault (get (get (ui.lookup s "tile") "modelData") "glyph") (str "")
+            value25
+          color: "white"
           ui.bind "pixelSize" Text_font_pixelSize "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-      ui.Widget "ColumnLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.num "spacing" 1.0
-        ui.Widget "Text"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "tile") "modelData") "name")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-          ui.value "pixelSize" (dataValue.num 14.0) "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-        ui.Widget "Text"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "tile") "modelData") "detail")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-          ui.value "pixelSize" (dataValue.num 11.0) "font"
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-    ui.Widget "MouseArea"
-      ui.id "tileArea"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.flag "hoverEnabled" true
-      ui.live "cursorShape" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "PointingHandCursor")
+          font.weight: get (ui.lookup s "Font") "Bold"
+      ColumnLayout
+        @attached Layout
+          fillWidth: true
+        spacing: 1.0
+        Text
+          @attached Layout
+            fillWidth: true
+          text: get (get (ui.lookup s "tile") "modelData") "name"
+          color: get (ui.lookup s "Theme") "text"
+          ui.value "pixelSize" (num 14.0) "font"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+          elide: get (ui.lookup s "Text") "ElideRight"
+        Text
+          @attached Layout
+            fillWidth: true
+          text: get (get (ui.lookup s "tile") "modelData") "detail"
+          color: get (ui.lookup s "Theme") "secondary"
+          ui.value "pixelSize" (num 11.0) "font"
+          elide: get (ui.lookup s "Text") "ElideRight"
+    MouseArea
+      @id tileArea
+      anchors.fill: ui.lookup s "parent"
+      hoverEnabled: true
+      cursorShape: get (ui.lookup s "Qt") "PointingHandCursor"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t31 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "tile") "modelData") "id") (dataValue.str "other"))
-          _q_t31 = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "newAccount" [])
-        else
-          _q_t31 = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "pickProvider" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "tile") "modelData") "id")])
-        _ = _q_t31
-        dataValue.undefined
+        locals = rootScope
+        value31 = if truthy (seq (get (get (lookup context scopeObject locals "tile") "modelData") "id") (str "other")) then (call_method (lookup context scopeObject locals "dlg") "newAccount" []) else (call_method (lookup context scopeObject locals "dlg") "pickProvider" [(get (get (lookup context scopeObject locals "tile") "modelData") "id")])
+        undefined
 
 pub def buildRectangle_delegate3 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view4
 
 def view4 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.Attached "Layout"
-      ui.live "preferredHeight" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "scol") "implicitHeight") (dataValue.num 24.0))
-    ui.num "radius" 10.0
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "card")
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft") "border"
-    ui.Widget "ColumnLayout"
-      ui.id "scol"
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.live "top" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "top") "anchors"
-      ui.value "margins" (dataValue.num 12.0) "anchors"
-      ui.num "spacing" 6.0
-      ui.Widget "RowLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Widget "Rectangle"
-          ui.explicit "width"
-          ui.num "width" 34.0
-          ui.explicit "height"
-          ui.num "height" 34.0
-          ui.num "radius" 8.0
-          ui.live "color" fn (s:ui.Scope) -> ui.Value
-            mut _q_t35 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "id") (dataValue.str "thunderbird"))
-              _q_t35 = (dataValue.str "#2c6fd1")
-            else
-              _q_t35 = (dataValue.str "#36b5a4")
-            _q_t35
-          ui.Widget "Icon"
-            ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-            ui.text "name" "mail"
-            ui.text "color" "white"
-            ui.explicit "width"
-            ui.num "width" 20.0
-            ui.explicit "height"
-            ui.num "height" 20.0
-        ui.Widget "ColumnLayout"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "spacing" 1.0
-          ui.Widget "Text"
-            ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "name")
-            ui.value "pixelSize" (dataValue.num 15.0) "font"
-            ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-          ui.Widget "Text"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t38 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "found")
-                _q_t38 = (dataValue.get (ui.lookup s "modelData") "path")
-              else
-                _q_t38 = (dataValue.str "Not found on this computer")
-              _q_t38
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-            ui.value "pixelSize" (dataValue.num 11.0) "font"
-            ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideMiddle")
-        ui.Widget "ToolButtonX"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t39 = dataValue.undefined
-            if dataValue.truthy (dataValue.gt (dataValue.add (dataValue.add (dataValue.get (dataValue.get (ui.lookup s "modelData") "counts") "messages") (dataValue.get (dataValue.get (ui.lookup s "modelData") "counts") "events")) (dataValue.get (dataValue.get (ui.lookup s "modelData") "counts") "contacts")) (dataValue.num 0.0))
-              _q_t39 = (dataValue.str "Import Again")
-            else
-              _q_t39 = (dataValue.str "Import")
-            _q_t39
-          ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-            mut _q_t40 = (dataValue.get (ui.lookup s "modelData") "found")
-            if dataValue.truthy _q_t40
-              _q_t40 = (dataValue.lnot (dataValue.get (ui.lookup s "store") "busy"))
-            _q_t40
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "store") "importSource" [(dataValue.get (ui.lookup s "modelData") "id")]))
-      ui.Widget "Text"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sne (dataValue.get (ui.lookup s "modelData") "lastImport") (dataValue.str ""))
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.get (dataValue.get (ui.lookup s "modelData") "counts") "messages") (dataValue.str " messages · ")) (dataValue.get (dataValue.get (ui.lookup s "modelData") "counts") "events")) (dataValue.str " events · ")) (dataValue.get (dataValue.get (ui.lookup s "modelData") "counts") "contacts")) (dataValue.str " contacts  (last imported ")) (dataValue.get (ui.lookup s "modelData") "lastImport")) (dataValue.str ")"))
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-        ui.value "pixelSize" (dataValue.num 12.0) "font"
-      ui.Widget "CheckX"
-        ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "found")
-        ui.text "text" "Keep up to date (read again at start-up and with Get Mail)"
-        ui.live "checked" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "autoImport")
-        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "store") "setAutoImport" [(dataValue.get (ui.lookup s "modelData") "id"), (ui.lookup s "checked")]))
+  Rectangle
+    @property modelData: var = (undefined)
+    @attached Layout
+      fillWidth: true
+    @attached Layout
+      preferredHeight:
+        (add (get (ui.lookup s "scol") "implicitHeight") (num 24.0))
+    radius: 10.0
+    color: get (ui.lookup s "Theme") "card"
+    border.color: get (ui.lookup s "Theme") "borderSoft"
+    ColumnLayout
+      @id scol
+      anchors.left: get (ui.lookup s "parent") "left"
+      anchors.right: get (ui.lookup s "parent") "right"
+      anchors.top: get (ui.lookup s "parent") "top"
+      ui.value "margins" (num 12.0) "anchors"
+      spacing: 6.0
+      RowLayout
+        @attached Layout
+          fillWidth: true
+        Rectangle
+          width: 34.0
+          height: 34.0
+          radius: 8.0
+          color:
+            value35 = if truthy (seq (get (ui.lookup s "modelData") "id") (str "thunderbird")) then (str "#2c6fd1") else (str "#36b5a4")
+            value35
+          Icon
+            anchors.centerIn: ui.lookup s "parent"
+            name: "mail"
+            color: "white"
+            width: 20.0
+            height: 20.0
+        ColumnLayout
+          @attached Layout
+            fillWidth: true
+          spacing: 1.0
+          Text
+            text: get (ui.lookup s "modelData") "name"
+            ui.value "pixelSize" (num 15.0) "font"
+            font.weight: get (ui.lookup s "Font") "DemiBold"
+            color: get (ui.lookup s "Theme") "text"
+          Text
+            @attached Layout
+              fillWidth: true
+            text:
+              value38 = if truthy (get (ui.lookup s "modelData") "found") then (get (ui.lookup s "modelData") "path") else (str "Not found on this computer")
+              value38
+            color: get (ui.lookup s "Theme") "secondary"
+            ui.value "pixelSize" (num 11.0) "font"
+            elide: get (ui.lookup s "Text") "ElideMiddle"
+        ToolButtonX
+          text:
+            value39 = if truthy (gt (add (add (get (get (ui.lookup s "modelData") "counts") "messages") (get (get (ui.lookup s "modelData") "counts") "events")) (get (get (ui.lookup s "modelData") "counts") "contacts")) (num 0.0)) then (str "Import Again") else (str "Import")
+            value39
+          enabled:
+            mut value40 = (get (ui.lookup s "modelData") "found")
+            if truthy value40
+              value40 = (lnot (get (ui.lookup s "store") "busy"))
+            value40
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "store") "importSource" [(get (ui.lookup s "modelData") "id")]))
+      Text
+        visible:
+          (sne (get (ui.lookup s "modelData") "lastImport") (str ""))
+        text:
+          (add (add (add (add (add (add (add (get (get (ui.lookup s "modelData") "counts") "messages") (str " messages · ")) (get (get (ui.lookup s "modelData") "counts") "events")) (str " events · ")) (get (get (ui.lookup s "modelData") "counts") "contacts")) (str " contacts  (last imported ")) (get (ui.lookup s "modelData") "lastImport")) (str ")"))
+        color: get (ui.lookup s "Theme") "secondary"
+        ui.value "pixelSize" (num 12.0) "font"
+      CheckX
+        enabled: get (ui.lookup s "modelData") "found"
+        text: "Keep up to date (read again at start-up and with Get Mail)"
+        checked: get (ui.lookup s "modelData") "autoImport"
+        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "store") "setAutoImport" [(get (ui.lookup s "modelData") "id"), (ui.lookup s "checked")]))
 
-pub def dlg_sourcesCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  if not (dataValue.truthy (dataValue.lookup context scopeObject locals "visible"))
-    return (dataValue.arr [])
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "revision")
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "busy")
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "sources" [])])
-  dataValue.undefined
+pub def dlg_sourcesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  if not (truthy (lookup context scopeObject locals "visible"))
+    return (arr [])
+  get (lookup context scopeObject locals "store") "revision"
+  get (lookup context scopeObject locals "store") "busy"
+  return (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "sources" [])])
+  undefined
 
-pub def dlg_accountsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  if not (dataValue.truthy (dataValue.lookup context scopeObject locals "visible"))
-    return (dataValue.arr [])
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "revision")
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "busy")
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "liveAccounts" [])])
-  dataValue.undefined
+pub def dlg_accountsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  if not (truthy (lookup context scopeObject locals "visible"))
+    return (arr [])
+  get (lookup context scopeObject locals "store") "revision"
+  get (lookup context scopeObject locals "store") "busy"
+  return (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "liveAccounts" [])])
+  undefined
 
-pub def dlg_providersCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  if not (dataValue.truthy (dataValue.lookup context scopeObject locals "visible"))
-    return (dataValue.arr [])
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "revision")
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "signInProviders" [])])
-  dataValue.undefined
+pub def dlg_providersCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  if not (truthy (lookup context scopeObject locals "visible"))
+    return (arr [])
+  get (lookup context scopeObject locals "store") "revision"
+  return (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "signInProviders" [])])
+  undefined
 
-pub def Repeater_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  return (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "p") "how") (dataValue.str "none"))
-  dataValue.undefined
+pub def Repeater_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "p" (arg arguments 0)
+  return (sne (get (lookup context scopeObject locals "p") "how") (str "none"))
+  undefined
 
-pub def Text_textCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  return (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "p") "how") (dataValue.str "none"))
-  dataValue.undefined
+pub def Text_textCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "p" (arg arguments 0)
+  return (seq (get (lookup context scopeObject locals "p") "how") (str "none"))
+  undefined
 
-pub def Text_textCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  return (dataValue.get (dataValue.lookup context scopeObject locals "p") "help")
-  dataValue.undefined
+pub def Text_textCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "p" (arg arguments 0)
+  return (get (lookup context scopeObject locals "p") "help")
+  undefined
 
-pub def Text_value_text context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t72 = dataValue.new_obj
-  dataValue.obj_put _q_t72 "google" (dataValue.str "In the Google Cloud console: create a project, turn on the Gmail, Google Calendar and People APIs, then under Credentials create an OAuth client of type “Desktop app”. Paste its Client ID and Client secret here.")
-  dataValue.obj_put _q_t72 "microsoft" (dataValue.str "In the Microsoft Entra admin center: App registrations › New registration, choose “Accounts in any organizational directory and personal Microsoft accounts”, add the platform “Mobile and desktop applications” with redirect URI http://localhost, and allow public client flows. Paste the Application (client) ID here.")
-  dataValue.obj_put _q_t72 "yahoo" (dataValue.str "On developer.yahoo.com create an app with Mail read/write access and the redirect address http://localhost, then paste its Client ID and Client secret here.")
-  dataValue.obj_put _q_t72 "aol" (dataValue.str "On developer.aol.com create an app with Mail read/write access and the redirect address http://localhost, then paste its Client ID and Client secret here.")
-  mut _q_t71 = (dataValue.get_idx (dataValue.object _q_t72) (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "oauthProvider"))
-  if not (dataValue.truthy _q_t71)
-    _q_t71 = (dataValue.str "")
-  (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Apps like Thunderbird come with a registration from Google, Microsoft and Yahoo built in; this copy of Almanac doesn't have one yet. ") (dataValue.str "Whoever publishes Almanac can include it once for everyone (see oauth-clients.json); until then you can register your own below.\n\n")) _q_t71) (dataValue.str "\n\nYour browser then shows the provider's own sign-in page; your password never passes through this app."))
+pub def Text_value_text context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value72 = new_obj
+  obj_put value72 "google" (str "In the Google Cloud console: create a project, turn on the Gmail, Google Calendar and People APIs, then under Credentials create an OAuth client of type “Desktop app”. Paste its Client ID and Client secret here.")
+  obj_put value72 "microsoft" (str "In the Microsoft Entra admin center: App registrations › New registration, choose “Accounts in any organizational directory and personal Microsoft accounts”, add the platform “Mobile and desktop applications” with redirect URI http://localhost, and allow public client flows. Paste the Application (client) ID here.")
+  obj_put value72 "yahoo" (str "On developer.yahoo.com create an app with Mail read/write access and the redirect address http://localhost, then paste its Client ID and Client secret here.")
+  obj_put value72 "aol" (str "On developer.aol.com create an app with Mail read/write access and the redirect address http://localhost, then paste its Client ID and Client secret here.")
+  value71 = orDefault (get_idx (object value72) (get (lookup context scopeObject locals "dlg") "oauthProvider")) (str "")
+  (add (add (add (str "Apps like Thunderbird come with a registration from Google, Microsoft and Yahoo built in; this copy of Almanac doesn't have one yet. ") (str "Whoever publishes Almanac can include it once for everyone (see oauth-clients.json); until then you can register your own below.\n\n")) value71) (str "\n\nYour browser then shows the provider's own sign-in page; your password never passes through this app."))
 
-pub def ComboX_activated context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "f" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form")])])
-  mut _q_t106 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "i") (dataValue.num 1.0))
-    _q_t106 = (dataValue.str "pop")
+pub def ComboX_activated context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "i" (arg arguments 0)
+  obj_put locals "f" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "dlg") "form")])])
+  mut value106 = undefined
+  if truthy (seq (lookup context scopeObject locals "i") (num 1.0))
+    value106 = (str "pop")
   else
-    mut _q_t107 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "i") (dataValue.num 2.0))
-      _q_t107 = (dataValue.str "ews")
-    else
-      _q_t107 = (dataValue.str "")
-    _q_t106 = _q_t107
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "incoming" _q_t106)
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "i") (dataValue.num 2.0))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "imapHost" (dataValue.str ""))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "smtpHost" (dataValue.str ""))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "dlg") "form" (dataValue.lookup context scopeObject locals "f"))
-    return dataValue.undefined
-  mut _q_t108 = (dataValue.seq (dataValue.lookup context scopeObject locals "i") (dataValue.num 1.0))
-  if dataValue.truthy _q_t108
-    mut _q_t110 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapPort"))
-    if not (dataValue.truthy _q_t110)
-      _q_t110 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapPort") (dataValue.num 993.0))
-    mut _q_t109 = _q_t110
-    if not (dataValue.truthy _q_t109)
-      _q_t109 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapPort") (dataValue.num 143.0))
-    _q_t108 = _q_t109
-  if dataValue.truthy _q_t108
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "imapPort" (dataValue.num 995.0))
-    mut _q_t111 = (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapHost")
-    if not (dataValue.truthy _q_t111)
-      _q_t111 = (dataValue.str "")
-    if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "^imap\\." "") "test" [_q_t111])
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "imapHost" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapHost") "replace" [(dataValue.new_regexp "^imap\\." ""), (dataValue.str "pop.")]))
-  mut _q_t112 = (dataValue.seq (dataValue.lookup context scopeObject locals "i") (dataValue.num 0.0))
-  if dataValue.truthy _q_t112
-    mut _q_t113 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapPort") (dataValue.num 995.0))
-    if not (dataValue.truthy _q_t113)
-      _q_t113 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapPort") (dataValue.num 110.0))
-    _q_t112 = _q_t113
-  if dataValue.truthy _q_t112
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "imapPort" (dataValue.num 993.0))
-    mut _q_t114 = (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapHost")
-    if not (dataValue.truthy _q_t114)
-      _q_t114 = (dataValue.str "")
-    if dataValue.truthy (dataValue.call_method (dataValue.new_regexp "^pop3?\\." "") "test" [_q_t114])
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "f") "imapHost" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "f") "imapHost") "replace" [(dataValue.new_regexp "^pop3?\\." ""), (dataValue.str "imap.")]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "dlg") "form" (dataValue.lookup context scopeObject locals "f"))
-  dataValue.undefined
+    value107 = if truthy (seq (lookup context scopeObject locals "i") (num 2.0)) then (str "ews") else (str "")
+    value106 = value107
+  set (lookup context scopeObject locals "f") "incoming" value106
+  if truthy (seq (lookup context scopeObject locals "i") (num 2.0))
+    set (lookup context scopeObject locals "f") "imapHost" (str "")
+    set (lookup context scopeObject locals "f") "smtpHost" (str "")
+    set (lookup context scopeObject locals "dlg") "form" (lookup context scopeObject locals "f")
+    return undefined
+  mut value108 = (seq (lookup context scopeObject locals "i") (num 1.0))
+  if truthy value108
+    mut value110 = (lnot (get (lookup context scopeObject locals "f") "imapPort"))
+    if not (truthy value110)
+      value110 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 993.0))
+    mut value109 = value110
+    if not (truthy value109)
+      value109 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 143.0))
+    value108 = value109
+  if truthy value108
+    set (lookup context scopeObject locals "f") "imapPort" (num 995.0)
+    value111 = orDefault (get (lookup context scopeObject locals "f") "imapHost") (str "")
+    if truthy (call_method (new_regexp "^imap\\." "") "test" [value111])
+      set (lookup context scopeObject locals "f") "imapHost" (call_method (get (lookup context scopeObject locals "f") "imapHost") "replace" [(new_regexp "^imap\\." ""), (str "pop.")])
+  mut value112 = (seq (lookup context scopeObject locals "i") (num 0.0))
+  if truthy value112
+    mut value113 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 995.0))
+    if not (truthy value113)
+      value113 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 110.0))
+    value112 = value113
+  if truthy value112
+    set (lookup context scopeObject locals "f") "imapPort" (num 993.0)
+    value114 = orDefault (get (lookup context scopeObject locals "f") "imapHost") (str "")
+    if truthy (call_method (new_regexp "^pop3?\\." "") "test" [value114])
+      set (lookup context scopeObject locals "f") "imapHost" (call_method (get (lookup context scopeObject locals "f") "imapHost") "replace" [(new_regexp "^pop3?\\." ""), (str "imap.")])
+  set (lookup context scopeObject locals "dlg") "form" (lookup context scopeObject locals "f")
+  undefined
 
-pub def Spinner_value_running context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _s = dataValue.lookup context scopeObject locals "store"
-  if dataValue.truthy _s
-    return (dataValue.get _s "busy")
-  dataValue.bool false
+pub def Spinner_value_running context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  _s = lookup context scopeObject locals "store"
+  if truthy _s
+    return (get _s "busy")
+  bool false
 
-pub def Spinner_value_visible context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _s = dataValue.lookup context scopeObject locals "store"
-  if dataValue.truthy _s
-    return (dataValue.get _s "busy")
-  dataValue.bool false
+pub def Spinner_value_visible context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  _s = lookup context scopeObject locals "store"
+  if truthy _s
+    return (get _s "busy")
+  bool false
 
 pub def build_SourcesDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "SourcesDialog" buildRequest view5
 
 def view5 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.component "Field" "SourcesDialog__Field" buildSourcesDialog__Field_Field
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "sources" "var" (dataValue.undefined)
-    ui.property "accounts" "var" (dataValue.undefined)
-    ui.property "editing" "bool" (dataValue.bool false)
-    ui.property "form" "var" (dataValue.undefined)
-    ui.property "choosing" "bool" (dataValue.bool false)
-    ui.property "chosen" "var" (dataValue.undefined)
-    ui.readonly "mailProviders" "var" (dataValue.undefined)
-    ui.property "oauthProvider" "string" (dataValue.str "")
-    ui.property "providers" "var" (dataValue.undefined)
-    ui.property "signInSetup" "var" (dataValue.undefined)
-    ui.property "noteFor" "var" (dataValue.undefined)
-    ui.readonly "proton" "bool" (dataValue.bool false)
-    ui.property "bridgeUp" "bool" (dataValue.bool false)
+  Popup
+    @id dlg
+    ui.component "Field" "SourcesDialog.Field" buildSourcesDialogField_Field
+    @property store: var = (undefined)
+    @property sources: var = (undefined)
+    @property accounts: var = (undefined)
+    @property editing: bool = (bool false)
+    @property form: var = (undefined)
+    @property choosing: bool = (bool false)
+    @property chosen: var = (undefined)
+    @readonly mailProviders: var = (undefined)
+    @property oauthProvider: string = (str "")
+    @property providers: var = (undefined)
+    @property signInSetup: var = (undefined)
+    @property noteFor: var = (undefined)
+    @readonly proton: bool = (bool false)
+    @property bridgeUp: bool = (bool false)
     ui.method "providerInfo" providerInfo
     ui.method "startOAuth" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "provider" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "editing" (dataValue.bool false))
-      _ = (dataValue.assign context scopeObject locals "oauthProvider" (dataValue.str ""))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "signInSetup") "openFor" [(dataValue.lookup context scopeObject locals "provider"), (dataValue.bool true)])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "provider" (arg arguments 0)
+      assign context scopeObject locals "editing" (bool false)
+      assign context scopeObject locals "oauthProvider" (str "")
+      call_method (lookup context scopeObject locals "signInSetup") "openFor" [(lookup context scopeObject locals "provider"), (bool true)]
+      undefined
     ui.method "newAccount" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _q_t6 = dataValue.new_obj
-      dataValue.obj_put _q_t6 "id" (dataValue.str "")
-      dataValue.obj_put _q_t6 "name" (dataValue.str "")
-      dataValue.obj_put _q_t6 "fullName" (dataValue.str "")
-      dataValue.obj_put _q_t6 "email" (dataValue.str "")
-      dataValue.obj_put _q_t6 "username" (dataValue.str "")
-      dataValue.obj_put _q_t6 "imapHost" (dataValue.str "")
-      dataValue.obj_put _q_t6 "imapPort" (dataValue.num 993.0)
-      dataValue.obj_put _q_t6 "smtpHost" (dataValue.str "")
-      dataValue.obj_put _q_t6 "smtpPort" (dataValue.num 465.0)
-      dataValue.obj_put _q_t6 "caldavUrl" (dataValue.str "")
-      dataValue.obj_put _q_t6 "carddavUrl" (dataValue.str "")
-      _ = (dataValue.assign context scopeObject locals "form" (dataValue.object _q_t6))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "password") "text" (dataValue.str ""))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "showServers") "checked" (dataValue.bool false))
-      _ = (dataValue.assign context scopeObject locals "chosen" dataValue.nullValue)
-      _ = (dataValue.assign context scopeObject locals "choosing" (dataValue.bool false))
-      _ = (dataValue.assign context scopeObject locals "editing" (dataValue.bool true))
-      dataValue.undefined
+      locals = rootScope
+      value6 = new_obj
+      obj_put value6 "id" (str "")
+      obj_put value6 "name" (str "")
+      obj_put value6 "fullName" (str "")
+      obj_put value6 "email" (str "")
+      obj_put value6 "username" (str "")
+      obj_put value6 "imapHost" (str "")
+      obj_put value6 "imapPort" (num 993.0)
+      obj_put value6 "smtpHost" (str "")
+      obj_put value6 "smtpPort" (num 465.0)
+      obj_put value6 "caldavUrl" (str "")
+      obj_put value6 "carddavUrl" (str "")
+      assign context scopeObject locals "form" (object value6)
+      set (lookup context scopeObject locals "password") "text" (str "")
+      set (lookup context scopeObject locals "showServers") "checked" (bool false)
+      assign context scopeObject locals "chosen" nullValue
+      assign context scopeObject locals "choosing" (bool false)
+      assign context scopeObject locals "editing" (bool true)
+      undefined
     ui.method "chooseProvider" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "editing" (dataValue.bool false))
-      _ = (dataValue.assign context scopeObject locals "oauthProvider" (dataValue.str ""))
-      _ = (dataValue.assign context scopeObject locals "choosing" (dataValue.bool true))
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "editing" (bool false)
+      assign context scopeObject locals "oauthProvider" (str "")
+      assign context scopeObject locals "choosing" (bool true)
+      undefined
     ui.method "pickProvider" pickProvider
     ui.method "editAccount" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "form" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "a")])]))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "password") "text" (dataValue.str ""))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "showServers") "checked" (dataValue.bool true))
-      _ = (dataValue.assign context scopeObject locals "editing" (dataValue.bool true))
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "a" (arg arguments 0)
+      assign context scopeObject locals "form" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "a")])])
+      set (lookup context scopeObject locals "password") "text" (str "")
+      set (lookup context scopeObject locals "showServers") "checked" (bool true)
+      assign context scopeObject locals "editing" (bool true)
+      undefined
     ui.method "fillFromEmail" fillFromEmail
     ui.method "saveAccount" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "saveLiveAccount" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "form")]), (dataValue.get (dataValue.lookup context scopeObject locals "password") "text")])
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "password") "text" (dataValue.str ""))
-      _ = (dataValue.assign context scopeObject locals "editing" (dataValue.bool false))
-      dataValue.undefined
+      locals = rootScope
+      call_method (lookup context scopeObject locals "store") "saveLiveAccount" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "form")]), (get (lookup context scopeObject locals "password") "text")]
+      set (lookup context scopeObject locals "password") "text" (str "")
+      assign context scopeObject locals "editing" (bool false)
+      undefined
     ui.factoryId "tile" "Rectangle" buildRectangle_delegate2
     ui.bind "sources" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (dlg_sourcesCallback context scopeObject locals [])
     ui.bind "accounts" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (dlg_accountsCallback context scopeObject locals [])
-    ui.flag "editing" false
-    ui.live "form" fn (s:ui.Scope) -> ui.Value
-      _q_t43 = dataValue.new_obj
-      (dataValue.object _q_t43)
-    ui.flag "choosing" false
-    ui.value "chosen" (dataValue.nullValue)
-    ui.live "mailProviders" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "JSON") "parse" [(dataValue.call_method (ui.lookup s "store") "mailProviders" [])])
-    ui.text "oauthProvider" ""
+    editing: false
+    form:
+      value43 = new_obj
+      (object value43)
+    choosing: false
+    ui.value "chosen" (nullValue)
+    mailProviders:
+      (call_method (ui.lookup s "JSON") "parse" [(call_method (ui.lookup s "store") "mailProviders" [])])
+    oauthProvider: ""
     ui.bind "providers" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (dlg_providersCallback context scopeObject locals [])
-    ui.value "noteFor" (dataValue.nullValue)
-    ui.live "proton" fn (s:ui.Scope) -> ui.Value
-      mut _q_t46 = (ui.lookup s "chosen")
-      if dataValue.truthy _q_t46
-        _q_t46 = (dataValue.seq (dataValue.get (ui.lookup s "chosen") "id") (dataValue.str "proton"))
-      mut _q_t45 = _q_t46
-      if not (dataValue.truthy _q_t45)
-        mut _q_t47 = (dataValue.get (ui.lookup s "form") "email")
-        if not (dataValue.truthy _q_t47)
-          _q_t47 = (dataValue.str "")
-        _q_t45 = (dataValue.call_method (dataValue.new_regexp "@(proton\\.me|protonmail\\.com|protonmail\\.ch|pm\\.me)\$" "i") "test" [_q_t47])
-      _q_t45
-    ui.flag "bridgeUp" false
-    ui.flag "modal" true
-    ui.flag "focus" true
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-    ui.explicit "width"
-    ui.num "width" 600.0
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      mut _q_t48 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t48 = (dataValue.sub (dataValue.get (ui.lookup s "parent") "height") (dataValue.num 60.0))
-      else
-        _q_t48 = (dataValue.num 700.0)
-      (dataValue.call_method (ui.lookup s "Math") "min" [_q_t48, (dataValue.add (dataValue.get (ui.lookup s "col") "implicitHeight") (dataValue.num 44.0))])
-    ui.num "padding" 0.0
+    ui.value "noteFor" (nullValue)
+    proton:
+      mut value46 = (ui.lookup s "chosen")
+      if truthy value46
+        value46 = (seq (get (ui.lookup s "chosen") "id") (str "proton"))
+      mut value45 = value46
+      if not (truthy value45)
+        value47 = orDefault (get (ui.lookup s "form") "email") (str "")
+        value45 = (call_method (new_regexp "@(proton\\.me|protonmail\\.com|protonmail\\.ch|pm\\.me)\$" "i") "test" [value47])
+      value45
+    bridgeUp: false
+    modal: true
+    focus: true
+    anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+    width: 600.0
+    height:
+      value48 = if truthy (ui.lookup s "parent") then (sub (get (ui.lookup s "parent") "height") (num 60.0)) else (num 700.0)
+      (call_method (ui.lookup s "Math") "min" [value48, (add (get (ui.lookup s "col") "implicitHeight") (num 44.0))])
+    padding: 0.0
     ui.reference "background" 1
     ui.reference "contentItem" 2
     ui.on "choosingChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "noteFor" dataValue.nullValue)
-      dataValue.undefined
-    ui.Widget "Rectangle"
-      ui.num "radius" 14.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "Flickable"
-      ui.flag "clip" true
-      ui.live "contentHeight" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "col") "implicitHeight") (dataValue.num 44.0))
-      ui.live "boundsBehavior" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Flickable") "StopAtBounds")
-      ui.Attached "ScrollBar"
+      locals = rootScope
+      assign context scopeObject locals "noteFor" nullValue
+      undefined
+    Rectangle
+      radius: 14.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    Flickable
+      clip: true
+      contentHeight:
+        (add (get (ui.lookup s "col") "implicitHeight") (num 44.0))
+      boundsBehavior: get (ui.lookup s "Flickable") "StopAtBounds"
+      @attached ScrollBar
         ui.reference "vertical" 3
       ui.leaf "ScrollBar"
-      ui.Widget "ColumnLayout"
-        ui.id "col"
-        ui.num "x" 22.0
-        ui.num "y" 22.0
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "dlg") "width") (dataValue.num 44.0))
-        ui.num "spacing" 14.0
-        ui.Widget "RowLayout"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Widget "Text"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t52 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "choosing")
-                _q_t52 = (dataValue.str "Choose a Mail Provider")
+      ColumnLayout
+        @id col
+        x: 22.0
+        y: 22.0
+        width: sub (get (ui.lookup s "dlg") "width") (num 44.0)
+        spacing: 14.0
+        RowLayout
+          @attached Layout
+            fillWidth: true
+          Text
+            @attached Layout
+              fillWidth: true
+            text:
+              mut value52 = undefined
+              if truthy (get (ui.lookup s "dlg") "choosing")
+                value52 = (str "Choose a Mail Provider")
               else
-                mut _q_t53 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "editing")
-                  mut _q_t54 = dataValue.undefined
-                  if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id")
-                    _q_t54 = (dataValue.str "Account Settings")
+                mut value53 = undefined
+                if truthy (get (ui.lookup s "dlg") "editing")
+                  mut value54 = undefined
+                  if truthy (get (get (ui.lookup s "dlg") "form") "id")
+                    value54 = (str "Account Settings")
                   else
-                    mut _q_t55 = dataValue.undefined
-                    if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "chosen")
-                      _q_t55 = (dataValue.add (dataValue.add (dataValue.str "Add ") (dataValue.get (dataValue.get (ui.lookup s "dlg") "chosen") "name")) (dataValue.str " Account"))
-                    else
-                      _q_t55 = (dataValue.str "Add Account")
-                    _q_t54 = _q_t55
-                  _q_t53 = _q_t54
+                    value55 = if truthy (get (ui.lookup s "dlg") "chosen") then (add (add (str "Add ") (get (get (ui.lookup s "dlg") "chosen") "name")) (str " Account")) else (str "Add Account")
+                    value54 = value55
+                  value53 = value54
                 else
-                  _q_t53 = (dataValue.str "Accounts")
-                _q_t52 = _q_t53
-              _q_t52
-            ui.value "pixelSize" (dataValue.num 18.0) "font"
-            ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-          ui.Widget "ToolButtonX"
-            ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "choosing")
-            ui.text "text" "Cancel"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "dlg") "choosing" (dataValue.bool false)))
-          ui.Widget "ToolButtonX"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              mut _q_t56 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-              if dataValue.truthy _q_t56
-                _q_t56 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "choosing"))
-              _q_t56
-            ui.text "text" "Done"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-        ui.Widget "Text"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t57 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-            if dataValue.truthy _q_t57
-              _q_t57 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "choosing"))
-            _q_t57
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-          ui.text "text" "Mail, calendars and contacts sync with your accounts. Passwords are kept in this computer's keychain."
-        ui.Widget "Repeater"
-          ui.live "model" fn (s:ui.Scope) -> ui.Value
-            mut _q_t59 = (dataValue.get (ui.lookup s "dlg") "editing")
-            if not (dataValue.truthy _q_t59)
-              _q_t59 = (dataValue.get (ui.lookup s "dlg") "choosing")
-            mut _q_t60 = dataValue.undefined
-            if dataValue.truthy _q_t59
-              _q_t60 = (dataValue.arr [])
-            else
-              _q_t60 = (dataValue.get (ui.lookup s "dlg") "accounts")
-            _q_t60
+                  value53 = (str "Accounts")
+                value52 = value53
+              value52
+            ui.value "pixelSize" (num 18.0) "font"
+            font.weight: get (ui.lookup s "Font") "Bold"
+            color: get (ui.lookup s "Theme") "text"
+          ToolButtonX
+            visible: get (ui.lookup s "dlg") "choosing"
+            text: "Cancel"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "dlg") "choosing" (bool false)))
+          ToolButtonX
+            visible:
+              mut value56 = (lnot (get (ui.lookup s "dlg") "editing"))
+              if truthy value56
+                value56 = (lnot (get (ui.lookup s "dlg") "choosing"))
+              value56
+            text: "Done"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+        Text
+          visible:
+            mut value57 = (lnot (get (ui.lookup s "dlg") "editing"))
+            if truthy value57
+              value57 = (lnot (get (ui.lookup s "dlg") "choosing"))
+            value57
+          @attached Layout
+            fillWidth: true
+          wrapMode: get (ui.lookup s "Text") "WordWrap"
+          color: get (ui.lookup s "Theme") "secondary"
+          text: "Mail, calendars and contacts sync with your accounts. Passwords are kept in this computer's keychain."
+        Repeater
+          model:
+            mut value59 = (get (ui.lookup s "dlg") "editing")
+            if not (truthy value59)
+              value59 = (get (ui.lookup s "dlg") "choosing")
+            value60 = if truthy value59 then (arr []) else (get (ui.lookup s "dlg") "accounts")
+            value60
           ui.delegate "delegate" "Rectangle" buildRectangle_delegate
-        ui.Widget "RowLayout"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t62 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-            if dataValue.truthy _q_t62
-              _q_t62 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "choosing"))
-            mut _q_t61 = _q_t62
-            if dataValue.truthy _q_t61
-              _q_t61 = (dataValue.seq (dataValue.get (ui.lookup s "dlg") "oauthProvider") (dataValue.str ""))
-            _q_t61
-          ui.num "spacing" 8.0
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "plus"
-            ui.text "text" "Add Account…"
-            ui.flag "primary" true
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "chooseProvider" []))
-        ui.Widget "GridLayout"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "choosing")
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "columns" 2.0
-          ui.num "columnSpacing" 8.0
-          ui.num "rowSpacing" 8.0
-          ui.Widget "Repeater"
+        RowLayout
+          visible:
+            mut value62 = (lnot (get (ui.lookup s "dlg") "editing"))
+            if truthy value62
+              value62 = (lnot (get (ui.lookup s "dlg") "choosing"))
+            mut value61 = value62
+            if truthy value61
+              value61 = (seq (get (ui.lookup s "dlg") "oauthProvider") (str ""))
+            value61
+          spacing: 8.0
+          ToolButtonX
+            icon: "plus"
+            text: "Add Account…"
+            primary: true
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "chooseProvider" []))
+        GridLayout
+          visible: get (ui.lookup s "dlg") "choosing"
+          @attached Layout
+            fillWidth: true
+          columns: 2.0
+          columnSpacing: 8.0
+          rowSpacing: 8.0
+          Repeater
             ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              _q_t64 = dataValue.new_obj
-              dataValue.obj_put _q_t64 "id" (dataValue.str "other")
-              dataValue.obj_put _q_t64 "name" (dataValue.str "Other Mail Account")
-              dataValue.obj_put _q_t64 "detail" (dataValue.str "Any other provider, or your own server")
-              dataValue.obj_put _q_t64 "glyph" (dataValue.str "")
-              dataValue.obj_put _q_t64 "tint" (dataValue.str "#8e8e93")
-              dataValue.obj_put _q_t64 "how" (dataValue.str "form")
-              (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "mailProviders") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Repeater_modelCallback context scopeObject locals invocation.args))]) "concat" [(dataValue.arr [(dataValue.object _q_t64)])])
+              locals = rootScope
+              value64 = new_obj
+              obj_put value64 "id" (str "other")
+              obj_put value64 "name" (str "Other Mail Account")
+              obj_put value64 "detail" (str "Any other provider, or your own server")
+              obj_put value64 "glyph" (str "")
+              obj_put value64 "tint" (str "#8e8e93")
+              obj_put value64 "how" (str "form")
+              (call_method (call_method (get (lookup context scopeObject locals "dlg") "mailProviders") "filter" [(fun "" (fn (invocation:Call) -> Value = Repeater_modelCallback context scopeObject locals invocation.args))]) "concat" [(arr [(object value64)])])
             ui.delegate "delegate" "Rectangle" buildRectangle_delegate2
-        ui.Widget "Text"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "choosing")
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-          ui.value "pixelSize" (dataValue.num 12.0) "font"
+        Text
+          visible: get (ui.lookup s "dlg") "choosing"
+          @attached Layout
+            fillWidth: true
+          wrapMode: get (ui.lookup s "Text") "WordWrap"
+          color: get (ui.lookup s "Theme") "secondary"
+          ui.value "pixelSize" (num 12.0) "font"
           ui.bind "text" fn (context:i64, scopeObject:i64) -> ui.Value
-            locals = dataValue.rootScope
-            (dataValue.call_method (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "mailProviders") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Text_textCallback context scopeObject locals invocation.args))]) "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = Text_textCallback2 context scopeObject locals invocation.args))]) "join" [(dataValue.str " ")])
-        ui.Widget "ColumnLayout"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t66 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-            if dataValue.truthy _q_t66
-              _q_t66 = (dataValue.sne (dataValue.get (ui.lookup s "dlg") "oauthProvider") (dataValue.str ""))
-            _q_t66
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "spacing" 8.0
-          ui.Widget "Text"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t68 = (dataValue.call_method (ui.lookup s "dlg") "providerInfo" [(dataValue.get (ui.lookup s "dlg") "oauthProvider")])
-              if not (dataValue.truthy _q_t68)
-                _q_t69 = dataValue.new_obj
-                dataValue.obj_put _q_t69 "name" (dataValue.str "")
-                _q_t68 = (dataValue.object _q_t69)
-              (dataValue.add (dataValue.add (dataValue.str "Set up ") (dataValue.get _q_t68 "name")) (dataValue.str " sign-in"))
-            ui.value "pixelSize" (dataValue.num 15.0) "font"
-            ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-          ui.Widget "Text"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-            ui.value "pixelSize" (dataValue.num 12.0) "font"
+            locals = rootScope
+            (call_method (call_method (call_method (get (lookup context scopeObject locals "dlg") "mailProviders") "filter" [(fun "" (fn (invocation:Call) -> Value = Text_textCallback context scopeObject locals invocation.args))]) "map" [(fun "" (fn (invocation:Call) -> Value = Text_textCallback2 context scopeObject locals invocation.args))]) "join" [(str " ")])
+        ColumnLayout
+          visible:
+            mut value66 = (lnot (get (ui.lookup s "dlg") "editing"))
+            if truthy value66
+              value66 = (sne (get (ui.lookup s "dlg") "oauthProvider") (str ""))
+            value66
+          @attached Layout
+            fillWidth: true
+          spacing: 8.0
+          Text
+            text:
+              mut value68 = (call_method (ui.lookup s "dlg") "providerInfo" [(get (ui.lookup s "dlg") "oauthProvider")])
+              if not (truthy value68)
+                value69 = new_obj
+                obj_put value69 "name" (str "")
+                value68 = (object value69)
+              (add (add (str "Set up ") (get value68 "name")) (str " sign-in"))
+            ui.value "pixelSize" (num 15.0) "font"
+            font.weight: get (ui.lookup s "Font") "DemiBold"
+            color: get (ui.lookup s "Theme") "text"
+          Text
+            @attached Layout
+              fillWidth: true
+            wrapMode: get (ui.lookup s "Text") "WordWrap"
+            color: get (ui.lookup s "Theme") "secondary"
+            ui.value "pixelSize" (num 12.0) "font"
             ui.bind "text" Text_value_text
-          ui.Widget "FieldX"
-            ui.id "oClient"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.text "placeholderText" "Client ID"
-            ui.flag "selectByMouse" true
-          ui.Widget "FieldX"
-            ui.id "oSecret"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              (dataValue.sne (dataValue.get (ui.lookup s "dlg") "oauthProvider") (dataValue.str "microsoft"))
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.text "placeholderText" "Client secret"
-            ui.live "echoMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "Password")
-            ui.flag "selectByMouse" true
-          ui.Widget "FieldX"
-            ui.id "oTenant"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              (dataValue.seq (dataValue.get (ui.lookup s "dlg") "oauthProvider") (dataValue.str "microsoft"))
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.text "placeholderText" "Directory (tenant): common"
-            ui.flag "selectByMouse" true
-          ui.Widget "RowLayout"
-            ui.Widget "Item"
-              ui.Attached "Layout"
-                ui.flag "fillWidth" true
-            ui.Widget "ToolButtonX"
-              ui.text "text" "Cancel"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "dlg") "oauthProvider" (dataValue.str "")))
-            ui.Widget "ToolButtonX"
-              ui.text "text" "Open Sign-in Page"
-              ui.flag "primary" true
-              ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-                mut _q_t77 = (dataValue.sne (dataValue.call_method (dataValue.get (ui.lookup s "oClient") "text") "trim" []) (dataValue.str ""))
-                if dataValue.truthy _q_t77
-                  _q_t77 = (dataValue.lnot (dataValue.get (ui.lookup s "store") "busy"))
-                _q_t77
+          FieldX
+            @id oClient
+            @attached Layout
+              fillWidth: true
+            placeholderText: "Client ID"
+            selectByMouse: true
+          FieldX
+            @id oSecret
+            visible:
+              (sne (get (ui.lookup s "dlg") "oauthProvider") (str "microsoft"))
+            @attached Layout
+              fillWidth: true
+            placeholderText: "Client secret"
+            echoMode: get (ui.lookup s "TextInput") "Password"
+            selectByMouse: true
+          FieldX
+            @id oTenant
+            visible:
+              (seq (get (ui.lookup s "dlg") "oauthProvider") (str "microsoft"))
+            @attached Layout
+              fillWidth: true
+            placeholderText: "Directory (tenant): common"
+            selectByMouse: true
+          RowLayout
+            Item
+              @attached Layout
+                fillWidth: true
+            ToolButtonX
+              text: "Cancel"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "dlg") "oauthProvider" (str "")))
+            ToolButtonX
+              text: "Open Sign-in Page"
+              primary: true
+              enabled:
+                mut value77 = (sne (call_method (get (ui.lookup s "oClient") "text") "trim" []) (str ""))
+                if truthy value77
+                  value77 = (lnot (get (ui.lookup s "store") "busy"))
+                value77
               ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "signInWith" [(dataValue.get (dataValue.lookup context scopeObject locals "dlg") "oauthProvider"), (dataValue.get (dataValue.lookup context scopeObject locals "oClient") "text"), (dataValue.get (dataValue.lookup context scopeObject locals "oSecret") "text"), (dataValue.get (dataValue.lookup context scopeObject locals "oTenant") "text")])
-                _ = (dataValue.set (dataValue.lookup context scopeObject locals "dlg") "oauthProvider" (dataValue.str ""))
-                dataValue.undefined
-        ui.Widget "ColumnLayout"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "editing")
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "spacing" 10.0
-          ui.Widget "Text"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              mut _q_t80 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "chosen")))
-              if dataValue.truthy _q_t80
-                _q_t80 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "dlg") "chosen") "help")))
-              mut _q_t79 = _q_t80
-              if dataValue.truthy _q_t79
-                _q_t79 = (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id"))
-              _q_t79
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-            ui.value "pixelSize" (dataValue.num 12.0) "font"
-            ui.live "textFormat" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "StyledText")
-            ui.live "linkColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent")
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t82 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "chosen")
-                mut _q_t83 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "chosen") "help")
-                if not (dataValue.truthy _q_t83)
-                  _q_t83 = (dataValue.str "")
-                mut _q_t84 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "dlg") "chosen") "link")
-                  _q_t84 = (dataValue.add (dataValue.add (dataValue.str " <a href=\"") (dataValue.get (dataValue.get (ui.lookup s "dlg") "chosen") "link")) (dataValue.str "\">Open that page</a>"))
-                else
-                  _q_t84 = (dataValue.str "")
-                _q_t82 = (dataValue.add _q_t83 _q_t84)
+                locals = rootScope
+                call_method (lookup context scopeObject locals "store") "signInWith" [(get (lookup context scopeObject locals "dlg") "oauthProvider"), (get (lookup context scopeObject locals "oClient") "text"), (get (lookup context scopeObject locals "oSecret") "text"), (get (lookup context scopeObject locals "oTenant") "text")]
+                set (lookup context scopeObject locals "dlg") "oauthProvider" (str "")
+                undefined
+        ColumnLayout
+          visible: get (ui.lookup s "dlg") "editing"
+          @attached Layout
+            fillWidth: true
+          spacing: 10.0
+          Text
+            visible:
+              mut value80 = (lnot (lnot (get (ui.lookup s "dlg") "chosen")))
+              if truthy value80
+                value80 = (lnot (lnot (get (get (ui.lookup s "dlg") "chosen") "help")))
+              mut value79 = value80
+              if truthy value79
+                value79 = (lnot (get (get (ui.lookup s "dlg") "form") "id"))
+              value79
+            @attached Layout
+              fillWidth: true
+            wrapMode: get (ui.lookup s "Text") "WordWrap"
+            color: get (ui.lookup s "Theme") "secondary"
+            ui.value "pixelSize" (num 12.0) "font"
+            textFormat: get (ui.lookup s "Text") "StyledText"
+            linkColor: get (ui.lookup s "Theme") "accent"
+            text:
+              mut value82 = undefined
+              if truthy (get (ui.lookup s "dlg") "chosen")
+                value83 = orDefault (get (get (ui.lookup s "dlg") "chosen") "help") (str "")
+                value84 = if truthy (get (get (ui.lookup s "dlg") "chosen") "link") then (add (add (str " <a href=\"") (get (get (ui.lookup s "dlg") "chosen") "link")) (str "\">Open that page</a>")) else (str "")
+                value82 = (add value83 value84)
               else
-                _q_t82 = (dataValue.str "")
-              _q_t82
+                value82 = (str "")
+              value82
             ui.on "linkActivated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "url" (dataValue.arg arguments 0)
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "openUrlExternally" [(dataValue.lookup context scopeObject locals "url")])
-              dataValue.undefined
-          ui.Widget "SourcesDialog__Field"
-            ui.text "label" "Email address"
-            ui.live "placeholder" fn (s:ui.Scope) -> ui.Value
-              mut _q_t85 = (dataValue.get (ui.lookup s "dlg") "chosen")
-              if dataValue.truthy _q_t85
-                _q_t85 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "chosen") "domain")
-              mut _q_t86 = dataValue.undefined
-              if dataValue.truthy _q_t85
-                _q_t86 = (dataValue.add (dataValue.str "name@") (dataValue.get (dataValue.get (ui.lookup s "dlg") "chosen") "domain"))
-              else
-                _q_t86 = (dataValue.str "name@example.com")
-              _q_t86
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t87 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "email")
-              if not (dataValue.truthy _q_t87)
-                _q_t87 = (dataValue.str "")
-              _q_t87
+              locals = rootScope
+              obj_put locals "url" (arg arguments 0)
+              call_method (lookup context scopeObject locals "Qt") "openUrlExternally" [(lookup context scopeObject locals "url")]
+              undefined
+          SourcesDialog.Field
+            label: "Email address"
+            placeholder:
+              mut value85 = (get (ui.lookup s "dlg") "chosen")
+              if truthy value85
+                value85 = (get (get (ui.lookup s "dlg") "chosen") "domain")
+              value86 = if truthy value85 then (add (str "name@") (get (get (ui.lookup s "dlg") "chosen") "domain")) else (str "name@example.com")
+              value86
+            text:
+              value87 = orDefault (get (get (ui.lookup s "dlg") "form") "email") (str "")
+              value87
             ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-              _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "email" (dataValue.lookup context scopeObject locals "t"))
-              dataValue.undefined
-            ui.action "done" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "fillFromEmail" []))
-          ui.Widget "FieldX"
-            ui.id "password"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "echoMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "Password")
-            ui.live "placeholderText" fn (s:ui.Scope) -> ui.Value
-              mut _q_t89 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id")
-                _q_t89 = (dataValue.str "Password (leave empty to keep the saved one)")
+              locals = rootScope
+              obj_put locals "t" (arg arguments 0)
+              set (get (lookup context scopeObject locals "dlg") "form") "email" (lookup context scopeObject locals "t")
+              undefined
+            ui.action "done" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "fillFromEmail" []))
+          FieldX
+            @id password
+            @attached Layout
+              fillWidth: true
+            echoMode: get (ui.lookup s "TextInput") "Password"
+            placeholderText:
+              mut value89 = undefined
+              if truthy (get (get (ui.lookup s "dlg") "form") "id")
+                value89 = (str "Password (leave empty to keep the saved one)")
               else
-                mut _q_t90 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "proton")
-                  _q_t90 = (dataValue.str "Bridge password (shown in Proton Mail Bridge)")
-                else
-                  _q_t90 = (dataValue.str "Password or app password")
-                _q_t89 = _q_t90
-              _q_t89
-            ui.flag "selectByMouse" true
-          ui.Widget "Text"
-            ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "proton")
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-            ui.value "pixelSize" (dataValue.num 12.0) "font"
-            ui.live "textFormat" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "StyledText")
-            ui.live "linkColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent")
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              (dataValue.add (dataValue.add (dataValue.str "Proton Mail is end-to-end encrypted, so Almanac reaches it through <b>Proton Mail Bridge</b>, Proton's free app that runs on this computer ") (dataValue.str "(<a href=\"https://proton.me/mail/bridge\">get it here</a>; it needs a paid Proton plan). Start Bridge, sign in there, ")) (dataValue.str "then use the address and the password Bridge shows (custom-domain addresses work too). Proton calendars and contacts can't be synced by other apps."))
+                value90 = if truthy (get (ui.lookup s "dlg") "proton") then (str "Bridge password (shown in Proton Mail Bridge)") else (str "Password or app password")
+                value89 = value90
+              value89
+            selectByMouse: true
+          Text
+            visible: get (ui.lookup s "dlg") "proton"
+            @attached Layout
+              fillWidth: true
+            wrapMode: get (ui.lookup s "Text") "WordWrap"
+            color: get (ui.lookup s "Theme") "secondary"
+            ui.value "pixelSize" (num 12.0) "font"
+            textFormat: get (ui.lookup s "Text") "StyledText"
+            linkColor: get (ui.lookup s "Theme") "accent"
+            text:
+              (add (add (str "Proton Mail is end-to-end encrypted, so Almanac reaches it through <b>Proton Mail Bridge</b>, Proton's free app that runs on this computer ") (str "(<a href=\"https://proton.me/mail/bridge\">get it here</a>; it needs a paid Proton plan). Start Bridge, sign in there, ")) (str "then use the address and the password Bridge shows (custom-domain addresses work too). Proton calendars and contacts can't be synced by other apps."))
             ui.on "linkActivated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "url" (dataValue.arg arguments 0)
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "openUrlExternally" [(dataValue.lookup context scopeObject locals "url")])
-              dataValue.undefined
-          ui.Widget "RowLayout"
-            ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "proton")
-            ui.num "spacing" 6.0
-            ui.Widget "Icon"
-              ui.live "name" fn (s:ui.Scope) -> ui.Value
-                mut _q_t92 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "bridgeUp")
-                  _q_t92 = (dataValue.str "check")
-                else
-                  _q_t92 = (dataValue.str "close")
-                _q_t92
-              ui.explicit "width"
-              ui.num "width" 14.0
-              ui.explicit "height"
-              ui.num "height" 14.0
-              ui.live "color" fn (s:ui.Scope) -> ui.Value
-                mut _q_t93 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "bridgeUp")
-                  _q_t93 = (dataValue.str "#34a853")
-                else
-                  _q_t93 = (dataValue.get (ui.lookup s "Theme") "red")
-                _q_t93
-            ui.Widget "Text"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t94 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "bridgeUp")
-                  _q_t94 = (dataValue.str "Proton Mail Bridge is running on this computer.")
-                else
-                  _q_t94 = (dataValue.str "Proton Mail Bridge isn't running yet: start it and sign in there first.")
-                _q_t94
-              ui.live "color" fn (s:ui.Scope) -> ui.Value
-                mut _q_t95 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "bridgeUp")
-                  _q_t95 = (dataValue.get (ui.lookup s "Theme") "secondary")
-                else
-                  _q_t95 = (dataValue.get (ui.lookup s "Theme") "red")
-                _q_t95
-              ui.value "pixelSize" (dataValue.num 12.0) "font"
-          ui.Widget "SourcesDialog__Field"
-            ui.text "label" "Your name (shown on mail you send)"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t96 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "fullName")
-              if not (dataValue.truthy _q_t96)
-                _q_t96 = (dataValue.str "")
-              _q_t96
+              locals = rootScope
+              obj_put locals "url" (arg arguments 0)
+              call_method (lookup context scopeObject locals "Qt") "openUrlExternally" [(lookup context scopeObject locals "url")]
+              undefined
+          RowLayout
+            visible: get (ui.lookup s "dlg") "proton"
+            spacing: 6.0
+            Icon
+              name:
+                value92 = if truthy (get (ui.lookup s "dlg") "bridgeUp") then (str "check") else (str "close")
+                value92
+              width: 14.0
+              height: 14.0
+              color:
+                value93 = if truthy (get (ui.lookup s "dlg") "bridgeUp") then (str "#34a853") else (get (ui.lookup s "Theme") "red")
+                value93
+            Text
+              text:
+                value94 = if truthy (get (ui.lookup s "dlg") "bridgeUp") then (str "Proton Mail Bridge is running on this computer.") else (str "Proton Mail Bridge isn't running yet: start it and sign in there first.")
+                value94
+              color:
+                value95 = if truthy (get (ui.lookup s "dlg") "bridgeUp") then (get (ui.lookup s "Theme") "secondary") else (get (ui.lookup s "Theme") "red")
+                value95
+              ui.value "pixelSize" (num 12.0) "font"
+          SourcesDialog.Field
+            label: "Your name (shown on mail you send)"
+            text:
+              value96 = orDefault (get (get (ui.lookup s "dlg") "form") "fullName") (str "")
+              value96
             ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-              _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "fullName" (dataValue.lookup context scopeObject locals "t"))
-              dataValue.undefined
-          ui.Widget "SourcesDialog__Field"
-            ui.text "label" "Account description"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t97 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "name")
-              if not (dataValue.truthy _q_t97)
-                _q_t97 = (dataValue.str "")
-              _q_t97
-            ui.text "placeholder" "e.g. Work"
+              locals = rootScope
+              obj_put locals "t" (arg arguments 0)
+              set (get (lookup context scopeObject locals "dlg") "form") "fullName" (lookup context scopeObject locals "t")
+              undefined
+          SourcesDialog.Field
+            label: "Account description"
+            text:
+              value97 = orDefault (get (get (ui.lookup s "dlg") "form") "name") (str "")
+              value97
+            placeholder: "e.g. Work"
             ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-              _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "name" (dataValue.lookup context scopeObject locals "t"))
-              dataValue.undefined
-          ui.Widget "Text"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              mut _q_t98 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "chosen"))
-              if dataValue.truthy _q_t98
-                _q_t98 = (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id"))
-              _q_t98
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-            ui.value "pixelSize" (dataValue.num 11.0) "font"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              (dataValue.add (dataValue.str "Many providers want an app password from your account's security settings, and some need IMAP turned on first. ") (dataValue.str "Server settings are looked up from the address; open Server settings to change them."))
-          ui.Widget "CheckX"
-            ui.id "showServers"
-            ui.text "text" "Server settings"
-            ui.flag "checked" false
-          ui.Widget "GridLayout"
-            ui.readonly "ews" "bool" (dataValue.bool false)
-            ui.live "ews" fn (s:ui.Scope) -> ui.Value
-              (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "incoming") (dataValue.str "ews"))
-            ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "showServers") "checked")
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.num "columns" 2.0
-            ui.num "columnSpacing" 10.0
-            ui.num "rowSpacing" 8.0
-            ui.Widget "SourcesDialog__Field"
-              ui.Attached "Layout"
-                ui.num "columnSpan" 2.0
-              ui.text "label" "User name"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t102 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "username")
-                if not (dataValue.truthy _q_t102)
-                  _q_t102 = (dataValue.str "")
-                _q_t102
+              locals = rootScope
+              obj_put locals "t" (arg arguments 0)
+              set (get (lookup context scopeObject locals "dlg") "form") "name" (lookup context scopeObject locals "t")
+              undefined
+          Text
+            visible:
+              mut value98 = (lnot (get (ui.lookup s "dlg") "chosen"))
+              if truthy value98
+                value98 = (lnot (get (get (ui.lookup s "dlg") "form") "id"))
+              value98
+            @attached Layout
+              fillWidth: true
+            wrapMode: get (ui.lookup s "Text") "WordWrap"
+            color: get (ui.lookup s "Theme") "secondary"
+            ui.value "pixelSize" (num 11.0) "font"
+            text:
+              (add (str "Many providers want an app password from your account's security settings, and some need IMAP turned on first. ") (str "Server settings are looked up from the address; open Server settings to change them."))
+          CheckX
+            @id showServers
+            text: "Server settings"
+            checked: false
+          GridLayout
+            @readonly ews: bool = (bool false)
+            ews:
+              (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "ews"))
+            visible: get (ui.lookup s "showServers") "checked"
+            @attached Layout
+              fillWidth: true
+            columns: 2.0
+            columnSpacing: 10.0
+            rowSpacing: 8.0
+            SourcesDialog.Field
+              @attached Layout
+                columnSpan: 2.0
+              label: "User name"
+              text:
+                value102 = orDefault (get (get (ui.lookup s "dlg") "form") "username") (str "")
+                value102
               ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-                _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "username" (dataValue.lookup context scopeObject locals "t"))
-                dataValue.undefined
-            ui.Widget "RowLayout"
-              ui.Attached "Layout"
-                ui.num "columnSpan" 2.0
-              ui.Widget "Text"
-                ui.text "text" "Incoming mail:"
-                ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-              ui.Widget "ComboX"
-                ui.live "model" fn (s:ui.Scope) -> ui.Value
-                  (dataValue.arr [(dataValue.str "IMAP (recommended)"), (dataValue.str "POP"), (dataValue.str "Microsoft Exchange (EWS)")])
-                ui.live "currentIndex" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t104 = dataValue.undefined
-                  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "incoming") (dataValue.str "pop"))
-                    _q_t104 = (dataValue.num 1.0)
+                locals = rootScope
+                obj_put locals "t" (arg arguments 0)
+                set (get (lookup context scopeObject locals "dlg") "form") "username" (lookup context scopeObject locals "t")
+                undefined
+            RowLayout
+              @attached Layout
+                columnSpan: 2.0
+              Text
+                text: "Incoming mail:"
+                color: get (ui.lookup s "Theme") "secondary"
+              ComboX
+                model:
+                  (arr [(str "IMAP (recommended)"), (str "POP"), (str "Microsoft Exchange (EWS)")])
+                currentIndex:
+                  mut value104 = undefined
+                  if truthy (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "pop"))
+                    value104 = (num 1.0)
                   else
-                    mut _q_t105 = dataValue.undefined
-                    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "incoming") (dataValue.str "ews"))
-                      _q_t105 = (dataValue.num 2.0)
-                    else
-                      _q_t105 = (dataValue.num 0.0)
-                    _q_t104 = _q_t105
-                  _q_t104
+                    value105 = if truthy (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "ews")) then (num 2.0) else (num 0.0)
+                    value104 = value105
+                  value104
                 ui.on "activated" ComboX_activated
-              ui.Widget "Item"
-                ui.Attached "Layout"
-                  ui.flag "fillWidth" true
-            ui.Widget "SourcesDialog__Field"
-              ui.Attached "Layout"
-                ui.live "columnSpan" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t117 = dataValue.undefined
-                  if dataValue.truthy (dataValue.get (ui.lookup s "parent") "ews")
-                    _q_t117 = (dataValue.num 2.0)
-                  else
-                    _q_t117 = (dataValue.num 1.0)
-                  _q_t117
-              ui.live "label" fn (s:ui.Scope) -> ui.Value
-                mut _q_t118 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "parent") "ews")
-                  _q_t118 = (dataValue.str "Exchange server (EWS address, empty to find it from the email address)")
+              Item
+                @attached Layout
+                  fillWidth: true
+            SourcesDialog.Field
+              @attached Layout
+                columnSpan:
+                  value117 = if truthy (get (ui.lookup s "parent") "ews") then (num 2.0) else (num 1.0)
+                  value117
+              label:
+                mut value118 = undefined
+                if truthy (get (ui.lookup s "parent") "ews")
+                  value118 = (str "Exchange server (EWS address, empty to find it from the email address)")
                 else
-                  mut _q_t119 = dataValue.undefined
-                  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "incoming") (dataValue.str "pop"))
-                    _q_t119 = (dataValue.str "Incoming mail server (POP)")
-                  else
-                    _q_t119 = (dataValue.str "Incoming mail server (IMAP)")
-                  _q_t118 = _q_t119
-                _q_t118
-              ui.live "placeholder" fn (s:ui.Scope) -> ui.Value
-                mut _q_t120 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "parent") "ews")
-                  _q_t120 = (dataValue.str "https://mail.example.com/EWS/Exchange.asmx")
-                else
-                  _q_t120 = (dataValue.str "")
-                _q_t120
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t121 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "imapHost")
-                if not (dataValue.truthy _q_t121)
-                  _q_t121 = (dataValue.str "")
-                _q_t121
+                  value119 = if truthy (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "pop")) then (str "Incoming mail server (POP)") else (str "Incoming mail server (IMAP)")
+                  value118 = value119
+                value118
+              placeholder:
+                value120 = if truthy (get (ui.lookup s "parent") "ews") then (str "https://mail.example.com/EWS/Exchange.asmx") else (str "")
+                value120
+              text:
+                value121 = orDefault (get (get (ui.lookup s "dlg") "form") "imapHost") (str "")
+                value121
               ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-                _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "imapHost" (dataValue.lookup context scopeObject locals "t"))
-                dataValue.undefined
-            ui.Widget "SourcesDialog__Field"
-              ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "parent") "ews"))
-              ui.Attached "Layout"
-                ui.num "preferredWidth" 120.0
-              ui.Attached "Layout"
-                ui.flag "fillWidth" false
-              ui.live "label" fn (s:ui.Scope) -> ui.Value
-                mut _q_t124 = dataValue.undefined
-                if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "incoming") (dataValue.str "pop"))
-                  _q_t124 = (dataValue.str "Port (995 / 110)")
-                else
-                  _q_t124 = (dataValue.str "Port (993 / 143)")
-                _q_t124
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t125 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "imapPort")
-                if not (dataValue.truthy _q_t125)
-                  _q_t125 = (dataValue.num 993.0)
-                (dataValue.add (dataValue.str "") _q_t125)
+                locals = rootScope
+                obj_put locals "t" (arg arguments 0)
+                set (get (lookup context scopeObject locals "dlg") "form") "imapHost" (lookup context scopeObject locals "t")
+                undefined
+            SourcesDialog.Field
+              visible: lnot (get (ui.lookup s "parent") "ews")
+              @attached Layout
+                preferredWidth: 120.0
+              @attached Layout
+                fillWidth: false
+              label:
+                value124 = if truthy (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "pop")) then (str "Port (995 / 110)") else (str "Port (993 / 143)")
+                value124
+              text:
+                value125 = orDefault (get (get (ui.lookup s "dlg") "form") "imapPort") (num 993.0)
+                (add (str "") value125)
               ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-                mut _q_t126 = (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.lookup context scopeObject locals "t")])
-                if not (dataValue.truthy _q_t126)
-                  _q_t126 = (dataValue.num 993.0)
-                _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "imapPort" _q_t126)
-                dataValue.undefined
-            ui.Widget "SourcesDialog__Field"
-              ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "parent") "ews"))
-              ui.text "label" "Outgoing mail server (SMTP)"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t127 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "smtpHost")
-                if not (dataValue.truthy _q_t127)
-                  _q_t127 = (dataValue.str "")
-                _q_t127
+                locals = rootScope
+                obj_put locals "t" (arg arguments 0)
+                value126 = orDefault (invoke context scopeObject locals "parseInt" [(lookup context scopeObject locals "t")]) (num 993.0)
+                set (get (lookup context scopeObject locals "dlg") "form") "imapPort" value126
+                undefined
+            SourcesDialog.Field
+              visible: lnot (get (ui.lookup s "parent") "ews")
+              label: "Outgoing mail server (SMTP)"
+              text:
+                value127 = orDefault (get (get (ui.lookup s "dlg") "form") "smtpHost") (str "")
+                value127
               ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-                _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "smtpHost" (dataValue.lookup context scopeObject locals "t"))
-                dataValue.undefined
-            ui.Widget "SourcesDialog__Field"
-              ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "parent") "ews"))
-              ui.Attached "Layout"
-                ui.num "preferredWidth" 120.0
-              ui.Attached "Layout"
-                ui.flag "fillWidth" false
-              ui.text "label" "Port (465 / 587)"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t130 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "smtpPort")
-                if not (dataValue.truthy _q_t130)
-                  _q_t130 = (dataValue.num 465.0)
-                (dataValue.add (dataValue.str "") _q_t130)
+                locals = rootScope
+                obj_put locals "t" (arg arguments 0)
+                set (get (lookup context scopeObject locals "dlg") "form") "smtpHost" (lookup context scopeObject locals "t")
+                undefined
+            SourcesDialog.Field
+              visible: lnot (get (ui.lookup s "parent") "ews")
+              @attached Layout
+                preferredWidth: 120.0
+              @attached Layout
+                fillWidth: false
+              label: "Port (465 / 587)"
+              text:
+                value130 = orDefault (get (get (ui.lookup s "dlg") "form") "smtpPort") (num 465.0)
+                (add (str "") value130)
               ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-                mut _q_t131 = (dataValue.invoke context scopeObject locals "parseInt" [(dataValue.lookup context scopeObject locals "t")])
-                if not (dataValue.truthy _q_t131)
-                  _q_t131 = (dataValue.num 465.0)
-                _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "smtpPort" _q_t131)
-                dataValue.undefined
-            ui.Widget "SourcesDialog__Field"
-              ui.Attached "Layout"
-                ui.num "columnSpan" 2.0
-              ui.text "label" "Calendar server (CalDAV), empty to skip"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t133 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "caldavUrl")
-                if not (dataValue.truthy _q_t133)
-                  _q_t133 = (dataValue.str "")
-                _q_t133
+                locals = rootScope
+                obj_put locals "t" (arg arguments 0)
+                value131 = orDefault (invoke context scopeObject locals "parseInt" [(lookup context scopeObject locals "t")]) (num 465.0)
+                set (get (lookup context scopeObject locals "dlg") "form") "smtpPort" value131
+                undefined
+            SourcesDialog.Field
+              @attached Layout
+                columnSpan: 2.0
+              label: "Calendar server (CalDAV), empty to skip"
+              text:
+                value133 = orDefault (get (get (ui.lookup s "dlg") "form") "caldavUrl") (str "")
+                value133
               ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-                _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "caldavUrl" (dataValue.lookup context scopeObject locals "t"))
-                dataValue.undefined
-            ui.Widget "SourcesDialog__Field"
-              ui.Attached "Layout"
-                ui.num "columnSpan" 2.0
-              ui.text "label" "Contacts server (CardDAV), empty to skip"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t135 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "carddavUrl")
-                if not (dataValue.truthy _q_t135)
-                  _q_t135 = (dataValue.str "")
-                _q_t135
+                locals = rootScope
+                obj_put locals "t" (arg arguments 0)
+                set (get (lookup context scopeObject locals "dlg") "form") "caldavUrl" (lookup context scopeObject locals "t")
+                undefined
+            SourcesDialog.Field
+              @attached Layout
+                columnSpan: 2.0
+              label: "Contacts server (CardDAV), empty to skip"
+              text:
+                value135 = orDefault (get (get (ui.lookup s "dlg") "form") "carddavUrl") (str "")
+                value135
               ui.on "edited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-                _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "carddavUrl" (dataValue.lookup context scopeObject locals "t"))
-                dataValue.undefined
-          ui.Widget "RowLayout"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.Widget "ToolButtonX"
-              ui.live "visible" fn (s:ui.Scope) -> ui.Value
-                (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id")))
-              ui.text "icon" "trash"
-              ui.text "text" "Remove Account"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "removeConfirm") "open" []))
-            ui.Widget "Item"
-              ui.Attached "Layout"
-                ui.flag "fillWidth" true
-            ui.Widget "ToolButtonX"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t138 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id")
-                  _q_t138 = (dataValue.str "Cancel")
-                else
-                  _q_t138 = (dataValue.str "Back")
-                _q_t138
+                locals = rootScope
+                obj_put locals "t" (arg arguments 0)
+                set (get (lookup context scopeObject locals "dlg") "form") "carddavUrl" (lookup context scopeObject locals "t")
+                undefined
+          RowLayout
+            @attached Layout
+              fillWidth: true
+            ToolButtonX
+              visible:
+                (lnot (lnot (get (get (ui.lookup s "dlg") "form") "id")))
+              icon: "trash"
+              text: "Remove Account"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "removeConfirm") "open" []))
+            Item
+              @attached Layout
+                fillWidth: true
+            ToolButtonX
+              text:
+                value138 = if truthy (get (get (ui.lookup s "dlg") "form") "id") then (str "Cancel") else (str "Back")
+                value138
               ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                _ = (dataValue.set (dataValue.lookup context scopeObject locals "dlg") "editing" (dataValue.bool false))
-                if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "id"))
-                  _ = (dataValue.set (dataValue.lookup context scopeObject locals "dlg") "choosing" (dataValue.bool true))
-                dataValue.undefined
-            ui.Widget "ToolButtonX"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t139 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id")
-                  _q_t139 = (dataValue.str "Save")
-                else
-                  _q_t139 = (dataValue.str "Sign In")
-                _q_t139
-              ui.flag "primary" true
-              ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-                mut _q_t142 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "email")
-                if not (dataValue.truthy _q_t142)
-                  _q_t142 = (dataValue.str "")
-                mut _q_t141 = (dataValue.gt (dataValue.call_method _q_t142 "indexOf" [(dataValue.str "@")]) (dataValue.num 0.0))
-                if dataValue.truthy _q_t141
-                  mut _q_t143 = (dataValue.sne (dataValue.get (ui.lookup s "password") "text") (dataValue.str ""))
-                  if not (dataValue.truthy _q_t143)
-                    _q_t143 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "id")))
-                  _q_t141 = _q_t143
-                mut _q_t140 = _q_t141
-                if dataValue.truthy _q_t140
-                  _q_t140 = (dataValue.lnot (dataValue.get (ui.lookup s "store") "busy"))
-                _q_t140
+                locals = rootScope
+                set (lookup context scopeObject locals "dlg") "editing" (bool false)
+                if truthy (lnot (get (get (lookup context scopeObject locals "dlg") "form") "id"))
+                  set (lookup context scopeObject locals "dlg") "choosing" (bool true)
+                undefined
+            ToolButtonX
+              text:
+                value139 = if truthy (get (get (ui.lookup s "dlg") "form") "id") then (str "Save") else (str "Sign In")
+                value139
+              primary: true
+              enabled:
+                value142 = orDefault (get (get (ui.lookup s "dlg") "form") "email") (str "")
+                mut value141 = (gt (call_method value142 "indexOf" [(str "@")]) (num 0.0))
+                if truthy value141
+                  mut value143 = (sne (get (ui.lookup s "password") "text") (str ""))
+                  if not (truthy value143)
+                    value143 = (lnot (lnot (get (get (ui.lookup s "dlg") "form") "id")))
+                  value141 = value143
+                mut value140 = value141
+                if truthy value140
+                  value140 = (lnot (get (ui.lookup s "store") "busy"))
+                value140
               ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "fillFromEmail" [])
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "saveAccount" [])
-                dataValue.undefined
-        ui.Widget "Rectangle"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t144 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-            if dataValue.truthy _q_t144
-              _q_t144 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "choosing"))
-            _q_t144
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "preferredHeight" 1.0
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft")
-          ui.Attached "Layout"
-            ui.num "topMargin" 6.0
-        ui.Widget "CloudStorageSetup"
-          ui.id "cloudSetup"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t148 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-            if dataValue.truthy _q_t148
-              _q_t148 = (dataValue.lnot (dataValue.get (ui.lookup s "dlg") "choosing"))
-            _q_t148
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "store" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "store")
-          ui.live "accounts" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "accounts")
-        ui.Widget "Rectangle"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Attached "Layout"
-            ui.num "preferredHeight" 1.0
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft")
-          ui.Attached "Layout"
-            ui.num "topMargin" 6.0
-        ui.Widget "Text"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-          ui.text "text" "From other apps on this computer"
-          ui.value "pixelSize" (dataValue.num 15.0) "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-        ui.Widget "Text"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-          ui.text "text" "Read a copy of what Thunderbird or Mailspring keep on this computer. Nothing is changed in those apps."
-        ui.Widget "Repeater"
-          ui.live "model" fn (s:ui.Scope) -> ui.Value
-            mut _q_t154 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "editing")
-              _q_t154 = (dataValue.arr [])
-            else
-              _q_t154 = (dataValue.get (ui.lookup s "dlg") "sources")
-            _q_t154
+                locals = rootScope
+                call_method (lookup context scopeObject locals "dlg") "fillFromEmail" []
+                call_method (lookup context scopeObject locals "dlg") "saveAccount" []
+                undefined
+        Rectangle
+          visible:
+            mut value144 = (lnot (get (ui.lookup s "dlg") "editing"))
+            if truthy value144
+              value144 = (lnot (get (ui.lookup s "dlg") "choosing"))
+            value144
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            preferredHeight: 1.0
+          color: get (ui.lookup s "Theme") "borderSoft"
+          @attached Layout
+            topMargin: 6.0
+        CloudStorageSetup
+          @id cloudSetup
+          visible:
+            mut value148 = (lnot (get (ui.lookup s "dlg") "editing"))
+            if truthy value148
+              value148 = (lnot (get (ui.lookup s "dlg") "choosing"))
+            value148
+          @attached Layout
+            fillWidth: true
+          store: get (ui.lookup s "dlg") "store"
+          accounts: get (ui.lookup s "dlg") "accounts"
+        Rectangle
+          visible: lnot (get (ui.lookup s "dlg") "editing")
+          @attached Layout
+            fillWidth: true
+          @attached Layout
+            preferredHeight: 1.0
+          color: get (ui.lookup s "Theme") "borderSoft"
+          @attached Layout
+            topMargin: 6.0
+        Text
+          visible: lnot (get (ui.lookup s "dlg") "editing")
+          text: "From other apps on this computer"
+          ui.value "pixelSize" (num 15.0) "font"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+          color: get (ui.lookup s "Theme") "text"
+        Text
+          visible: lnot (get (ui.lookup s "dlg") "editing")
+          @attached Layout
+            fillWidth: true
+          wrapMode: get (ui.lookup s "Text") "WordWrap"
+          color: get (ui.lookup s "Theme") "secondary"
+          text: "Read a copy of what Thunderbird or Mailspring keep on this computer. Nothing is changed in those apps."
+        Repeater
+          model:
+            value154 = if truthy (get (ui.lookup s "dlg") "editing") then (arr []) else (get (ui.lookup s "dlg") "sources")
+            value154
           ui.delegate "delegate" "Rectangle" buildRectangle_delegate3
-        ui.Widget "RowLayout"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.Widget "Spinner"
+        RowLayout
+          @attached Layout
+            fillWidth: true
+          Spinner
             ui.bind "running" Spinner_value_running
             ui.bind "visible" Spinner_value_visible
-            ui.Attached "Layout"
-              ui.num "preferredWidth" 26.0
-            ui.Attached "Layout"
-              ui.num "preferredHeight" 26.0
-          ui.Widget "Text"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "store") "statusText")
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-            ui.value "pixelSize" (dataValue.num 12.0) "font"
-            ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-        ui.Widget "RowLayout"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "dlg") "editing"))
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Setup Guide"
+            @attached Layout
+              preferredWidth: 26.0
+            @attached Layout
+              preferredHeight: 26.0
+          Text
+            @attached Layout
+              fillWidth: true
+            text: get (ui.lookup s "store") "statusText"
+            color: get (ui.lookup s "Theme") "secondary"
+            ui.value "pixelSize" (num 12.0) "font"
+            elide: get (ui.lookup s "Text") "ElideRight"
+        RowLayout
+          visible: lnot (get (ui.lookup s "dlg") "editing")
+          ToolButtonX
+            text: "Setup Guide"
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-              _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "store") "onboarded" (dataValue.bool false))
-              dataValue.undefined
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Try Sample Data"
-            ui.text "tip" "Fill On My Computer with made-up examples"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (dataValue.get (ui.lookup s "dlg") "store") "useSampleData" []))
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Remove Sample Data"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (dataValue.get (ui.lookup s "dlg") "store") "clearSampleData" []))
-    ui.Widget "Connections"
-      ui.live "target" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "store")
-      ui.connection "discoveredChanged" fn (context:i64, scopeObject:i64, arguments:Array[dataValue.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t159 = (dataValue.get (dataValue.lookup context scopeObject locals "store") "discovered")
-        if not (dataValue.truthy _q_t159)
-          _q_t159 = (dataValue.str "{}")
-        dataValue.obj_put locals "d" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [_q_t159])
-        mut _q_t161 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "d") "email"))
-        if not (dataValue.truthy _q_t161)
-          _q_t161 = (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "d") "email") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "email"))
-        mut _q_t160 = _q_t161
-        if not (dataValue.truthy _q_t160)
-          _q_t160 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "id")
-        if dataValue.truthy _q_t160
-          return dataValue.undefined
-        dataValue.obj_put locals "f" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form")])])
-        for _q_t162 in dataValue.for_in_keys (dataValue.lookup context scopeObject locals "d")
-          dataValue.obj_put locals "k" _q_t162
-          mut _q_t163 = (dataValue.sne (dataValue.lookup context scopeObject locals "k") (dataValue.str "how"))
-          if dataValue.truthy _q_t163
-            _q_t163 = (dataValue.sne (dataValue.lookup context scopeObject locals "k") (dataValue.str "email"))
-          if dataValue.truthy _q_t163
-            _ = (dataValue.set_idx (dataValue.lookup context scopeObject locals "f") (dataValue.lookup context scopeObject locals "k") (dataValue.get_idx (dataValue.lookup context scopeObject locals "d") (dataValue.lookup context scopeObject locals "k")))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "dlg") "form" (dataValue.lookup context scopeObject locals "f"))
-        dataValue.undefined
-    ui.Widget "Timer"
-      ui.num "interval" 2500.0
-      ui.flag "repeat" true
-      ui.flag "triggeredOnStart" true
-      ui.live "running" fn (s:ui.Scope) -> ui.Value
-        mut _q_t165 = (dataValue.get (ui.lookup s "dlg") "visible")
-        if dataValue.truthy _q_t165
-          _q_t165 = (dataValue.get (ui.lookup s "dlg") "editing")
-        mut _q_t164 = _q_t165
-        if dataValue.truthy _q_t164
-          _q_t164 = (dataValue.get (ui.lookup s "dlg") "proton")
-        _q_t164
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "dlg") "bridgeUp" (dataValue.call_method (dataValue.get (ui.lookup s "dlg") "store") "bridgeRunning" [])))
-    ui.Widget "Popup"
-      ui.id "removeConfirm"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-      ui.flag "modal" true
-      ui.num "padding" 18.0
+              locals = rootScope
+              call_method (lookup context scopeObject locals "dlg") "close" []
+              set (get (lookup context scopeObject locals "dlg") "store") "onboarded" (bool false)
+              undefined
+          ToolButtonX
+            text: "Try Sample Data"
+            tip: "Fill On My Computer with made-up examples"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "dlg") "store") "useSampleData" []))
+          ToolButtonX
+            text: "Remove Sample Data"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "dlg") "store") "clearSampleData" []))
+    Connections
+      target: ui.lookup s "store"
+      ui.connection "discoveredChanged" fn (context:i64, scopeObject:i64, arguments:Array[Value]) -> ui.Value
+        locals = rootScope
+        value159 = orDefault (get (lookup context scopeObject locals "store") "discovered") (str "{}")
+        obj_put locals "d" (call_method (lookup context scopeObject locals "JSON") "parse" [value159])
+        mut value161 = (lnot (get (lookup context scopeObject locals "d") "email"))
+        if not (truthy value161)
+          value161 = (sne (get (lookup context scopeObject locals "d") "email") (get (get (lookup context scopeObject locals "dlg") "form") "email"))
+        mut value160 = value161
+        if not (truthy value160)
+          value160 = (get (get (lookup context scopeObject locals "dlg") "form") "id")
+        if truthy value160
+          return undefined
+        obj_put locals "f" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "dlg") "form")])])
+        for value162 in for_in_keys (lookup context scopeObject locals "d")
+          obj_put locals "k" value162
+          mut value163 = (sne (lookup context scopeObject locals "k") (str "how"))
+          if truthy value163
+            value163 = (sne (lookup context scopeObject locals "k") (str "email"))
+          if truthy value163
+            set_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k") (get_idx (lookup context scopeObject locals "d") (lookup context scopeObject locals "k"))
+        set (lookup context scopeObject locals "dlg") "form" (lookup context scopeObject locals "f")
+        undefined
+    Timer
+      interval: 2500.0
+      repeat: true
+      triggeredOnStart: true
+      running:
+        mut value165 = (get (ui.lookup s "dlg") "visible")
+        if truthy value165
+          value165 = (get (ui.lookup s "dlg") "editing")
+        mut value164 = value165
+        if truthy value164
+          value164 = (get (ui.lookup s "dlg") "proton")
+        value164
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "dlg") "bridgeUp" (call_method (get (ui.lookup s "dlg") "store") "bridgeRunning" [])))
+    Popup
+      @id removeConfirm
+      anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+      modal: true
+      padding: 18.0
       ui.reference "background" 71
       ui.reference "contentItem" 72
-      ui.Widget "Rectangle"
-        ui.num "radius" 12.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-      ui.Widget "ColumnLayout"
-        ui.num "spacing" 12.0
-        ui.Widget "Text"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t166 = (dataValue.get (dataValue.get (ui.lookup s "dlg") "form") "name")
-            if not (dataValue.truthy _q_t166)
-              _q_t166 = (dataValue.str "this account")
-            (dataValue.add (dataValue.add (dataValue.str "Remove ") _q_t166) (dataValue.str "?"))
-          ui.value "pixelSize" (dataValue.num 15.0) "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-        ui.Widget "Text"
-          ui.text "text" "Its mail, calendars and contacts are removed from this app (not from the server)."
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-        ui.Widget "RowLayout"
-          ui.Widget "Item"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Cancel"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "removeConfirm") "close" []))
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Remove"
-            ui.flag "primary" true
+      Rectangle
+        radius: 12.0
+        color: get (ui.lookup s "Theme") "popup"
+        border.color: get (ui.lookup s "Theme") "border"
+      ColumnLayout
+        spacing: 12.0
+        Text
+          text:
+            value166 = orDefault (get (get (ui.lookup s "dlg") "form") "name") (str "this account")
+            (add (add (str "Remove ") value166) (str "?"))
+          ui.value "pixelSize" (num 15.0) "font"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+          color: get (ui.lookup s "Theme") "text"
+        Text
+          text: "Its mail, calendars and contacts are removed from this app (not from the server)."
+          color: get (ui.lookup s "Theme") "secondary"
+        RowLayout
+          Item
+            @attached Layout
+              fillWidth: true
+          ToolButtonX
+            text: "Cancel"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "removeConfirm") "close" []))
+          ToolButtonX
+            text: "Remove"
+            primary: true
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "removeLiveAccount" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "form") "id")])
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "dlg") "editing" (dataValue.bool false))
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "removeConfirm") "close" [])
-              dataValue.undefined
-    ui.Widget "Popup"
-      ui.id "resetConfirm"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-      ui.flag "modal" true
-      ui.num "padding" 18.0
+              locals = rootScope
+              call_method (lookup context scopeObject locals "store") "removeLiveAccount" [(get (get (lookup context scopeObject locals "dlg") "form") "id")]
+              set (lookup context scopeObject locals "dlg") "editing" (bool false)
+              call_method (lookup context scopeObject locals "removeConfirm") "close" []
+              undefined
+    Popup
+      @id resetConfirm
+      anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+      modal: true
+      padding: 18.0
       ui.reference "background" 80
       ui.reference "contentItem" 81
-      ui.Widget "Rectangle"
-        ui.num "radius" 12.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-      ui.Widget "ColumnLayout"
-        ui.num "spacing" 12.0
-        ui.Widget "Text"
-          ui.text "text" "Replace all data with the sample data?"
-          ui.value "pixelSize" (dataValue.num 15.0) "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-        ui.Widget "Text"
-          ui.text "text" "Imported items and your own changes in this app will be removed."
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-        ui.Widget "RowLayout"
-          ui.Widget "Item"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Cancel"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "resetConfirm") "close" []))
-          ui.Widget "ToolButtonX"
-            ui.text "text" "Replace"
-            ui.flag "primary" true
+      Rectangle
+        radius: 12.0
+        color: get (ui.lookup s "Theme") "popup"
+        border.color: get (ui.lookup s "Theme") "border"
+      ColumnLayout
+        spacing: 12.0
+        Text
+          text: "Replace all data with the sample data?"
+          ui.value "pixelSize" (num 15.0) "font"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+          color: get (ui.lookup s "Theme") "text"
+        Text
+          text: "Imported items and your own changes in this app will be removed."
+          color: get (ui.lookup s "Theme") "secondary"
+        RowLayout
+          Item
+            @attached Layout
+              fillWidth: true
+          ToolButtonX
+            text: "Cancel"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "resetConfirm") "close" []))
+          ToolButtonX
+            text: "Replace"
+            primary: true
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "resetSampleData" [])
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "resetConfirm") "close" [])
-              dataValue.undefined
+              locals = rootScope
+              call_method (lookup context scopeObject locals "store") "resetSampleData" []
+              call_method (lookup context scopeObject locals "resetConfirm") "close" []
+              undefined
 
 pub def register -> ()
   ui_items.init
-  ui_core.register_component "SourcesDialog__Field" "ColumnLayout" buildSourcesDialog__Field_Field
+  ui_core.register_component "SourcesDialog.Field" "ColumnLayout" buildSourcesDialogField_Field
   ui_core.register_component "SourcesDialog" "Popup" build_SourcesDialog

@@ -1,355 +1,317 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, to_num, lookup, num, truthy, gt, get
+from ui_values import invoke, bool, Object, childScope, seq, call_method, sub, undefined
+from ui_values import arg, obj_put, to_i64, assign, nullValue, to_str, set, str
 
 
-pub def grip_value_minimum context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _ms = dataValue.to_num (dataValue.lookup context scopeObject locals "minSize")
+pub def grip_value_minimum context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  _ms = to_num (lookup context scopeObject locals "minSize")
   if _ms > 0.0
-    return dataValue.num _ms
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "SplitView") "minimumWidth") (dataValue.num 0.0))
-    _q_t0 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "SplitView") "minimumWidth")
-  else
-    _q_t0 = (dataValue.num 80.0)
-  _q_t0
+    return num _ms
+  value0 = if truthy (gt (get (get (lookup context scopeObject locals "pane") "SplitView") "minimumWidth") (num 0.0)) then (get (get (lookup context scopeObject locals "pane") "SplitView") "minimumWidth") else (num 80.0)
+  value0
 
-pub def grip_value_maximum context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _xs = dataValue.to_num (dataValue.lookup context scopeObject locals "maxSize")
+pub def grip_value_maximum context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  _xs = to_num (lookup context scopeObject locals "maxSize")
   if _xs > 0.0
-    return dataValue.num _xs
-  mut _q_t1 = (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "SplitView") "maximumWidth") (dataValue.num 0.0))
-  if dataValue.truthy _q_t1
-    _q_t1 = (dataValue.invoke context scopeObject locals "isFinite" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "SplitView") "maximumWidth")])
-  mut _q_t2 = dataValue.undefined
-  if dataValue.truthy _q_t1
-    _q_t2 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pane") "SplitView") "maximumWidth")
-  else
-    _q_t2 = (dataValue.num 100000.0)
-  _q_t2
+    return num _xs
+  mut value1 = (gt (get (get (lookup context scopeObject locals "pane") "SplitView") "maximumWidth") (num 0.0))
+  if truthy value1
+    value1 = (invoke context scopeObject locals "isFinite" [(get (get (lookup context scopeObject locals "pane") "SplitView") "maximumWidth")])
+  value2 = if truthy value1 then (get (get (lookup context scopeObject locals "pane") "SplitView") "maximumWidth") else (num 100000.0)
+  value2
 
-pub def grip_value_visible context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _pane = dataValue.lookup context scopeObject locals "pane"
-  if not (dataValue.truthy (dataValue.get _pane "visible"))
-    return dataValue.bool false
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    return dataValue.gt (dataValue.get _pane "height") (dataValue.num 1.0)
-  dataValue.gt (dataValue.get _pane "width") (dataValue.num 1.0)
+pub def grip_value_visible context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  _pane = lookup context scopeObject locals "pane"
+  if not (truthy (get _pane "visible"))
+    return bool false
+  if truthy (lookup context scopeObject locals "vertical")
+    return gt (get _pane "height") (num 1.0)
+  gt (get _pane "width") (num 1.0)
 
-pub def grip_xCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _pane = dataValue.lookup context scopeObject locals "pane"
-  _par = dataValue.lookup context scopeObject locals "parent"
-  _ = dataValue.get _pane "x"
-  _ = dataValue.get _pane "width"
+pub def grip_xCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  _pane = lookup context scopeObject locals "pane"
+  _par = lookup context scopeObject locals "parent"
+  get _pane "x"
+  get _pane "width"
   ## Subscribe to ancestor x changes (e.g. contentSplit.x when sidebarPane resizes)
   ## so nested SplitView grips track their pane edge in lockstep on every frame.
-  mut _anc = dataValue.get _pane "parent"
+  mut _anc = get _pane "parent"
   mut _hops: i64 = 0
-  while _hops < 8 and dataValue.truthy _anc and (not (dataValue.truthy (dataValue.seq _anc _par)))
-    _ = dataValue.get _anc "x"
-    _anc = dataValue.get _anc "parent"
+  while _hops < 8 and truthy _anc and (not (truthy (seq _anc _par)))
+    get _anc "x"
+    _anc = get _anc "parent"
     _hops += 1
-  mut _q_t3 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    _q_t3 = (dataValue.get (dataValue.call_method _pane "mapToItem" [_par, (dataValue.num 0.0), (dataValue.num 0.0)]) "x")
-  else
-    _q_t3 = (dataValue.sub (dataValue.get (dataValue.call_method _pane "mapToItem" [_par, (dataValue.get _pane "width"), (dataValue.num 0.0)]) "x") (dataValue.num 6.0))
-  return _q_t3
-  dataValue.undefined
+  value3 = if truthy (lookup context scopeObject locals "vertical") then (get (call_method _pane "mapToItem" [_par, (num 0.0), (num 0.0)]) "x") else (sub (get (call_method _pane "mapToItem" [_par, (get _pane "width"), (num 0.0)]) "x") (num 6.0))
+  return value3
+  undefined
 
-pub def grip_yCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _pane = dataValue.lookup context scopeObject locals "pane"
-  _par = dataValue.lookup context scopeObject locals "parent"
-  _ = dataValue.get _pane "y"
-  _ = dataValue.get _pane "height"
-  mut _anc = dataValue.get _pane "parent"
+pub def grip_yCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  _pane = lookup context scopeObject locals "pane"
+  _par = lookup context scopeObject locals "parent"
+  get _pane "y"
+  get _pane "height"
+  mut _anc = get _pane "parent"
   mut _hops: i64 = 0
-  while _hops < 8 and dataValue.truthy _anc and (not (dataValue.truthy (dataValue.seq _anc _par)))
-    _ = dataValue.get _anc "y"
-    _anc = dataValue.get _anc "parent"
+  while _hops < 8 and truthy _anc and (not (truthy (seq _anc _par)))
+    get _anc "y"
+    _anc = get _anc "parent"
     _hops += 1
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    _q_t4 = (dataValue.sub (dataValue.get (dataValue.call_method _pane "mapToItem" [_par, (dataValue.num 0.0), (dataValue.get _pane "height")]) "y") (dataValue.num 6.0))
-  else
-    _q_t4 = (dataValue.get (dataValue.call_method _pane "mapToItem" [_par, (dataValue.num 0.0), (dataValue.num 0.0)]) "y")
-  return _q_t4
-  dataValue.undefined
+  value4 = if truthy (lookup context scopeObject locals "vertical") then (sub (get (call_method _pane "mapToItem" [_par, (num 0.0), (get _pane "height")]) "y") (num 6.0)) else (get (call_method _pane "mapToItem" [_par, (num 0.0), (num 0.0)]) "y")
+  return value4
+  undefined
 
-pub def grip_pressed context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  ev = dataValue.arg arguments 0
-  dataValue.obj_put locals "ev" ev
-  ev_btn = dataValue.to_i64 (dataValue.get ev "button")
-  ev_btns = dataValue.to_i64 (dataValue.get ev "buttons")
+pub def grip_pressed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  ev = arg arguments 0
+  obj_put locals "ev" ev
+  ev_btn = to_i64 (get ev "button")
+  ev_btns = to_i64 (get ev "buttons")
   if ev_btn != 1 and (ev_btns & 1) == 0
-    _ = (dataValue.assign context scopeObject locals "dragging" (dataValue.bool false))
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "keeper")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "keeper") "settle" [])
-  dataValue.obj_put locals "p" (dataValue.invoke context scopeObject locals "mapToItem" [dataValue.nullValue, (dataValue.get ev "x"), (dataValue.get ev "y")])
-  mut _q_t8 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    _q_t8 = (dataValue.get (dataValue.lookup context scopeObject locals "p") "y")
+    assign context scopeObject locals "dragging" (bool false)
+    return undefined
+  if truthy (lookup context scopeObject locals "keeper")
+    call_method (lookup context scopeObject locals "keeper") "settle" []
+  obj_put locals "p" (invoke context scopeObject locals "mapToItem" [nullValue, (get ev "x"), (get ev "y")])
+  value8 = if truthy (lookup context scopeObject locals "vertical") then (get (lookup context scopeObject locals "p") "y") else (get (lookup context scopeObject locals "p") "x")
+  assign context scopeObject locals "startX" value8
+  mut value9 = undefined
+  if truthy (lookup context scopeObject locals "vertical")
+    value9 = (get (lookup context scopeObject locals "pane") "height")
   else
-    _q_t8 = (dataValue.get (dataValue.lookup context scopeObject locals "p") "x")
-  _ = (dataValue.assign context scopeObject locals "startX" _q_t8)
-  mut _q_t9 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    _q_t9 = (dataValue.get (dataValue.lookup context scopeObject locals "pane") "height")
-  else
-    _st = dataValue.lookup context scopeObject locals "sizeTarget"
-    _sp = dataValue.to_str (dataValue.lookup context scopeObject locals "sizeProp")
-    if dataValue.truthy _st and not _sp.is_empty
-      _cur_sw = dataValue.to_num (dataValue.get _st _sp)
-      _q_t9 = if _cur_sw > 0.0 then dataValue.num _cur_sw else (dataValue.get (dataValue.lookup context scopeObject locals "pane") "width")
+    _st = lookup context scopeObject locals "sizeTarget"
+    _sp = to_str (lookup context scopeObject locals "sizeProp")
+    if truthy _st and not _sp.is_empty
+      _cur_sw = to_num (get _st _sp)
+      value9 = if _cur_sw > 0.0 then num _cur_sw else (get (lookup context scopeObject locals "pane") "width")
     else
-      _q_t9 = (dataValue.get (dataValue.lookup context scopeObject locals "pane") "width")
-  _ = (dataValue.assign context scopeObject locals "startWidth" _q_t9)
-  _ = (dataValue.assign context scopeObject locals "dragging" (dataValue.bool true))
-  dataValue.undefined
+      value9 = (get (lookup context scopeObject locals "pane") "width")
+  assign context scopeObject locals "startWidth" value9
+  assign context scopeObject locals "dragging" (bool true)
+  undefined
 
-pub def grip_canceled context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  was_drag = dataValue.truthy (dataValue.lookup context scopeObject locals "dragging")
-  _ = (dataValue.assign context scopeObject locals "dragging" (dataValue.bool false))
+pub def grip_canceled context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  was_drag = truthy (lookup context scopeObject locals "dragging")
+  assign context scopeObject locals "dragging" (bool false)
   if was_drag
-    _ = (dataValue.invoke context scopeObject locals "sizeCommitted" [])
-  dataValue.undefined
+    invoke context scopeObject locals "sizeCommitted" []
+  undefined
 
-pub def grip_doubleClicked context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  _ = (dataValue.assign context scopeObject locals "dragging" (dataValue.bool false))
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "keeper")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "keeper") "settle" [])
-  _dflt_raw = dataValue.to_num (dataValue.lookup context scopeObject locals "defaultSize")
+pub def grip_doubleClicked context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  assign context scopeObject locals "dragging" (bool false)
+  if truthy (lookup context scopeObject locals "keeper")
+    call_method (lookup context scopeObject locals "keeper") "settle" []
+  _dflt_raw = to_num (lookup context scopeObject locals "defaultSize")
   _dflt = if _dflt_raw > 0.0 then _dflt_raw else 220.0
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    _pane_v = dataValue.lookup context scopeObject locals "pane"
-    _par_v = dataValue.get _pane_v "parent"
-    _par_h = dataValue.to_num (dataValue.get _par_v "height")
+  if truthy (lookup context scopeObject locals "vertical")
+    _pane_v = lookup context scopeObject locals "pane"
+    _par_v = get _pane_v "parent"
+    _par_h = to_num (get _par_v "height")
     _max_h = if _par_h > 300.0 then _par_h - 180.0 else 100000.0
     _clamped_h = if _dflt < 100.0 then 100.0 else (if _dflt > _max_h then _max_h else _dflt)
-    _nxt_h = dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [dataValue.num _clamped_h]
-    _sv = dataValue.get _pane_v "SplitView"
-    _ = dataValue.set _sv "preferredHeight" _nxt_h
+    _nxt_h = call_method (lookup context scopeObject locals "Math") "round" [num _clamped_h]
+    _sv = get _pane_v "SplitView"
+    set _sv "preferredHeight" _nxt_h
   else
-    _pane_h = dataValue.lookup context scopeObject locals "pane"
-    _min_w = dataValue.to_num (dataValue.lookup context scopeObject locals "minimum")
-    mut _max_w = dataValue.to_num (dataValue.lookup context scopeObject locals "maximum")
-    _par_h2 = dataValue.get _pane_h "parent"
-    _par_w = dataValue.to_num (dataValue.get _par_h2 "width")
+    _pane_h = lookup context scopeObject locals "pane"
+    _min_w = to_num (lookup context scopeObject locals "minimum")
+    mut _max_w = to_num (lookup context scopeObject locals "maximum")
+    _par_h2 = get _pane_h "parent"
+    _par_w = to_num (get _par_h2 "width")
     if _par_w > _min_w + 260.0 and (_par_w - 260.0) < _max_w
       _max_w = _par_w - 260.0
     _clamped_w = if _dflt < _min_w then _min_w else (if _dflt > _max_w then _max_w else _dflt)
-    _nxt_w = dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [dataValue.num _clamped_w]
-    _st = dataValue.lookup context scopeObject locals "sizeTarget"
-    _sp = dataValue.to_str (dataValue.lookup context scopeObject locals "sizeProp")
-    if dataValue.truthy _st and not _sp.is_empty
-      _ = dataValue.set _st _sp _nxt_w
+    _nxt_w = call_method (lookup context scopeObject locals "Math") "round" [num _clamped_w]
+    _st = lookup context scopeObject locals "sizeTarget"
+    _sp = to_str (lookup context scopeObject locals "sizeProp")
+    if truthy _st and not _sp.is_empty
+      set _st _sp _nxt_w
     else
-      _sv = dataValue.get _pane_h "SplitView"
-      _ = dataValue.set _sv "preferredWidth" _nxt_w
-  _ = (dataValue.invoke context scopeObject locals "sizeCommitted" [])
-  dataValue.undefined
+      _sv = get _pane_h "SplitView"
+      set _sv "preferredWidth" _nxt_w
+  invoke context scopeObject locals "sizeCommitted" []
+  undefined
 
-pub def grip_positionChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  ev = dataValue.arg arguments 0
-  dataValue.obj_put locals "ev" ev
-  ev_btns = dataValue.to_i64 (dataValue.get ev "buttons")
-  if (not (dataValue.truthy (dataValue.lookup context scopeObject locals "dragging"))) or (not (dataValue.truthy (dataValue.lookup context scopeObject locals "pressed"))) or (ev_btns & 1) == 0
-    _ = (dataValue.assign context scopeObject locals "dragging" (dataValue.bool false))
-    return dataValue.undefined
-  p_val = (dataValue.invoke context scopeObject locals "mapToItem" [dataValue.nullValue, (dataValue.get ev "x"), (dataValue.get ev "y")])
-  px = dataValue.to_num (dataValue.get p_val "x")
-  py = dataValue.to_num (dataValue.get p_val "y")
+pub def grip_positionChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  ev = arg arguments 0
+  obj_put locals "ev" ev
+  ev_btns = to_i64 (get ev "buttons")
+  if (not (truthy (lookup context scopeObject locals "dragging"))) or (not (truthy (lookup context scopeObject locals "pressed"))) or (ev_btns & 1) == 0
+    assign context scopeObject locals "dragging" (bool false)
+    return undefined
+  p_val = (invoke context scopeObject locals "mapToItem" [nullValue, (get ev "x"), (get ev "y")])
+  px = to_num (get p_val "x")
+  py = to_num (get p_val "y")
   ## Ignore off-window pointer-leave sentinel (-1, -1) so brushing the window edge
   ## never slams a pane to minimumWidth.
   if px < 0.0 or py < 0.0
-    return dataValue.undefined
-  dataValue.obj_put locals "p" p_val
-  mut _q_t10 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    _q_t10 = (dataValue.get p_val "y")
-  else
-    _q_t10 = (dataValue.get p_val "x")
-  dataValue.obj_put locals "d" (dataValue.sub _q_t10 (dataValue.lookup context scopeObject locals "startX"))
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "vertical")
-    _pane_v = dataValue.lookup context scopeObject locals "pane"
-    _par_v = dataValue.get _pane_v "parent"
-    _par_h = dataValue.to_num (dataValue.get _par_v "height")
+    return undefined
+  obj_put locals "p" p_val
+  value10 = if truthy (lookup context scopeObject locals "vertical") then (get p_val "y") else (get p_val "x")
+  obj_put locals "d" (sub value10 (lookup context scopeObject locals "startX"))
+  if truthy (lookup context scopeObject locals "vertical")
+    _pane_v = lookup context scopeObject locals "pane"
+    _par_v = get _pane_v "parent"
+    _par_h = to_num (get _par_v "height")
     _max_h = if _par_h > 300.0 then _par_h - 180.0 else 100000.0
-    _raw_h = (dataValue.to_num (dataValue.lookup context scopeObject locals "startWidth")) + (dataValue.to_num (dataValue.lookup context scopeObject locals "d"))
+    _raw_h = (to_num (lookup context scopeObject locals "startWidth")) + (to_num (lookup context scopeObject locals "d"))
     _clamped_h = if _raw_h < 100.0 then 100.0 else (if _raw_h > _max_h then _max_h else _raw_h)
-    _nxt_h = dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [dataValue.num _clamped_h]
-    _sv = dataValue.get _pane_v "SplitView"
-    if not (dataValue.truthy (dataValue.seq (dataValue.get _sv "preferredHeight") _nxt_h))
-      _ = dataValue.set _sv "preferredHeight" _nxt_h
+    _nxt_h = call_method (lookup context scopeObject locals "Math") "round" [num _clamped_h]
+    _sv = get _pane_v "SplitView"
+    if not (truthy (seq (get _sv "preferredHeight") _nxt_h))
+      set _sv "preferredHeight" _nxt_h
   else
-    _pane_h = dataValue.lookup context scopeObject locals "pane"
-    _min_w = dataValue.to_num (dataValue.lookup context scopeObject locals "minimum")
-    mut _max_w = dataValue.to_num (dataValue.lookup context scopeObject locals "maximum")
-    _par_h2 = dataValue.get _pane_h "parent"
-    _par_w = dataValue.to_num (dataValue.get _par_h2 "width")
+    _pane_h = lookup context scopeObject locals "pane"
+    _min_w = to_num (lookup context scopeObject locals "minimum")
+    mut _max_w = to_num (lookup context scopeObject locals "maximum")
+    _par_h2 = get _pane_h "parent"
+    _par_w = to_num (get _par_h2 "width")
     if _par_w > _min_w + 260.0 and (_par_w - 260.0) < _max_w
       _max_w = _par_w - 260.0
-    _raw_w = (dataValue.to_num (dataValue.lookup context scopeObject locals "startWidth")) + (dataValue.to_num (dataValue.lookup context scopeObject locals "d"))
+    _raw_w = (to_num (lookup context scopeObject locals "startWidth")) + (to_num (lookup context scopeObject locals "d"))
     _clamped_w = if _raw_w < _min_w then _min_w else (if _raw_w > _max_w then _max_w else _raw_w)
-    _nxt_w = dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [dataValue.num _clamped_w]
-    _st = dataValue.lookup context scopeObject locals "sizeTarget"
-    _sp = dataValue.to_str (dataValue.lookup context scopeObject locals "sizeProp")
-    if dataValue.truthy _st and not _sp.is_empty
-      if not (dataValue.truthy (dataValue.seq (dataValue.get _st _sp) _nxt_w))
-        _ = dataValue.set _st _sp _nxt_w
+    _nxt_w = call_method (lookup context scopeObject locals "Math") "round" [num _clamped_w]
+    _st = lookup context scopeObject locals "sizeTarget"
+    _sp = to_str (lookup context scopeObject locals "sizeProp")
+    if truthy _st and not _sp.is_empty
+      if not (truthy (seq (get _st _sp) _nxt_w))
+        set _st _sp _nxt_w
     else
-      _sv = dataValue.get _pane_h "SplitView"
-      if not (dataValue.truthy (dataValue.seq (dataValue.get _sv "preferredWidth") _nxt_w))
-        _ = dataValue.set _sv "preferredWidth" _nxt_w
-  dataValue.undefined
+      _sv = get _pane_h "SplitView"
+      if not (truthy (seq (get _sv "preferredWidth") _nxt_w))
+        set _sv "preferredWidth" _nxt_w
+  undefined
 
-pub def grip_value_visible2 context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  g = dataValue.lookup context scopeObject locals "grip"
-  if dataValue.truthy (dataValue.get g "containsMouse") and not (dataValue.truthy (dataValue.get g "dragging"))
-    return dataValue.bool true
-  dataValue.bool false
+pub def grip_value_visible2 context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  g = lookup context scopeObject locals "grip"
+  if truthy (get g "containsMouse") and not (truthy (get g "dragging"))
+    return bool true
+  bool false
 
-pub def _q_grip_lit context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> bool
-  g = dataValue.lookup context scopeObject locals "grip"
-  dataValue.truthy (dataValue.get g "pressed") or dataValue.truthy (dataValue.get g "containsMouse") or dataValue.truthy (dataValue.get g "dragging")
+pub def gripHighlighted context:i64 scopeObject:i64 locals:Arc[Object] -> bool
+  g = lookup context scopeObject locals "grip"
+  truthy (get g "pressed") or truthy (get g "containsMouse") or truthy (get g "dragging")
 
-pub def Rectangle_value_x context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "grip") "vertical")
-    return dataValue.num 0.0
-  if _q_grip_lit context scopeObject locals
-    return dataValue.num 5.0
-  dataValue.num 6.0
+pub def Rectangle_value_x context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "grip") "vertical")
+    return num 0.0
+  if gripHighlighted context scopeObject locals
+    return num 5.0
+  num 6.0
 
-pub def Rectangle_value_y context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "grip") "vertical")
-    if _q_grip_lit context scopeObject locals
-      return dataValue.num 5.0
-    return dataValue.num 6.0
-  dataValue.num 0.0
+pub def Rectangle_value_y context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "grip") "vertical")
+    if gripHighlighted context scopeObject locals
+      return num 5.0
+    return num 6.0
+  num 0.0
 
-pub def Rectangle_value_width context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "grip") "vertical")
-    return dataValue.get (dataValue.lookup context scopeObject locals "grip") "width"
-  if _q_grip_lit context scopeObject locals
-    return dataValue.num 2.0
-  dataValue.num 1.0
+pub def Rectangle_value_width context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "grip") "vertical")
+    return get (lookup context scopeObject locals "grip") "width"
+  if gripHighlighted context scopeObject locals
+    return num 2.0
+  num 1.0
 
-pub def Rectangle_value_height context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "grip") "vertical")
-    if _q_grip_lit context scopeObject locals
-      return dataValue.num 2.0
-    return dataValue.num 1.0
-  dataValue.get (dataValue.lookup context scopeObject locals "grip") "height"
+pub def Rectangle_value_height context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if truthy (get (lookup context scopeObject locals "grip") "vertical")
+    if gripHighlighted context scopeObject locals
+      return num 2.0
+    return num 1.0
+  get (lookup context scopeObject locals "grip") "height"
 
-pub def Rectangle_value_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  if _q_grip_lit context scopeObject locals
-    return dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accent"
-  dataValue.get (dataValue.lookup context scopeObject locals "Theme") "border"
+pub def Rectangle_value_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  if gripHighlighted context scopeObject locals
+    return get (lookup context scopeObject locals "Theme") "accent"
+  get (lookup context scopeObject locals "Theme") "border"
 
 pub def build_PaneGrip buildRequest:ui_core.BuildReq -> i64
   ui.mount "PaneGrip" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "MouseArea"
-    ui.id "grip"
-    ui.property "pane" "var" (dataValue.undefined)
-    ui.property "keeper" "var" (dataValue.undefined)
-    ui.property "vertical" "bool" (dataValue.bool false)
-    ui.property "minimum" "real" (dataValue.num 0.0)
-    ui.property "maximum" "real" (dataValue.num 0.0)
-    ui.property "minSize" "real" (dataValue.num 0.0)
-    ui.property "maxSize" "real" (dataValue.num 0.0)
-    ui.property "defaultSize" "real" (dataValue.num 220.0)
-    ui.property "sizeTarget" "var" (dataValue.nullValue)
-    ui.property "sizeProp" "string" (dataValue.str "")
-    ui.property "startX" "real" (dataValue.num 0.0)
-    ui.property "startWidth" "real" (dataValue.num 0.0)
-    ui.property "dragging" "bool" (dataValue.bool false)
+  MouseArea
+    @id grip
+    @property pane: var = (undefined)
+    @property keeper: var = (undefined)
+    @property vertical: bool = (bool false)
+    @property minimum: real = (num 0.0)
+    @property maximum: real = (num 0.0)
+    @property minSize: real = (num 0.0)
+    @property maxSize: real = (num 0.0)
+    @property defaultSize: real = (num 220.0)
+    @property sizeTarget: var = (nullValue)
+    @property sizeProp: string = (str "")
+    @property startX: real = (num 0.0)
+    @property startWidth: real = (num 0.0)
+    @property dragging: bool = (bool false)
     ui.signal "sizeCommitted" []
-    ui.value "keeper" (dataValue.nullValue)
-    ui.flag "vertical" false
-    ui.num "minSize" 0.0
-    ui.num "maxSize" 0.0
-    ui.num "defaultSize" 220.0
-    ui.value "sizeTarget" (dataValue.nullValue)
-    ui.text "sizeProp" ""
+    ui.value "keeper" (nullValue)
+    vertical: false
+    minSize: 0.0
+    maxSize: 0.0
+    defaultSize: 220.0
+    ui.value "sizeTarget" (nullValue)
+    sizeProp: ""
     ui.bind "minimum" grip_value_minimum
     ui.bind "maximum" grip_value_maximum
-    ui.num "startX" 0.0
-    ui.num "startWidth" 0.0
-    ui.flag "dragging" false
+    startX: 0.0
+    startWidth: 0.0
+    dragging: false
     ui.bind "visible" grip_value_visible
     ui.bind "x" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (grip_xCallback context scopeObject locals [])
     ui.bind "y" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (grip_yCallback context scopeObject locals [])
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t5 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "vertical")
-        _q_t5 = (dataValue.get (ui.lookup s "pane") "width")
-      else
-        _q_t5 = (dataValue.num 13.0)
-      _q_t5
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      mut _q_t6 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "vertical")
-        _q_t6 = (dataValue.num 13.0)
-      else
-        _q_t6 = (dataValue.get (ui.lookup s "pane") "height")
-      _q_t6
-    ui.num "z" 1000.0
-    ui.flag "hoverEnabled" true
-    ui.flag "preventStealing" true
-    ui.live "cursorShape" fn (s:ui.Scope) -> ui.Value
-      mut _q_t7 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "vertical")
-        _q_t7 = (dataValue.get (ui.lookup s "Qt") "SplitVCursor")
-      else
-        _q_t7 = (dataValue.get (ui.lookup s "Qt") "SplitHCursor")
-      _q_t7
-    ui.Attached "ToolTip"
+    width:
+      value5 = if truthy (ui.lookup s "vertical") then (get (ui.lookup s "pane") "width") else (num 13.0)
+      value5
+    height:
+      value6 = if truthy (ui.lookup s "vertical") then (num 13.0) else (get (ui.lookup s "pane") "height")
+      value6
+    z: 1000.0
+    hoverEnabled: true
+    preventStealing: true
+    cursorShape:
+      value7 = if truthy (ui.lookup s "vertical") then (get (ui.lookup s "Qt") "SplitVCursor") else (get (ui.lookup s "Qt") "SplitHCursor")
+      value7
+    @attached ToolTip
       ui.bind "visible" grip_value_visible2
-    ui.Attached "ToolTip"
-      ui.num "delay" 600.0
-    ui.Attached "ToolTip"
-      ui.text "text" "Drag to resize · double-click to reset"
+    @attached ToolTip
+      delay: 600.0
+    @attached ToolTip
+      text: "Drag to resize · double-click to reset"
     ui.on "pressed" grip_pressed
     ui.on "positionChanged" grip_positionChanged
     ui.on "released" grip_canceled
     ui.on "canceled" grip_canceled
     ui.on "doubleClicked" grip_doubleClicked
     ui.on "pressedChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if not (dataValue.truthy (dataValue.lookup context scopeObject locals "pressed"))
-        _ = (dataValue.assign context scopeObject locals "dragging" (dataValue.bool false))
-      dataValue.undefined
-    ui.Widget "Rectangle"
+      locals = rootScope
+      if not (truthy (lookup context scopeObject locals "pressed"))
+        assign context scopeObject locals "dragging" (bool false)
+      undefined
+    Rectangle
       ui.bind "x" Rectangle_value_x
       ui.bind "y" Rectangle_value_y
-      ui.explicit "width"
       ui.bind "width" Rectangle_value_width
-      ui.explicit "height"
       ui.bind "height" Rectangle_value_height
       ui.bind "color" Rectangle_value_color
 

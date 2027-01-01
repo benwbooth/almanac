@@ -1,338 +1,315 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, seq, lookup, str
+from ui_values import call_method, arr, get, undefined, invoke, Object, childScope, lnot
+from ui_values import sne, assign, bool, num, to_num, add, lt, get_idx
+from ui_values import neg, sub, nullValue, fun, Call, set, new_obj, object
 
 
-pub def act context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "action" (dataValue.arg arguments 1)
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "action") (dataValue.str "delete"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteMessages" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.arr [(dataValue.get (dataValue.lookup context scopeObject locals "m") "id")])])])
-    return dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "view") "messageAction" [(dataValue.lookup context scopeObject locals "m"), (dataValue.lookup context scopeObject locals "action")])
-  _ = (dataValue.invoke context scopeObject locals "composing" [])
-  dataValue.undefined
+pub def act context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "m" (arg arguments 0)
+  obj_put locals "action" (arg arguments 1)
+  if truthy (seq (lookup context scopeObject locals "action") (str "delete"))
+    call_method (lookup context scopeObject locals "store") "deleteMessages" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(arr [(get (lookup context scopeObject locals "m") "id")])])]
+    return undefined
+  call_method (lookup context scopeObject locals "view") "messageAction" [(lookup context scopeObject locals "m"), (lookup context scopeObject locals "action")]
+  invoke context scopeObject locals "composing" []
+  undefined
 
-pub def t_messagesCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "revision")
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "threaded")
-    _q_t4 = (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "thread" [(dataValue.lookup context scopeObject locals "selection"), (dataValue.lookup context scopeObject locals "messageId")])])
-  else
-    _q_t4 = (dataValue.arr [])
-  dataValue.obj_put locals "list" _q_t4
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "list") "length"))
-    dataValue.obj_put locals "m" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "message" [(dataValue.lookup context scopeObject locals "messageId")])])
-    mut _q_t5 = (dataValue.lookup context scopeObject locals "m")
-    if dataValue.truthy _q_t5
-      _q_t5 = (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "m") "id") dataValue.undefined)
-    if dataValue.truthy _q_t5
-      _ = (dataValue.assign context scopeObject locals "list" (dataValue.arr [(dataValue.lookup context scopeObject locals "m")]))
-  return (dataValue.lookup context scopeObject locals "list")
-  dataValue.undefined
+pub def t_messagesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  get (lookup context scopeObject locals "store") "revision"
+  value4 = if truthy (lookup context scopeObject locals "threaded") then (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "thread" [(lookup context scopeObject locals "selection"), (lookup context scopeObject locals "messageId")])]) else (arr [])
+  obj_put locals "list" value4
+  if truthy (lnot (get (lookup context scopeObject locals "list") "length"))
+    obj_put locals "m" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "message" [(lookup context scopeObject locals "messageId")])])
+    mut value5 = (lookup context scopeObject locals "m")
+    if truthy value5
+      value5 = (sne (get (lookup context scopeObject locals "m") "id") undefined)
+    if truthy value5
+      assign context scopeObject locals "list" (arr [(lookup context scopeObject locals "m")])
+  return (lookup context scopeObject locals "list")
+  undefined
 
-pub def t_idsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-  return (dataValue.get (dataValue.lookup context scopeObject locals "m") "id")
-  dataValue.undefined
+pub def t_idsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "m" (arg arguments 0)
+  return (get (lookup context scopeObject locals "m") "id")
+  undefined
 
-pub def tabPage_previewsForCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "store") "attachmentPreviews" [(dataValue.lookup context scopeObject locals "id")])])
-  dataValue.undefined
+pub def tabPage_previewsForCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "id" (arg arguments 0)
+  return (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (get (lookup context scopeObject locals "t") "store") "attachmentPreviews" [(lookup context scopeObject locals "id")])])
+  undefined
 
 pub def build_MessageTab buildRequest:ui_core.BuildReq -> i64
   ui.mount "MessageTab" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "t"
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "view" "var" (dataValue.undefined)
-    ui.property "selection" "string" (dataValue.str "")
-    ui.property "messageId" "var" (dataValue.undefined)
-    ui.property "threaded" "bool" (dataValue.bool false)
-    ui.property "bare" "bool" (dataValue.bool false)
-    ui.readonly "messages" "var" (dataValue.undefined)
-    ui.readonly "current" "var" (dataValue.undefined)
-    ui.readonly "ids" "var" (dataValue.undefined)
-    ui.property "hadMessages" "bool" (dataValue.bool false)
+  Item
+    @id t
+    @property store: var = (undefined)
+    @property view: var = (undefined)
+    @property selection: string = (str "")
+    @property messageId: var = (undefined)
+    @property threaded: bool = (bool false)
+    @property bare: bool = (bool false)
+    @readonly messages: var = (undefined)
+    @readonly current: var = (undefined)
+    @readonly ids: var = (undefined)
+    @property hadMessages: bool = (bool false)
     ui.signal "closeRequested" []
     ui.signal "popOutRequested" []
     ui.signal "composing" []
     ui.method "closeIfEmpty" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "t") "messages") "length"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "t") "closeRequested" [])
-      dataValue.undefined
+      locals = rootScope
+      if truthy (lnot (get (get (lookup context scopeObject locals "t") "messages") "length"))
+        call_method (lookup context scopeObject locals "t") "closeRequested" []
+      undefined
     ui.method "act" act
     ui.method "moveAll" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "kind" (dataValue.arg arguments 0)
-      if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "kind") (dataValue.str "delete"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteMessages" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "ids")])])
+      locals = rootScope
+      obj_put locals "kind" (arg arguments 0)
+      if truthy (seq (lookup context scopeObject locals "kind") (str "delete"))
+        call_method (lookup context scopeObject locals "store") "deleteMessages" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "ids")])]
       else
-        dataValue.obj_put locals "i" (dataValue.num 0.0)
-        mut _q_t0 = true
+        obj_put locals "i" (num 0.0)
+        mut value0 = true
         while true
-          if not _q_t0
-            _q_t1 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-            _q_t2 = dataValue.add _q_t1 (dataValue.num 1.0)
-            _ = dataValue.assign context scopeObject locals "i" _q_t2
-            _ = _q_t1
-          _q_t0 = false
-          if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "ids") "length")))
+          if not value0
+            value1 = num (to_num (lookup context scopeObject locals "i"))
+            value2 = add value1 (num 1.0)
+            assign context scopeObject locals "i" value2
+            value1
+          value0 = false
+          if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "ids") "length")))
             break
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "moveTo" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "ids") (dataValue.lookup context scopeObject locals "i")), (dataValue.lookup context scopeObject locals "kind")])
-      dataValue.undefined
+          call_method (lookup context scopeObject locals "store") "moveTo" [(get_idx (lookup context scopeObject locals "ids") (lookup context scopeObject locals "i")), (lookup context scopeObject locals "kind")]
+      undefined
     ui.alias "page" "tabPage" ""
-    ui.text "selection" ""
-    ui.live "messageId" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.flag "threaded" true
-    ui.flag "bare" false
+    selection: ""
+    messageId: neg (num 1.0)
+    threaded: true
+    bare: false
     ui.bind "messages" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (t_messagesCallback context scopeObject locals [])
-    ui.live "current" fn (s:ui.Scope) -> ui.Value
-      mut _q_t6 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "messages") "length")
-        _q_t6 = (dataValue.get_idx (ui.lookup s "messages") (dataValue.sub (dataValue.get (ui.lookup s "messages") "length") (dataValue.num 1.0)))
-      else
-        _q_t6 = dataValue.nullValue
-      _q_t6
+    current:
+      value6 = if truthy (get (ui.lookup s "messages") "length") then (get_idx (ui.lookup s "messages") (sub (get (ui.lookup s "messages") "length") (num 1.0))) else nullValue
+      value6
     ui.bind "ids" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.call_method (dataValue.lookup context scopeObject locals "messages") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = t_idsCallback context scopeObject locals invocation.args))])
-    ui.flag "hadMessages" false
+      locals = rootScope
+      (call_method (lookup context scopeObject locals "messages") "map" [(fun "" (fn (invocation:Call) -> Value = t_idsCallback context scopeObject locals invocation.args))])
+    hadMessages: false
     ui.on "messagesChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "messages") "length")
-        _ = (dataValue.assign context scopeObject locals "hadMessages" (dataValue.bool true))
+      locals = rootScope
+      if truthy (get (lookup context scopeObject locals "messages") "length")
+        assign context scopeObject locals "hadMessages" (bool true)
       else
-        if dataValue.truthy (dataValue.lookup context scopeObject locals "hadMessages")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "callLater" [(dataValue.get (dataValue.lookup context scopeObject locals "t") "closeIfEmpty")])
-      dataValue.undefined
-    ui.Widget "ColumnLayout"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.num "spacing" 0.0
-      ui.Widget "Rectangle"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "t") "bare"))
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Attached "Layout"
-          ui.num "preferredHeight" 40.0
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "window")
-        ui.Widget "RowLayout"
-          ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.value "leftMargin" (dataValue.num 10.0) "anchors"
-          ui.value "rightMargin" (dataValue.num 10.0) "anchors"
-          ui.num "spacing" 2.0
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "archive"
-            ui.text "tip" "Archive"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "t") "moveAll" [(dataValue.str "archive")]))
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "trash"
-            ui.text "tip" "Delete"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "t") "moveAll" [(dataValue.str "delete")]))
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "junk"
-            ui.text "tip" "Move to Junk"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "t") "moveAll" [(dataValue.str "junk")]))
-          ui.Widget "Item"
-            ui.explicit "width"
-            ui.num "width" 6.0
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "reply"
-            ui.text "tip" "Reply"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "t") "act" [(dataValue.get (ui.lookup s "t") "current"), (dataValue.str "reply")]))
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "replyAll"
-            ui.text "tip" "Reply All"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "t") "act" [(dataValue.get (ui.lookup s "t") "current"), (dataValue.str "replyAll")]))
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "forward"
-            ui.text "tip" "Forward"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "t") "act" [(dataValue.get (ui.lookup s "t") "current"), (dataValue.str "forward")]))
-          ui.Widget "Item"
-            ui.explicit "width"
-            ui.num "width" 6.0
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "flag"
-            ui.live "iconColor" fn (s:ui.Scope) -> ui.Value
-              mut _q_t9 = (dataValue.get (ui.lookup s "t") "current")
-              if dataValue.truthy _q_t9
-                _q_t9 = (dataValue.get (dataValue.get (ui.lookup s "t") "current") "flagged")
-              mut _q_t10 = dataValue.undefined
-              if dataValue.truthy _q_t9
-                mut _q_t11 = (dataValue.get (dataValue.get (ui.lookup s "t") "current") "flagColor")
-                if not (dataValue.truthy _q_t11)
-                  _q_t11 = (dataValue.num 0.0)
-                _q_t10 = (dataValue.get_idx (dataValue.get (ui.lookup s "Theme") "flagColors") _q_t11)
+        if truthy (lookup context scopeObject locals "hadMessages")
+          call_method (lookup context scopeObject locals "Qt") "callLater" [(get (lookup context scopeObject locals "t") "closeIfEmpty")]
+      undefined
+    ColumnLayout
+      anchors.fill: ui.lookup s "parent"
+      spacing: 0.0
+      Rectangle
+        visible: lnot (get (ui.lookup s "t") "bare")
+        @attached Layout
+          fillWidth: true
+        @attached Layout
+          preferredHeight: 40.0
+        color: get (ui.lookup s "Theme") "window"
+        RowLayout
+          anchors.fill: ui.lookup s "parent"
+          ui.value "leftMargin" (num 10.0) "anchors"
+          ui.value "rightMargin" (num 10.0) "anchors"
+          spacing: 2.0
+          ToolButtonX
+            icon: "archive"
+            tip: "Archive"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "t") "moveAll" [(str "archive")]))
+          ToolButtonX
+            icon: "trash"
+            tip: "Delete"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "t") "moveAll" [(str "delete")]))
+          ToolButtonX
+            icon: "junk"
+            tip: "Move to Junk"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "t") "moveAll" [(str "junk")]))
+          Item
+            width: 6.0
+          ToolButtonX
+            icon: "reply"
+            tip: "Reply"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "t") "act" [(get (ui.lookup s "t") "current"), (str "reply")]))
+          ToolButtonX
+            icon: "replyAll"
+            tip: "Reply All"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "t") "act" [(get (ui.lookup s "t") "current"), (str "replyAll")]))
+          ToolButtonX
+            icon: "forward"
+            tip: "Forward"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "t") "act" [(get (ui.lookup s "t") "current"), (str "forward")]))
+          Item
+            width: 6.0
+          ToolButtonX
+            icon: "flag"
+            iconColor:
+              mut value9 = (get (ui.lookup s "t") "current")
+              if truthy value9
+                value9 = (get (get (ui.lookup s "t") "current") "flagged")
+              mut value10 = undefined
+              if truthy value9
+                value11 = orDefault (get (get (ui.lookup s "t") "current") "flagColor") (num 0.0)
+                value10 = (get_idx (get (ui.lookup s "Theme") "flagColors") value11)
               else
-                _q_t10 = (dataValue.get (ui.lookup s "Theme") "secondary")
-              _q_t10
-            ui.text "tip" "Flag"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
+                value10 = (get (ui.lookup s "Theme") "secondary")
+              value10
+            tip: "Flag"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "store") "toggleFlag" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "t") "current") "id")])
-              dataValue.undefined
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "envelopeOpen"
-            ui.live "tip" fn (s:ui.Scope) -> ui.Value
-              mut _q_t12 = (dataValue.get (ui.lookup s "t") "current")
-              if dataValue.truthy _q_t12
-                _q_t12 = (dataValue.lnot (dataValue.get (dataValue.get (ui.lookup s "t") "current") "read"))
-              mut _q_t13 = dataValue.undefined
-              if dataValue.truthy _q_t12
-                _q_t13 = (dataValue.str "Mark as Read")
-              else
-                _q_t13 = (dataValue.str "Mark as Unread")
-              _q_t13
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
+              locals = rootScope
+              call_method (get (lookup context scopeObject locals "t") "store") "toggleFlag" [(get (get (lookup context scopeObject locals "t") "current") "id")]
+              undefined
+          ToolButtonX
+            icon: "envelopeOpen"
+            tip:
+              mut value12 = (get (ui.lookup s "t") "current")
+              if truthy value12
+                value12 = (lnot (get (get (ui.lookup s "t") "current") "read"))
+              value13 = if truthy value12 then (str "Mark as Read") else (str "Mark as Unread")
+              value13
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              dataValue.obj_put locals "r" (dataValue.lnot (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "t") "current") "read"))
-              dataValue.obj_put locals "i" (dataValue.num 0.0)
-              mut _q_t14 = true
+              locals = rootScope
+              obj_put locals "r" (lnot (get (get (lookup context scopeObject locals "t") "current") "read"))
+              obj_put locals "i" (num 0.0)
+              mut value14 = true
               while true
-                if not _q_t14
-                  _q_t15 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-                  _q_t16 = dataValue.add _q_t15 (dataValue.num 1.0)
-                  _ = dataValue.assign context scopeObject locals "i" _q_t16
-                  _ = _q_t15
-                _q_t14 = false
-                if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "t") "ids") "length")))
+                if not value14
+                  value15 = num (to_num (lookup context scopeObject locals "i"))
+                  value16 = add value15 (num 1.0)
+                  assign context scopeObject locals "i" value16
+                  value15
+                value14 = false
+                if not (truthy (lt (lookup context scopeObject locals "i") (get (get (lookup context scopeObject locals "t") "ids") "length")))
                   break
-                _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "store") "setRead" [(dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "t") "ids") (dataValue.lookup context scopeObject locals "i")), (dataValue.lookup context scopeObject locals "r")])
-              dataValue.undefined
-          ui.Widget "Item"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "popOut"
-            ui.text "tip" "Open in a Separate Window"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "t") "popOutRequested" []))
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "findInPage"
-            ui.text "tip" "Find in Message (Ctrl+F)"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.live "checked" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tabPage") "finding")
+                call_method (get (lookup context scopeObject locals "t") "store") "setRead" [(get_idx (get (lookup context scopeObject locals "t") "ids") (lookup context scopeObject locals "i")), (lookup context scopeObject locals "r")]
+              undefined
+          Item
+            @attached Layout
+              fillWidth: true
+          ToolButtonX
+            icon: "popOut"
+            tip: "Open in a Separate Window"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "t") "popOutRequested" []))
+          ToolButtonX
+            icon: "findInPage"
+            tip: "Find in Message (Ctrl+F)"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            checked: get (ui.lookup s "tabPage") "finding"
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t18 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "tabPage") "finding")
-                _q_t18 = (dataValue.call_method (dataValue.lookup context scopeObject locals "tabPage") "closeFind" [])
-              else
-                _q_t18 = (dataValue.call_method (dataValue.lookup context scopeObject locals "tabPage") "openFind" [])
-              _ = _q_t18
-              dataValue.undefined
-          ui.Widget "ToolButtonX"
-            ui.text "icon" "printer"
-            ui.text "tip" "Print"
-            ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "t") "current") dataValue.nullValue)
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (dataValue.get (ui.lookup s "t") "view") "printMessages" [(dataValue.get (ui.lookup s "t") "messages")]))
-        ui.Widget "Rectangle"
-          ui.live "bottom" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "bottom") "anchors"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.explicit "height"
-          ui.num "height" 1.0
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "borderSoft")
-      ui.Widget "MessagePage"
-        ui.id "tabPage"
-        ui.live "ownsCtrlF" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "t") "bare")
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Attached "Layout"
-          ui.flag "fillHeight" true
-        ui.live "store" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "t") "store")
-        ui.live "messages" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "t") "messages")
-        ui.live "subject" fn (s:ui.Scope) -> ui.Value
-          mut _q_t21 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "t") "current")
-            _q_t21 = (dataValue.get (dataValue.get (ui.lookup s "t") "current") "subject")
-          else
-            _q_t21 = (dataValue.str "")
-          _q_t21
-        ui.live "formatted" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "t") "view") "formatted")
-        ui.live "darkMessages" fn (s:ui.Scope) -> ui.Value
-          (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "t") "view") "prefs") "dark_messages")))
-        ui.live "readableLogos" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sne (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "t") "view") "prefs") "readable_logos") (dataValue.bool false))
-        ui.live "loadRemoteAlways" fn (s:ui.Scope) -> ui.Value
-          (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "t") "view") "prefs") "load_remote")))
-        ui.live "remoteLoaded" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "t") "view") "remoteLoaded")
-        ui.live "remoteSenders" fn (s:ui.Scope) -> ui.Value
-          mut _q_t22 = (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "t") "view") "prefs") "remote_senders")
-          if not (dataValue.truthy _q_t22)
-            _q_t22 = (dataValue.arr [])
-          _q_t22
+              locals = rootScope
+              value18 = if truthy (get (lookup context scopeObject locals "tabPage") "finding") then (call_method (lookup context scopeObject locals "tabPage") "closeFind" []) else (call_method (lookup context scopeObject locals "tabPage") "openFind" [])
+              undefined
+          ToolButtonX
+            icon: "printer"
+            tip: "Print"
+            enabled: sne (get (ui.lookup s "t") "current") nullValue
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "t") "view") "printMessages" [(get (ui.lookup s "t") "messages")]))
+        Rectangle
+          anchors.bottom: get (ui.lookup s "parent") "bottom"
+          width: get (ui.lookup s "parent") "width"
+          height: 1.0
+          color: get (ui.lookup s "Theme") "borderSoft"
+      MessagePage
+        @id tabPage
+        ownsCtrlF: get (ui.lookup s "t") "bare"
+        @attached Layout
+          fillWidth: true
+        @attached Layout
+          fillHeight: true
+        store: get (ui.lookup s "t") "store"
+        messages: get (ui.lookup s "t") "messages"
+        subject:
+          value21 = if truthy (get (ui.lookup s "t") "current") then (get (get (ui.lookup s "t") "current") "subject") else (str "")
+          value21
+        formatted: get (get (ui.lookup s "t") "view") "formatted"
+        darkMessages:
+          (lnot (lnot (get (get (get (ui.lookup s "t") "view") "prefs") "dark_messages")))
+        readableLogos:
+          (sne (get (get (get (ui.lookup s "t") "view") "prefs") "readable_logos") (bool false))
+        loadRemoteAlways:
+          (lnot (lnot (get (get (get (ui.lookup s "t") "view") "prefs") "load_remote")))
+        remoteLoaded: get (get (ui.lookup s "t") "view") "remoteLoaded"
+        remoteSenders:
+          mut value22 = (get (get (get (ui.lookup s "t") "view") "prefs") "remote_senders")
+          if not (truthy value22)
+            value22 = (arr [])
+          value22
         ui.bind "previewsFor" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = tabPage_previewsForCallback context scopeObject locals invocation.args))
-        ui.live "zoom" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "t") "view") "textZoom")
+          locals = rootScope
+          (fun "" (fn (invocation:Call) -> Value = tabPage_previewsForCallback context scopeObject locals invocation.args))
+        zoom: get (get (ui.lookup s "t") "view") "textZoom"
         ui.on "senderClicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-          _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "view") "senderClicked" [(dataValue.lookup context scopeObject locals "m")])
-          dataValue.undefined
+          locals = rootScope
+          obj_put locals "m" (arg arguments 0)
+          call_method (get (lookup context scopeObject locals "t") "view") "senderClicked" [(lookup context scopeObject locals "m")]
+          undefined
         ui.on "attachmentClicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "name" (dataValue.arg arguments 1)
-          dataValue.obj_put locals "save" (dataValue.arg arguments 2)
-          if dataValue.truthy (dataValue.lookup context scopeObject locals "save")
-            _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "view") "saveAttachment" [(dataValue.lookup context scopeObject locals "m"), (dataValue.lookup context scopeObject locals "name")])
+          locals = rootScope
+          obj_put locals "m" (arg arguments 0)
+          obj_put locals "name" (arg arguments 1)
+          obj_put locals "save" (arg arguments 2)
+          if truthy (lookup context scopeObject locals "save")
+            call_method (get (lookup context scopeObject locals "t") "view") "saveAttachment" [(lookup context scopeObject locals "m"), (lookup context scopeObject locals "name")]
           else
-            _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "store") "openAttachment" [(dataValue.get (dataValue.lookup context scopeObject locals "m") "id"), (dataValue.lookup context scopeObject locals "name"), (dataValue.bool false)])
-          dataValue.undefined
+            call_method (get (lookup context scopeObject locals "t") "store") "openAttachment" [(get (lookup context scopeObject locals "m") "id"), (lookup context scopeObject locals "name"), (bool false)]
+          undefined
         ui.on "attachmentView" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "name" (dataValue.arg arguments 1)
-          dataValue.obj_put locals "where" (dataValue.arg arguments 2)
-          _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "view") "attachmentView" [(dataValue.lookup context scopeObject locals "m"), (dataValue.lookup context scopeObject locals "name"), (dataValue.lookup context scopeObject locals "where")])
-          if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "where") (dataValue.str "tab"))
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "t") "composing" [])
-          dataValue.undefined
+          locals = rootScope
+          obj_put locals "m" (arg arguments 0)
+          obj_put locals "name" (arg arguments 1)
+          obj_put locals "where" (arg arguments 2)
+          call_method (get (lookup context scopeObject locals "t") "view") "attachmentView" [(lookup context scopeObject locals "m"), (lookup context scopeObject locals "name"), (lookup context scopeObject locals "where")]
+          if truthy (seq (lookup context scopeObject locals "where") (str "tab"))
+            call_method (lookup context scopeObject locals "t") "composing" []
+          undefined
         ui.on "remoteRequested" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "scope" (dataValue.arg arguments 1)
-          _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "view") "remoteRequested" [(dataValue.lookup context scopeObject locals "m"), (dataValue.lookup context scopeObject locals "scope")])
-          dataValue.undefined
+          locals = rootScope
+          obj_put locals "m" (arg arguments 0)
+          obj_put locals "scope" (arg arguments 1)
+          call_method (get (lookup context scopeObject locals "t") "view") "remoteRequested" [(lookup context scopeObject locals "m"), (lookup context scopeObject locals "scope")]
+          undefined
         ui.on "formatToggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.set (dataValue.get (dataValue.lookup context scopeObject locals "t") "view") "formatted" (dataValue.lnot (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "t") "view") "formatted")))
-          dataValue.undefined
+          locals = rootScope
+          set (get (lookup context scopeObject locals "t") "view") "formatted" (lnot (get (get (lookup context scopeObject locals "t") "view") "formatted"))
+          undefined
         ui.on "mailto" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "address" (dataValue.arg arguments 0)
-          _q_t23 = dataValue.new_obj
-          dataValue.obj_put _q_t23 "to" (dataValue.lookup context scopeObject locals "address")
-          _ = (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "t") "view") "ensureComposer" []) "openWith" [(dataValue.object _q_t23)])
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "t") "composing" [])
-          dataValue.undefined
+          locals = rootScope
+          obj_put locals "address" (arg arguments 0)
+          value23 = new_obj
+          obj_put value23 "to" (lookup context scopeObject locals "address")
+          call_method (call_method (get (lookup context scopeObject locals "t") "view") "ensureComposer" []) "openWith" [(object value23)]
+          call_method (lookup context scopeObject locals "t") "composing" []
+          undefined
         ui.on "messageAction" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "action" (dataValue.arg arguments 1)
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "t") "act" [(dataValue.lookup context scopeObject locals "m"), (dataValue.lookup context scopeObject locals "action")])
-          dataValue.undefined
+          locals = rootScope
+          obj_put locals "m" (arg arguments 0)
+          obj_put locals "action" (arg arguments 1)
+          call_method (lookup context scopeObject locals "t") "act" [(lookup context scopeObject locals "m"), (lookup context scopeObject locals "action")]
+          undefined
 
 pub def register -> ()
   ui_items.init

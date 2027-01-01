@@ -1,122 +1,107 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, lookup, get, str
+from ui_values import assign, set, undefined, call_method, new_obj, arr, object, bool
+from ui_values import invoke, num, sne
 
 
-pub def openFor context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "g" (dataValue.arg arguments 0)
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "g")
-    _q_t0 = (dataValue.get (dataValue.lookup context scopeObject locals "g") "id")
+pub def openFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "g" (arg arguments 0)
+  value0 = if truthy (lookup context scopeObject locals "g") then (get (lookup context scopeObject locals "g") "id") else (str "")
+  assign context scopeObject locals "groupId" value0
+  value1 = if truthy (lookup context scopeObject locals "g") then (get (lookup context scopeObject locals "g") "name") else (str "")
+  set (lookup context scopeObject locals "nameField") "text" value1
+  mut value2 = undefined
+  if truthy (lookup context scopeObject locals "g")
+    value2 = (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "g") "conditions")])])
   else
-    _q_t0 = (dataValue.str "")
-  _ = (dataValue.assign context scopeObject locals "groupId" _q_t0)
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "g")
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "g") "name")
-  else
-    _q_t1 = (dataValue.str "")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "nameField") "text" _q_t1)
-  mut _q_t2 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "g")
-    _q_t2 = (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "g") "conditions")])])
-  else
-    _q_t3 = dataValue.new_obj
-    dataValue.obj_put _q_t3 "field" (dataValue.str "company")
-    dataValue.obj_put _q_t3 "op" (dataValue.str "contains")
-    dataValue.obj_put _q_t3 "value" (dataValue.str "")
-    _q_t2 = (dataValue.arr [(dataValue.object _q_t3)])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "cond") "conditions" _q_t2)
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "g")
-    _q_t4 = (dataValue.get (dataValue.lookup context scopeObject locals "g") "matchAll")
-  else
-    _q_t4 = (dataValue.bool true)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "cond") "matchAll" _q_t4)
-  _ = (dataValue.invoke context scopeObject locals "open" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "nameField") "forceActiveFocus" [])
-  dataValue.undefined
+    value3 = new_obj
+    obj_put value3 "field" (str "company")
+    obj_put value3 "op" (str "contains")
+    obj_put value3 "value" (str "")
+    value2 = (arr [(object value3)])
+  set (lookup context scopeObject locals "cond") "conditions" value2
+  value4 = if truthy (lookup context scopeObject locals "g") then (get (lookup context scopeObject locals "g") "matchAll") else (bool true)
+  set (lookup context scopeObject locals "cond") "matchAll" value4
+  invoke context scopeObject locals "open" []
+  call_method (lookup context scopeObject locals "nameField") "forceActiveFocus" []
+  undefined
 
 pub def build_SmartGroupDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "SmartGroupDialog" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "groupId" "string" (dataValue.str "")
+  Popup
+    @id dlg
+    @property store: var = (undefined)
+    @property groupId: string = (str "")
     ui.signal "saved" ["id"]
     ui.method "openFor" openFor
-    ui.text "groupId" ""
-    ui.live "closePolicy" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "CloseOnEscape")
-    ui.flag "modal" true
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-    ui.explicit "width"
-    ui.num "width" 620.0
-    ui.num "padding" 20.0
+    groupId: ""
+    closePolicy: get (ui.lookup s "Popup") "CloseOnEscape"
+    modal: true
+    anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+    width: 620.0
+    padding: 20.0
     ui.reference "background" 1
     ui.reference "contentItem" 2
-    ui.Widget "Rectangle"
-      ui.num "radius" 14.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 12.0
-      ui.Widget "Text"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t5 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "groupId")
-            _q_t5 = (dataValue.str "Smart Group")
-          else
-            _q_t5 = (dataValue.str "New Smart Group")
-          _q_t5
-        ui.value "pixelSize" (dataValue.num 18.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-      ui.Widget "FieldX"
-        ui.id "nameField"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.text "placeholderText" "Name, e.g. Colleagues at Northwind"
-        ui.flag "selectByMouse" true
-      ui.Widget "ConditionEditor"
-        ui.id "cond"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "fields" fn (s:ui.Scope) -> ui.Value
-          (dataValue.arr [(dataValue.arr [(dataValue.str "name"), (dataValue.str "Name")]), (dataValue.arr [(dataValue.str "company"), (dataValue.str "Company or job")]), (dataValue.arr [(dataValue.str "email"), (dataValue.str "Email")]), (dataValue.arr [(dataValue.str "phone"), (dataValue.str "Phone")]), (dataValue.arr [(dataValue.str "address"), (dataValue.str "Address")]), (dataValue.arr [(dataValue.str "notes"), (dataValue.str "Note")]), (dataValue.arr [(dataValue.str "group"), (dataValue.str "Group")]), (dataValue.arr [(dataValue.str "birthday_month"), (dataValue.str "Birthday month (1–12)"), (dataValue.str "number")])])
-      ui.Widget "RowLayout"
-        ui.Widget "ToolButtonX"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "dlg") "groupId") (dataValue.str ""))
-          ui.text "icon" "trash"
-          ui.text "text" "Delete"
+    Rectangle
+      radius: 14.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 12.0
+      Text
+        text:
+          value5 = if truthy (get (ui.lookup s "dlg") "groupId") then (str "Smart Group") else (str "New Smart Group")
+          value5
+        ui.value "pixelSize" (num 18.0) "font"
+        font.weight: get (ui.lookup s "Font") "Bold"
+        color: get (ui.lookup s "Theme") "text"
+      FieldX
+        @id nameField
+        @attached Layout
+          fillWidth: true
+        placeholderText: "Name, e.g. Colleagues at Northwind"
+        selectByMouse: true
+      ConditionEditor
+        @id cond
+        @attached Layout
+          fillWidth: true
+        fields:
+          (arr [(arr [(str "name"), (str "Name")]), (arr [(str "company"), (str "Company or job")]), (arr [(str "email"), (str "Email")]), (arr [(str "phone"), (str "Phone")]), (arr [(str "address"), (str "Address")]), (arr [(str "notes"), (str "Note")]), (arr [(str "group"), (str "Group")]), (arr [(str "birthday_month"), (str "Birthday month (1–12)"), (str "number")])])
+      RowLayout
+        ToolButtonX
+          visible: sne (get (ui.lookup s "dlg") "groupId") (str "")
+          icon: "trash"
+          text: "Delete"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteSmartGroup" [(dataValue.get (dataValue.lookup context scopeObject locals "dlg") "groupId")])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-            dataValue.undefined
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Cancel"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Save"
-          ui.flag "primary" true
+            locals = rootScope
+            call_method (lookup context scopeObject locals "store") "deleteSmartGroup" [(get (lookup context scopeObject locals "dlg") "groupId")]
+            call_method (lookup context scopeObject locals "dlg") "close" []
+            undefined
+        Item
+          @attached Layout
+            fillWidth: true
+        ToolButtonX
+          text: "Cancel"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+        ToolButtonX
+          text: "Save"
+          primary: true
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _q_t9 = dataValue.new_obj
-            dataValue.obj_put _q_t9 "id" (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "groupId")
-            dataValue.obj_put _q_t9 "name" (dataValue.get (dataValue.lookup context scopeObject locals "nameField") "text")
-            dataValue.obj_put _q_t9 "match_all" (dataValue.get (dataValue.lookup context scopeObject locals "cond") "matchAll")
-            dataValue.obj_put _q_t9 "conditions" (dataValue.get (dataValue.lookup context scopeObject locals "cond") "conditions")
-            dataValue.obj_put locals "id" (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "saveSmartGroup" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.object _q_t9)])])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "saved" [(dataValue.lookup context scopeObject locals "id")])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-            dataValue.undefined
+            locals = rootScope
+            value9 = new_obj
+            obj_put value9 "id" (get (lookup context scopeObject locals "dlg") "groupId")
+            obj_put value9 "name" (get (lookup context scopeObject locals "nameField") "text")
+            obj_put value9 "match_all" (get (lookup context scopeObject locals "cond") "matchAll")
+            obj_put value9 "conditions" (get (lookup context scopeObject locals "cond") "conditions")
+            obj_put locals "id" (call_method (lookup context scopeObject locals "store") "saveSmartGroup" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(object value9)])])
+            call_method (lookup context scopeObject locals "dlg") "saved" [(lookup context scopeObject locals "id")]
+            call_method (lookup context scopeObject locals "dlg") "close" []
+            undefined
 
 pub def register -> ()
   ui_items.init

@@ -1,167 +1,158 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, truthy, lnot, lookup, undefined, obj_put, get
+from ui_values import set, str, invoke, bool, arg, assign, nullValue, gt
+from ui_values import num, seq, call_method, sne
 
 
-pub def accept context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "valid"))
-    return dataValue.undefined
-  dataValue.obj_put locals "p" (dataValue.get (dataValue.lookup context scopeObject locals "pass") "text")
-  dataValue.obj_put locals "fn" (dataValue.lookup context scopeObject locals "onPass")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pass") "text" (dataValue.str ""))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "again") "text" (dataValue.str ""))
-  _ = (dataValue.invoke context scopeObject locals "close" [])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "fn")
-    _ = (dataValue.invoke context scopeObject locals "fn" [(dataValue.lookup context scopeObject locals "p")])
-  dataValue.undefined
+pub def accept context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (lookup context scopeObject locals "valid"))
+    return undefined
+  obj_put locals "p" (get (lookup context scopeObject locals "pass") "text")
+  obj_put locals "fn" (lookup context scopeObject locals "onPass")
+  set (lookup context scopeObject locals "pass") "text" (str "")
+  set (lookup context scopeObject locals "again") "text" (str "")
+  invoke context scopeObject locals "close" []
+  if truthy (lookup context scopeObject locals "fn")
+    invoke context scopeObject locals "fn" [(lookup context scopeObject locals "p")]
+  undefined
 
 pub def build_PassphraseDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "PassphraseDialog" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.property "title" "string" (dataValue.str "")
-    ui.property "text" "string" (dataValue.str "")
-    ui.property "yesText" "string" (dataValue.str "")
-    ui.property "error" "string" (dataValue.str "")
-    ui.property "choosing" "bool" (dataValue.bool false)
-    ui.property "onPass" "var" (dataValue.undefined)
-    ui.readonly "valid" "bool" (dataValue.bool false)
+  Popup
+    @id dlg
+    @property title: string = (str "")
+    @property text: string = (str "")
+    @property yesText: string = (str "")
+    @property error: string = (str "")
+    @property choosing: bool = (bool false)
+    @property onPass: var = (undefined)
+    @readonly valid: bool = (bool false)
     ui.method "ask" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "body" (dataValue.arg arguments 1)
-      dataValue.obj_put locals "yes" (dataValue.arg arguments 2)
-      dataValue.obj_put locals "choose" (dataValue.arg arguments 3)
-      dataValue.obj_put locals "fn" (dataValue.arg arguments 4)
-      dataValue.obj_put locals "err" (dataValue.arg arguments 5)
-      _ = (dataValue.assign context scopeObject locals "title" (dataValue.lookup context scopeObject locals "t"))
-      _ = (dataValue.assign context scopeObject locals "text" (dataValue.lookup context scopeObject locals "body"))
-      _ = (dataValue.assign context scopeObject locals "yesText" (dataValue.lookup context scopeObject locals "yes"))
-      _ = (dataValue.assign context scopeObject locals "choosing" (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "choose"))))
-      _ = (dataValue.assign context scopeObject locals "onPass" (dataValue.lookup context scopeObject locals "fn"))
-      mut _q_t0 = (dataValue.lookup context scopeObject locals "err")
-      if not (dataValue.truthy _q_t0)
-        _q_t0 = (dataValue.str "")
-      _ = (dataValue.assign context scopeObject locals "error" _q_t0)
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "pass") "text" (dataValue.str ""))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "again") "text" (dataValue.str ""))
-      _ = (dataValue.invoke context scopeObject locals "open" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "t" (arg arguments 0)
+      obj_put locals "body" (arg arguments 1)
+      obj_put locals "yes" (arg arguments 2)
+      obj_put locals "choose" (arg arguments 3)
+      obj_put locals "fn" (arg arguments 4)
+      obj_put locals "err" (arg arguments 5)
+      assign context scopeObject locals "title" (lookup context scopeObject locals "t")
+      assign context scopeObject locals "text" (lookup context scopeObject locals "body")
+      assign context scopeObject locals "yesText" (lookup context scopeObject locals "yes")
+      assign context scopeObject locals "choosing" (lnot (lnot (lookup context scopeObject locals "choose")))
+      assign context scopeObject locals "onPass" (lookup context scopeObject locals "fn")
+      value0 = orDefault (lookup context scopeObject locals "err") (str "")
+      assign context scopeObject locals "error" value0
+      set (lookup context scopeObject locals "pass") "text" (str "")
+      set (lookup context scopeObject locals "again") "text" (str "")
+      invoke context scopeObject locals "open" []
+      undefined
     ui.method "accept" accept
-    ui.text "title" ""
-    ui.text "text" ""
-    ui.text "yesText" "OK"
-    ui.text "error" ""
-    ui.flag "choosing" false
-    ui.value "onPass" (dataValue.nullValue)
-    ui.live "valid" fn (s:ui.Scope) -> ui.Value
-      mut _q_t1 = (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "pass") "text") "length") (dataValue.num 0.0))
-      if dataValue.truthy _q_t1
-        mut _q_t2 = (dataValue.lnot (ui.lookup s "choosing"))
-        if not (dataValue.truthy _q_t2)
-          _q_t2 = (dataValue.seq (dataValue.get (ui.lookup s "pass") "text") (dataValue.get (ui.lookup s "again") "text"))
-        _q_t1 = _q_t2
-      _q_t1
-    ui.live "parent" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay")
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-    ui.explicit "width"
-    ui.num "width" 380.0
-    ui.flag "modal" true
-    ui.num "padding" 20.0
-    ui.live "closePolicy" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "CloseOnEscape")
+    title: ""
+    text: ""
+    yesText: "OK"
+    error: ""
+    choosing: false
+    ui.value "onPass" (nullValue)
+    valid:
+      mut value1 = (gt (get (get (ui.lookup s "pass") "text") "length") (num 0.0))
+      if truthy value1
+        mut value2 = (lnot (ui.lookup s "choosing"))
+        if not (truthy value2)
+          value2 = (seq (get (ui.lookup s "pass") "text") (get (ui.lookup s "again") "text"))
+        value1 = value2
+      value1
+    parent: get (ui.lookup s "Overlay") "overlay"
+    anchors.centerIn: ui.lookup s "parent"
+    width: 380.0
+    modal: true
+    padding: 20.0
+    closePolicy: get (ui.lookup s "Popup") "CloseOnEscape"
     ui.reference "background" 1
     ui.reference "contentItem" 2
     ui.on "closed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "pass") "text" (dataValue.str ""))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "again") "text" (dataValue.str ""))
-      dataValue.undefined
-    ui.action "opened" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pass") "forceActiveFocus" []))
-    ui.Widget "Rectangle"
-      ui.num "radius" 12.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 10.0
-      ui.Widget "Text"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "title")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.value "pixelSize" (dataValue.num 15.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-      ui.Widget "Text"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "dlg") "text") (dataValue.str ""))
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "text")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "base") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "secondary")
-      ui.Widget "FieldX"
-        ui.id "pass"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "echoMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "Password")
-        ui.text "placeholderText" "Passphrase"
+      locals = rootScope
+      set (lookup context scopeObject locals "pass") "text" (str "")
+      set (lookup context scopeObject locals "again") "text" (str "")
+      undefined
+    ui.action "opened" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pass") "forceActiveFocus" []))
+    Rectangle
+      radius: 12.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 10.0
+      Text
+        @attached Layout
+          fillWidth: true
+        text: get (ui.lookup s "dlg") "title"
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        ui.value "pixelSize" (num 15.0) "font"
+        font.weight: get (ui.lookup s "Font") "DemiBold"
+        color: get (ui.lookup s "Theme") "text"
+      Text
+        @attached Layout
+          fillWidth: true
+        visible: sne (get (ui.lookup s "dlg") "text") (str "")
+        text: get (ui.lookup s "dlg") "text"
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        font.pixelSize: get (ui.lookup s "Theme") "base"
+        color: get (ui.lookup s "Theme") "secondary"
+      FieldX
+        @id pass
+        @attached Layout
+          fillWidth: true
+        echoMode: get (ui.lookup s "TextInput") "Password"
+        placeholderText: "Passphrase"
         ui.on "accepted" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          mut _q_t6 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "choosing")
-            _q_t6 = (dataValue.call_method (dataValue.lookup context scopeObject locals "again") "forceActiveFocus" [])
-          else
-            _q_t6 = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "accept" [])
-          _ = _q_t6
-          dataValue.undefined
-      ui.Widget "FieldX"
-        ui.id "again"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "choosing")
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "echoMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "Password")
-        ui.text "placeholderText" "Passphrase again"
-        ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "accept" []))
-      ui.Widget "Text"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (ui.lookup s "text") (dataValue.str ""))
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t10 = (dataValue.get (ui.lookup s "dlg") "choosing")
-          if dataValue.truthy _q_t10
-            _q_t10 = (dataValue.sne (dataValue.get (ui.lookup s "again") "text") (dataValue.str ""))
-          mut _q_t9 = _q_t10
-          if dataValue.truthy _q_t9
-            _q_t9 = (dataValue.sne (dataValue.get (ui.lookup s "pass") "text") (dataValue.get (ui.lookup s "again") "text"))
-          mut _q_t11 = dataValue.undefined
-          if dataValue.truthy _q_t9
-            _q_t11 = (dataValue.str "The two don't match")
-          else
-            _q_t11 = (dataValue.get (ui.lookup s "dlg") "error")
-          _q_t11
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.value "pixelSize" (dataValue.num 12.0) "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "red")
-      ui.Widget "RowLayout"
-        ui.Attached "Layout"
-          ui.num "topMargin" 6.0
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Cancel"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-        ui.Widget "ToolButtonX"
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "yesText")
-          ui.flag "primary" true
-          ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "valid")
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "accept" []))
+          locals = rootScope
+          value6 = if truthy (get (lookup context scopeObject locals "dlg") "choosing") then (call_method (lookup context scopeObject locals "again") "forceActiveFocus" []) else (call_method (lookup context scopeObject locals "dlg") "accept" [])
+          undefined
+      FieldX
+        @id again
+        visible: get (ui.lookup s "dlg") "choosing"
+        @attached Layout
+          fillWidth: true
+        echoMode: get (ui.lookup s "TextInput") "Password"
+        placeholderText: "Passphrase again"
+        ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "accept" []))
+      Text
+        @attached Layout
+          fillWidth: true
+        visible: sne (ui.lookup s "text") (str "")
+        text:
+          mut value10 = (get (ui.lookup s "dlg") "choosing")
+          if truthy value10
+            value10 = (sne (get (ui.lookup s "again") "text") (str ""))
+          mut value9 = value10
+          if truthy value9
+            value9 = (sne (get (ui.lookup s "pass") "text") (get (ui.lookup s "again") "text"))
+          value11 = if truthy value9 then (str "The two don't match") else (get (ui.lookup s "dlg") "error")
+          value11
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        ui.value "pixelSize" (num 12.0) "font"
+        color: get (ui.lookup s "Theme") "red"
+      RowLayout
+        @attached Layout
+          topMargin: 6.0
+        @attached Layout
+          fillWidth: true
+        Item
+          @attached Layout
+            fillWidth: true
+        ToolButtonX
+          text: "Cancel"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+        ToolButtonX
+          text: get (ui.lookup s "dlg") "yesText"
+          primary: true
+          enabled: get (ui.lookup s "dlg") "valid"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "accept" []))
 
 pub def register -> ()
   ui_items.init

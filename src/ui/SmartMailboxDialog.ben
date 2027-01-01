@@ -1,118 +1,114 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, assign, str, set, lookup
+from ui_values import new_obj, arr, object, bool, truthy, call_method, get, invoke
+from ui_values import undefined, num, sne
 
 
-pub def openFor context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "selection" (dataValue.arg arguments 0)
-  _ = (dataValue.assign context scopeObject locals "boxId" (dataValue.str ""))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "nameField") "text" (dataValue.str ""))
-  _q_t0 = dataValue.new_obj
-  dataValue.obj_put _q_t0 "field" (dataValue.str "from")
-  dataValue.obj_put _q_t0 "op" (dataValue.str "contains")
-  dataValue.obj_put _q_t0 "value" (dataValue.str "")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "cond") "conditions" (dataValue.arr [(dataValue.object _q_t0)]))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "cond") "matchAll" (dataValue.bool true))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "includeTrash") "checked" (dataValue.bool false))
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "selection")
-    dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "smartMailbox" [(dataValue.lookup context scopeObject locals "selection")])])
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "s")
-      _ = (dataValue.assign context scopeObject locals "boxId" (dataValue.get (dataValue.lookup context scopeObject locals "s") "id"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "nameField") "text" (dataValue.get (dataValue.lookup context scopeObject locals "s") "name"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "cond") "conditions" (dataValue.get (dataValue.lookup context scopeObject locals "s") "conditions"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "cond") "matchAll" (dataValue.get (dataValue.lookup context scopeObject locals "s") "match_all"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "includeTrash") "checked" (dataValue.get (dataValue.lookup context scopeObject locals "s") "include_trash"))
-  _ = (dataValue.invoke context scopeObject locals "open" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "nameField") "forceActiveFocus" [])
-  dataValue.undefined
+pub def openFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "selection" (arg arguments 0)
+  assign context scopeObject locals "boxId" (str "")
+  set (lookup context scopeObject locals "nameField") "text" (str "")
+  value0 = new_obj
+  obj_put value0 "field" (str "from")
+  obj_put value0 "op" (str "contains")
+  obj_put value0 "value" (str "")
+  set (lookup context scopeObject locals "cond") "conditions" (arr [(object value0)])
+  set (lookup context scopeObject locals "cond") "matchAll" (bool true)
+  set (lookup context scopeObject locals "includeTrash") "checked" (bool false)
+  if truthy (lookup context scopeObject locals "selection")
+    obj_put locals "s" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "smartMailbox" [(lookup context scopeObject locals "selection")])])
+    if truthy (lookup context scopeObject locals "s")
+      assign context scopeObject locals "boxId" (get (lookup context scopeObject locals "s") "id")
+      set (lookup context scopeObject locals "nameField") "text" (get (lookup context scopeObject locals "s") "name")
+      set (lookup context scopeObject locals "cond") "conditions" (get (lookup context scopeObject locals "s") "conditions")
+      set (lookup context scopeObject locals "cond") "matchAll" (get (lookup context scopeObject locals "s") "match_all")
+      set (lookup context scopeObject locals "includeTrash") "checked" (get (lookup context scopeObject locals "s") "include_trash")
+  invoke context scopeObject locals "open" []
+  call_method (lookup context scopeObject locals "nameField") "forceActiveFocus" []
+  undefined
 
 pub def build_SmartMailboxDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "SmartMailboxDialog" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "boxId" "string" (dataValue.str "")
+  Popup
+    @id dlg
+    @property store: var = (undefined)
+    @property boxId: string = (str "")
     ui.signal "saved" ["selection", "name"]
     ui.method "openFor" openFor
-    ui.text "boxId" ""
-    ui.live "closePolicy" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "CloseOnEscape")
-    ui.flag "modal" true
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-    ui.explicit "width"
-    ui.num "width" 640.0
-    ui.num "padding" 20.0
+    boxId: ""
+    closePolicy: get (ui.lookup s "Popup") "CloseOnEscape"
+    modal: true
+    anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+    width: 640.0
+    padding: 20.0
     ui.reference "background" 1
     ui.reference "contentItem" 2
-    ui.Widget "Rectangle"
-      ui.num "radius" 14.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 12.0
-      ui.Widget "Text"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t1 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "dlg") "boxId")
-            _q_t1 = (dataValue.str "Smart Mailbox")
-          else
-            _q_t1 = (dataValue.str "New Smart Mailbox")
-          _q_t1
-        ui.value "pixelSize" (dataValue.num 18.0) "font"
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-      ui.Widget "FieldX"
-        ui.id "nameField"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.text "placeholderText" "Name, e.g. From my team"
-        ui.flag "selectByMouse" true
-      ui.Widget "ConditionEditor"
-        ui.id "cond"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "fields" fn (s:ui.Scope) -> ui.Value
-          (dataValue.arr [(dataValue.arr [(dataValue.str "from"), (dataValue.str "From")]), (dataValue.arr [(dataValue.str "to"), (dataValue.str "To")]), (dataValue.arr [(dataValue.str "cc"), (dataValue.str "Cc")]), (dataValue.arr [(dataValue.str "subject"), (dataValue.str "Subject")]), (dataValue.arr [(dataValue.str "body"), (dataValue.str "Message")]), (dataValue.arr [(dataValue.str "any"), (dataValue.str "Any part")]), (dataValue.arr [(dataValue.str "account"), (dataValue.str "Account")]), (dataValue.arr [(dataValue.str "unread"), (dataValue.str "Is unread"), (dataValue.bool false)]), (dataValue.arr [(dataValue.str "flagged"), (dataValue.str "Is flagged"), (dataValue.bool false)]), (dataValue.arr [(dataValue.str "attachments"), (dataValue.str "Has attachments"), (dataValue.bool false)]), (dataValue.arr [(dataValue.str "vip"), (dataValue.str "Sender is a VIP"), (dataValue.bool false)]), (dataValue.arr [(dataValue.str "days"), (dataValue.str "Received in the last … days"), (dataValue.str "number")])])
-      ui.Widget "CheckX"
-        ui.id "includeTrash"
-        ui.text "text" "Include messages in Trash"
-      ui.Widget "RowLayout"
-        ui.Widget "ToolButtonX"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "dlg") "boxId") (dataValue.str ""))
-          ui.text "icon" "trash"
-          ui.text "text" "Delete"
+    Rectangle
+      radius: 14.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 12.0
+      Text
+        text:
+          value1 = if truthy (get (ui.lookup s "dlg") "boxId") then (str "Smart Mailbox") else (str "New Smart Mailbox")
+          value1
+        ui.value "pixelSize" (num 18.0) "font"
+        font.weight: get (ui.lookup s "Font") "Bold"
+        color: get (ui.lookup s "Theme") "text"
+      FieldX
+        @id nameField
+        @attached Layout
+          fillWidth: true
+        placeholderText: "Name, e.g. From my team"
+        selectByMouse: true
+      ConditionEditor
+        @id cond
+        @attached Layout
+          fillWidth: true
+        fields:
+          (arr [(arr [(str "from"), (str "From")]), (arr [(str "to"), (str "To")]), (arr [(str "cc"), (str "Cc")]), (arr [(str "subject"), (str "Subject")]), (arr [(str "body"), (str "Message")]), (arr [(str "any"), (str "Any part")]), (arr [(str "account"), (str "Account")]), (arr [(str "unread"), (str "Is unread"), (bool false)]), (arr [(str "flagged"), (str "Is flagged"), (bool false)]), (arr [(str "attachments"), (str "Has attachments"), (bool false)]), (arr [(str "vip"), (str "Sender is a VIP"), (bool false)]), (arr [(str "days"), (str "Received in the last … days"), (str "number")])])
+      CheckX
+        @id includeTrash
+        text: "Include messages in Trash"
+      RowLayout
+        ToolButtonX
+          visible: sne (get (ui.lookup s "dlg") "boxId") (str "")
+          icon: "trash"
+          text: "Delete"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "deleteSmartMailbox" [(dataValue.get (dataValue.lookup context scopeObject locals "dlg") "boxId")])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-            dataValue.undefined
-        ui.Widget "Item"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Cancel"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Save"
-          ui.flag "primary" true
+            locals = rootScope
+            call_method (lookup context scopeObject locals "store") "deleteSmartMailbox" [(get (lookup context scopeObject locals "dlg") "boxId")]
+            call_method (lookup context scopeObject locals "dlg") "close" []
+            undefined
+        Item
+          @attached Layout
+            fillWidth: true
+        ToolButtonX
+          text: "Cancel"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+        ToolButtonX
+          text: "Save"
+          primary: true
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _q_t5 = dataValue.new_obj
-            dataValue.obj_put _q_t5 "id" (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "boxId")
-            dataValue.obj_put _q_t5 "name" (dataValue.get (dataValue.lookup context scopeObject locals "nameField") "text")
-            dataValue.obj_put _q_t5 "match_all" (dataValue.get (dataValue.lookup context scopeObject locals "cond") "matchAll")
-            dataValue.obj_put _q_t5 "conditions" (dataValue.get (dataValue.lookup context scopeObject locals "cond") "conditions")
-            dataValue.obj_put _q_t5 "include_trash" (dataValue.get (dataValue.lookup context scopeObject locals "includeTrash") "checked")
-            dataValue.obj_put locals "sel" (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "saveSmartMailbox" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.object _q_t5)])])
-            mut _q_t6 = (dataValue.get (dataValue.lookup context scopeObject locals "nameField") "text")
-            if not (dataValue.truthy _q_t6)
-              _q_t6 = (dataValue.str "Smart Mailbox")
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "saved" [(dataValue.lookup context scopeObject locals "sel"), _q_t6])
-            _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "dlg") "close" [])
-            dataValue.undefined
+            locals = rootScope
+            value5 = new_obj
+            obj_put value5 "id" (get (lookup context scopeObject locals "dlg") "boxId")
+            obj_put value5 "name" (get (lookup context scopeObject locals "nameField") "text")
+            obj_put value5 "match_all" (get (lookup context scopeObject locals "cond") "matchAll")
+            obj_put value5 "conditions" (get (lookup context scopeObject locals "cond") "conditions")
+            obj_put value5 "include_trash" (get (lookup context scopeObject locals "includeTrash") "checked")
+            obj_put locals "sel" (call_method (lookup context scopeObject locals "store") "saveSmartMailbox" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(object value5)])])
+            value6 = orDefault (get (lookup context scopeObject locals "nameField") "text") (str "Smart Mailbox")
+            call_method (lookup context scopeObject locals "dlg") "saved" [(lookup context scopeObject locals "sel"), value6]
+            call_method (lookup context scopeObject locals "dlg") "close" []
+            undefined
 
 pub def register -> ()
   ui_items.init

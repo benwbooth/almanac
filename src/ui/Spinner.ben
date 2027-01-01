@@ -1,136 +1,134 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, set, lookup, mod, add, get
+from ui_values import num, undefined, bool, color, call_method, div, truthy, gt
+from ui_values import rootScope, assign, le, sub
 
 
-pub def ScriptAction_scriptCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ring") "base" (dataValue.mod (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "ring") "base") (dataValue.num 240.0)) (dataValue.num 360.0)))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ring") "lead" (dataValue.num 0.0))
-  dataValue.undefined
+pub def ScriptAction_scriptCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  set (lookup context scopeObject locals "ring") "base" (mod (add (get (lookup context scopeObject locals "ring") "base") (num 240.0)) (num 360.0))
+  set (lookup context scopeObject locals "ring") "lead" (num 0.0)
+  undefined
 
 pub def build_Spinner buildRequest:ui_core.BuildReq -> i64
   ui.mount "Spinner" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "sp"
-    ui.property "running" "bool" (dataValue.bool false)
-    ui.property "color" "color" (dataValue.color 0)
-    ui.property "thickness" "real" (dataValue.num 0.0)
-    ui.property "delay" "int" (dataValue.num 0.0)
-    ui.property "shown" "bool" (dataValue.bool false)
-    ui.readonly "animating" "bool" (dataValue.bool false)
-    ui.flag "running" true
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent")
-    ui.live "thickness" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 1.6), (dataValue.div (ui.lookup s "width") (dataValue.num 9.0))])
-    ui.num "delay" 150.0
-    ui.flag "shown" false
-    ui.live "animating" fn (s:ui.Scope) -> ui.Value
-      mut _q_t1 = (dataValue.get (ui.lookup s "sp") "running")
-      if dataValue.truthy _q_t1
-        _q_t1 = (dataValue.get (ui.lookup s "sp") "visible")
-      mut _q_t0 = _q_t1
-      if dataValue.truthy _q_t0
-        _q_t0 = (dataValue.gt (dataValue.get (ui.lookup s "sp") "opacity") (dataValue.num 0.0))
-      _q_t0
-    ui.num "implicitWidth" 24.0
-    ui.num "implicitHeight" 24.0
-    ui.live "opacity" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "shown")
-        _q_t2 = (dataValue.num 1.0)
-      else
-        _q_t2 = (dataValue.num 0.0)
-      _q_t2
+  Item
+    @id sp
+    @property running: bool = (bool false)
+    @property color: color = (color 0)
+    @property thickness: real = (num 0.0)
+    @property delay: int = (num 0.0)
+    @property shown: bool = (bool false)
+    @readonly animating: bool = (bool false)
+    running: true
+    color: get (ui.lookup s "Theme") "accent"
+    thickness:
+      (call_method (ui.lookup s "Math") "max" [(num 1.6), (div (ui.lookup s "width") (num 9.0))])
+    delay: 150.0
+    shown: false
+    animating:
+      mut value1 = (get (ui.lookup s "sp") "running")
+      if truthy value1
+        value1 = (get (ui.lookup s "sp") "visible")
+      mut value0 = value1
+      if truthy value0
+        value0 = (gt (get (ui.lookup s "sp") "opacity") (num 0.0))
+      value0
+    implicitWidth: 24.0
+    implicitHeight: 24.0
+    opacity:
+      value2 = if truthy (ui.lookup s "shown") then (num 1.0) else (num 0.0)
+      value2
     ui.on "runningChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "running")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "showLater") "restart" [])
+      locals = rootScope
+      if truthy (lookup context scopeObject locals "running")
+        call_method (lookup context scopeObject locals "showLater") "restart" []
       else
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "showLater") "stop" [])
-        _ = (dataValue.assign context scopeObject locals "shown" (dataValue.bool false))
-      dataValue.undefined
+        call_method (lookup context scopeObject locals "showLater") "stop" []
+        assign context scopeObject locals "shown" (bool false)
+      undefined
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "running")
-        if dataValue.truthy (dataValue.le (dataValue.lookup context scopeObject locals "delay") (dataValue.num 0.0))
-          _ = (dataValue.assign context scopeObject locals "shown" (dataValue.bool true))
+      locals = rootScope
+      if truthy (lookup context scopeObject locals "running")
+        if truthy (le (lookup context scopeObject locals "delay") (num 0.0))
+          assign context scopeObject locals "shown" (bool true)
         else
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "showLater") "restart" [])
-      dataValue.undefined
-    ui.Widget "Behavior"
+          call_method (lookup context scopeObject locals "showLater") "restart" []
+      undefined
+    Behavior
       ui.reference "animation" 2
-      ui.Widget "NumberAnimation"
-        ui.num "duration" 180.0
+      NumberAnimation
+        duration: 180.0
         ui.reference "target" 0
-        ui.text "property" "opacity"
-    ui.Widget "Timer"
-      ui.id "showLater"
-      ui.live "interval" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 1.0), (dataValue.get (ui.lookup s "sp") "delay")])
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "sp") "shown" (dataValue.get (ui.lookup s "sp") "running")))
-    ui.Widget "Shape"
-      ui.id "ring"
-      ui.property "base" "real" (dataValue.num 0.0)
-      ui.property "lead" "real" (dataValue.num 0.0)
-      ui.num "base" 0.0
-      ui.num "lead" 0.0
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "preferredRendererType" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Shape") "CurveRenderer")
-      ui.Widget "RotationAnimator"
-        ui.num "from" 0.0
-        ui.num "to" 360.0
-        ui.num "duration" 1100.0
-        ui.live "loops" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Animation") "Infinite")
-        ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "animating")
+        property: "opacity"
+    Timer
+      @id showLater
+      interval:
+        (call_method (ui.lookup s "Math") "max" [(num 1.0), (get (ui.lookup s "sp") "delay")])
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "sp") "shown" (get (ui.lookup s "sp") "running")))
+    Shape
+      @id ring
+      @property base: real = (num 0.0)
+      @property lead: real = (num 0.0)
+      base: 0.0
+      lead: 0.0
+      anchors.fill: ui.lookup s "parent"
+      preferredRendererType: get (ui.lookup s "Shape") "CurveRenderer"
+      RotationAnimator
+        from: 0.0
+        to: 360.0
+        duration: 1100.0
+        loops: get (ui.lookup s "Animation") "Infinite"
+        running: get (ui.lookup s "sp") "animating"
         ui.reference "target" 4
-        ui.text "property" "rotation"
-      ui.Widget "ShapePath"
-        ui.live "strokeColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "color")
-        ui.live "strokeWidth" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "thickness")
-        ui.text "fillColor" "transparent"
-        ui.live "capStyle" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ShapePath") "RoundCap")
-        ui.Widget "PathAngleArc"
-          ui.id "arc"
-          ui.live "centerX" (fn (s:ui.Scope) -> ui.Value = dataValue.div (dataValue.get (ui.lookup s "ring") "width") (dataValue.num 2.0))
-          ui.live "centerY" (fn (s:ui.Scope) -> ui.Value = dataValue.div (dataValue.get (ui.lookup s "ring") "height") (dataValue.num 2.0))
-          ui.live "radiusX" fn (s:ui.Scope) -> ui.Value
-            (dataValue.div (dataValue.sub (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.get (ui.lookup s "ring") "width"), (dataValue.get (ui.lookup s "ring") "height")]) (dataValue.get (ui.lookup s "sp") "thickness")) (dataValue.num 2.0))
-          ui.live "radiusY" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "radiusX")
-          ui.live "startAngle" fn (s:ui.Scope) -> ui.Value
-            (dataValue.add (dataValue.get (ui.lookup s "ring") "base") (dataValue.get (ui.lookup s "ring") "lead"))
-          ui.num "sweepAngle" 30.0
-    ui.Widget "SequentialAnimation"
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "animating")
-      ui.live "loops" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Animation") "Infinite")
-      ui.Widget "NumberAnimation"
-        ui.live "target" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "arc")
-        ui.text "property" "sweepAngle"
-        ui.num "from" 30.0
-        ui.num "to" 270.0
-        ui.num "duration" 650.0
-        ui.live "type" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Easing") "InOutCubic") "easing"
-      ui.Widget "ParallelAnimation"
-        ui.Widget "NumberAnimation"
-          ui.live "target" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "arc")
-          ui.text "property" "sweepAngle"
-          ui.num "from" 270.0
-          ui.num "to" 30.0
-          ui.num "duration" 650.0
-          ui.live "type" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Easing") "InOutCubic") "easing"
-        ui.Widget "NumberAnimation"
-          ui.live "target" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "ring")
-          ui.text "property" "lead"
-          ui.num "from" 0.0
-          ui.num "to" 240.0
-          ui.num "duration" 650.0
-          ui.live "type" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Easing") "InOutCubic") "easing"
-      ui.Widget "ScriptAction"
+        property: "rotation"
+      ShapePath
+        strokeColor: get (ui.lookup s "sp") "color"
+        strokeWidth: get (ui.lookup s "sp") "thickness"
+        fillColor: "transparent"
+        capStyle: get (ui.lookup s "ShapePath") "RoundCap"
+        PathAngleArc
+          @id arc
+          centerX: div (get (ui.lookup s "ring") "width") (num 2.0)
+          centerY: div (get (ui.lookup s "ring") "height") (num 2.0)
+          radiusX:
+            (div (sub (call_method (ui.lookup s "Math") "min" [(get (ui.lookup s "ring") "width"), (get (ui.lookup s "ring") "height")]) (get (ui.lookup s "sp") "thickness")) (num 2.0))
+          radiusY: ui.lookup s "radiusX"
+          startAngle:
+            (add (get (ui.lookup s "ring") "base") (get (ui.lookup s "ring") "lead"))
+          sweepAngle: 30.0
+    SequentialAnimation
+      running: get (ui.lookup s "sp") "animating"
+      loops: get (ui.lookup s "Animation") "Infinite"
+      NumberAnimation
+        target: ui.lookup s "arc"
+        property: "sweepAngle"
+        from: 30.0
+        to: 270.0
+        duration: 650.0
+        easing.type: get (ui.lookup s "Easing") "InOutCubic"
+      ParallelAnimation
+        NumberAnimation
+          target: ui.lookup s "arc"
+          property: "sweepAngle"
+          from: 270.0
+          to: 30.0
+          duration: 650.0
+          easing.type: get (ui.lookup s "Easing") "InOutCubic"
+        NumberAnimation
+          target: ui.lookup s "ring"
+          property: "lead"
+          from: 0.0
+          to: 240.0
+          duration: 650.0
+          easing.type: get (ui.lookup s "Easing") "InOutCubic"
+      ScriptAction
         ui.bind "script" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
+          locals = rootScope
           (ScriptAction_scriptCallback context scopeObject locals [])
 
 pub def register -> ()

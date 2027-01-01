@@ -1,124 +1,122 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import undefined, get, num, get_idx, call_method, str, add, rootScope
+from ui_values import lookup, Object, Value, childScope, truthy, arr, gt, obj_put
+from ui_values import to_num, assign, lt, seq
 
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "ListView") "view") "width")
-    ui.explicit "height"
-    ui.num "height" 48.0
-    ui.num "radius" 8.0
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "card")
-    ui.Widget "RowLayout"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.value "margins" (dataValue.num 10.0) "anchors"
-      ui.Widget "Avatar"
-        ui.live "name" fn (s:ui.Scope) -> ui.Value
-          (dataValue.get_idx (dataValue.get (ui.lookup s "modelData") "names") (dataValue.num 0.0))
-        ui.num "size" 28.0
-      ui.Widget "Text"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (dataValue.get (ui.lookup s "modelData") "names") "join" [(dataValue.str "  ·  ")])
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-      ui.Widget "ToolButtonX"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.str "Merge ") (dataValue.get (dataValue.get (ui.lookup s "modelData") "ids") "length"))
-        ui.flag "primary" true
+  Rectangle
+    @property modelData: var = (undefined)
+    width: get (get (ui.lookup s "ListView") "view") "width"
+    height: 48.0
+    radius: 8.0
+    color: get (ui.lookup s "Theme") "card"
+    RowLayout
+      anchors.fill: ui.lookup s "parent"
+      ui.value "margins" (num 10.0) "anchors"
+      Avatar
+        name:
+          (get_idx (get (ui.lookup s "modelData") "names") (num 0.0))
+        size: 28.0
+      Text
+        @attached Layout
+          fillWidth: true
+        text:
+          (call_method (get (ui.lookup s "modelData") "names") "join" [(str "  ·  ")])
+        color: get (ui.lookup s "Theme") "text"
+        elide: get (ui.lookup s "Text") "ElideRight"
+      ToolButtonX
+        text:
+          (add (str "Merge ") (get (get (ui.lookup s "modelData") "ids") "length"))
+        primary: true
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "mergeContacts" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "ids")])])
-          dataValue.undefined
+          locals = rootScope
+          call_method (lookup context scopeObject locals "store") "mergeContacts" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "modelData") "ids")])]
+          undefined
 
-pub def dlg_setsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  if not (dataValue.truthy (dataValue.lookup context scopeObject locals "visible"))
-    return (dataValue.arr [])
-  _ = (dataValue.get (dataValue.lookup context scopeObject locals "store") "revision")
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "store") "duplicates" [])])
-  dataValue.undefined
+pub def dlg_setsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  if not (truthy (lookup context scopeObject locals "visible"))
+    return (arr [])
+  get (lookup context scopeObject locals "store") "revision"
+  return (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "duplicates" [])])
+  undefined
 
 pub def build_DuplicatesDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "DuplicatesDialog" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Popup"
-    ui.id "dlg"
-    ui.property "store" "var" (dataValue.undefined)
-    ui.property "sets" "var" (dataValue.undefined)
+  Popup
+    @id dlg
+    @property store: var = (undefined)
+    @property sets: var = (undefined)
     ui.bind "sets" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (dlg_setsCallback context scopeObject locals [])
-    ui.flag "modal" true
-    ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-    ui.explicit "width"
-    ui.num "width" 520.0
-    ui.explicit "height"
-    ui.num "height" 440.0
-    ui.num "padding" 20.0
+    modal: true
+    anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+    width: 520.0
+    height: 440.0
+    padding: 20.0
     ui.reference "background" 1
     ui.reference "contentItem" 2
-    ui.Widget "Rectangle"
-      ui.num "radius" 14.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "popup")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "border") "border"
-    ui.Widget "ColumnLayout"
-      ui.num "spacing" 12.0
-      ui.Widget "RowLayout"
-        ui.Widget "Text"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.text "text" "Duplicate Cards"
-          ui.value "pixelSize" (dataValue.num 18.0) "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "text")
-        ui.Widget "ToolButtonX"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "dlg") "sets") "length") (dataValue.num 1.0))
-          ui.text "text" "Merge All"
+    Rectangle
+      radius: 14.0
+      color: get (ui.lookup s "Theme") "popup"
+      border.color: get (ui.lookup s "Theme") "border"
+    ColumnLayout
+      spacing: 12.0
+      RowLayout
+        Text
+          @attached Layout
+            fillWidth: true
+          text: "Duplicate Cards"
+          ui.value "pixelSize" (num 18.0) "font"
+          font.weight: get (ui.lookup s "Font") "Bold"
+          color: get (ui.lookup s "Theme") "text"
+        ToolButtonX
+          visible:
+            (gt (get (get (ui.lookup s "dlg") "sets") "length") (num 1.0))
+          text: "Merge All"
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            dataValue.obj_put locals "s" (dataValue.get (dataValue.lookup context scopeObject locals "dlg") "sets")
-            dataValue.obj_put locals "i" (dataValue.num 0.0)
-            mut _q_t3 = true
+            locals = rootScope
+            obj_put locals "s" (get (lookup context scopeObject locals "dlg") "sets")
+            obj_put locals "i" (num 0.0)
+            mut value3 = true
             while true
-              if not _q_t3
-                _q_t4 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-                _q_t5 = dataValue.add _q_t4 (dataValue.num 1.0)
-                _ = dataValue.assign context scopeObject locals "i" _q_t5
-                _ = _q_t4
-              _q_t3 = false
-              if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.lookup context scopeObject locals "s") "length")))
+              if not value3
+                value4 = num (to_num (lookup context scopeObject locals "i"))
+                value5 = add value4 (num 1.0)
+                assign context scopeObject locals "i" value5
+                value4
+              value3 = false
+              if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "s") "length")))
                 break
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "store") "mergeContacts" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.get_idx (dataValue.lookup context scopeObject locals "s") (dataValue.lookup context scopeObject locals "i")) "ids")])])
-            dataValue.undefined
-        ui.Widget "ToolButtonX"
-          ui.text "text" "Done"
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "dlg") "close" []))
-      ui.Widget "ListView"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.Attached "Layout"
-          ui.flag "fillHeight" true
-        ui.flag "clip" true
-        ui.num "spacing" 4.0
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dlg") "sets")
+              call_method (lookup context scopeObject locals "store") "mergeContacts" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (get_idx (lookup context scopeObject locals "s") (lookup context scopeObject locals "i")) "ids")])]
+            undefined
+        ToolButtonX
+          text: "Done"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
+      ListView
+        @attached Layout
+          fillWidth: true
+        @attached Layout
+          fillHeight: true
+        clip: true
+        spacing: 4.0
+        model: get (ui.lookup s "dlg") "sets"
         ui.delegate "delegate" "Rectangle" buildRectangle_delegate
-        ui.Widget "Text"
-          ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "dlg") "sets") "length") (dataValue.num 0.0))
-          ui.text "text" "No duplicates found"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "tertiary")
+        Text
+          anchors.centerIn: ui.lookup s "parent"
+          visible:
+            (seq (get (get (ui.lookup s "dlg") "sets") "length") (num 0.0))
+          text: "No duplicates found"
+          color: get (ui.lookup s "Theme") "tertiary"
 
 pub def register -> ()
   ui_items.init
