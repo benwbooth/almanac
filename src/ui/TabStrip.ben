@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -11,13 +12,7 @@ from ui_values import arr, gt
 pub def shows context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "i" (arg arguments 0)
-  mut value0 = (lt (lookup context scopeObject locals "i") (lookup context scopeObject locals "home"))
-  if not (truthy value0)
-    mut value1 = (ge (lookup context scopeObject locals "i") (lookup context scopeObject locals "first"))
-    if truthy value1
-      value1 = (lt (lookup context scopeObject locals "i") (add (lookup context scopeObject locals "first") (lookup context scopeObject locals "run")))
-    value0 = value1
-  return value0
+  return (orElse (lt (lookup context scopeObject locals "i") (lookup context scopeObject locals "home")) (fn () -> Value = andThen (ge (lookup context scopeObject locals "i") (lookup context scopeObject locals "first")) (fn () -> Value = (lt (lookup context scopeObject locals "i") (add (lookup context scopeObject locals "first") (lookup context scopeObject locals "run"))))))
   undefined
 
 pub def slotAt context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -98,26 +93,18 @@ def view1 -> ui.Entry
         (add (get (ui.lookup s "parent") "height") (num 12.0))
       radius: 8.0
       color:
-        mut value4 = undefined
         if truthy (get (ui.lookup s "tabItem") "on")
-          value4 = (get (ui.lookup s "Theme") "window")
+          (get (ui.lookup s "Theme") "window")
         else
           value5 = if truthy (get (ui.lookup s "tabHov") "hovered") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
-          value4 = value5
-        value4
+          value5
       ui.bind "color" Rectangle_border_color "border"
     Rectangle
       visible:
-        mut value9 = (lnot (get (ui.lookup s "tabItem") "on"))
-        if truthy value9
-          value9 = (sne (get (get (ui.lookup s "strip") "owner") "tabIndex") (add (get (ui.lookup s "tabItem") "index") (num 1.0)))
-        mut value8 = value9
-        if truthy value8
-          value8 = (lt (add (get (ui.lookup s "tabItem") "index") (num 1.0)) (add (get (ui.lookup s "strip") "first") (get (ui.lookup s "strip") "run")))
-        mut value7 = value8
-        if truthy value7
-          value7 = (lt (add (get (ui.lookup s "tabItem") "index") (num 1.0)) (get (get (ui.lookup s "strip") "all") "length"))
-        value7
+        value9 = andThen (lnot (get (ui.lookup s "tabItem") "on")) (fn () -> Value = (sne (get (get (ui.lookup s "strip") "owner") "tabIndex") (add (get (ui.lookup s "tabItem") "index") (num 1.0))))
+        value8 = andThen (value9) (fn () -> Value = (lt (add (get (ui.lookup s "tabItem") "index") (num 1.0)) (add (get (ui.lookup s "strip") "first") (get (ui.lookup s "strip") "run"))))
+        value7 = andThen (value8) (fn () -> Value = (lt (add (get (ui.lookup s "tabItem") "index") (num 1.0)) (get (get (ui.lookup s "strip") "all") "length")))
+        andThen (value8) (fn () -> Value = (lt (add (get (ui.lookup s "tabItem") "index") (num 1.0)) (get (get (ui.lookup s "strip") "all") "length")))
       anchors.right: get (ui.lookup s "parent") "right"
       anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
       width: 1.0
@@ -127,9 +114,7 @@ def view1 -> ui.Entry
       @id tabHov
       ui.on "hoveredChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value10 = (lookup context scopeObject locals "hovered")
-        if truthy value10
-          value10 = (lnot (get (get (lookup context scopeObject locals "tabItem") "modelData") "mailbox"))
+        value10 = andThen (lookup context scopeObject locals "hovered") (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "tabItem") "modelData") "mailbox")))
         if truthy value10
           call_method (lookup context scopeObject locals "tabItem") "grabToImage" [(fun "" (fn (invocation:Call) -> Value = tabHov_hoveredChangedCallback context scopeObject locals invocation.args))]
         undefined
@@ -204,13 +189,11 @@ def view1 -> ui.Entry
       spacing: 6.0
       Icon
         name:
-          mut value21 = undefined
           if truthy (get (get (ui.lookup s "tabItem") "modelData") "mailbox")
-            value21 = (str "inbox")
+            (str "inbox")
           else
             value22 = if truthy (get (get (ui.lookup s "tabItem") "modelData") "attachment") then (str "paperclip") else (str "mail")
-            value21 = value22
-          value21
+            value22
         width: 14.0
         height: 14.0
         color:
@@ -224,10 +207,8 @@ def view1 -> ui.Entry
         elide: get (ui.lookup s "Text") "ElideRight"
         @attached ToolTip
           visible:
-            mut value26 = (get (ui.lookup s "tabHov") "hovered")
-            if truthy value26
-              value26 = (get (ui.lookup s "tabTitle") "truncated")
-            value26
+            value26 = andThen (get (ui.lookup s "tabHov") "hovered") (fn () -> Value = (get (ui.lookup s "tabTitle") "truncated"))
+            andThen (get (ui.lookup s "tabHov") "hovered") (fn () -> Value = (get (ui.lookup s "tabTitle") "truncated"))
         @attached ToolTip
           delay: 400.0
         @attached ToolTip
@@ -241,9 +222,7 @@ def view1 -> ui.Entry
         visible:
           (lnot (get (get (ui.lookup s "tabItem") "modelData") "mailbox"))
         opacity:
-          mut value31 = (get (ui.lookup s "tabItem") "on")
-          if not (truthy value31)
-            value31 = (get (ui.lookup s "tabHov") "hovered")
+          value31 = orElse (get (ui.lookup s "tabItem") "on") (fn () -> Value = (get (ui.lookup s "tabHov") "hovered"))
           value32 = if truthy value31 then (num 1.0) else (num 0.0)
           value32
         implicitWidth: 22.0
@@ -254,13 +233,11 @@ def view1 -> ui.Entry
 
 pub def MacMenuItem_icon_name context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value33 = undefined
   if truthy (get (lookup context scopeObject locals "modelData") "mailbox")
-    value33 = (str "mail-folder-inbox")
+    (str "mail-folder-inbox")
   else
     value34 = if truthy (get (lookup context scopeObject locals "modelData") "attachment") then (str "mail-attachment") else (str "mail-message")
-    value33 = value34
-  value33
+    value34
 
 pub def buildMacMenuItem_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
@@ -326,14 +303,13 @@ def view3 -> ui.Entry
       value35 = if truthy (sne (ui.lookup s "homeTitle") (str "")) then (num 1.0) else (num 0.0)
       value35
     all:
-      mut value36 = undefined
-      if truthy (ui.lookup s "home")
+      value36 = if truthy (ui.lookup s "home")
         value37 = new_obj
         obj_put value37 "title" (ui.lookup s "homeTitle")
         obj_put value37 "mailbox" (bool true)
-        value36 = (arr [(object value37)])
+        (arr [(object value37)])
       else
-        value36 = (arr [])
+        (arr [])
       value38 = if truthy (ui.lookup s "owner") then (get (ui.lookup s "owner") "tabs") else (arr [])
       (call_method value36 "concat" [value38])
     minTab: 120.0
@@ -414,10 +390,8 @@ def view3 -> ui.Entry
         ui.value "name" (str "window-new") "icon"
         text: "Move Tab to New Window"
         enabled:
-          mut value41 = (ge (get (ui.lookup s "tabMenu") "tab") (num 0.0))
-          if truthy value41
-            value41 = (call_method (get (ui.lookup s "strip") "owner") "canTearOut" [(get (ui.lookup s "tabMenu") "tab")])
-          value41
+          value41 = andThen (ge (get (ui.lookup s "tabMenu") "tab") (num 0.0)) (fn () -> Value = (call_method (get (ui.lookup s "strip") "owner") "canTearOut" [(get (ui.lookup s "tabMenu") "tab")]))
+          andThen (ge (get (ui.lookup s "tabMenu") "tab") (num 0.0)) (fn () -> Value = (call_method (get (ui.lookup s "strip") "owner") "canTearOut" [(get (ui.lookup s "tabMenu") "tab")]))
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "strip") "owner") "tearOut" [(get (ui.lookup s "tabMenu") "tab")]))
       MacMenuItem
         ui.value "name" (str "go-home") "icon"
@@ -430,10 +404,8 @@ def view3 -> ui.Entry
         text: "Merge All Windows"
         visible: lnot (lnot (get (ui.lookup s "strip") "mail"))
         enabled:
-          mut value42 = (lnot (lnot (get (ui.lookup s "strip") "mail")))
-          if truthy value42
-            value42 = (gt (get (get (get (ui.lookup s "strip") "mail") "tabWindows") "length") (num 0.0))
-          value42
+          value42 = andThen (lnot (lnot (get (ui.lookup s "strip") "mail"))) (fn () -> Value = (gt (get (get (get (ui.lookup s "strip") "mail") "tabWindows") "length") (num 0.0)))
+          andThen (lnot (lnot (get (ui.lookup s "strip") "mail"))) (fn () -> Value = (gt (get (get (get (ui.lookup s "strip") "mail") "tabWindows") "length") (num 0.0)))
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "strip") "mail") "mergeAllWindows" []))
     ToolButtonX
       @id tabMore

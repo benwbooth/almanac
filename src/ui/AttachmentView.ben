@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -11,12 +12,8 @@ from ui_values import get_idx, nullValue, invoke, div, mul, bool, neg
 pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   assign context scopeObject locals "fileUrl" (call_method (lookup context scopeObject locals "store") "attachmentUrl" [(lookup context scopeObject locals "messageId"), (lookup context scopeObject locals "name")])
-  mut value1 = (seq (lookup context scopeObject locals "fileUrl") (str ""))
-  if truthy value1
-    value1 = (ge (lookup context scopeObject locals "messageId") (num 0.0))
-  mut value0 = value1
-  if truthy value0
-    value0 = (sne (lookup context scopeObject locals "name") (str ""))
+  value1 = andThen (seq (lookup context scopeObject locals "fileUrl") (str "")) (fn () -> Value = (ge (lookup context scopeObject locals "messageId") (num 0.0)))
+  value0 = andThen (value1) (fn () -> Value = (sne (lookup context scopeObject locals "name") (str "")))
   if truthy value0
     call_method (lookup context scopeObject locals "store") "fetchAttachments" [(lookup context scopeObject locals "messageId")]
   undefined
@@ -24,12 +21,8 @@ pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def show context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   if truthy (lnot (lookup context scopeObject locals "picture"))
-    mut value3 = (call_method (new_regexp "\\.pdf\$" "i") "test" [(get (lookup context scopeObject locals "v") "name")])
-    if truthy value3
-      value3 = (sne (lookup context scopeObject locals "fileUrl") (str ""))
-    mut value2 = value3
-    if truthy value2
-      value2 = (lt (call_method (lookup context scopeObject locals "fileUrl") "indexOf" [(str "#")]) (num 0.0))
+    value3 = andThen (call_method (new_regexp "\\.pdf\$" "i") "test" [(get (lookup context scopeObject locals "v") "name")]) (fn () -> Value = (sne (lookup context scopeObject locals "fileUrl") (str "")))
+    value2 = andThen (value3) (fn () -> Value = (lt (call_method (lookup context scopeObject locals "fileUrl") "indexOf" [(str "#")]) (num 0.0)))
     value4 = if truthy value2 then (add (lookup context scopeObject locals "fileUrl") (str "#navpanes=0")) else (lookup context scopeObject locals "fileUrl")
     set (lookup context scopeObject locals "page") "url" value4
     return undefined
@@ -71,9 +64,7 @@ pub def printPdf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "how" (arg arguments 0)
   call_method (lookup context scopeObject locals "console") "warn" [(add (add (str "ALMANAC-PDF print asked (tab, ") (lookup context scopeObject locals "how")) (str ")"))]
   obj_put locals "now" (call_method (lookup context scopeObject locals "Date") "now" [])
-  mut value5 = (get (lookup context scopeObject locals "v") "picture")
-  if not (truthy value5)
-    value5 = (lt (sub (lookup context scopeObject locals "now") (get (lookup context scopeObject locals "Theme") "printAskedAt")) (num 1500.0))
+  value5 = orElse (get (lookup context scopeObject locals "v") "picture") (fn () -> Value = (lt (sub (lookup context scopeObject locals "now") (get (lookup context scopeObject locals "Theme") "printAskedAt")) (num 1500.0)))
   if truthy value5
     return undefined
   set (lookup context scopeObject locals "Theme") "printAskedAt" (lookup context scopeObject locals "now")
@@ -95,12 +86,8 @@ pub def bind_picture_10Callback context:i64 scopeObject:i64 parentEnv:Arc[Object
     value6 = false
     if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "all") "length")))
       break
-    mut value10 = (seq (get (get_idx (lookup context scopeObject locals "all") (lookup context scopeObject locals "i")) "name") (lookup context scopeObject locals "name"))
-    if truthy value10
-      value10 = (get (get_idx (lookup context scopeObject locals "all") (lookup context scopeObject locals "i")) "data")
-    mut value9 = value10
-    if truthy value9
-      value9 = (sne (get (get_idx (lookup context scopeObject locals "all") (lookup context scopeObject locals "i")) "mime") (str "application/pdf"))
+    value10 = andThen (seq (get (get_idx (lookup context scopeObject locals "all") (lookup context scopeObject locals "i")) "name") (lookup context scopeObject locals "name")) (fn () -> Value = (get (get_idx (lookup context scopeObject locals "all") (lookup context scopeObject locals "i")) "data"))
+    value9 = andThen (value10) (fn () -> Value = (sne (get (get_idx (lookup context scopeObject locals "all") (lookup context scopeObject locals "i")) "mime") (str "application/pdf")))
     if truthy value9
       return (get_idx (lookup context scopeObject locals "all") (lookup context scopeObject locals "i"))
   return nullValue
@@ -148,9 +135,7 @@ pub def ToolButtonX_clicked3 context:i64 scopeObject:i64 arguments:Array[Value] 
 pub def ToolButtonX_clicked4 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "m" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (get (lookup context scopeObject locals "v") "store") "message" [(get (lookup context scopeObject locals "v") "messageId")])])
-  mut value19 = (lookup context scopeObject locals "m")
-  if truthy value19
-    value19 = (sne (get (lookup context scopeObject locals "m") "id") undefined)
+  value19 = andThen (lookup context scopeObject locals "m") (fn () -> Value = (sne (get (lookup context scopeObject locals "m") "id") undefined))
   if truthy value19
     call_method (get (lookup context scopeObject locals "v") "view") "saveAttachment" [(lookup context scopeObject locals "m"), (get (lookup context scopeObject locals "v") "name")]
   undefined
@@ -190,10 +175,8 @@ pub def HoverHandler_hoveredChanged context:i64 scopeObject:i64 arguments:Array[
 
 pub def Text_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value26 = (seq (get (lookup context scopeObject locals "v") "fileUrl") (str ""))
-  if truthy value26
-    value26 = (lnot (get (lookup context scopeObject locals "v") "picture"))
-  value26
+  value26 = andThen (seq (get (lookup context scopeObject locals "v") "fileUrl") (str "")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "v") "picture")))
+  andThen (seq (get (lookup context scopeObject locals "v") "fileUrl") (str "")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "v") "picture")))
 
 pub def Text_value_text context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -234,9 +217,7 @@ def view1 -> ui.Entry
         locals = rootScope
         value11 = orDefault (get (get (lookup context scopeObject locals "v") "store") "attachmentsReady") (str "{}")
         obj_put locals "r" (call_method (lookup context scopeObject locals "JSON") "parse" [value11])
-        mut value12 = (seq (get (lookup context scopeObject locals "r") "id") (get (lookup context scopeObject locals "v") "messageId"))
-        if truthy value12
-          value12 = (seq (get (lookup context scopeObject locals "v") "fileUrl") (str ""))
+        value12 = andThen (seq (get (lookup context scopeObject locals "r") "id") (get (lookup context scopeObject locals "v") "messageId")) (fn () -> Value = (seq (get (lookup context scopeObject locals "v") "fileUrl") (str "")))
         if truthy value12
           set (lookup context scopeObject locals "v") "fileUrl" (call_method (get (lookup context scopeObject locals "v") "store") "attachmentUrl" [(get (lookup context scopeObject locals "v") "messageId"), (get (lookup context scopeObject locals "v") "name")])
           value15 = (lookup context scopeObject locals "v")
@@ -332,26 +313,21 @@ def view1 -> ui.Entry
           ui.connection "downloadRequested" fn (context:i64, scopeObject:i64, arguments:Array[Value]) -> ui.Value
             locals = rootScope
             obj_put locals "download" (arg arguments 0)
-            mut value22 = undefined
-            if truthy (seq (get (lookup context scopeObject locals "download") "view") (lookup context scopeObject locals "page"))
-              value22 = (str "this page")
+            value22 = if truthy (seq (get (lookup context scopeObject locals "download") "view") (lookup context scopeObject locals "page"))
+              (str "this page")
             else
               value23 = if truthy (get (lookup context scopeObject locals "download") "view") then (str "another") else (str "none")
-              value22 = value23
+              value23
             call_method (lookup context scopeObject locals "console") "warn" [(add (add (add (str "ALMANAC-PDF download asked (tab): ") (get (lookup context scopeObject locals "download") "suggestedFileName")) (str " view ")) value22)]
             if truthy (seq (get (lookup context scopeObject locals "Theme") "handledDownload") (get (lookup context scopeObject locals "download") "id"))
               return undefined
-            mut value24 = (sne (get (lookup context scopeObject locals "download") "view") (lookup context scopeObject locals "page"))
-            if truthy value24
-              value24 = (sne (get (lookup context scopeObject locals "Theme") "pointerPage") (lookup context scopeObject locals "page"))
+            value24 = andThen (sne (get (lookup context scopeObject locals "download") "view") (lookup context scopeObject locals "page")) (fn () -> Value = (sne (get (lookup context scopeObject locals "Theme") "pointerPage") (lookup context scopeObject locals "page")))
             if truthy value24
               return undefined
             set (lookup context scopeObject locals "Theme") "handledDownload" (get (lookup context scopeObject locals "download") "id")
             call_method (lookup context scopeObject locals "download") "cancel" []
             obj_put locals "m" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (get (lookup context scopeObject locals "v") "store") "message" [(get (lookup context scopeObject locals "v") "messageId")])])
-            mut value25 = (lookup context scopeObject locals "m")
-            if truthy value25
-              value25 = (sne (get (lookup context scopeObject locals "m") "id") undefined)
+            value25 = andThen (lookup context scopeObject locals "m") (fn () -> Value = (sne (get (lookup context scopeObject locals "m") "id") undefined))
             if truthy value25
               call_method (get (lookup context scopeObject locals "v") "view") "saveAttachment" [(lookup context scopeObject locals "m"), (get (lookup context scopeObject locals "v") "name")]
             undefined

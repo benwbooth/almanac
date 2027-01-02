@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -90,9 +91,7 @@ pub def tint context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def d_whenCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
-  mut value16 = (lnot (lookup context scopeObject locals "start"))
-  if not (truthy value16)
-    value16 = (lnot (lookup context scopeObject locals "end"))
+  value16 = orElse (lnot (lookup context scopeObject locals "start")) (fn () -> Value = (lnot (lookup context scopeObject locals "end")))
   if truthy value16
     return (str "")
   onResult1 = fn (inputs1:Call) -> Value
@@ -112,9 +111,7 @@ pub def d_whenCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argumen
 
 pub def d_repeatTextCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
-  mut value18 = (lookup context scopeObject locals "ev")
-  if truthy value18
-    value18 = (get (lookup context scopeObject locals "ev") "rrule")
+  value18 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = (get (lookup context scopeObject locals "ev") "rrule"))
   value19 = if truthy value18 then (get (lookup context scopeObject locals "ev") "rrule") else (str "")
   obj_put locals "r" value19
   if truthy (lnot (lookup context scopeObject locals "r"))
@@ -157,10 +154,7 @@ pub def d_repeatTextCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] a
         obj_put value27 "FR" (str "Fri")
         obj_put value27 "SA" (str "Sat")
         obj_put value27 "SU" (str "Sun")
-        mut value26 = (get_idx (object value27) (call_method (lookup context scopeObject callbackScope3 "x") "slice" [(neg (num 2.0))]))
-        if not (truthy value26)
-          value26 = (lookup context scopeObject callbackScope3 "x")
-        return value26
+        return (orElse (get_idx (object value27) (call_method (lookup context scopeObject callbackScope3 "x") "slice" [(neg (num 2.0))])) (fn () -> Value = (lookup context scopeObject callbackScope3 "x")))
         undefined
       value25 = assign context scopeObject locals "t" (add value25 (add (str " on ") (call_method (call_method (call_method (lookup context scopeObject locals "days") "split" [(str ",")]) "map" [(fun "" onResult3)]) "join" [(str ", ")])))
       value25
@@ -185,9 +179,7 @@ pub def d_calendarCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
     value29 = false
     if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "calendars") "length")))
       break
-    mut value32 = (lookup context scopeObject locals "ev")
-    if truthy value32
-      value32 = (seq (get (get_idx (lookup context scopeObject locals "calendars") (lookup context scopeObject locals "i")) "id") (get (lookup context scopeObject locals "ev") "calendar"))
+    value32 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = (seq (get (get_idx (lookup context scopeObject locals "calendars") (lookup context scopeObject locals "i")) "id") (get (lookup context scopeObject locals "ev") "calendar")))
     if truthy value32
       return (get_idx (lookup context scopeObject locals "calendars") (lookup context scopeObject locals "i"))
   return nullValue
@@ -195,28 +187,18 @@ pub def d_calendarCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
 
 pub def d_meetingCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
-  mut value34 = (lookup context scopeObject locals "ev")
-  if truthy value34
-    value34 = (get (lookup context scopeObject locals "ev") "location")
+  value34 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = (get (lookup context scopeObject locals "ev") "location"))
   value33 = orDefault value34 (str "")
-  mut value36 = (lookup context scopeObject locals "ev")
-  if truthy value36
-    value36 = (get (lookup context scopeObject locals "ev") "notes")
+  value36 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = (get (lookup context scopeObject locals "ev") "notes"))
   value35 = orDefault value36 (str "")
-  mut value38 = (lookup context scopeObject locals "ev")
-  if truthy value38
-    value38 = (get (lookup context scopeObject locals "ev") "notesHtml")
+  value38 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = (get (lookup context scopeObject locals "ev") "notesHtml"))
   value37 = orDefault value38 (str "")
   obj_put locals "text" (add (add (add (add value33 (str "\n")) value35) (str "\n")) value37)
   assign context scopeObject locals "text" (call_method (lookup context scopeObject locals "text") "replace" [(new_regexp "&amp;" "g"), (str "&")])
   obj_put locals "kinds" (arr [(arr [(new_regexp "zoom\\.us\\/" "i"), (str "Zoom")]), (arr [(new_regexp "meet\\.google\\.com\\/" "i"), (str "Google Meet")]), (arr [(new_regexp "teams\\.(microsoft|live)\\.com\\/" "i"), (str "Microsoft Teams")]), (arr [(new_regexp "webex\\.com\\/" "i"), (str "Webex")]), (arr [(new_regexp "whereby\\.com\\/" "i"), (str "Whereby")]), (arr [(new_regexp "(gotomeeting|goto)\\.com\\/" "i"), (str "GoTo Meeting")]), (arr [(new_regexp "chime\\.aws\\/" "i"), (str "Amazon Chime")])])
-  mut value39 = (lookup context scopeObject locals "ev")
-  if truthy value39
-    value39 = (get (lookup context scopeObject locals "ev") "url")
+  value39 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = (get (lookup context scopeObject locals "ev") "url"))
   value40 = if truthy value39 then (arr [(get (lookup context scopeObject locals "ev") "url")]) else (arr [])
-  mut value41 = (call_method (lookup context scopeObject locals "text") "match" [(new_regexp "https?:\\/\\/[^\\s\"'<>)\\]]+" "gi")])
-  if not (truthy value41)
-    value41 = (arr [])
+  value41 = orElse (call_method (lookup context scopeObject locals "text") "match" [(new_regexp "https?:\\/\\/[^\\s\"'<>)\\]]+" "gi")]) (fn () -> Value = (arr []))
   obj_put locals "urls" (call_method value40 "concat" [value41])
   obj_put locals "k" (num 0.0)
   mut value42 = true
@@ -245,31 +227,21 @@ pub def d_meetingCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argu
         obj_put value48 "url" (call_method (get_idx (lookup context scopeObject locals "urls") (lookup context scopeObject locals "i")) "replace" [(new_regexp "[.,;]+\$" ""), (str "")])
         obj_put value48 "name" (get_idx (get_idx (lookup context scopeObject locals "kinds") (lookup context scopeObject locals "k")) (num 1.0))
         return (object value48)
-  mut value50 = (lookup context scopeObject locals "ev")
-  if truthy value50
-    value50 = (get (lookup context scopeObject locals "ev") "url")
-  mut value49 = value50
-  if truthy value49
-    value49 = (call_method (new_regexp "^https?:" "i") "test" [(get (lookup context scopeObject locals "ev") "url")])
-  mut value51 = undefined
-  if truthy value49
+  value50 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = (get (lookup context scopeObject locals "ev") "url"))
+  value49 = andThen (value50) (fn () -> Value = (call_method (new_regexp "^https?:" "i") "test" [(get (lookup context scopeObject locals "ev") "url")]))
+  value51 = if truthy value49
     value52 = new_obj
     obj_put value52 "url" (get (lookup context scopeObject locals "ev") "url")
     obj_put value52 "name" (str "")
-    value51 = (object value52)
+    (object value52)
   else
-    value51 = nullValue
+    nullValue
   return value51
   undefined
 
 pub def d_notesHtmlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
-  mut value54 = (lookup context scopeObject locals "ev")
-  if truthy value54
-    mut value55 = (get (lookup context scopeObject locals "ev") "notesHtml")
-    if not (truthy value55)
-      value55 = (get (lookup context scopeObject locals "ev") "notes")
-    value54 = value55
+  value54 = andThen (lookup context scopeObject locals "ev") (fn () -> Value = orElse (get (lookup context scopeObject locals "ev") "notesHtml") (fn () -> Value = (get (lookup context scopeObject locals "ev") "notes")))
   value53 = orDefault value54 (str "")
   obj_put locals "n" value53
   if truthy (lnot (call_method (lookup context scopeObject locals "n") "trim" []))
@@ -279,14 +251,10 @@ pub def d_notesHtmlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
     callbackScope4 = childScope locals
     obj_put callbackScope4 "all" (arg inputs4.args 0)
     obj_put callbackScope4 "code" (arg inputs4.args 1)
-    mut value56 = (seq (get_idx (lookup context scopeObject callbackScope4 "code") (num 0.0)) (str "x"))
-    if not (truthy value56)
-      value56 = (seq (get_idx (lookup context scopeObject callbackScope4 "code") (num 0.0)) (str "X"))
+    value56 = orElse (seq (get_idx (lookup context scopeObject callbackScope4 "code") (num 0.0)) (str "x")) (fn () -> Value = (seq (get_idx (lookup context scopeObject callbackScope4 "code") (num 0.0)) (str "X")))
     value57 = if truthy value56 then (invoke context scopeObject callbackScope4 "parseInt" [(call_method (lookup context scopeObject callbackScope4 "code") "slice" [(num 1.0)]), (num 16.0)]) else (invoke context scopeObject callbackScope4 "parseInt" [(lookup context scopeObject callbackScope4 "code"), (num 10.0)])
     obj_put callbackScope4 "cp" value57
-    mut value58 = (gt (lookup context scopeObject callbackScope4 "cp") (num 0.0))
-    if truthy value58
-      value58 = (le (lookup context scopeObject callbackScope4 "cp") (num 1114111.0))
+    value58 = andThen (gt (lookup context scopeObject callbackScope4 "cp") (num 0.0)) (fn () -> Value = (le (lookup context scopeObject callbackScope4 "cp") (num 1114111.0)))
     value59 = if truthy value58 then (call_method (lookup context scopeObject callbackScope4 "String") "fromCodePoint" [(lookup context scopeObject callbackScope4 "cp")]) else (lookup context scopeObject callbackScope4 "all")
     return value59
     undefined
@@ -314,9 +282,7 @@ pub def d_notesHtmlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
     value60 = false
     if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "parts") "length")))
       break
-    mut value63 = (get_idx (lookup context scopeObject locals "parts") (lookup context scopeObject locals "i"))
-    if truthy value63
-      value63 = (sne (get_idx (get_idx (lookup context scopeObject locals "parts") (lookup context scopeObject locals "i")) (num 0.0)) (str "<"))
+    value63 = andThen (get_idx (lookup context scopeObject locals "parts") (lookup context scopeObject locals "i")) (fn () -> Value = (sne (get_idx (get_idx (lookup context scopeObject locals "parts") (lookup context scopeObject locals "i")) (num 0.0)) (str "<")))
     if truthy value63
       set_idx (lookup context scopeObject locals "parts") (lookup context scopeObject locals "i") (invoke context scopeObject locals "linkify" [(get_idx (lookup context scopeObject locals "parts") (lookup context scopeObject locals "i"))])
   return (invoke context scopeObject locals "tint" [(call_method (lookup context scopeObject locals "parts") "join" [(str "")])])
@@ -324,12 +290,8 @@ pub def d_notesHtmlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
 
 pub def EventDetails_Row2_textCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
-  mut value88 = (get (lookup context scopeObject locals "d") "ev")
-  if truthy value88
-    value88 = (get (get (lookup context scopeObject locals "d") "ev") "attendees")
-  mut value87 = value88
-  if not (truthy value87)
-    value87 = (arr [])
+  value88 = andThen (get (lookup context scopeObject locals "d") "ev") (fn () -> Value = (get (get (lookup context scopeObject locals "d") "ev") "attendees"))
+  value87 = orElse (value88) (fn () -> Value = (arr []))
   obj_put locals "a" value87
   if truthy (lnot (get (lookup context scopeObject locals "a") "length"))
     return (str "")
@@ -344,9 +306,7 @@ pub def EventDetails_Row2_textCallback context:i64 scopeObject:i64 parentEnv:Arc
     callbackScope6 = childScope locals
     obj_put callbackScope6 "x" (arg inputs6.args 0)
     value91 = orDefault (get_idx (lookup context scopeObject callbackScope6 "mark") (get (lookup context scopeObject callbackScope6 "x") "status")) (str "· ")
-    mut value92 = (get (lookup context scopeObject callbackScope6 "x") "name")
-    if not (truthy value92)
-      value92 = (get (lookup context scopeObject callbackScope6 "x") "email")
+    value92 = orElse (get (lookup context scopeObject callbackScope6 "x") "name") (fn () -> Value = (get (lookup context scopeObject callbackScope6 "x") "email"))
     value93 = if truthy (get (lookup context scopeObject callbackScope6 "x") "name") then (add (add (add (add (str " <span style=\"color:") (get (lookup context scopeObject callbackScope6 "Theme") "secondary")) (str "\">")) (call_method (lookup context scopeObject callbackScope6 "d") "esc" [(get (lookup context scopeObject callbackScope6 "x") "email")])) (str "</span>")) else (str "")
     return (add (add value91 (call_method (lookup context scopeObject callbackScope6 "d") "esc" [value92])) value93)
     undefined
@@ -387,23 +347,15 @@ def view2 -> ui.Entry
       (object value9)
     calendars: arr []
     editable:
-      mut value11 = (lnot (lnot (ui.lookup s "ev")))
-      if truthy value11
-        value11 = (lnot (get (ui.lookup s "ev") "virtual"))
-      mut value10 = value11
-      if truthy value10
-        value10 = (lnot (get (ui.lookup s "ev") "readOnly"))
-      value10
+      value11 = andThen (lnot (lnot (ui.lookup s "ev"))) (fn () -> Value = (lnot (get (ui.lookup s "ev") "virtual")))
+      value10 = andThen (value11) (fn () -> Value = (lnot (get (ui.lookup s "ev") "readOnly")))
+      andThen (value11) (fn () -> Value = (lnot (get (ui.lookup s "ev") "readOnly")))
     start:
-      mut value12 = (ui.lookup s "ev")
-      if truthy value12
-        value12 = (get (ui.lookup s "ev") "start")
+      value12 = andThen (ui.lookup s "ev") (fn () -> Value = (get (ui.lookup s "ev") "start"))
       value13 = if truthy value12 then (call_method (ui.lookup s "Theme") "parseDT" [(get (ui.lookup s "ev") "start")]) else nullValue
       value13
     end:
-      mut value14 = (ui.lookup s "ev")
-      if truthy value14
-        value14 = (get (ui.lookup s "ev") "end")
+      value14 = andThen (ui.lookup s "ev") (fn () -> Value = (get (ui.lookup s "ev") "end"))
       value15 = if truthy value14 then (call_method (ui.lookup s "Theme") "parseDT" [(get (ui.lookup s "ev") "end")]) else nullValue
       value15
     ui.bind "when" fn (context:i64, scopeObject:i64) -> ui.Value
@@ -449,20 +401,14 @@ def view2 -> ui.Entry
             fillHeight: true
           radius: 2.5
           color:
-            mut value69 = (get (ui.lookup s "d") "ev")
-            if truthy value69
-              value69 = (get (get (ui.lookup s "d") "ev") "color")
-            mut value68 = value69
-            if not (truthy value68)
-              value68 = (get (ui.lookup s "Theme") "accent")
-            value68
+            value69 = andThen (get (ui.lookup s "d") "ev") (fn () -> Value = (get (get (ui.lookup s "d") "ev") "color"))
+            value68 = orElse (value69) (fn () -> Value = (get (ui.lookup s "Theme") "accent"))
+            orElse (value69) (fn () -> Value = (get (ui.lookup s "Theme") "accent"))
         TextEdit
           @attached Layout
             fillWidth: true
           text:
-            mut value72 = (get (ui.lookup s "d") "ev")
-            if truthy value72
-              value72 = (get (get (ui.lookup s "d") "ev") "title")
+            value72 = andThen (get (ui.lookup s "d") "ev") (fn () -> Value = (get (get (ui.lookup s "d") "ev") "title"))
             value71 = orDefault value72 (str "(No Title)")
             value71
           readOnly: true
@@ -474,12 +420,8 @@ def view2 -> ui.Entry
       EventDetails.Row2
         icon: "calendar"
         text:
-          mut value74 = (get (ui.lookup s "d") "ev")
-          if truthy value74
-            value74 = (get (get (ui.lookup s "d") "ev") "tz")
-          mut value73 = value74
-          if truthy value73
-            value73 = (lnot (get (get (ui.lookup s "d") "ev") "allDay"))
+          value74 = andThen (get (ui.lookup s "d") "ev") (fn () -> Value = (get (get (ui.lookup s "d") "ev") "tz"))
+          value73 = andThen (value74) (fn () -> Value = (lnot (get (get (ui.lookup s "d") "ev") "allDay")))
           value75 = if truthy value73 then (add (add (add (add (str "<br><span style=\"color:") (get (ui.lookup s "Theme") "secondary")) (str "\">")) (call_method (ui.lookup s "d") "esc" [(get (get (ui.lookup s "d") "ev") "tz")])) (str "</span>")) else (str "")
           (add (call_method (call_method (ui.lookup s "d") "esc" [(get (ui.lookup s "d") "when")]) "replace" [(new_regexp "\\n" "g"), (str "<br>")]) value75)
       EventDetails.Row2
@@ -489,9 +431,7 @@ def view2 -> ui.Entry
       EventDetails.Row2
         icon: "location"
         text:
-          mut value76 = (get (ui.lookup s "d") "ev")
-          if truthy value76
-            value76 = (get (get (ui.lookup s "d") "ev") "location")
+          value76 = andThen (get (ui.lookup s "d") "ev") (fn () -> Value = (get (get (ui.lookup s "d") "ev") "location"))
           value77 = if truthy value76 then (call_method (ui.lookup s "d") "tint" [(call_method (ui.lookup s "d") "linkify" [(call_method (ui.lookup s "d") "esc" [(get (get (ui.lookup s "d") "ev") "location")])])]) else (str "")
           value77
       ToolButtonX
@@ -500,19 +440,15 @@ def view2 -> ui.Entry
           leftMargin: 26.0
         primary: true
         icon:
-          mut value79 = (get (ui.lookup s "d") "meeting")
-          if truthy value79
-            value79 = (lnot (get (get (ui.lookup s "d") "meeting") "name"))
+          value79 = andThen (get (ui.lookup s "d") "meeting") (fn () -> Value = (lnot (get (get (ui.lookup s "d") "meeting") "name")))
           value80 = if truthy value79 then (str "link") else (str "video")
           value80
         text:
-          mut value81 = undefined
           if truthy (lnot (get (ui.lookup s "d") "meeting"))
-            value81 = (str "")
+            (str "")
           else
             value82 = if truthy (get (get (ui.lookup s "d") "meeting") "name") then (add (str "Join ") (get (get (ui.lookup s "d") "meeting") "name")) else (str "Open Link")
-            value81 = value82
-          value81
+            value82
         tip:
           value83 = if truthy (get (ui.lookup s "d") "meeting") then (get (get (ui.lookup s "d") "meeting") "url") else (str "")
           value83
@@ -520,12 +456,8 @@ def view2 -> ui.Entry
       EventDetails.Row2
         icon: "bell"
         text:
-          mut value85 = (get (ui.lookup s "d") "ev")
-          if truthy value85
-            value85 = (get (get (ui.lookup s "d") "ev") "alarms")
-          mut value84 = value85
-          if truthy value84
-            value84 = (get (get (get (ui.lookup s "d") "ev") "alarms") "length")
+          value85 = andThen (get (ui.lookup s "d") "ev") (fn () -> Value = (get (get (ui.lookup s "d") "ev") "alarms"))
+          value84 = andThen (value85) (fn () -> Value = (get (get (get (ui.lookup s "d") "ev") "alarms") "length"))
           value86 = if truthy value84 then (call_method (call_method (get (get (ui.lookup s "d") "ev") "alarms") "map" [(get (ui.lookup s "d") "alertText")]) "join" [(str "<br>")]) else (str "")
           value86
       EventDetails.Row2
@@ -537,19 +469,13 @@ def view2 -> ui.Entry
         icon: "info"
         textColor: get (ui.lookup s "Theme") "secondary"
         text:
-          mut value94 = (get (ui.lookup s "d") "ev")
+          value94 = andThen (get (ui.lookup s "d") "ev") (fn () -> Value = (get (get (ui.lookup s "d") "ev") "virtual"))
           if truthy value94
-            value94 = (get (get (ui.lookup s "d") "ev") "virtual")
-          mut value95 = undefined
-          if truthy value94
-            value95 = (str "Birthdays come from the cards in Contacts. Change the date there.")
+            (str "Birthdays come from the cards in Contacts. Change the date there.")
           else
-            mut value96 = (get (ui.lookup s "d") "ev")
-            if truthy value96
-              value96 = (get (get (ui.lookup s "d") "ev") "readOnly")
+            value96 = andThen (get (ui.lookup s "d") "ev") (fn () -> Value = (get (get (ui.lookup s "d") "ev") "readOnly"))
             value97 = if truthy value96 then (str "From a subscribed calendar, so it can't be changed here.") else (str "")
-            value95 = value97
-          value95
+            value97
       RowLayout
         visible: sne (get (ui.lookup s "d") "calendar") nullValue
         spacing: 10.0

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -36,9 +37,7 @@ pub def enterPressed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (band (get (lookup context scopeObject locals "ev") "modifiers") (bor (bor (bor (get (lookup context scopeObject locals "Qt") "ShiftModifier") (get (lookup context scopeObject locals "Qt") "ControlModifier")) (get (lookup context scopeObject locals "Qt") "AltModifier")) (get (lookup context scopeObject locals "Qt") "MetaModifier")))
     set (lookup context scopeObject locals "ev") "accepted" (bool false)
     return undefined
-  mut value0 = (invoke context scopeObject locals "blockMarkdown" [])
-  if not (truthy value0)
-    value0 = (invoke context scopeObject locals "splitQuote" [])
+  value0 = orElse (invoke context scopeObject locals "blockMarkdown" []) (fn () -> Value = (invoke context scopeObject locals "splitQuote" []))
   if truthy value0
     set (lookup context scopeObject locals "ev") "accepted" (bool true)
     return undefined
@@ -74,15 +73,9 @@ pub def lineBeforeCursor context:i64 scopeObject:i64 arguments:Array[Value] -> V
 
 pub def inlineMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value3 = (lnot (lookup context scopeObject locals "markdown"))
-  if not (truthy value3)
-    value3 = (lookup context scopeObject locals "plain")
-  mut value2 = value3
-  if not (truthy value2)
-    value2 = (lookup context scopeObject locals "converting")
-  mut value1 = value2
-  if not (truthy value1)
-    value1 = (invoke context scopeObject locals "codeHere" [])
+  value3 = orElse (lnot (lookup context scopeObject locals "markdown")) (fn () -> Value = (lookup context scopeObject locals "plain"))
+  value2 = orElse (value3) (fn () -> Value = (lookup context scopeObject locals "converting"))
+  value1 = orElse (value2) (fn () -> Value = (invoke context scopeObject locals "codeHere" []))
   if truthy value1
     return undefined
   obj_put locals "pos" (get (lookup context scopeObject locals "body") "cursorPosition")
@@ -91,9 +84,7 @@ pub def inlineMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Val
   obj_put locals "line" (call_method (get_idx (lookup context scopeObject locals "lb") (num 1.0)) "replace" [(new_regexp "\\u00a0" "g"), (str " ")])
   obj_put locals "m" undefined
   assign context scopeObject locals "converting" (bool true)
-  mut value4 = (call_method (new_regexp "^[-*+] \$" "") "test" [(lookup context scopeObject locals "line")])
-  if not (truthy value4)
-    value4 = (call_method (new_regexp "^\\d+[.)] \$" "") "test" [(lookup context scopeObject locals "line")])
+  value4 = orElse (call_method (new_regexp "^[-*+] \$" "") "test" [(lookup context scopeObject locals "line")]) (fn () -> Value = (call_method (new_regexp "^\\d+[.)] \$" "") "test" [(lookup context scopeObject locals "line")]))
   if truthy value4
     value5 = if truthy (call_method (new_regexp "^\\d" "") "test" [(lookup context scopeObject locals "line")]) then (str "ol") else (str "ul")
     obj_put locals "tag" value5
@@ -102,9 +93,7 @@ pub def inlineMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Val
     set (lookup context scopeObject locals "body") "cursorPosition" (add (lookup context scopeObject locals "start") (num 1.0))
     assign context scopeObject locals "converting" (bool false)
     return undefined
-  mut value6 = (call_method (new_regexp "--\$" "") "test" [(lookup context scopeObject locals "line")])
-  if truthy value6
-    value6 = (lnot (call_method (new_regexp "---\$" "") "test" [(lookup context scopeObject locals "line")]))
+  value6 = andThen (call_method (new_regexp "--\$" "") "test" [(lookup context scopeObject locals "line")]) (fn () -> Value = (lnot (call_method (new_regexp "---\$" "") "test" [(lookup context scopeObject locals "line")])))
   if truthy value6
     invoke context scopeObject locals "replaceRange" [(sub (lookup context scopeObject locals "pos") (num 2.0)), (lookup context scopeObject locals "pos"), (str "—"), (num 1.0)]
     assign context scopeObject locals "converting" (bool false)
@@ -125,9 +114,7 @@ pub def inlineMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Val
     invoke context scopeObject locals "replaceRange" [(sub (lookup context scopeObject locals "pos") (num 1.0)), (lookup context scopeObject locals "pos"), (str "’"), (num 1.0)]
     assign context scopeObject locals "converting" (bool false)
     return undefined
-  mut value7 = (assign context scopeObject locals "m" (call_method (new_regexp "\\*\\*([^*\\n]+)\\*\\*\$" "") "exec" [(lookup context scopeObject locals "line")]))
-  if not (truthy value7)
-    value7 = (assign context scopeObject locals "m" (call_method (new_regexp "_([^_\\n]+)_\$" "") "exec" [(lookup context scopeObject locals "line")]))
+  value7 = orElse (assign context scopeObject locals "m" (call_method (new_regexp "\\*\\*([^*\\n]+)\\*\\*\$" "") "exec" [(lookup context scopeObject locals "line")])) (fn () -> Value = (assign context scopeObject locals "m" (call_method (new_regexp "_([^_\\n]+)_\$" "") "exec" [(lookup context scopeObject locals "line")])))
   if truthy value7
     invoke context scopeObject locals "replaceRange" [(add (lookup context scopeObject locals "start") (get (lookup context scopeObject locals "m") "index")), (lookup context scopeObject locals "pos"), (add (add (str "<b>") (invoke context scopeObject locals "esc" [(get_idx (lookup context scopeObject locals "m") (num 1.0))])) (str "</b>​")), (add (get (get_idx (lookup context scopeObject locals "m") (num 1.0)) "length") (num 1.0))]
   else
@@ -140,9 +127,7 @@ pub def inlineMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Val
         if truthy (assign context scopeObject locals "m" (call_method (new_regexp "\\[([^\\]\\n]+)\\]\\(((?:https?:\\/\\/|mailto:)[^)\\s]+)\\)\$" "") "exec" [(lookup context scopeObject locals "line")]))
           invoke context scopeObject locals "replaceRange" [(add (lookup context scopeObject locals "start") (get (lookup context scopeObject locals "m") "index")), (lookup context scopeObject locals "pos"), (add (add (add (add (str "<a href=\"") (invoke context scopeObject locals "esc" [(get_idx (lookup context scopeObject locals "m") (num 2.0))])) (str "\">")) (invoke context scopeObject locals "esc" [(get_idx (lookup context scopeObject locals "m") (num 1.0))])) (str "</a>​")), (add (get (get_idx (lookup context scopeObject locals "m") (num 1.0)) "length") (num 1.0))]
         else
-          mut value8 = (assign context scopeObject locals "m" (call_method (new_regexp "(^|[^*\\w])\\*([^*\\s][^*\\n]*)\\*\$" "") "exec" [(lookup context scopeObject locals "line")]))
-          if not (truthy value8)
-            value8 = (assign context scopeObject locals "m" (call_method (new_regexp "(^|[^_\\w])_([^_\\s][^_\\n]*)_\$" "") "exec" [(lookup context scopeObject locals "line")]))
+          value8 = orElse (assign context scopeObject locals "m" (call_method (new_regexp "(^|[^*\\w])\\*([^*\\s][^*\\n]*)\\*\$" "") "exec" [(lookup context scopeObject locals "line")])) (fn () -> Value = (assign context scopeObject locals "m" (call_method (new_regexp "(^|[^_\\w])_([^_\\s][^_\\n]*)_\$" "") "exec" [(lookup context scopeObject locals "line")])))
           if truthy value8
             invoke context scopeObject locals "replaceRange" [(add (add (lookup context scopeObject locals "start") (get (lookup context scopeObject locals "m") "index")) (get (get_idx (lookup context scopeObject locals "m") (num 1.0)) "length")), (lookup context scopeObject locals "pos"), (add (add (str "<i>") (invoke context scopeObject locals "esc" [(get_idx (lookup context scopeObject locals "m") (num 2.0))])) (str "</i>​")), (add (get (get_idx (lookup context scopeObject locals "m") (num 2.0)) "length") (num 1.0))]
   assign context scopeObject locals "converting" (bool false)
@@ -154,9 +139,7 @@ pub def blockMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
     return (bool false)
   if truthy (invoke context scopeObject locals "codeHere" [])
     return (invoke context scopeObject locals "leaveCodeBlock" [])
-  mut value9 = (lnot (lookup context scopeObject locals "markdown"))
-  if not (truthy value9)
-    value9 = (lookup context scopeObject locals "plain")
+  value9 = orElse (lnot (lookup context scopeObject locals "markdown")) (fn () -> Value = (lookup context scopeObject locals "plain"))
   if truthy value9
     return (bool false)
   obj_put locals "pos" (get (lookup context scopeObject locals "body") "cursorPosition")
@@ -192,9 +175,7 @@ pub def blockMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
   assign context scopeObject locals "converting" (bool true)
   call_method (lookup context scopeObject locals "body") "remove" [(lookup context scopeObject locals "start"), (lookup context scopeObject locals "pos")]
   call_method (lookup context scopeObject locals "body") "insert" [(lookup context scopeObject locals "start"), (lookup context scopeObject locals "html")]
-  mut value11 = (call_method (new_regexp "^[-*+] (.+)\$" "") "exec" [(lookup context scopeObject locals "line")])
-  if not (truthy value11)
-    value11 = (call_method (new_regexp "^\\d+[.)] (.+)\$" "") "exec" [(lookup context scopeObject locals "line")])
+  value11 = orElse (call_method (new_regexp "^[-*+] (.+)\$" "") "exec" [(lookup context scopeObject locals "line")]) (fn () -> Value = (call_method (new_regexp "^\\d+[.)] (.+)\$" "") "exec" [(lookup context scopeObject locals "line")]))
   obj_put locals "item" value11
   if truthy (lookup context scopeObject locals "item")
     set (lookup context scopeObject locals "body") "cursorPosition" (add (add (lookup context scopeObject locals "start") (get (get_idx (lookup context scopeObject locals "item") (num 1.0)) "length")) (num 2.0))
@@ -207,18 +188,11 @@ pub def codeBlockAt context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "pos" (arg arguments 0)
   obj_put locals "t" (call_method (call_method (lookup context scopeObject locals "body") "getText" [(num 0.0), (lookup context scopeObject locals "pos")]) "replace" [(new_regexp "\\ufdd1+\$" ""), (str "")])
   obj_put locals "cell" (call_method (lookup context scopeObject locals "t") "lastIndexOf" [(str "﷐")])
-  mut value12 = (lt (lookup context scopeObject locals "cell") (num 1.0))
-  if not (truthy value12)
-    value12 = (ge (call_method (lookup context scopeObject locals "t") "indexOf" [(str "﷑"), (lookup context scopeObject locals "cell")]) (num 0.0))
+  value12 = orElse (lt (lookup context scopeObject locals "cell") (num 1.0)) (fn () -> Value = (ge (call_method (lookup context scopeObject locals "t") "indexOf" [(str "﷑"), (lookup context scopeObject locals "cell")]) (num 0.0)))
   if truthy value12
     return nullValue
   obj_put locals "table" (call_method (lookup context scopeObject locals "t") "lastIndexOf" [(str "﷐"), (sub (lookup context scopeObject locals "cell") (num 1.0))])
-  mut value13 = (lt (lookup context scopeObject locals "table") (num 0.0))
-  if not (truthy value13)
-    mut value14 = (ge (call_method (lookup context scopeObject locals "t") "indexOf" [(str "﷑"), (lookup context scopeObject locals "table")]) (num 0.0))
-    if truthy value14
-      value14 = (lt (call_method (lookup context scopeObject locals "t") "indexOf" [(str "﷑"), (lookup context scopeObject locals "table")]) (lookup context scopeObject locals "cell"))
-    value13 = value14
+  value13 = orElse (lt (lookup context scopeObject locals "table") (num 0.0)) (fn () -> Value = andThen (ge (call_method (lookup context scopeObject locals "t") "indexOf" [(str "﷑"), (lookup context scopeObject locals "table")]) (num 0.0)) (fn () -> Value = (lt (call_method (lookup context scopeObject locals "t") "indexOf" [(str "﷑"), (lookup context scopeObject locals "table")]) (lookup context scopeObject locals "cell"))))
   if truthy value13
     return nullValue
   obj_put locals "label" (call_method (lookup context scopeObject locals "t") "slice" [(add (lookup context scopeObject locals "table") (num 1.0)), (lookup context scopeObject locals "cell")])
@@ -322,9 +296,7 @@ pub def leaveCodeBlock context:i64 scopeObject:i64 arguments:Array[Value] -> Val
     return (bool false)
   obj_put locals "pos" (get (lookup context scopeObject locals "body") "cursorPosition")
   assign context scopeObject locals "converting" (bool true)
-  mut value18 = (gt (lookup context scopeObject locals "start") (num 0.0))
-  if truthy value18
-    value18 = (call_method (new_regexp "[\\u2029\\u2028]" "") "test" [(call_method (lookup context scopeObject locals "body") "getText" [(sub (lookup context scopeObject locals "start") (num 1.0)), (lookup context scopeObject locals "start")])])
+  value18 = andThen (gt (lookup context scopeObject locals "start") (num 0.0)) (fn () -> Value = (call_method (new_regexp "[\\u2029\\u2028]" "") "test" [(call_method (lookup context scopeObject locals "body") "getText" [(sub (lookup context scopeObject locals "start") (num 1.0)), (lookup context scopeObject locals "start")])]))
   value19 = if truthy value18 then (sub (lookup context scopeObject locals "start") (num 1.0)) else (lookup context scopeObject locals "start")
   obj_put locals "from" value19
   call_method (lookup context scopeObject locals "body") "remove" [(lookup context scopeObject locals "from"), (lookup context scopeObject locals "pos")]
@@ -355,9 +327,7 @@ pub def paste context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def pasteMarkdown context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value20 = (lnot (lookup context scopeObject locals "markdown"))
-  if not (truthy value20)
-    value20 = (lookup context scopeObject locals "plain")
+  value20 = orElse (lnot (lookup context scopeObject locals "markdown")) (fn () -> Value = (lookup context scopeObject locals "plain"))
   if truthy value20
     return (bool false)
   set (lookup context scopeObject locals "plainPaste") "text" (str "")
@@ -388,9 +358,7 @@ pub def nestList context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "html" (call_method (lookup context scopeObject locals "store") "nestListItem" [(lookup context scopeObject locals "whole"), (lookup context scopeObject locals "deeper")])
   if truthy (lnot (lookup context scopeObject locals "html"))
     obj_put locals "m" (call_method (lookup context scopeObject locals "whole") "indexOf" [(str "")])
-    mut value22 = (ge (lookup context scopeObject locals "m") (num 0.0))
-    if truthy value22
-      value22 = (gt (call_method (lookup context scopeObject locals "whole") "lastIndexOf" [(str "<td"), (lookup context scopeObject locals "m")]) (call_method (lookup context scopeObject locals "whole") "lastIndexOf" [(str "</td>"), (lookup context scopeObject locals "m")]))
+    value22 = andThen (ge (lookup context scopeObject locals "m") (num 0.0)) (fn () -> Value = (gt (call_method (lookup context scopeObject locals "whole") "lastIndexOf" [(str "<td"), (lookup context scopeObject locals "m")]) (call_method (lookup context scopeObject locals "whole") "lastIndexOf" [(str "</td>"), (lookup context scopeObject locals "m")])))
     obj_put locals "inCell" value22
     call_method (lookup context scopeObject locals "body") "remove" [(lookup context scopeObject locals "pos"), (add (lookup context scopeObject locals "pos") (num 1.0))]
     set (lookup context scopeObject locals "body") "cursorPosition" (lookup context scopeObject locals "pos")
@@ -483,9 +451,7 @@ pub def changeQuote context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def splitQuote context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value30 = (sne (get (lookup context scopeObject locals "body") "selectionStart") (get (lookup context scopeObject locals "body") "selectionEnd"))
-  if not (truthy value30)
-    value30 = (seq (invoke context scopeObject locals "quoteLevelAt" [(get (lookup context scopeObject locals "body") "cursorPosition")]) (num 0.0))
+  value30 = orElse (sne (get (lookup context scopeObject locals "body") "selectionStart") (get (lookup context scopeObject locals "body") "selectionEnd")) (fn () -> Value = (seq (invoke context scopeObject locals "quoteLevelAt" [(get (lookup context scopeObject locals "body") "cursorPosition")]) (num 0.0)))
   if truthy value30
     return (bool false)
   obj_put locals "pos" (get (lookup context scopeObject locals "body") "cursorPosition")
@@ -532,9 +498,7 @@ pub def quoteLevelFromX context:i64 scopeObject:i64 arguments:Array[Value] -> Va
     if not (truthy (lt (lookup context scopeObject locals "q") (num 8.0)))
       break
     obj_put locals "r" (sub (lookup context scopeObject locals "d") (mul (num 18.0) (lookup context scopeObject locals "q")))
-    mut value37 = (ge (lookup context scopeObject locals "r") (num 0.0))
-    if truthy value37
-      value37 = (seq (mod (lookup context scopeObject locals "r") (num 40.0)) (num 0.0))
+    value37 = andThen (ge (lookup context scopeObject locals "r") (num 0.0)) (fn () -> Value = (seq (mod (lookup context scopeObject locals "r") (num 40.0)) (num 0.0)))
     if truthy value37
       return (lookup context scopeObject locals "q")
   return (num 0.0)
@@ -675,9 +639,7 @@ pub def requestSpelling context:i64 scopeObject:i64 arguments:Array[Value] -> Va
   value77 = num (to_num (lookup context scopeObject locals "spellGen"))
   value78 = add value77 (num 1.0)
   assign context scopeObject locals "spellGen" value78
-  mut value79 = (lnot (lookup context scopeObject locals "spellOn"))
-  if not (truthy value79)
-    value79 = (lnot (lookup context scopeObject locals "active"))
+  value79 = orElse (lnot (lookup context scopeObject locals "spellOn")) (fn () -> Value = (lnot (lookup context scopeObject locals "active")))
   if truthy value79
     assign context scopeObject locals "lints" (arr [])
     return undefined
@@ -707,9 +669,7 @@ pub def stretches context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       break
     obj_put locals "r" (call_method (lookup context scopeObject locals "body") "positionToRectangle" [(lookup context scopeObject locals "p")])
     obj_put locals "n" (call_method (lookup context scopeObject locals "body") "positionToRectangle" [(add (lookup context scopeObject locals "p") (num 1.0))])
-    mut value83 = (lnot (lookup context scopeObject locals "cur"))
-    if not (truthy value83)
-      value83 = (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "r") "y") (get (lookup context scopeObject locals "cur") "y"))]) (num 1.0))
+    value83 = orElse (lnot (lookup context scopeObject locals "cur")) (fn () -> Value = (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "r") "y") (get (lookup context scopeObject locals "cur") "y"))]) (num 1.0)))
     if truthy value83
       if truthy (lookup context scopeObject locals "cur")
         call_method (lookup context scopeObject locals "out") "push" [(lookup context scopeObject locals "cur")]
@@ -742,9 +702,7 @@ pub def lintAt context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value86 = false
     if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "lints") "length")))
       break
-    mut value89 = (ge (lookup context scopeObject locals "pos") (get (get_idx (lookup context scopeObject locals "lints") (lookup context scopeObject locals "i")) "start"))
-    if truthy value89
-      value89 = (le (lookup context scopeObject locals "pos") (get (get_idx (lookup context scopeObject locals "lints") (lookup context scopeObject locals "i")) "end"))
+    value89 = andThen (ge (lookup context scopeObject locals "pos") (get (get_idx (lookup context scopeObject locals "lints") (lookup context scopeObject locals "i")) "start")) (fn () -> Value = (le (lookup context scopeObject locals "pos") (get (get_idx (lookup context scopeObject locals "lints") (lookup context scopeObject locals "i")) "end")))
     if truthy value89
       return (get_idx (lookup context scopeObject locals "lints") (lookup context scopeObject locals "i"))
   return nullValue
@@ -754,9 +712,7 @@ pub def applySuggestion context:i64 scopeObject:i64 arguments:Array[Value] -> Va
   locals = rootScope
   obj_put locals "l" (arg arguments 0)
   obj_put locals "text" (arg arguments 1)
-  mut value90 = (lnot (lookup context scopeObject locals "lintsFresh"))
-  if not (truthy value90)
-    value90 = (lnot (lookup context scopeObject locals "l"))
+  value90 = orElse (lnot (lookup context scopeObject locals "lintsFresh")) (fn () -> Value = (lnot (lookup context scopeObject locals "l")))
   if truthy value90
     return undefined
   call_method (lookup context scopeObject locals "body") "remove" [(get (lookup context scopeObject locals "l") "start"), (get (lookup context scopeObject locals "l") "end")]
@@ -777,9 +733,7 @@ pub def setBodyHtml context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   value91 = new_obj
   assign context scopeObject locals "colourBack" (object value91)
   assign context scopeObject locals "html" (call_method (lookup context scopeObject locals "html") "replace" [(new_regexp "<blockquote style=\"margin:0 0 0 0; padding-left:10px; border-left:2px solid #2f7cf6;\">" "g"), (str "<blockquote style=\"margin-left:18px;margin-right:0px\">")])
-  mut value92 = (get (lookup context scopeObject locals "Theme") "dark")
-  if truthy value92
-    value92 = (call_method (new_regexp "color" "i") "test" [(lookup context scopeObject locals "html")])
+  value92 = andThen (get (lookup context scopeObject locals "Theme") "dark") (fn () -> Value = (call_method (new_regexp "color" "i") "test" [(lookup context scopeObject locals "html")]))
   if truthy value92
     obj_put locals "r" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "adaptColours" [(lookup context scopeObject locals "html"), (call_method (get (lookup context scopeObject locals "Theme") "window") "toString" [])])])
     assign context scopeObject locals "html" (get (lookup context scopeObject locals "r") "html")
@@ -1224,10 +1178,8 @@ def view7 -> ui.Entry
           value102
       MacMenuItem
         visible:
-          mut value103 = (lnot (lnot (get (ui.lookup s "spellMenu") "lint")))
-          if truthy value103
-            value103 = (lnot (get (get (get (ui.lookup s "spellMenu") "lint") "suggestions") "length"))
-          value103
+          value103 = andThen (lnot (lnot (get (ui.lookup s "spellMenu") "lint"))) (fn () -> Value = (lnot (get (get (get (ui.lookup s "spellMenu") "lint") "suggestions") "length")))
+          andThen (lnot (lnot (get (ui.lookup s "spellMenu") "lint"))) (fn () -> Value = (lnot (get (get (get (ui.lookup s "spellMenu") "lint") "suggestions") "length")))
         enabled: false
         text: "No Guesses Found"
       Instantiator
@@ -1254,10 +1206,8 @@ def view7 -> ui.Entry
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "ignoreWord" [(get (get (ui.lookup s "spellMenu") "lint") "word")]))
       MacMenuItem
         visible:
-          mut value105 = (lnot (lnot (get (ui.lookup s "spellMenu") "lint")))
-          if truthy value105
-            value105 = (seq (get (get (ui.lookup s "spellMenu") "lint") "kind") (str "spelling"))
-          value105
+          value105 = andThen (lnot (lnot (get (ui.lookup s "spellMenu") "lint"))) (fn () -> Value = (seq (get (get (ui.lookup s "spellMenu") "lint") "kind") (str "spelling")))
+          andThen (lnot (lnot (get (ui.lookup s "spellMenu") "lint"))) (fn () -> Value = (seq (get (get (ui.lookup s "spellMenu") "lint") "kind") (str "spelling")))
         ui.value "name" (str "tools-check-spelling") "icon"
         text: "Learn Spelling"
         ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -1295,10 +1245,7 @@ def view7 -> ui.Entry
         onResultStage14 = fn (replyStage14:Call) -> Value
           replyScopeStage14 = childScope locals
           obj_put replyScopeStage14 "l" (arg replyStage14.args 0)
-          mut value107 = (lt (call_method (get (lookup context scopeObject replyScopeStage14 "sheet") "ignored") "indexOf" [(get (lookup context scopeObject replyScopeStage14 "l") "word")]) (num 0.0))
-          if truthy value107
-            value107 = (lnot (call_method (lookup context scopeObject replyScopeStage14 "sheet") "inCodeText" [(get (lookup context scopeObject replyScopeStage14 "l") "start")]))
-          return value107
+          return (andThen (lt (call_method (get (lookup context scopeObject replyScopeStage14 "sheet") "ignored") "indexOf" [(get (lookup context scopeObject replyScopeStage14 "l") "word")]) (num 0.0)) (fn () -> Value = (lnot (call_method (lookup context scopeObject replyScopeStage14 "sheet") "inCodeText" [(get (lookup context scopeObject replyScopeStage14 "l") "start")]))))
           undefined
         set (lookup context scopeObject locals "sheet") "lints" (call_method (get (lookup context scopeObject locals "r") "lints") "filter" [(fun "" onResultStage14)])
         set (lookup context scopeObject locals "sheet") "lintsFresh" (bool true)
@@ -1306,97 +1253,73 @@ def view7 -> ui.Entry
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value108 = (get (ui.lookup s "sheet") "active")
-        if truthy value108
-          value108 = (lnot (get (ui.lookup s "sheet") "plain"))
-        value108
+        value108 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
       sequence: "Ctrl+B"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "toggleFont" [(str "bold")]))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value109 = (get (ui.lookup s "sheet") "active")
-        if truthy value109
-          value109 = (lnot (get (ui.lookup s "sheet") "plain"))
-        value109
+        value109 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
       sequence: "Ctrl+K"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "linkPrompt") "open" []))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value110 = (get (ui.lookup s "sheet") "active")
-        if truthy value110
-          value110 = (lnot (get (ui.lookup s "sheet") "plain"))
-        value110
+        value110 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
       sequence: "Ctrl+'"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "quoteMore" []))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value111 = (get (ui.lookup s "sheet") "active")
-        if truthy value111
-          value111 = (lnot (get (ui.lookup s "sheet") "plain"))
-        value111
+        value111 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
       sequence: "Ctrl+Alt+'"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "quoteLess" []))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value113 = (get (ui.lookup s "sheet") "active")
-        if truthy value113
-          value113 = (lnot (get (ui.lookup s "sheet") "plain"))
-        mut value112 = value113
-        if truthy value112
-          value112 = (get (ui.lookup s "body") "activeFocus")
-        value112
+        value113 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        value112 = andThen (value113) (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
+        andThen (value113) (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
       sequences: arr [(str "Ctrl++"), (str "Ctrl+=")]
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "resize" [(num 2.0)]))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value115 = (get (ui.lookup s "sheet") "active")
-        if truthy value115
-          value115 = (lnot (get (ui.lookup s "sheet") "plain"))
-        mut value114 = value115
-        if truthy value114
-          value114 = (get (ui.lookup s "body") "activeFocus")
-        value114
+        value115 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        value114 = andThen (value115) (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
+        andThen (value115) (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
       sequence: "Ctrl+-"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "resize" [(neg (num 2.0))]))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value116 = (get (ui.lookup s "sheet") "active")
-        if truthy value116
-          value116 = (get (ui.lookup s "body") "activeFocus")
-        value116
+        value116 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
       sequence: "Ctrl+Shift+V"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "pastePlain" [(bool false)]))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value117 = (get (ui.lookup s "sheet") "active")
-        if truthy value117
-          value117 = (get (ui.lookup s "body") "activeFocus")
-        value117
+        value117 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (get (ui.lookup s "body") "activeFocus"))
       sequence: "Ctrl+Alt+Shift+V"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "pastePlain" [(bool true)]))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value118 = (get (ui.lookup s "sheet") "active")
-        if truthy value118
-          value118 = (lnot (get (ui.lookup s "sheet") "plain"))
-        value118
+        value118 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
       sequence: "Ctrl+I"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "toggleFont" [(str "italic")]))
     Shortcut
       context: get (ui.lookup s "Qt") "ApplicationShortcut"
       enabled:
-        mut value119 = (get (ui.lookup s "sheet") "active")
-        if truthy value119
-          value119 = (lnot (get (ui.lookup s "sheet") "plain"))
-        value119
+        value119 = andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
+        andThen (get (ui.lookup s "sheet") "active") (fn () -> Value = (lnot (get (ui.lookup s "sheet") "plain")))
       sequence: "Ctrl+U"
       ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "toggleFont" [(str "underline")]))
     Flow
@@ -1527,13 +1450,11 @@ def view7 -> ui.Entry
           text: "ABC"
           checked: get (ui.lookup s "sheet") "spellOn"
           tip:
-            mut value129 = undefined
             if truthy (get (ui.lookup s "sheet") "spellOn")
               value130 = if truthy (get (ui.lookup s "sheet") "grammarOn") then (str " and grammar") else (str "")
-              value129 = (add (add (str "Checking spelling") value130) (str " as you type (right-click an underlined word for fixes). Click to turn off."))
+              (add (add (str "Checking spelling") value130) (str " as you type (right-click an underlined word for fixes). Click to turn off."))
             else
-              value129 = (str "Check spelling and grammar as you type")
-            value129
+              (str "Check spelling and grammar as you type")
           ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sheet") "setSpelling" [(lnot (get (ui.lookup s "sheet") "spellOn"))]))
         RichEditor.FmtButton
           visible: get (ui.lookup s "sheet") "canPlain"
@@ -1594,14 +1515,10 @@ def view7 -> ui.Entry
         ui.value "background" (nullValue)
         ui.on "textChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
-          mut value138 = (get (lookup context scopeObject locals "sheet") "markdown")
-          if truthy value138
-            value138 = (lnot (get (lookup context scopeObject locals "sheet") "converting"))
+          value138 = andThen (get (lookup context scopeObject locals "sheet") "markdown") (fn () -> Value = (lnot (get (lookup context scopeObject locals "sheet") "converting")))
           if truthy value138
             call_method (lookup context scopeObject locals "Qt") "callLater" [(get (lookup context scopeObject locals "sheet") "inlineMarkdown")]
-          mut value139 = (lnot (get (lookup context scopeObject locals "sheet") "converting"))
-          if truthy value139
-            value139 = (sne (get (lookup context scopeObject locals "sheet") "codeCursor") nullValue)
+          value139 = andThen (lnot (get (lookup context scopeObject locals "sheet") "converting")) (fn () -> Value = (sne (get (lookup context scopeObject locals "sheet") "codeCursor") nullValue))
           if truthy value139
             call_method (lookup context scopeObject locals "codeTimer") "restart" []
           call_method (lookup context scopeObject locals "sheet") "textEdited" []

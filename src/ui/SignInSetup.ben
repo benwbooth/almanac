@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -14,15 +15,9 @@ pub def stepDone context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "i" (arg arguments 0)
   if truthy (get_idx (lookup context scopeObject locals "done") (add (add (lookup context scopeObject locals "provider") (str ":")) (lookup context scopeObject locals "i")))
     return (bool true)
-  mut value2 = (lookup context scopeObject locals "info")
-  if truthy value2
-    value2 = (get (lookup context scopeObject locals "info") "ready")
-  mut value1 = value2
-  if truthy value1
-    value1 = (get (lookup context scopeObject locals "info") "steps")
-  mut value0 = value1
-  if truthy value0
-    value0 = (lt (lookup context scopeObject locals "i") (sub (get (get (lookup context scopeObject locals "info") "steps") "length") (num 1.0)))
+  value2 = andThen (lookup context scopeObject locals "info") (fn () -> Value = (get (lookup context scopeObject locals "info") "ready"))
+  value1 = andThen (value2) (fn () -> Value = (get (lookup context scopeObject locals "info") "steps"))
+  value0 = andThen (value1) (fn () -> Value = (lt (lookup context scopeObject locals "i") (sub (get (get (lookup context scopeObject locals "info") "steps") "length") (num 1.0))))
   if truthy value0
     return (bool true)
   return (bool false)
@@ -59,12 +54,8 @@ pub def doStep context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         call_method (lookup context scopeObject locals "pasteBox") "forceActiveFocus" []
         invoke context scopeObject locals "markDone" [(lookup context scopeObject locals "i")]
       else
-        mut value4 = (seq (get (lookup context scopeObject locals "s") "action") (str "signin"))
-        if truthy value4
-          value4 = (lookup context scopeObject locals "info")
-        mut value3 = value4
-        if truthy value3
-          value3 = (get (lookup context scopeObject locals "info") "ready")
+        value4 = andThen (seq (get (lookup context scopeObject locals "s") "action") (str "signin")) (fn () -> Value = (lookup context scopeObject locals "info"))
+        value3 = andThen (value4) (fn () -> Value = (get (lookup context scopeObject locals "info") "ready"))
         if truthy value3
           invoke context scopeObject locals "signIn" []
   undefined
@@ -79,18 +70,12 @@ pub def openFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   invoke context scopeObject locals "open" []
   onResult1 = fn (inputs1:Call) -> Value
     callbackScope1 = childScope locals
-    mut value5 = (get (lookup context scopeObject callbackScope1 "dlg") "info")
-    if truthy value5
-      value5 = (seq (get (get (lookup context scopeObject callbackScope1 "dlg") "info") "source") (str "saved"))
+    value5 = andThen (get (lookup context scopeObject callbackScope1 "dlg") "info") (fn () -> Value = (seq (get (get (lookup context scopeObject callbackScope1 "dlg") "info") "source") (str "saved")))
     value6 = if truthy value5 then (get (get (lookup context scopeObject callbackScope1 "dlg") "info") "clientId") else (str "")
     set (lookup context scopeObject callbackScope1 "clientId") "text" value6
     set (lookup context scopeObject callbackScope1 "clientSecret") "text" (str "")
-    mut value8 = (lookup context scopeObject callbackScope1 "signInNow")
-    if truthy value8
-      value8 = (get (lookup context scopeObject callbackScope1 "dlg") "info")
-    mut value7 = value8
-    if truthy value7
-      value7 = (get (get (lookup context scopeObject callbackScope1 "dlg") "info") "ready")
+    value8 = andThen (lookup context scopeObject callbackScope1 "signInNow") (fn () -> Value = (get (lookup context scopeObject callbackScope1 "dlg") "info"))
+    value7 = andThen (value8) (fn () -> Value = (get (get (lookup context scopeObject callbackScope1 "dlg") "info") "ready"))
     if truthy value7
       call_method (lookup context scopeObject callbackScope1 "dlg") "signIn" []
     undefined
@@ -120,13 +105,11 @@ pub def Rectangle_value_preferredWidth context:i64 scopeObject:i64 -> Value
 
 pub def Rectangle_value_color context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value11 = undefined
   if truthy (seq (get (lookup context scopeObject locals "dlg") "provider") (get (lookup context scopeObject locals "modelData") "id"))
-    value11 = (get (lookup context scopeObject locals "Theme") "segmentOn")
+    (get (lookup context scopeObject locals "Theme") "segmentOn")
   else
     value12 = if truthy (get (lookup context scopeObject locals "tabArea") "containsMouse") then (get (lookup context scopeObject locals "Theme") "hover") else (str "transparent")
-    value11 = value12
-  value11
+    value12
 
 pub def Text_font_weight context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -208,37 +191,25 @@ def view2 -> ui.Entry
 
 pub def step_value_folded context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value19 = (lookup context scopeObject locals "isDone")
-  if truthy value19
-    value19 = (lnot (lookup context scopeObject locals "reopened"))
-  value19
+  value19 = andThen (lookup context scopeObject locals "isDone") (fn () -> Value = (lnot (lookup context scopeObject locals "reopened")))
+  andThen (lookup context scopeObject locals "isDone") (fn () -> Value = (lnot (lookup context scopeObject locals "reopened")))
 
 pub def step_value_kind context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value20 = undefined
   if truthy (get (lookup context scopeObject locals "modelData") "url")
-    value20 = (str "open")
+    (str "open")
   else
     value21 = orDefault (get (lookup context scopeObject locals "modelData") "action") (str "read")
-    value20 = value21
-  value20
+    value21
 
 pub def step_value_clickable context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value24 = (seq (lookup context scopeObject locals "kind") (str "open"))
-  if not (truthy value24)
-    value24 = (seq (lookup context scopeObject locals "kind") (str "load"))
-  mut value23 = value24
-  if not (truthy value23)
-    value23 = (seq (lookup context scopeObject locals "kind") (str "paste"))
+  value24 = orElse (seq (lookup context scopeObject locals "kind") (str "open")) (fn () -> Value = (seq (lookup context scopeObject locals "kind") (str "load")))
+  value23 = orElse (value24) (fn () -> Value = (seq (lookup context scopeObject locals "kind") (str "paste")))
   mut value22 = value23
   if not (truthy value22)
-    mut value26 = (seq (lookup context scopeObject locals "kind") (str "signin"))
-    if truthy value26
-      value26 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-    mut value25 = value26
-    if truthy value25
-      value25 = (get (get (lookup context scopeObject locals "dlg") "info") "ready")
+    value26 = andThen (seq (lookup context scopeObject locals "kind") (str "signin")) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))))
+    value25 = andThen (value26) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
     value22 = value25
   value22
 
@@ -248,25 +219,19 @@ pub def step_value_preferredHeight context:i64 scopeObject:i64 -> Value
 
 pub def step_value_color context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value29 = (get (lookup context scopeObject locals "stepArea") "containsMouse")
-  if truthy value29
-    value29 = (lookup context scopeObject locals "clickable")
+  value29 = andThen (get (lookup context scopeObject locals "stepArea") "containsMouse") (fn () -> Value = (lookup context scopeObject locals "clickable"))
   value30 = if truthy value29 then (get (lookup context scopeObject locals "Theme") "hover") else (get (lookup context scopeObject locals "Theme") "card")
   value30
 
 pub def step_border_color context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value31 = (get (lookup context scopeObject locals "stepArea") "containsMouse")
-  if truthy value31
-    value31 = (lookup context scopeObject locals "clickable")
+  value31 = andThen (get (lookup context scopeObject locals "stepArea") "containsMouse") (fn () -> Value = (lookup context scopeObject locals "clickable"))
   value32 = if truthy value31 then (get (lookup context scopeObject locals "Theme") "accent") else (get (lookup context scopeObject locals "Theme") "borderSoft")
   value32
 
 pub def step_border_width context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value33 = (get (lookup context scopeObject locals "stepArea") "containsMouse")
-  if truthy value33
-    value33 = (lookup context scopeObject locals "clickable")
+  value33 = andThen (get (lookup context scopeObject locals "stepArea") "containsMouse") (fn () -> Value = (lookup context scopeObject locals "clickable"))
   value34 = if truthy value33 then (num 2.0) else (num 1.0)
   value34
 
@@ -286,23 +251,20 @@ pub def Text_value_text2 context:i64 scopeObject:i64 -> Value
 
 pub def Text_value_text3 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value43 = undefined
-  if truthy (get (lookup context scopeObject locals "step") "isDone")
+  value43 = if truthy (get (lookup context scopeObject locals "step") "isDone")
     value44 = if truthy (get (lookup context scopeObject locals "step") "folded") then (add (add (str "  <font color='") (get (lookup context scopeObject locals "Theme") "secondary")) (str "'>(done · show again ▸)</font>")) else (add (add (str "  <font color='") (get (lookup context scopeObject locals "Theme") "secondary")) (str "'>(done · hide ▾)</font>"))
-    value43 = value44
+    value44
   else
-    value43 = (str "")
+    (str "")
   (add (get (get (lookup context scopeObject locals "step") "modelData") "title") value43)
 
 pub def ToolButtonX_value_icon context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value46 = undefined
   if truthy (seq (get (lookup context scopeObject locals "step") "kind") (str "open"))
-    value46 = (str "export")
+    (str "export")
   else
     value47 = if truthy (seq (get (lookup context scopeObject locals "step") "kind") (str "load")) then (str "import") else (str "")
-    value46 = value47
-  value46
+    value47
 
 pub def ToolButtonX_value_text context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -321,22 +283,16 @@ pub def ToolButtonX_clicked context:i64 scopeObject:i64 arguments:Array[Value] -
 
 pub def Repeater_value_model context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value51 = undefined
   if truthy (get (lookup context scopeObject locals "step") "folded")
-    value51 = (arr [])
+    (arr [])
   else
-    mut value52 = (get (get (lookup context scopeObject locals "step") "modelData") "substeps")
-    if not (truthy value52)
-      value52 = (arr [])
-    value51 = value52
-  value51
+    value52 = orElse (get (get (lookup context scopeObject locals "step") "modelData") "substeps") (fn () -> Value = (arr []))
+    value52
 
 pub def Text_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value53 = (lnot (lnot (get (get (lookup context scopeObject locals "step") "modelData") "done")))
-  if truthy value53
-    value53 = (lnot (get (lookup context scopeObject locals "step") "folded"))
-  value53
+  value53 = andThen (lnot (lnot (get (get (lookup context scopeObject locals "step") "modelData") "done"))) (fn () -> Value = (lnot (get (lookup context scopeObject locals "step") "folded")))
+  andThen (lnot (lnot (get (get (lookup context scopeObject locals "step") "modelData") "done"))) (fn () -> Value = (lnot (get (lookup context scopeObject locals "step") "folded")))
 
 pub def Text_value_text4 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -350,10 +306,8 @@ pub def Text_value_color context:i64 scopeObject:i64 -> Value
 
 pub def Rectangle_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value58 = (lnot (lnot (get (get (lookup context scopeObject locals "step") "modelData") "trouble")))
-  if truthy value58
-    value58 = (lnot (get (lookup context scopeObject locals "step") "folded"))
-  value58
+  value58 = andThen (lnot (lnot (get (get (lookup context scopeObject locals "step") "modelData") "trouble"))) (fn () -> Value = (lnot (get (lookup context scopeObject locals "step") "folded")))
+  andThen (lnot (lnot (get (get (lookup context scopeObject locals "step") "modelData") "trouble"))) (fn () -> Value = (lnot (get (lookup context scopeObject locals "step") "folded")))
 
 pub def Rectangle_value_preferredHeight context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -602,10 +556,8 @@ pub def dlg_value_info context:i64 scopeObject:i64 -> Value
 
 pub def dlg_value_gWizard context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value69 = (seq (lookup context scopeObject locals "provider") (str "google"))
-  if truthy value69
-    value69 = (gt (lookup context scopeObject locals "gStep") (num 0.0))
-  value69
+  value69 = andThen (seq (lookup context scopeObject locals "provider") (str "google")) (fn () -> Value = (gt (lookup context scopeObject locals "gStep") (num 0.0)))
+  andThen (seq (lookup context scopeObject locals "provider") (str "google")) (fn () -> Value = (gt (lookup context scopeObject locals "gStep") (num 0.0)))
 
 pub def dlg_value_done context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -661,32 +613,20 @@ pub def Text_value_text6 context:i64 scopeObject:i64 -> Value
 
 pub def wizard_value_project context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value87 = undefined
   if truthy (sne (get (get (lookup context scopeObject locals "dlg") "store") "googleProject") (str ""))
-    value87 = (get (get (lookup context scopeObject locals "dlg") "store") "googleProject")
+    (get (get (lookup context scopeObject locals "dlg") "store") "googleProject")
   else
-    mut value89 = (get (lookup context scopeObject locals "dlg") "info")
-    if truthy value89
-      value89 = (get (get (lookup context scopeObject locals "dlg") "info") "keyProject")
-    mut value88 = value89
-    if truthy value88
-      value88 = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved"))
+    value89 = andThen (get (lookup context scopeObject locals "dlg") "info") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "keyProject"))
+    value88 = andThen (value89) (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved")))
     value90 = if truthy value88 then (get (get (lookup context scopeObject locals "dlg") "info") "keyProject") else (str "")
-    value87 = value90
-  value87
+    value90
 
 pub def Rectangle_value_visible2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value93 = (seq (get (lookup context scopeObject locals "dlg") "provider") (str "google"))
-  if truthy value93
-    value93 = (lnot (get (lookup context scopeObject locals "dlg") "gWizard"))
-  mut value92 = value93
-  if truthy value92
-    value92 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  mut value91 = value92
-  if truthy value91
-    value91 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
-  value91
+  value93 = andThen (seq (get (lookup context scopeObject locals "dlg") "provider") (str "google")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "gWizard")))
+  value92 = andThen (value93) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))))
+  value91 = andThen (value92) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")))
+  andThen (value92) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")))
 
 pub def Rectangle_value_preferredHeight2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -702,16 +642,10 @@ pub def Text_value_text7 context:i64 scopeObject:i64 -> Value
 
 pub def Rectangle_value_visible3 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value99 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value99
-    value99 = (get (get (lookup context scopeObject locals "dlg") "info") "ready")
-  mut value98 = value99
-  if truthy value98
-    value98 = (lnot (get (lookup context scopeObject locals "dlg") "editingIds"))
-  mut value97 = value98
-  if truthy value97
-    value97 = (lnot (get (lookup context scopeObject locals "dlg") "gWizard"))
-  value97
+  value99 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
+  value98 = andThen (value99) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "editingIds")))
+  value97 = andThen (value98) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "gWizard")))
+  andThen (value98) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "gWizard")))
 
 pub def Rectangle_value_preferredHeight3 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -724,28 +658,22 @@ pub def readyCol_value_width context:i64 scopeObject:i64 -> Value
 pub def Text_value_text8 context:i64 scopeObject:i64 -> Value
   locals = rootScope
   value103 = if truthy (get (lookup context scopeObject locals "dlg") "info") then (get (get (lookup context scopeObject locals "dlg") "info") "name") else (str "")
-  mut value104 = (get (lookup context scopeObject locals "dlg") "info")
-  if truthy value104
-    value104 = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "built in"))
+  value104 = andThen (get (lookup context scopeObject locals "dlg") "info") (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "built in")))
   value105 = if truthy value104 then (str " (comes with this copy).") else (str ".")
   (add (add (add (str "Almanac is set up for ") value103) (str " sign-in")) value105)
 
 pub def ToolButtonX_value_text2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value106 = undefined
   if truthy (get (lookup context scopeObject locals "dlg") "waiting")
-    value106 = (str "Waiting for your browser…")
+    (str "Waiting for your browser…")
   else
     value107 = if truthy (get (lookup context scopeObject locals "dlg") "info") then (get (get (lookup context scopeObject locals "dlg") "info") "name") else (str "")
-    value106 = (add (str "Sign In with ") value107)
-  value106
+    (add (str "Sign In with ") value107)
 
 pub def ToolButtonX_value_enabled context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value108 = (lnot (get (lookup context scopeObject locals "dlg") "waiting"))
-  if truthy value108
-    value108 = (lnot (get (get (lookup context scopeObject locals "dlg") "store") "busy"))
-  value108
+  value108 = andThen (lnot (get (lookup context scopeObject locals "dlg") "waiting")) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "store") "busy")))
+  andThen (lnot (get (lookup context scopeObject locals "dlg") "waiting")) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "store") "busy")))
 
 pub def ToolButtonX_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -753,10 +681,8 @@ pub def ToolButtonX_value_visible context:i64 scopeObject:i64 -> Value
 
 pub def ToolButtonX_value_visible2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value110 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value110
-    value110 = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved"))
-  value110
+  value110 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved")))
+  andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved")))
 
 pub def ToolButtonX_clicked3 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
@@ -768,16 +694,10 @@ pub def ToolButtonX_clicked3 context:i64 scopeObject:i64 arguments:Array[Value] 
 
 pub def Text_value_visible2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value113 = (seq (get (lookup context scopeObject locals "dlg") "provider") (str "google"))
-  if truthy value113
-    value113 = (lnot (get (lookup context scopeObject locals "dlg") "gWizard"))
-  mut value112 = value113
-  if truthy value112
-    value112 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  mut value111 = value112
-  if truthy value111
-    value111 = (get (get (lookup context scopeObject locals "dlg") "info") "ready")
-  value111
+  value113 = andThen (seq (get (lookup context scopeObject locals "dlg") "provider") (str "google")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "gWizard")))
+  value112 = andThen (value113) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))))
+  value111 = andThen (value112) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
+  andThen (value112) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
 
 pub def Text_value_text9 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -797,22 +717,16 @@ pub def waitCol_value_width context:i64 scopeObject:i64 -> Value
 
 pub def Text_value_text10 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value120 = (get (lookup context scopeObject locals "dlg") "info")
+  value120 = andThen (get (lookup context scopeObject locals "dlg") "info") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "pasteCode"))
   if truthy value120
-    value120 = (get (get (lookup context scopeObject locals "dlg") "info") "pasteCode")
-  mut value121 = undefined
-  if truthy value120
-    value121 = (add (add (str "Sign in on the ") (get (get (lookup context scopeObject locals "dlg") "info") "name")) (str " page in your browser. It then shows a code: copy it into the box below."))
+    (add (add (str "Sign in on the ") (get (get (lookup context scopeObject locals "dlg") "info") "name")) (str " page in your browser. It then shows a code: copy it into the box below."))
   else
     value122 = if truthy (get (lookup context scopeObject locals "dlg") "info") then (get (get (lookup context scopeObject locals "dlg") "info") "name") else (str "")
-    value121 = (add (add (str "Sign in on the ") value122) (str " page that opened in your browser. Almanac continues by itself when you're done."))
-  value121
+    (add (add (str "Sign in on the ") value122) (str " page that opened in your browser. Almanac continues by itself when you're done."))
 
 pub def Text_value_visible3 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value123 = (get (lookup context scopeObject locals "dlg") "info")
-  if truthy value123
-    value123 = (get (get (lookup context scopeObject locals "dlg") "info") "pasteCode")
+  value123 = andThen (get (lookup context scopeObject locals "dlg") "info") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "pasteCode"))
   (lnot value123)
 
 pub def okCode_value_enabled context:i64 scopeObject:i64 -> Value
@@ -826,16 +740,10 @@ pub def browserCard_value_browser context:i64 scopeObject:i64 -> Value
 
 pub def browserCard_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value129 = (seq (get (lookup context scopeObject locals "dlg") "provider") (str "google"))
-  if truthy value129
-    value129 = (lnot (get (lookup context scopeObject locals "dlg") "gWizard"))
-  mut value128 = value129
-  if truthy value128
-    value128 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  mut value127 = value128
-  if truthy value127
-    value127 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
-  value127
+  value129 = andThen (seq (get (lookup context scopeObject locals "dlg") "provider") (str "google")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "gWizard")))
+  value128 = andThen (value129) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))))
+  value127 = andThen (value128) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")))
+  andThen (value128) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")))
 
 pub def browserCard_value_preferredHeight context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -871,10 +779,8 @@ pub def ToolButtonX_value_visible4 context:i64 scopeObject:i64 -> Value
   local_s = (get (lookup context scopeObject locals "dlg") "store")
   if not (truthy local_s)
     return (bool false)
-  mut value135 = (seq (get local_s "registering") (str ""))
-  if truthy value135
-    value135 = (sne (get (lookup context scopeObject locals "browserCard") "browser") (str ""))
-  value135
+  value135 = andThen (seq (get local_s "registering") (str "")) (fn () -> Value = (sne (get (lookup context scopeObject locals "browserCard") "browser") (str "")))
+  andThen (seq (get local_s "registering") (str "")) (fn () -> Value = (sne (get (lookup context scopeObject locals "browserCard") "browser") (str "")))
 
 pub def ToolButtonX_value_visible5 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -899,16 +805,10 @@ pub def Text_value_visible4 context:i64 scopeObject:i64 -> Value
 
 pub def Rectangle_value_visible4 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value141 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value141
-    value141 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
-  mut value140 = value141
-  if truthy value140
-    value140 = (lnot (get (lookup context scopeObject locals "dlg") "editingIds"))
-  mut value139 = value140
-  if truthy value139
-    value139 = (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft"))
-  value139
+  value141 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")))
+  value140 = andThen (value141) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "editingIds")))
+  value139 = andThen (value140) (fn () -> Value = (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft")))
+  andThen (value140) (fn () -> Value = (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft")))
 
 pub def Rectangle_value_preferredHeight5 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -925,7 +825,6 @@ pub def Text_value_text12 context:i64 scopeObject:i64 -> Value
 
 pub def Text_value_text13 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value146 = undefined
   if truthy (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft"))
     mut value147 = undefined
     if truthy (get (get (lookup context scopeObject locals "dlg") "tools") "az")
@@ -933,7 +832,7 @@ pub def Text_value_text13 context:i64 scopeObject:i64 -> Value
     else
       value148 = if truthy (get (get (lookup context scopeObject locals "dlg") "tools") "nix") then (str " (The tool is fetched automatically the first time.)") else (str " First install the Azure CLI.")
       value147 = value148
-    value146 = (add (str "Almanac registers itself with Microsoft's command-line tool. You only sign in once in your browser; then it saves the ID and opens the normal sign-in.") value147)
+    (add (str "Almanac registers itself with Microsoft's command-line tool. You only sign in once in your browser; then it saves the ID and opens the normal sign-in.") value147)
   else
     mut value149 = undefined
     if truthy (get (get (lookup context scopeObject locals "dlg") "tools") "gcloud")
@@ -941,8 +840,7 @@ pub def Text_value_text13 context:i64 scopeObject:i64 -> Value
     else
       value150 = if truthy (get (get (lookup context scopeObject locals "dlg") "tools") "nix") then (str " (The tool is fetched automatically the first time.)") else (str " First install the Google Cloud CLI.")
       value149 = value150
-    value146 = (add (str "Almanac makes the Google Cloud project and turns on Gmail, Calendar and Contacts for you. After that, the guide below walks you through the few pages Google makes you click yourself: naming the app, adding yourself as a test user, and downloading the sign-in key.") value149)
-  value146
+    (add (str "Almanac makes the Google Cloud project and turns on Gmail, Calendar and Contacts for you. After that, the guide below walks you through the few pages Google makes you click yourself: naming the app, adding yourself as a test user, and downloading the sign-in key.") value149)
 
 pub def ToolButtonX_value_visible6 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -958,32 +856,22 @@ pub def ToolButtonX_value_text4 context:i64 scopeObject:i64 -> Value
 
 pub def ToolButtonX_value_enabled3 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value152 = undefined
-  if truthy (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft"))
-    mut value153 = (get (get (lookup context scopeObject locals "dlg") "tools") "az")
-    if not (truthy value153)
-      value153 = (get (get (lookup context scopeObject locals "dlg") "tools") "nix")
-    value152 = value153
+  value152 = if truthy (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft"))
+    value153 = orElse (get (get (lookup context scopeObject locals "dlg") "tools") "az") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "tools") "nix"))
+    value153
   else
-    mut value154 = (get (get (lookup context scopeObject locals "dlg") "tools") "gcloud")
-    if not (truthy value154)
-      value154 = (get (get (lookup context scopeObject locals "dlg") "tools") "nix")
-    value152 = value154
+    value154 = orElse (get (get (lookup context scopeObject locals "dlg") "tools") "gcloud") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "tools") "nix"))
+    value154
   (lnot (lnot value152))
 
 pub def ToolButtonX_value_visible7 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value155 = undefined
-  if truthy (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft"))
-    mut value156 = (get (get (lookup context scopeObject locals "dlg") "tools") "az")
-    if not (truthy value156)
-      value156 = (get (get (lookup context scopeObject locals "dlg") "tools") "nix")
-    value155 = value156
+  value155 = if truthy (seq (get (lookup context scopeObject locals "dlg") "provider") (str "microsoft"))
+    value156 = orElse (get (get (lookup context scopeObject locals "dlg") "tools") "az") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "tools") "nix"))
+    value156
   else
-    mut value157 = (get (get (lookup context scopeObject locals "dlg") "tools") "gcloud")
-    if not (truthy value157)
-      value157 = (get (get (lookup context scopeObject locals "dlg") "tools") "nix")
-    value155 = value157
+    value157 = orElse (get (get (lookup context scopeObject locals "dlg") "tools") "gcloud") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "tools") "nix"))
+    value157
   (lnot value155)
 
 pub def ToolButtonX_clicked4 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -1008,16 +896,10 @@ pub def Text_value_visible5 context:i64 scopeObject:i64 -> Value
 
 pub def Rectangle_value_visible5 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value164 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value164
-    value164 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
-  mut value163 = value164
-  if truthy value163
-    value163 = (lnot (get (lookup context scopeObject locals "dlg") "editingIds"))
-  mut value162 = value163
-  if truthy value162
-    value162 = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google"))
-  value162
+  value164 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")))
+  value163 = andThen (value164) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "editingIds")))
+  value162 = andThen (value163) (fn () -> Value = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google")))
+  andThen (value163) (fn () -> Value = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google")))
 
 pub def Rectangle_value_preferredHeight6 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -1053,16 +935,9 @@ pub def ToolButtonX_clicked6 context:i64 scopeObject:i64 arguments:Array[Value] 
 
 pub def ColumnLayout_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value171 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value171
-    mut value172 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
-    if not (truthy value172)
-      value172 = (get (lookup context scopeObject locals "dlg") "editingIds")
-    value171 = value172
-  mut value170 = value171
-  if truthy value170
-    value170 = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google"))
-  value170
+  value171 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = orElse (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")) (fn () -> Value = (get (lookup context scopeObject locals "dlg") "editingIds")))
+  value170 = andThen (value171) (fn () -> Value = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google")))
+  andThen (value171) (fn () -> Value = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google")))
 
 pub def ToolButtonX_value_enabled4 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -1078,16 +953,10 @@ pub def ToolButtonX_clicked7 context:i64 scopeObject:i64 arguments:Array[Value] 
 
 pub def ToolButtonX_value_visible8 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value179 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value179
-    value179 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
-  mut value178 = value179
-  if truthy value178
-    value178 = (lnot (get (lookup context scopeObject locals "dlg") "editingIds"))
-  mut value177 = value178
-  if truthy value177
-    value177 = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google"))
-  value177
+  value179 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")))
+  value178 = andThen (value179) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dlg") "editingIds")))
+  value177 = andThen (value178) (fn () -> Value = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google")))
+  andThen (value178) (fn () -> Value = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google")))
 
 pub def ToolButtonX_value_text6 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -1096,17 +965,11 @@ pub def ToolButtonX_value_text6 context:i64 scopeObject:i64 -> Value
 
 pub def guide_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value182 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value182
-    value182 = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google"))
+  value182 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (sne (get (lookup context scopeObject locals "dlg") "provider") (str "google")))
   mut value181 = value182
   if truthy value181
-    mut value184 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready"))
-    if truthy value184
-      value184 = (get (lookup context scopeObject locals "dlg") "byHand")
-    mut value183 = value184
-    if not (truthy value183)
-      value183 = (get (lookup context scopeObject locals "dlg") "editingIds")
+    value184 = andThen (lnot (get (get (lookup context scopeObject locals "dlg") "info") "ready")) (fn () -> Value = (get (lookup context scopeObject locals "dlg") "byHand"))
+    value183 = orElse (value184) (fn () -> Value = (get (lookup context scopeObject locals "dlg") "editingIds"))
     value181 = value183
   value181
 
@@ -1135,25 +998,19 @@ pub def Repeater_value_model2 context:i64 scopeObject:i64 -> Value
 
 pub def clientSecret_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value193 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value193
-    value193 = (get (get (lookup context scopeObject locals "dlg") "info") "needsSecret")
-  value193
+  value193 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "needsSecret"))
+  andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "needsSecret"))
 
 pub def clientSecret_value_placeholderText context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value195 = (get (lookup context scopeObject locals "dlg") "info")
-  if truthy value195
-    value195 = (get (get (lookup context scopeObject locals "dlg") "info") "hasSecret")
+  value195 = andThen (get (lookup context scopeObject locals "dlg") "info") (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "hasSecret"))
   value196 = if truthy value195 then (str "Client secret (leave empty to keep)") else (str "Client secret")
   value196
 
 pub def ToolButtonX_value_visible9 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value197 = (lnot (lnot (get (lookup context scopeObject locals "dlg") "info")))
-  if truthy value197
-    value197 = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved"))
-  value197
+  value197 = andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved")))
+  andThen (lnot (lnot (get (lookup context scopeObject locals "dlg") "info"))) (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dlg") "info") "source") (str "saved")))
 
 pub def ToolButtonX_clicked8 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
@@ -1165,12 +1022,8 @@ pub def ToolButtonX_value_enabled5 context:i64 scopeObject:i64 -> Value
   locals = rootScope
   mut value199 = (sne (call_method (get (lookup context scopeObject locals "clientId") "text") "trim" []) (str ""))
   if truthy value199
-    mut value201 = (lnot (get (get (lookup context scopeObject locals "dlg") "info") "needsSecret"))
-    if not (truthy value201)
-      value201 = (sne (call_method (get (lookup context scopeObject locals "clientSecret") "text") "trim" []) (str ""))
-    mut value200 = value201
-    if not (truthy value200)
-      value200 = (get (get (lookup context scopeObject locals "dlg") "info") "hasSecret")
+    value201 = orElse (lnot (get (get (lookup context scopeObject locals "dlg") "info") "needsSecret")) (fn () -> Value = (sne (call_method (get (lookup context scopeObject locals "clientSecret") "text") "trim" []) (str "")))
+    value200 = orElse (value201) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "info") "hasSecret"))
     value199 = value200
   value199
 
@@ -1202,10 +1055,7 @@ pub def Text_value_text16 context:i64 scopeObject:i64 -> Value
 pub def bind_model_295Callback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "p" (arg arguments 0)
-  mut value210 = (sne (get (lookup context scopeObject locals "p") "how") (str "oauth"))
-  if truthy value210
-    value210 = (sne (get (lookup context scopeObject locals "p") "how") (str "none"))
-  return value210
+  return (andThen (sne (get (lookup context scopeObject locals "p") "how") (str "oauth")) (fn () -> Value = (sne (get (lookup context scopeObject locals "p") "how") (str "none"))))
   undefined
 
 pub def Repeater_value_model3 context:i64 scopeObject:i64 -> Value
@@ -1825,12 +1675,8 @@ def view6 -> ui.Entry
       target: get (ui.lookup s "dlg") "store"
       ui.connection "signingInChanged" fn (context:i64, scopeObject:i64, arguments:Array[Value]) -> ui.Value
         locals = rootScope
-        mut value212 = (seq (get (get (lookup context scopeObject locals "dlg") "store") "signingIn") (str ""))
-        if truthy value212
-          value212 = (get (lookup context scopeObject locals "dlg") "visible")
-        mut value211 = value212
-        if truthy value211
-          value211 = (seq (call_method (get (get (lookup context scopeObject locals "dlg") "store") "statusText") "indexOf" [(str "Signed in as")]) (num 0.0))
+        value212 = andThen (seq (get (get (lookup context scopeObject locals "dlg") "store") "signingIn") (str "")) (fn () -> Value = (get (lookup context scopeObject locals "dlg") "visible"))
+        value211 = andThen (value212) (fn () -> Value = (seq (call_method (get (get (lookup context scopeObject locals "dlg") "store") "statusText") "indexOf" [(str "Signed in as")]) (num 0.0)))
         if truthy value211
           call_method (lookup context scopeObject locals "dlg") "close" []
         undefined

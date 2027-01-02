@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -26,9 +27,7 @@ pub def t_messagesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
   obj_put locals "list" value4
   if truthy (lnot (get (lookup context scopeObject locals "list") "length"))
     obj_put locals "m" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "message" [(lookup context scopeObject locals "messageId")])])
-    mut value5 = (lookup context scopeObject locals "m")
-    if truthy value5
-      value5 = (sne (get (lookup context scopeObject locals "m") "id") undefined)
+    value5 = andThen (lookup context scopeObject locals "m") (fn () -> Value = (sne (get (lookup context scopeObject locals "m") "id") undefined))
     if truthy value5
       assign context scopeObject locals "list" (arr [(lookup context scopeObject locals "m")])
   return (lookup context scopeObject locals "list")
@@ -165,16 +164,12 @@ def view1 -> ui.Entry
           ToolButtonX
             icon: "flag"
             iconColor:
-              mut value9 = (get (ui.lookup s "t") "current")
-              if truthy value9
-                value9 = (get (get (ui.lookup s "t") "current") "flagged")
-              mut value10 = undefined
+              value9 = andThen (get (ui.lookup s "t") "current") (fn () -> Value = (get (get (ui.lookup s "t") "current") "flagged"))
               if truthy value9
                 value11 = orDefault (get (get (ui.lookup s "t") "current") "flagColor") (num 0.0)
-                value10 = (get_idx (get (ui.lookup s "Theme") "flagColors") value11)
+                (get_idx (get (ui.lookup s "Theme") "flagColors") value11)
               else
-                value10 = (get (ui.lookup s "Theme") "secondary")
-              value10
+                (get (ui.lookup s "Theme") "secondary")
             tip: "Flag"
             enabled: sne (get (ui.lookup s "t") "current") nullValue
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -184,9 +179,7 @@ def view1 -> ui.Entry
           ToolButtonX
             icon: "envelopeOpen"
             tip:
-              mut value12 = (get (ui.lookup s "t") "current")
-              if truthy value12
-                value12 = (lnot (get (get (ui.lookup s "t") "current") "read"))
+              value12 = andThen (get (ui.lookup s "t") "current") (fn () -> Value = (lnot (get (get (ui.lookup s "t") "current") "read")))
               value13 = if truthy value12 then (str "Mark as Read") else (str "Mark as Unread")
               value13
             enabled: sne (get (ui.lookup s "t") "current") nullValue
@@ -254,10 +247,8 @@ def view1 -> ui.Entry
           (lnot (lnot (get (get (get (ui.lookup s "t") "view") "prefs") "load_remote")))
         remoteLoaded: get (get (ui.lookup s "t") "view") "remoteLoaded"
         remoteSenders:
-          mut value22 = (get (get (get (ui.lookup s "t") "view") "prefs") "remote_senders")
-          if not (truthy value22)
-            value22 = (arr [])
-          value22
+          value22 = orElse (get (get (get (ui.lookup s "t") "view") "prefs") "remote_senders") (fn () -> Value = (arr []))
+          orElse (get (get (get (ui.lookup s "t") "view") "prefs") "remote_senders") (fn () -> Value = (arr []))
         ui.bind "previewsFor" fn (context:i64, scopeObject:i64) -> ui.Value
           locals = rootScope
           (fun "" (fn (invocation:Call) -> Value = tabPage_previewsForCallback context scopeObject locals invocation.args))

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -41,13 +42,9 @@ def view1 -> ui.Entry
           font.weight: get (ui.lookup s "Font") "DemiBold"
         Text
           visible:
-            mut value4 = (sne (get (ui.lookup s "srow") "key") (str ""))
-            if truthy value4
-              value4 = (seq (get (ui.lookup s "cs") "inUse") (get (ui.lookup s "srow") "key"))
-            mut value3 = value4
-            if truthy value3
-              value3 = (get (ui.lookup s "srow") "good")
-            value3
+            value4 = andThen (sne (get (ui.lookup s "srow") "key") (str "")) (fn () -> Value = (seq (get (ui.lookup s "cs") "inUse") (get (ui.lookup s "srow") "key")))
+            value3 = andThen (value4) (fn () -> Value = (get (ui.lookup s "srow") "good"))
+            andThen (value4) (fn () -> Value = (get (ui.lookup s "srow") "good"))
           text: "In use for big attachments"
           color: get (ui.lookup s "Theme") "accent"
           ui.value "pixelSize" (num 11.0) "font"
@@ -65,13 +62,9 @@ def view1 -> ui.Entry
       spacing: 6.0
     ToolButtonX
       visible:
-        mut value8 = (sne (get (ui.lookup s "srow") "key") (str ""))
-        if truthy value8
-          value8 = (get (ui.lookup s "srow") "good")
-        mut value7 = value8
-        if truthy value7
-          value7 = (sne (get (ui.lookup s "cs") "inUse") (get (ui.lookup s "srow") "key"))
-        value7
+        value8 = andThen (sne (get (ui.lookup s "srow") "key") (str "")) (fn () -> Value = (get (ui.lookup s "srow") "good"))
+        value7 = andThen (value8) (fn () -> Value = (sne (get (ui.lookup s "cs") "inUse") (get (ui.lookup s "srow") "key")))
+        andThen (value8) (fn () -> Value = (sne (get (ui.lookup s "cs") "inUse") (get (ui.lookup s "srow") "key")))
       text: "Use for Big Attachments"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
@@ -89,13 +82,10 @@ def view2 -> ui.Entry
       (add (add value9 (str "  ·  ")) (get (ui.lookup s "modelData") "email"))
     key: "account"
     good:
-      mut value10 = (sne (get (ui.lookup s "modelData") "provider") (str "google"))
-      if not (truthy value10)
-        value10 = (seq (get (ui.lookup s "modelData") "driveAccess") (str "yes"))
-      value10
+      value10 = orElse (sne (get (ui.lookup s "modelData") "provider") (str "google")) (fn () -> Value = (seq (get (ui.lookup s "modelData") "driveAccess") (str "yes")))
+      orElse (sne (get (ui.lookup s "modelData") "provider") (str "google")) (fn () -> Value = (seq (get (ui.lookup s "modelData") "driveAccess") (str "yes")))
     warn: lnot (ui.lookup s "good")
     status:
-      mut value11 = undefined
       if truthy (seq (get (ui.lookup s "modelData") "provider") (str "google"))
         mut value12 = undefined
         if truthy (seq (get (ui.lookup s "modelData") "driveAccess") (str "yes"))
@@ -103,10 +93,9 @@ def view2 -> ui.Entry
         else
           value13 = if truthy (seq (get (ui.lookup s "modelData") "driveAccess") (str "no")) then (str "Google Drive access wasn't allowed: Sign In Again and tick the Google Drive box on Google's page.") else (str "Not allowed yet: Sign In Again to allow Google Drive (only files Almanac puts there).")
           value12 = value13
-        value11 = value12
+        value12
       else
-        value11 = (str "With your Microsoft sign-in (Sign In Again if it isn't allowed yet).")
-      value11
+        (str "With your Microsoft sign-in (Sign In Again if it isn't allowed yet).")
     ToolButtonX
       text: "Sign In Again"
       enabled: lnot (get (get (ui.lookup s "cs") "store") "busy")
@@ -143,10 +132,8 @@ def view3 -> ui.Entry
         value17
       ToolButtonX
         visible:
-          mut value18 = (lnot (get (get (ui.lookup s "appRow") "it") "connected"))
-          if truthy value18
-            value18 = (sne (get (ui.lookup s "cs") "open") (get (ui.lookup s "appRow") "key"))
-          value18
+          value18 = andThen (lnot (get (get (ui.lookup s "appRow") "it") "connected")) (fn () -> Value = (sne (get (ui.lookup s "cs") "open") (get (ui.lookup s "appRow") "key")))
+          andThen (lnot (get (get (ui.lookup s "appRow") "it") "connected")) (fn () -> Value = (sne (get (ui.lookup s "cs") "open") (get (ui.lookup s "appRow") "key")))
         text: "Set Up…"
         ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "cs") "open" (get (ui.lookup s "appRow") "key")))
       ToolButtonX
@@ -156,13 +143,8 @@ def view3 -> ui.Entry
         ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "cs") "store") "cloudDisconnect" [(get (ui.lookup s "appRow") "key")]))
     ColumnLayout
       visible:
-        mut value19 = (seq (get (ui.lookup s "cs") "open") (get (ui.lookup s "appRow") "key"))
-        if not (truthy value19)
-          mut value20 = (lnot (lnot (get (get (ui.lookup s "appRow") "it") "connected")))
-          if truthy value20
-            value20 = (seq (get (ui.lookup s "cs") "open") (add (get (ui.lookup s "appRow") "key") (str "-again")))
-          value19 = value20
-        value19
+        value19 = orElse (seq (get (ui.lookup s "cs") "open") (get (ui.lookup s "appRow") "key")) (fn () -> Value = andThen (lnot (lnot (get (get (ui.lookup s "appRow") "it") "connected"))) (fn () -> Value = (seq (get (ui.lookup s "cs") "open") (add (get (ui.lookup s "appRow") "key") (str "-again")))))
+        orElse (seq (get (ui.lookup s "cs") "open") (get (ui.lookup s "appRow") "key")) (fn () -> Value = andThen (lnot (lnot (get (get (ui.lookup s "appRow") "it") "connected"))) (fn () -> Value = (seq (get (ui.lookup s "cs") "open") (add (get (ui.lookup s "appRow") "key") (str "-again")))))
       @attached Layout
         fillWidth: true
       @attached Layout
@@ -200,13 +182,8 @@ def view3 -> ui.Entry
           text: "Connect"
           primary: true
           enabled:
-            mut value29 = (sne (call_method (get (ui.lookup s "appKey") "text") "trim" []) (str ""))
-            if truthy value29
-              mut value30 = (sne (get (ui.lookup s "appRow") "key") (str "box"))
-              if not (truthy value30)
-                value30 = (sne (get (ui.lookup s "appSecret") "text") (str ""))
-              value29 = value30
-            value29
+            value29 = andThen (sne (call_method (get (ui.lookup s "appKey") "text") "trim" []) (str "")) (fn () -> Value = orElse (sne (get (ui.lookup s "appRow") "key") (str "box")) (fn () -> Value = (sne (get (ui.lookup s "appSecret") "text") (str ""))))
+            andThen (sne (call_method (get (ui.lookup s "appKey") "text") "trim" []) (str "")) (fn () -> Value = orElse (sne (get (ui.lookup s "appRow") "key") (str "box")) (fn () -> Value = (sne (get (ui.lookup s "appSecret") "text") (str ""))))
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
             locals = rootScope
             call_method (get (lookup context scopeObject locals "cs") "store") "cloudConnect" [(get (lookup context scopeObject locals "appRow") "key"), (get (lookup context scopeObject locals "appKey") "text"), (get (lookup context scopeObject locals "appSecret") "text")]
@@ -227,10 +204,7 @@ pub def cs_infoCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argume
 pub def Repeater_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "a" (arg arguments 0)
-  mut value33 = (seq (get (lookup context scopeObject locals "a") "provider") (str "google"))
-  if not (truthy value33)
-    value33 = (seq (get (lookup context scopeObject locals "a") "provider") (str "microsoft"))
-  return value33
+  return (orElse (seq (get (lookup context scopeObject locals "a") "provider") (str "google")) (fn () -> Value = (seq (get (lookup context scopeObject locals "a") "provider") (str "microsoft"))))
   undefined
 
 pub def build_CloudStorageSetup buildRequest:ui_core.BuildReq -> i64
@@ -295,10 +269,8 @@ def view4 -> ui.Entry
           value37
         ToolButtonX
           visible:
-            mut value38 = (lnot (get (get (ui.lookup s "ncRow") "it") "connected"))
-            if truthy value38
-              value38 = (sne (get (ui.lookup s "cs") "open") (str "nextcloud"))
-            value38
+            value38 = andThen (lnot (get (get (ui.lookup s "ncRow") "it") "connected")) (fn () -> Value = (sne (get (ui.lookup s "cs") "open") (str "nextcloud")))
+            andThen (lnot (get (get (ui.lookup s "ncRow") "it") "connected")) (fn () -> Value = (sne (get (ui.lookup s "cs") "open") (str "nextcloud")))
           text: "Set Up…"
           ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "cs") "open" (str "nextcloud")))
         ToolButtonX

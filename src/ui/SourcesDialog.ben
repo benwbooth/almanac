@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -81,9 +82,7 @@ pub def pickProvider context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def fillFromEmail context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value8 = (lnot (get (lookup context scopeObject locals "form") "email"))
-  if not (truthy value8)
-    value8 = (lt (call_method (get (lookup context scopeObject locals "form") "email") "indexOf" [(str "@")]) (num 0.0))
+  value8 = orElse (lnot (get (lookup context scopeObject locals "form") "email")) (fn () -> Value = (lt (call_method (get (lookup context scopeObject locals "form") "email") "indexOf" [(str "@")]) (num 0.0)))
   if truthy value8
     return undefined
   obj_put locals "p" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "store") "accountPreset" [(get (lookup context scopeObject locals "form") "email")])])
@@ -104,9 +103,7 @@ pub def fillFromEmail context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
     return undefined
   for value9 in for_in_keys (lookup context scopeObject locals "p")
     obj_put locals "k" value9
-    mut value10 = (lnot (get (lookup context scopeObject locals "f") "id"))
-    if not (truthy value10)
-      value10 = (lnot (get_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k")))
+    value10 = orElse (lnot (get (lookup context scopeObject locals "f") "id")) (fn () -> Value = (lnot (get_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k"))))
     if truthy value10
       set_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k") (get_idx (lookup context scopeObject locals "p") (lookup context scopeObject locals "k"))
   if truthy (lnot (get (lookup context scopeObject locals "f") "name"))
@@ -166,10 +163,8 @@ def view2 -> ui.Entry
           ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "store") "refreshAll" []))
         ToolButtonX
           visible:
-            mut value16 = (seq (get (ui.lookup s "modelData") "provider") (str "google"))
-            if not (truthy value16)
-              value16 = (seq (get (ui.lookup s "modelData") "provider") (str "microsoft"))
-            value16
+            value16 = orElse (seq (get (ui.lookup s "modelData") "provider") (str "google")) (fn () -> Value = (seq (get (ui.lookup s "modelData") "provider") (str "microsoft")))
+            orElse (seq (get (ui.lookup s "modelData") "provider") (str "google")) (fn () -> Value = (seq (get (ui.lookup s "modelData") "provider") (str "microsoft")))
           text: "Sign In Again"
           tip:
             value17 = if truthy (seq (get (ui.lookup s "modelData") "provider") (str "google")) then (str "Google") else (str "Microsoft")
@@ -349,10 +344,8 @@ def view4 -> ui.Entry
             value39 = if truthy (gt (add (add (get (get (ui.lookup s "modelData") "counts") "messages") (get (get (ui.lookup s "modelData") "counts") "events")) (get (get (ui.lookup s "modelData") "counts") "contacts")) (num 0.0)) then (str "Import Again") else (str "Import")
             value39
           enabled:
-            mut value40 = (get (ui.lookup s "modelData") "found")
-            if truthy value40
-              value40 = (lnot (get (ui.lookup s "store") "busy"))
-            value40
+            value40 = andThen (get (ui.lookup s "modelData") "found") (fn () -> Value = (lnot (get (ui.lookup s "store") "busy")))
+            andThen (get (ui.lookup s "modelData") "found") (fn () -> Value = (lnot (get (ui.lookup s "store") "busy")))
           ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "store") "importSource" [(get (ui.lookup s "modelData") "id")]))
       Text
         visible:
@@ -425,12 +418,11 @@ pub def ComboX_activated context:i64 scopeObject:i64 arguments:Array[Value] -> V
   locals = rootScope
   obj_put locals "i" (arg arguments 0)
   obj_put locals "f" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "dlg") "form")])])
-  mut value106 = undefined
-  if truthy (seq (lookup context scopeObject locals "i") (num 1.0))
-    value106 = (str "pop")
+  value106 = if truthy (seq (lookup context scopeObject locals "i") (num 1.0))
+    (str "pop")
   else
     value107 = if truthy (seq (lookup context scopeObject locals "i") (num 2.0)) then (str "ews") else (str "")
-    value106 = value107
+    value107
   set (lookup context scopeObject locals "f") "incoming" value106
   if truthy (seq (lookup context scopeObject locals "i") (num 2.0))
     set (lookup context scopeObject locals "f") "imapHost" (str "")
@@ -439,24 +431,15 @@ pub def ComboX_activated context:i64 scopeObject:i64 arguments:Array[Value] -> V
     return undefined
   mut value108 = (seq (lookup context scopeObject locals "i") (num 1.0))
   if truthy value108
-    mut value110 = (lnot (get (lookup context scopeObject locals "f") "imapPort"))
-    if not (truthy value110)
-      value110 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 993.0))
-    mut value109 = value110
-    if not (truthy value109)
-      value109 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 143.0))
+    value110 = orElse (lnot (get (lookup context scopeObject locals "f") "imapPort")) (fn () -> Value = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 993.0)))
+    value109 = orElse (value110) (fn () -> Value = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 143.0)))
     value108 = value109
   if truthy value108
     set (lookup context scopeObject locals "f") "imapPort" (num 995.0)
     value111 = orDefault (get (lookup context scopeObject locals "f") "imapHost") (str "")
     if truthy (call_method (new_regexp "^imap\\." "") "test" [value111])
       set (lookup context scopeObject locals "f") "imapHost" (call_method (get (lookup context scopeObject locals "f") "imapHost") "replace" [(new_regexp "^imap\\." ""), (str "pop.")])
-  mut value112 = (seq (lookup context scopeObject locals "i") (num 0.0))
-  if truthy value112
-    mut value113 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 995.0))
-    if not (truthy value113)
-      value113 = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 110.0))
-    value112 = value113
+  value112 = andThen (seq (lookup context scopeObject locals "i") (num 0.0)) (fn () -> Value = orElse (seq (get (lookup context scopeObject locals "f") "imapPort") (num 995.0)) (fn () -> Value = (seq (get (lookup context scopeObject locals "f") "imapPort") (num 110.0))))
   if truthy value112
     set (lookup context scopeObject locals "f") "imapPort" (num 993.0)
     value114 = orDefault (get (lookup context scopeObject locals "f") "imapHost") (str "")
@@ -572,9 +555,7 @@ def view5 -> ui.Entry
       (dlg_providersCallback context scopeObject locals [])
     ui.value "noteFor" (nullValue)
     proton:
-      mut value46 = (ui.lookup s "chosen")
-      if truthy value46
-        value46 = (seq (get (ui.lookup s "chosen") "id") (str "proton"))
+      value46 = andThen (ui.lookup s "chosen") (fn () -> Value = (seq (get (ui.lookup s "chosen") "id") (str "proton")))
       mut value45 = value46
       if not (truthy value45)
         value47 = orDefault (get (ui.lookup s "form") "email") (str "")
@@ -620,9 +601,8 @@ def view5 -> ui.Entry
             @attached Layout
               fillWidth: true
             text:
-              mut value52 = undefined
               if truthy (get (ui.lookup s "dlg") "choosing")
-                value52 = (str "Choose a Mail Provider")
+                (str "Choose a Mail Provider")
               else
                 mut value53 = undefined
                 if truthy (get (ui.lookup s "dlg") "editing")
@@ -635,8 +615,7 @@ def view5 -> ui.Entry
                   value53 = value54
                 else
                   value53 = (str "Accounts")
-                value52 = value53
-              value52
+                value53
             ui.value "pixelSize" (num 18.0) "font"
             font.weight: get (ui.lookup s "Font") "Bold"
             color: get (ui.lookup s "Theme") "text"
@@ -646,18 +625,14 @@ def view5 -> ui.Entry
             ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "dlg") "choosing" (bool false)))
           ToolButtonX
             visible:
-              mut value56 = (lnot (get (ui.lookup s "dlg") "editing"))
-              if truthy value56
-                value56 = (lnot (get (ui.lookup s "dlg") "choosing"))
-              value56
+              value56 = andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
+              andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
             text: "Done"
             ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "dlg") "close" []))
         Text
           visible:
-            mut value57 = (lnot (get (ui.lookup s "dlg") "editing"))
-            if truthy value57
-              value57 = (lnot (get (ui.lookup s "dlg") "choosing"))
-            value57
+            value57 = andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
+            andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
           @attached Layout
             fillWidth: true
           wrapMode: get (ui.lookup s "Text") "WordWrap"
@@ -665,21 +640,15 @@ def view5 -> ui.Entry
           text: "Mail, calendars and contacts sync with your accounts. Passwords are kept in this computer's keychain."
         Repeater
           model:
-            mut value59 = (get (ui.lookup s "dlg") "editing")
-            if not (truthy value59)
-              value59 = (get (ui.lookup s "dlg") "choosing")
+            value59 = orElse (get (ui.lookup s "dlg") "editing") (fn () -> Value = (get (ui.lookup s "dlg") "choosing"))
             value60 = if truthy value59 then (arr []) else (get (ui.lookup s "dlg") "accounts")
             value60
           ui.delegate "delegate" "Rectangle" buildRectangle_delegate
         RowLayout
           visible:
-            mut value62 = (lnot (get (ui.lookup s "dlg") "editing"))
-            if truthy value62
-              value62 = (lnot (get (ui.lookup s "dlg") "choosing"))
-            mut value61 = value62
-            if truthy value61
-              value61 = (seq (get (ui.lookup s "dlg") "oauthProvider") (str ""))
-            value61
+            value62 = andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
+            value61 = andThen (value62) (fn () -> Value = (seq (get (ui.lookup s "dlg") "oauthProvider") (str "")))
+            andThen (value62) (fn () -> Value = (seq (get (ui.lookup s "dlg") "oauthProvider") (str "")))
           spacing: 8.0
           ToolButtonX
             icon: "plus"
@@ -717,10 +686,8 @@ def view5 -> ui.Entry
             (call_method (call_method (call_method (get (lookup context scopeObject locals "dlg") "mailProviders") "filter" [(fun "" (fn (invocation:Call) -> Value = Text_textCallback context scopeObject locals invocation.args))]) "map" [(fun "" (fn (invocation:Call) -> Value = Text_textCallback2 context scopeObject locals invocation.args))]) "join" [(str " ")])
         ColumnLayout
           visible:
-            mut value66 = (lnot (get (ui.lookup s "dlg") "editing"))
-            if truthy value66
-              value66 = (sne (get (ui.lookup s "dlg") "oauthProvider") (str ""))
-            value66
+            value66 = andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (sne (get (ui.lookup s "dlg") "oauthProvider") (str "")))
+            andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (sne (get (ui.lookup s "dlg") "oauthProvider") (str "")))
           @attached Layout
             fillWidth: true
           spacing: 8.0
@@ -776,10 +743,8 @@ def view5 -> ui.Entry
               text: "Open Sign-in Page"
               primary: true
               enabled:
-                mut value77 = (sne (call_method (get (ui.lookup s "oClient") "text") "trim" []) (str ""))
-                if truthy value77
-                  value77 = (lnot (get (ui.lookup s "store") "busy"))
-                value77
+                value77 = andThen (sne (call_method (get (ui.lookup s "oClient") "text") "trim" []) (str "")) (fn () -> Value = (lnot (get (ui.lookup s "store") "busy")))
+                andThen (sne (call_method (get (ui.lookup s "oClient") "text") "trim" []) (str "")) (fn () -> Value = (lnot (get (ui.lookup s "store") "busy")))
               ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                 locals = rootScope
                 call_method (lookup context scopeObject locals "store") "signInWith" [(get (lookup context scopeObject locals "dlg") "oauthProvider"), (get (lookup context scopeObject locals "oClient") "text"), (get (lookup context scopeObject locals "oSecret") "text"), (get (lookup context scopeObject locals "oTenant") "text")]
@@ -792,13 +757,9 @@ def view5 -> ui.Entry
           spacing: 10.0
           Text
             visible:
-              mut value80 = (lnot (lnot (get (ui.lookup s "dlg") "chosen")))
-              if truthy value80
-                value80 = (lnot (lnot (get (get (ui.lookup s "dlg") "chosen") "help")))
-              mut value79 = value80
-              if truthy value79
-                value79 = (lnot (get (get (ui.lookup s "dlg") "form") "id"))
-              value79
+              value80 = andThen (lnot (lnot (get (ui.lookup s "dlg") "chosen"))) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "dlg") "chosen") "help"))))
+              value79 = andThen (value80) (fn () -> Value = (lnot (get (get (ui.lookup s "dlg") "form") "id")))
+              andThen (value80) (fn () -> Value = (lnot (get (get (ui.lookup s "dlg") "form") "id")))
             @attached Layout
               fillWidth: true
             wrapMode: get (ui.lookup s "Text") "WordWrap"
@@ -807,14 +768,12 @@ def view5 -> ui.Entry
             textFormat: get (ui.lookup s "Text") "StyledText"
             linkColor: get (ui.lookup s "Theme") "accent"
             text:
-              mut value82 = undefined
               if truthy (get (ui.lookup s "dlg") "chosen")
                 value83 = orDefault (get (get (ui.lookup s "dlg") "chosen") "help") (str "")
                 value84 = if truthy (get (get (ui.lookup s "dlg") "chosen") "link") then (add (add (str " <a href=\"") (get (get (ui.lookup s "dlg") "chosen") "link")) (str "\">Open that page</a>")) else (str "")
-                value82 = (add value83 value84)
+                (add value83 value84)
               else
-                value82 = (str "")
-              value82
+                (str "")
             ui.on "linkActivated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
               locals = rootScope
               obj_put locals "url" (arg arguments 0)
@@ -823,9 +782,7 @@ def view5 -> ui.Entry
           SourcesDialog.Field
             label: "Email address"
             placeholder:
-              mut value85 = (get (ui.lookup s "dlg") "chosen")
-              if truthy value85
-                value85 = (get (get (ui.lookup s "dlg") "chosen") "domain")
+              value85 = andThen (get (ui.lookup s "dlg") "chosen") (fn () -> Value = (get (get (ui.lookup s "dlg") "chosen") "domain"))
               value86 = if truthy value85 then (add (str "name@") (get (get (ui.lookup s "dlg") "chosen") "domain")) else (str "name@example.com")
               value86
             text:
@@ -843,13 +800,11 @@ def view5 -> ui.Entry
               fillWidth: true
             echoMode: get (ui.lookup s "TextInput") "Password"
             placeholderText:
-              mut value89 = undefined
               if truthy (get (get (ui.lookup s "dlg") "form") "id")
-                value89 = (str "Password (leave empty to keep the saved one)")
+                (str "Password (leave empty to keep the saved one)")
               else
                 value90 = if truthy (get (ui.lookup s "dlg") "proton") then (str "Bridge password (shown in Proton Mail Bridge)") else (str "Password or app password")
-                value89 = value90
-              value89
+                value90
             selectByMouse: true
           Text
             visible: get (ui.lookup s "dlg") "proton"
@@ -910,10 +865,8 @@ def view5 -> ui.Entry
               undefined
           Text
             visible:
-              mut value98 = (lnot (get (ui.lookup s "dlg") "chosen"))
-              if truthy value98
-                value98 = (lnot (get (get (ui.lookup s "dlg") "form") "id"))
-              value98
+              value98 = andThen (lnot (get (ui.lookup s "dlg") "chosen")) (fn () -> Value = (lnot (get (get (ui.lookup s "dlg") "form") "id")))
+              andThen (lnot (get (ui.lookup s "dlg") "chosen")) (fn () -> Value = (lnot (get (get (ui.lookup s "dlg") "form") "id")))
             @attached Layout
               fillWidth: true
             wrapMode: get (ui.lookup s "Text") "WordWrap"
@@ -957,13 +910,11 @@ def view5 -> ui.Entry
                 model:
                   (arr [(str "IMAP (recommended)"), (str "POP"), (str "Microsoft Exchange (EWS)")])
                 currentIndex:
-                  mut value104 = undefined
                   if truthy (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "pop"))
-                    value104 = (num 1.0)
+                    (num 1.0)
                   else
                     value105 = if truthy (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "ews")) then (num 2.0) else (num 0.0)
-                    value104 = value105
-                  value104
+                    value105
                 ui.on "activated" ComboX_activated
               Item
                 @attached Layout
@@ -974,13 +925,11 @@ def view5 -> ui.Entry
                   value117 = if truthy (get (ui.lookup s "parent") "ews") then (num 2.0) else (num 1.0)
                   value117
               label:
-                mut value118 = undefined
                 if truthy (get (ui.lookup s "parent") "ews")
-                  value118 = (str "Exchange server (EWS address, empty to find it from the email address)")
+                  (str "Exchange server (EWS address, empty to find it from the email address)")
                 else
                   value119 = if truthy (seq (get (get (ui.lookup s "dlg") "form") "incoming") (str "pop")) then (str "Incoming mail server (POP)") else (str "Incoming mail server (IMAP)")
-                  value118 = value119
-                value118
+                  value119
               placeholder:
                 value120 = if truthy (get (ui.lookup s "parent") "ews") then (str "https://mail.example.com/EWS/Exchange.asmx") else (str "")
                 value120
@@ -1090,16 +1039,9 @@ def view5 -> ui.Entry
               primary: true
               enabled:
                 value142 = orDefault (get (get (ui.lookup s "dlg") "form") "email") (str "")
-                mut value141 = (gt (call_method value142 "indexOf" [(str "@")]) (num 0.0))
-                if truthy value141
-                  mut value143 = (sne (get (ui.lookup s "password") "text") (str ""))
-                  if not (truthy value143)
-                    value143 = (lnot (lnot (get (get (ui.lookup s "dlg") "form") "id")))
-                  value141 = value143
-                mut value140 = value141
-                if truthy value140
-                  value140 = (lnot (get (ui.lookup s "store") "busy"))
-                value140
+                value141 = andThen (gt (call_method value142 "indexOf" [(str "@")]) (num 0.0)) (fn () -> Value = orElse (sne (get (ui.lookup s "password") "text") (str "")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "dlg") "form") "id")))))
+                value140 = andThen (value141) (fn () -> Value = (lnot (get (ui.lookup s "store") "busy")))
+                andThen (value141) (fn () -> Value = (lnot (get (ui.lookup s "store") "busy")))
               ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                 locals = rootScope
                 call_method (lookup context scopeObject locals "dlg") "fillFromEmail" []
@@ -1107,10 +1049,8 @@ def view5 -> ui.Entry
                 undefined
         Rectangle
           visible:
-            mut value144 = (lnot (get (ui.lookup s "dlg") "editing"))
-            if truthy value144
-              value144 = (lnot (get (ui.lookup s "dlg") "choosing"))
-            value144
+            value144 = andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
+            andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
           @attached Layout
             fillWidth: true
           @attached Layout
@@ -1121,10 +1061,8 @@ def view5 -> ui.Entry
         CloudStorageSetup
           @id cloudSetup
           visible:
-            mut value148 = (lnot (get (ui.lookup s "dlg") "editing"))
-            if truthy value148
-              value148 = (lnot (get (ui.lookup s "dlg") "choosing"))
-            value148
+            value148 = andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
+            andThen (lnot (get (ui.lookup s "dlg") "editing")) (fn () -> Value = (lnot (get (ui.lookup s "dlg") "choosing")))
           @attached Layout
             fillWidth: true
           store: get (ui.lookup s "dlg") "store"
@@ -1195,20 +1133,14 @@ def view5 -> ui.Entry
         locals = rootScope
         value159 = orDefault (get (lookup context scopeObject locals "store") "discovered") (str "{}")
         obj_put locals "d" (call_method (lookup context scopeObject locals "JSON") "parse" [value159])
-        mut value161 = (lnot (get (lookup context scopeObject locals "d") "email"))
-        if not (truthy value161)
-          value161 = (sne (get (lookup context scopeObject locals "d") "email") (get (get (lookup context scopeObject locals "dlg") "form") "email"))
-        mut value160 = value161
-        if not (truthy value160)
-          value160 = (get (get (lookup context scopeObject locals "dlg") "form") "id")
+        value161 = orElse (lnot (get (lookup context scopeObject locals "d") "email")) (fn () -> Value = (sne (get (lookup context scopeObject locals "d") "email") (get (get (lookup context scopeObject locals "dlg") "form") "email")))
+        value160 = orElse (value161) (fn () -> Value = (get (get (lookup context scopeObject locals "dlg") "form") "id"))
         if truthy value160
           return undefined
         obj_put locals "f" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "dlg") "form")])])
         for value162 in for_in_keys (lookup context scopeObject locals "d")
           obj_put locals "k" value162
-          mut value163 = (sne (lookup context scopeObject locals "k") (str "how"))
-          if truthy value163
-            value163 = (sne (lookup context scopeObject locals "k") (str "email"))
+          value163 = andThen (sne (lookup context scopeObject locals "k") (str "how")) (fn () -> Value = (sne (lookup context scopeObject locals "k") (str "email")))
           if truthy value163
             set_idx (lookup context scopeObject locals "f") (lookup context scopeObject locals "k") (get_idx (lookup context scopeObject locals "d") (lookup context scopeObject locals "k"))
         set (lookup context scopeObject locals "dlg") "form" (lookup context scopeObject locals "f")
@@ -1218,13 +1150,9 @@ def view5 -> ui.Entry
       repeat: true
       triggeredOnStart: true
       running:
-        mut value165 = (get (ui.lookup s "dlg") "visible")
-        if truthy value165
-          value165 = (get (ui.lookup s "dlg") "editing")
-        mut value164 = value165
-        if truthy value164
-          value164 = (get (ui.lookup s "dlg") "proton")
-        value164
+        value165 = andThen (get (ui.lookup s "dlg") "visible") (fn () -> Value = (get (ui.lookup s "dlg") "editing"))
+        value164 = andThen (value165) (fn () -> Value = (get (ui.lookup s "dlg") "proton"))
+        andThen (value165) (fn () -> Value = (get (ui.lookup s "dlg") "proton"))
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "dlg") "bridgeUp" (call_method (get (ui.lookup s "dlg") "store") "bridgeRunning" [])))
     Popup
       @id removeConfirm

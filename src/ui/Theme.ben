@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -75,13 +76,8 @@ pub def sameDay context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "a" (arg arguments 0)
   obj_put locals "b" (arg arguments 1)
-  mut value6 = (seq (call_method (lookup context scopeObject locals "a") "getFullYear" []) (call_method (lookup context scopeObject locals "b") "getFullYear" []))
-  if truthy value6
-    value6 = (seq (call_method (lookup context scopeObject locals "a") "getMonth" []) (call_method (lookup context scopeObject locals "b") "getMonth" []))
-  mut value5 = value6
-  if truthy value5
-    value5 = (seq (call_method (lookup context scopeObject locals "a") "getDate" []) (call_method (lookup context scopeObject locals "b") "getDate" []))
-  return value5
+  value6 = andThen (seq (call_method (lookup context scopeObject locals "a") "getFullYear" []) (call_method (lookup context scopeObject locals "b") "getFullYear" [])) (fn () -> Value = (seq (call_method (lookup context scopeObject locals "a") "getMonth" []) (call_method (lookup context scopeObject locals "b") "getMonth" [])))
+  return (andThen (value6) (fn () -> Value = (seq (call_method (lookup context scopeObject locals "a") "getDate" []) (call_method (lookup context scopeObject locals "b") "getDate" []))))
   undefined
 
 pub def firstDay context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -148,13 +144,12 @@ pub def eventTip context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     return (str "")
   obj_put locals "s" (invoke context scopeObject locals "parseDT" [(get (lookup context scopeObject locals "e") "start")])
   obj_put locals "en" (invoke context scopeObject locals "parseDT" [(get (lookup context scopeObject locals "e") "end")])
-  mut value12 = undefined
-  if truthy (get (lookup context scopeObject locals "e") "allDay")
-    value12 = (str "All day")
+  value12 = if truthy (get (lookup context scopeObject locals "e") "allDay")
+    (str "All day")
   else
     value13 = if truthy (lookup context scopeObject locals "s") then (invoke context scopeObject locals "fmtTime" [(lookup context scopeObject locals "s")]) else (str "")
     value14 = if truthy (lookup context scopeObject locals "en") then (add (str " – ") (invoke context scopeObject locals "fmtTime" [(lookup context scopeObject locals "en")])) else (str "")
-    value12 = (add value13 value14)
+    (add value13 value14)
   obj_put locals "when" value12
   value15 = if truthy (get (lookup context scopeObject locals "e") "location") then (add (str "\n") (get (lookup context scopeObject locals "e") "location")) else (str "")
   return (add (add (add (get (lookup context scopeObject locals "e") "title") (str "\n")) (lookup context scopeObject locals "when")) value15)
@@ -172,9 +167,7 @@ pub def fmtListDate context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (invoke context scopeObject locals "sameDay" [(lookup context scopeObject locals "d"), (invoke context scopeObject locals "addDays" [(lookup context scopeObject locals "now"), (neg (num 1.0))])])
     return (str "Yesterday")
   obj_put locals "diff" (div (sub (invoke context scopeObject locals "startOfDay" [(lookup context scopeObject locals "now")]) (invoke context scopeObject locals "startOfDay" [(lookup context scopeObject locals "d")])) (num 86400000.0))
-  mut value16 = (gt (lookup context scopeObject locals "diff") (num 0.0))
-  if truthy value16
-    value16 = (lt (lookup context scopeObject locals "diff") (num 7.0))
+  value16 = andThen (gt (lookup context scopeObject locals "diff") (num 0.0)) (fn () -> Value = (lt (lookup context scopeObject locals "diff") (num 7.0)))
   if truthy value16
     return (invoke context scopeObject locals "dayName" [(call_method (lookup context scopeObject locals "d") "getDay" []), (get (lookup context scopeObject locals "Locale") "LongFormat")])
   return (call_method (lookup context scopeObject locals "d") "toLocaleDateString" [(call_method (lookup context scopeObject locals "Qt") "locale" []), (get (lookup context scopeObject locals "Locale") "ShortFormat")])
@@ -192,15 +185,11 @@ pub def initials context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "name" (arg arguments 0)
   if truthy (lnot (lookup context scopeObject locals "name"))
     return (str "?")
-  mut value17 = (gt (call_method (lookup context scopeObject locals "name") "indexOf" [(str "@")]) (num 0.0))
-  if truthy value17
-    value17 = (lt (call_method (lookup context scopeObject locals "name") "indexOf" [(str " ")]) (num 0.0))
+  value17 = andThen (gt (call_method (lookup context scopeObject locals "name") "indexOf" [(str "@")]) (num 0.0)) (fn () -> Value = (lt (call_method (lookup context scopeObject locals "name") "indexOf" [(str " ")]) (num 0.0)))
   if truthy value17
     return (call_method (call_method (lookup context scopeObject locals "name") "charAt" [(num 0.0)]) "toUpperCase" [])
   obj_put locals "parts" (call_method (call_method (call_method (lookup context scopeObject locals "name") "replace" [(new_regexp "[\"'<>()\\[\\]@.,_-]" "g"), (str " ")]) "trim" []) "split" [(new_regexp "\\s+" "")])
-  mut value18 = (seq (get (lookup context scopeObject locals "parts") "length") (num 0.0))
-  if not (truthy value18)
-    value18 = (seq (get_idx (lookup context scopeObject locals "parts") (num 0.0)) (str ""))
+  value18 = orElse (seq (get (lookup context scopeObject locals "parts") "length") (num 0.0)) (fn () -> Value = (seq (get_idx (lookup context scopeObject locals "parts") (num 0.0)) (str "")))
   if truthy value18
     return (call_method (call_method (lookup context scopeObject locals "name") "charAt" [(num 0.0)]) "toUpperCase" [])
   obj_put locals "s" (call_method (get_idx (lookup context scopeObject locals "parts") (num 0.0)) "charAt" [(num 0.0)])
@@ -323,13 +312,8 @@ def view1 -> ui.Entry
     printAskedAt: 0.0
     mode: "system"
     dark:
-      mut value24 = (seq (ui.lookup s "mode") (str "dark"))
-      if not (truthy value24)
-        mut value25 = (seq (ui.lookup s "mode") (str "system"))
-        if truthy value25
-          value25 = (seq (get (get (ui.lookup s "Qt") "styleHints") "colorScheme") (get (get (ui.lookup s "Qt") "ColorScheme") "Dark"))
-        value24 = value25
-      value24
+      value24 = orElse (seq (ui.lookup s "mode") (str "dark")) (fn () -> Value = andThen (seq (ui.lookup s "mode") (str "system")) (fn () -> Value = (seq (get (get (ui.lookup s "Qt") "styleHints") "colorScheme") (get (get (ui.lookup s "Qt") "ColorScheme") "Dark"))))
+      orElse (seq (ui.lookup s "mode") (str "dark")) (fn () -> Value = andThen (seq (ui.lookup s "mode") (str "system")) (fn () -> Value = (seq (get (get (ui.lookup s "Qt") "styleHints") "colorScheme") (get (get (ui.lookup s "Qt") "ColorScheme") "Dark"))))
     accent:
       value26 = if truthy (ui.lookup s "dark") then (str "#4ea3ff") else (str "#0062cc")
       value26
@@ -431,13 +415,11 @@ def view1 -> ui.Entry
       value57
     toolbarHeight: 52.0
     windowButtons:
-      mut value58 = undefined
       if truthy (seq (get (get (ui.lookup s "Qt") "platform") "os") (str "windows"))
-        value58 = (str "windows")
+        (str "windows")
       else
         value59 = if truthy (seq (get (get (ui.lookup s "Qt") "platform") "os") (str "linux")) then (str "adwaita") else (str "windows")
-        value58 = value59
-      value58
+        value59
     base: 13.0
     weekStart: neg (num 1.0)
     twelveHour:

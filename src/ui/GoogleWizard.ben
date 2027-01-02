@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -11,12 +12,11 @@ from ui_values import sub, set, lt, gt, sne
 pub def u context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "path" (arg arguments 0)
-  mut value0 = undefined
-  if truthy (seq (lookup context scopeObject locals "project") (str ""))
-    value0 = (str "")
+  value0 = if truthy (seq (lookup context scopeObject locals "project") (str ""))
+    (str "")
   else
     value1 = if truthy (ge (call_method (lookup context scopeObject locals "path") "indexOf" [(str "?")]) (num 0.0)) then (str "&") else (str "?")
-    value0 = (add (add value1 (str "project=")) (lookup context scopeObject locals "project"))
+    (add (add value1 (str "project=")) (lookup context scopeObject locals "project"))
   return (add (add (str "https://console.cloud.google.com/") (lookup context scopeObject locals "path")) value0)
   undefined
 
@@ -44,12 +44,8 @@ pub def api context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def shown context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value7 = (lnot (lookup context scopeObject locals "visible"))
-  if not (truthy value7)
-    value7 = (lnot (lookup context scopeObject locals "cur"))
-  mut value6 = value7
-  if not (truthy value6)
-    value6 = (get_idx (lookup context scopeObject locals "opened") (lookup context scopeObject locals "step"))
+  value7 = orElse (lnot (lookup context scopeObject locals "visible")) (fn () -> Value = (lnot (lookup context scopeObject locals "cur")))
+  value6 = orElse (value7) (fn () -> Value = (get_idx (lookup context scopeObject locals "opened") (lookup context scopeObject locals "step")))
   if truthy value6
     return undefined
   obj_put locals "o" (lookup context scopeObject locals "opened")
@@ -196,9 +192,7 @@ def view1 -> ui.Entry
     ui.method "api" api
     ui.method "openPage" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value5 = (lookup context scopeObject locals "cur")
-      if truthy value5
-        value5 = (seq (get (lookup context scopeObject locals "store") "screenshotPath") (str ""))
+      value5 = andThen (lookup context scopeObject locals "cur") (fn () -> Value = (seq (get (lookup context scopeObject locals "store") "screenshotPath") (str "")))
       if truthy value5
         call_method (lookup context scopeObject locals "Qt") "openUrlExternally" [(get (lookup context scopeObject locals "cur") "url")]
       undefined
@@ -316,10 +310,8 @@ def view1 -> ui.Entry
         text: "Save and Sign In"
         primary: true
         enabled:
-          mut value49 = (gt (call_method (call_method (get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(str ".apps.googleusercontent.com")]) (num 0.0))
-          if truthy value49
-            value49 = (sne (call_method (get (ui.lookup s "secretField") "text") "trim" []) (str ""))
-          value49
+          value49 = andThen (gt (call_method (call_method (get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(str ".apps.googleusercontent.com")]) (num 0.0)) (fn () -> Value = (sne (call_method (get (ui.lookup s "secretField") "text") "trim" []) (str "")))
+          andThen (gt (call_method (call_method (get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(str ".apps.googleusercontent.com")]) (num 0.0)) (fn () -> Value = (sne (call_method (get (ui.lookup s "secretField") "text") "trim" []) (str "")))
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
           call_method (get (lookup context scopeObject locals "wiz") "store") "saveOauthClient" [(str "google"), (call_method (get (lookup context scopeObject locals "idField") "text") "trim" []), (call_method (get (lookup context scopeObject locals "secretField") "text") "trim" [])]
